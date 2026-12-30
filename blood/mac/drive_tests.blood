@@ -194,8 +194,7 @@ priv fn has_item(bar: str, path: str) -> bool {
 
 /// What is typed in the case of Reviews: a question goes to Clawban, and anything else into the box of the page that is open.
 priv fn Rig.writes_review(mut r: Rig, words: str) {
-    if words.ends_with("?") { return r.hear(.Pulls { what: .Beside { what: .Typed { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: words.clone() } } } } }) }
-    let slot = PULL_SLOT + (if r.says("Add to Review") { 2 } else { 0 })
+    let slot = if words.ends_with("?") { ASK_SLOT } else { PULL_SLOT + (if r.says("Add to Review") { 2 } else { 0 }) }
     if shell.App.typed(r.a, Win.Main, slot, .Text { edit: 100_000, text: words.clone(), links: [], from: words.len(), to: words.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
 }
 

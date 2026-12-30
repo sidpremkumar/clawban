@@ -323,6 +323,24 @@ test "a chat that came is refused when another took its place, and forgetting on
     assert config(w).buddies.is_empty() && config(w).active_buddy.is_none()
 }
 
+priv fn keeps(thread: str, name: str) -> data.BoardCommand {
+    .Review { board: n<base.of.Board>(GARDEN), edit: .KeepChat { pull: PEAR.clone(), thread: threaded(thread), emoji: "🌱", name: name.clone() } }
+}
+
+test "a pull request's chat goes on as a buddy's in the same thread, unless it has another by now" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let w: data.Workspace = reviewed()
+    let had = config(w).buddies.len()
+    assert board_does(mut w, keeps("one", "Moss")) == "This pull request has no chat any more."
+    assert crew_does(mut w, .Reviewing { board, with: .Pull { pull: PEAR.clone(), title: "Mend" }, was: .None, now: talks_as("one") }, .Clawban).0 == ""
+    assert board_does(mut w, keeps("two", "Moss")) == "That chat has another thread by now." && board_does(mut w, keeps("one", " ")) == UNNAMED
+    assert config(w).threads.len() == 1 && config(w).buddies.len() == had
+    assert board_does(mut w, keeps("one", "Moss")) == ""
+    let made = config(w).buddies[had].value
+    assert made.name == "Moss" && made.emoji == "🌱" && made.thread.value.thread_id == threaded("one") && made.prs == ["acme/garden#7"]
+    assert config(w).active_buddy == .Some(made.id) && config(w).threads.is_empty()
+}
+
 test "only the user asks the captain for the board's canvas, in Clawban's own words, and once while that is on its way" {
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let ask: data.CrewCommand = .AskForCanvas { board }

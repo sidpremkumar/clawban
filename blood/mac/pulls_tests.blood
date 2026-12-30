@@ -324,6 +324,28 @@ test "the chat stands beside the page once the user wants it, and starts with on
     assert r.a.window.chats.thread is .None && r.says("Mend gate 8") && !r.a.window.reads.contains(review_chat("review-7"))
 }
 
+test "what is said in the chat beside a pull request can be selected and copied" {
+    let r = talking([(GARDEN, "review-7")])
+    r.thread_page("review-7", .Idle, "The hinge comes first.")
+    let .Some(list) = r.w.rect_of(r.a.window.chats.screen.list_id()) else { assert false; return }
+    // The pointer goes down on each line in turn until it was on the message's.
+    let copied: Vec<str> = []
+    for step in 0..60 {
+        let y = list.y + 4.0 + step.to_f32() * 10.0
+        if !copied.is_empty() || y > list.y + list.h - 4.0 { break }
+        for ev in [ui.Input.Move { x: list.x + 24.0, y }, .Down { x: list.x + 24.0, y }, .Move { x: list.x + 100.0, y }] {
+            r.w.input_with(mut r.a, ev, shown, heard)
+            r.hear(.Front { is: true })
+        }
+        r.w.input_with(mut r.a, .Up { x: list.x + 100.0, y }, shown, heard)
+        r.hear(.Front { is: true })
+        r.w.input_with(mut r.a, .Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } }, shown, heard)
+        r.hear(.Front { is: true })
+        for ask in shell.App.asks(mut r.a) { if ask is .Copy { text } { copied.push(text.clone()) } }
+    }
+    assert copied.len() == 1 && copied[0] != "" && "The hinge comes first.".contains(copied[0])
+}
+
 test "a message goes to the chat on show, and the page's own words are another matter" {
     let r = talking([(GARDEN, "review-7")])
     r.thread_page("review-7", .Idle, "Ask me.")
@@ -490,7 +512,7 @@ test "a question of the user's whose chat starts while they are elsewhere goes o
                 r.writes("Is it safe?")
                 r.press("Start It Again")
             } else {
-                r.hear(.Pulls { what: .Beside { what: .Typed { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Is it safe?" } } } } })
+                r.hear(.Pulls { what: .Beside { what: .Typed { heard: .Text { edit: 100_000, text: "Is it safe?", links: [], from: 11, to: 11, height: 20.0 } } } })
                 r.hear(.Pulls { what: .Beside { what: .Start } })
             }
             let n = started_in(r)[0].0

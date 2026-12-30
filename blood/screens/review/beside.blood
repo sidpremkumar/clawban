@@ -17,7 +17,9 @@ priv const PROMPT: str = "prompt"
 pub enum BesideIn {
     /// One of the questions that are there, or the user's own.
     Ask { words: str }
-    Typed { what: kit.FieldIn }
+    Typed { heard: kit.composer.Heard }
+    /// The keyboard came to the box for the user's own question.
+    ToOwn
     Start
     /// Whose chat is on show: a buddy's, or with `.None` the pull request's own.
     Talk { buddy: Option<base.Id<base.of.Buddy>> }
@@ -33,7 +35,7 @@ pub enum BesideIn {
 }
 
 /// What the menu of the chat has, and its bars.
-@derive(Copy, Eq) pub enum BesideDo { BringIn, Again, OpenApp, Retire, Remove, Forget, Hide, Settings }
+@derive(Copy, Eq) pub enum BesideDo { BringIn, Again, OpenApp, Retire, Remove, Forget, Hide, Settings, KeepChat }
 
 /// What only the window can do.
 pub enum BesideOut {
@@ -50,10 +52,12 @@ pub enum BesideOut {
     /// The settings of that board.
     Settings(base.Id<base.of.Board>)
     Keep
+    /// What the box for the user's own question is to do.
+    Box { slot: u32, order: kit.composer.Order }
 }
 
-/// A buddy to be, for that board.
-struct NewBuddy { board: base.Id<base.of.Board>, emoji: ui.TextField, name: ui.TextField = ui.TextField {} }
+/// A buddy to be, for that board. `from`: the pull request whose own chat it takes over, and the thread of that.
+struct NewBuddy { from: Option<(str, base.TextId<base.of.Thread>)> = .None, board: base.Id<base.of.Board>, emoji: ui.TextField, name: ui.TextField = ui.TextField {} }
 
 /// A start that is under way: its row, whose thread it takes the place of, and what that one's box had.
 struct Starts { n: u64, row: str, was: Option<base.TextId<base.of.Thread>> = .None, sent: str = "" }
@@ -62,6 +66,13 @@ pub struct Beside {
     /// The id of its view, which `draw_beside` gets the last part of as its key, and that of what it lays over the window.
     pub at: ui.Id
     pub over: ui.Id
+    /// That of the box for the user's own question.
+    slot: u32
+    own: kit.composer.Draft = kit.composer.Draft.plain("Ask your own question", "")
+    /// The row and the words that the box was given or has from the user. `sent` has them all.
+    in_box: Option<(str, str)> = .None
+    /// None while there is no window for the box.
+    theme: Option<kit.Theme> = .None
     pub outs: Vec<BesideOut> = []
     /// As the user dragged it.
     pub width: f32 = CHAT_WIDE
@@ -85,7 +96,47 @@ pub struct Beside {
     options: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
 }
 
-pub fn Beside.new(at: ui.Id, over: ui.Id) -> Beside { Beside { at, over } }
+pub fn Beside.new(at: ui.Id, over: ui.Id, slot: u32) -> Beside { Beside { at, over, slot } }
+
+/// The box in the theme's colours and size: when the window opens, and again with another theme or zoom.
+pub fn Beside.dress(mut s: Beside, t: kit.Theme) {
+    // After `leave` the box is a new one.
+    if s.theme.is_none() { s.own.restore() }
+    s.theme = .Some(t.clone())
+    s.own.dress("Or ask your own question…", t)
+    s.fills()
+}
+/// The window closes, and the box with it. What is written stays, and `dress` brings it back.
+pub fn Beside.leave(mut s: Beside) {
+    s.theme = .None
+    s.own.leave()
+    s.fills()
+}
+/// The box has the words that are kept for the pull request on show, and hears what else it is to do.
+priv fn Beside.fills(mut s: Beside) {
+    let row = s.pull_row()
+    let words: str = if s.sent.draft(row, OWN) is .Some(it) { it.words.value.clone() } else { "" }
+    let now: Option<(str, str)> = .Some((row, words.clone()))
+    if s.in_box != now {
+        // An empty box that stays empty has nothing to undo.
+        if s.own.text != words || words != "" { s.own.set(words) }
+        s.in_box = now
+    }
+    for order in s.own.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
+}
+priv fn Beside.hears_own(mut s: Beside, move heard: kit.composer.Heard, mut cmds: ui.Cmds<BesideIn>) {
+    // Tab goes on from there when it leaves the box.
+    if heard is .Focus { cmds.focus(s.field_id()) }
+    if heard is .Escape { cmds.focus(s.own_id().child("start").child("press")) }
+    // As in a chat: Return asks, and ⇧Return starts a line.
+    if heard is .Return | .Submit | .Steer { return s.asks(s.words(s.pull_row()), OWN) }
+    let was = s.own.text.clone()
+    let _ = s.own.hear(move heard, false)
+    if s.own.text == was { return }
+    let (row, words) = (s.pull_row(), s.own.text.clone())
+    s.sent.write(row, OWN, words)
+    s.in_box = .Some((row, words.clone()))
+}
 
 fn Beside.config(s: Beside) -> Option<data.ReviewConfig> { if s.board is .Some(b) && b.review is .Some(review) { .Some(review.value.clone()) } else { .None } }
 
@@ -137,6 +188,7 @@ pub fn Beside.goes_to(mut s: Beside, url: str, move page: Option<data.PullPage>)
     s.url = url.clone()
     s.page = page
     s.settles()
+    s.fills()
 }
 
 /// Nobody can go back to a question or a new buddy once its board is gone, or isn't for reviews any more.
@@ -144,7 +196,7 @@ priv fn Beside.forgets(mut s: Beside, is_there: |str| -> bool) {
     s.sent.keep("", { row, _ask, _secret => { let parts: Vec<str> = row.split(" "); !(parts[0] == "ask" || parts[0] == "buddy") || parts.len() < 2 || is_there(parts[1]) } })
 }
 /// All boards as the engine has read them. None at all may also mean that their file couldn't be read, so that takes nothing along.
-pub fn Beside.has_boards(mut s: Beside, boards: Vec<data.BoardRow>) { if !boards.is_empty() { s.forgets({ id => boards.view_of().any({ b => b.id.text() == id }) }) } }
+pub fn Beside.has_boards(mut s: Beside, boards: Vec<data.BoardRow>) { if !boards.is_empty() { s.forgets({ id => boards.view_of().any({ b => b.id.text() == id }) }); s.fills() } }
 
 /// The board as the engine has it now. None when no chat can run on any.
 pub fn Beside.on_board(mut s: Beside, board: Option<data.Board>) {
@@ -156,6 +208,7 @@ pub fn Beside.on_board(mut s: Beside, board: Option<data.Board>) {
         s.sent.news("again")
     }
     s.settles()
+    s.fills()
 }
 
 /// Once a chat has its thread, the field for a question makes room for its box. So what else was written there goes along.
@@ -221,6 +274,13 @@ priv fn Beside.starts_buddy(mut s: Beside) {
     let .Some((emoji, name)) = s.named() else { return }
     let .Some(new) = s.new else { return }
     if s.board_id() != .Some(new.board) || s.trouble() != "" { return }
+    if new.from is .Some(own) {
+        let row = buddy_row(new.board)
+        let .Some(n) = s.sent.asks(row) else { return }
+        s.starts.push(Starts { n, row })
+        s.outs.push(.Do { n, command: .Board(.Review { board: new.board, edit: .KeepChat { pull: own.0.clone(), thread: own.1.clone(), emoji, name } }) })
+        return
+    }
     s.begins(buddy_row(new.board), "", .NewBuddy { emoji, name: name.clone() }, buddy_opening(name, s.repo()))
 }
 /// What it is called and drawn with, once both are there.
@@ -256,6 +316,7 @@ pub fn Beside.went(mut s: Beside, n: u64, how: data.How) -> bool {
         if s.board_id() is .Some(id) { s.outs.push(.Again(.Board(id))) }
         s.settles()
     }
+    s.fills()
     true
 }
 
@@ -266,6 +327,7 @@ pub fn Beside.mentions(mut s: Beside, words: str, mut cmds: ui.Cmds<BesideIn>) {
     let row = s.pull_row()
     let before: str = s.words(row)
     s.sent.write(row, OWN, if before == "" { "$words " } else { "$before $words " })
+    s.fills()
     cmds.focus(s.field_id())
 }
 
@@ -281,7 +343,10 @@ pub fn Beside.menu(s: Beside) -> Vec<Option<(str, bool, BesideIn)>> {
     if on.is_some() {
         more.push(.Some(("Retire This Buddy", false, .Do(.Retire))))
         more.push(.Some(("Remove This Buddy from the Board", false, .Do(.Remove))))
-    } else if s.talk().is_some() { more.push(.Some(("Start a Different Chat for This PR", false, .Do(.Forget)))) }
+    } else if s.talk().is_some() {
+        if s.trouble() == "" && s.config().is_some() { more.push(.Some(("Turn into a Review Buddy…", false, .Do(.KeepChat)))) }
+        more.push(.Some(("Start a Different Chat for This PR", false, .Do(.Forget))))
+    }
     if !out.is_empty() && !more.is_empty() { out.push(.None) }
     out.append_move(more)
     out
@@ -297,12 +362,10 @@ priv fn chat_width(width: f32, room: f32) -> f32 { std.num.clamp(if width.is_fin
 pub fn Beside.on(mut s: Beside, move input: BesideIn, mut cmds: ui.Cmds<BesideIn>) {
     match move input {
         .Ask { words } => s.asks(words, PROMPT)
-        .Typed { what: .Change { change } } => {
-            let i = s.sent.typing(s.pull_row(), OWN)
-            let _ = s.sent.typed[i].words.apply_change(change)
-        }
-        .Typed { what: .Submit } | .Start => s.asks(s.words(s.pull_row()), OWN)
-        .Typed { .. } | .Named { what: .Escape | .Leave, .. } => {}
+        .Typed { heard } => s.hears_own(move heard, mut cmds)
+        .ToOwn => s.own.focus()
+        .Start => s.asks(s.words(s.pull_row()), OWN)
+        .Named { what: .Escape | .Leave, .. } => {}
         .Talk { buddy } => s.edits(.ActiveBuddy(buddy))
         .Options => s.outs.push(.Menu { x: s.options.x, y: s.options.y + s.options.h + 4.0 })
         .Edge { what } => {
@@ -312,13 +375,7 @@ pub fn Beside.on(mut s: Beside, move input: BesideIn, mut cmds: ui.Cmds<BesideIn
         }
         .Buddy { on } => {
             s.new = .None
-            if on && s.config().is_some() && s.board_id() is .Some(board) {
-                let emoji = ui.TextField {}
-                emoji.set(FACES[0])
-                s.sent.troubles.retain({ it => it.key != buddy_row(board) })
-                s.new = .Some(NewBuddy { board, emoji })
-                cmds.focus(s.name_id())
-            } else { cmds.focus(s.options_id()) }
+            if on && s.config().is_some() { s.asks_name(.None, mut cmds) } else { cmds.focus(s.options_id()) }
         }
         .Named { face, what: .Change { change } } => if s.new.clone() is .Some(new) {
             let _ = if face { new.emoji.apply_change(change) } else { new.name.apply_change(change) }
@@ -329,8 +386,20 @@ pub fn Beside.on(mut s: Beside, move input: BesideIn, mut cmds: ui.Cmds<BesideIn
             s.new = .Some(new)
         }
         .Named { what: .Submit, .. } | .StartBuddy => s.starts_buddy()
+        .Do(.KeepChat) => if s.buddy().is_none() && s.config().is_some() && s.talk() is .Some(it) { s.asks_name(.Some((s.url.clone(), it.0.clone())), mut cmds) }
         .Do(what) => s.does(what)
     }
+    s.fills()
+}
+
+/// Opens the sheet for a new buddy.
+priv fn Beside.asks_name(mut s: Beside, from: Option<(str, base.TextId<base.of.Thread>)>, mut cmds: ui.Cmds<BesideIn>) {
+    let .Some(board) = s.board_id() else { return }
+    let emoji = ui.TextField {}
+    emoji.set(FACES[0])
+    s.sent.troubles.retain({ it => it.key != buddy_row(board) })
+    s.new = .Some(NewBuddy { from: from.clone(), board, emoji })
+    cmds.focus(s.name_id())
 }
 
 priv fn Beside.does(mut s: Beside, what: BesideDo) {
@@ -339,7 +408,7 @@ priv fn Beside.does(mut s: Beside, what: BesideDo) {
         .Settings => if s.board_id() is .Some(board) { s.outs.push(.Settings(board)) }
         .OpenApp => if s.talk() is .Some(it) { s.outs.push(.OpenApp { thread: it.0.clone() }) }
         // The window has what is in the box.
-        .Again => {}
+        .Again | .KeepChat => {}
         .Forget => if s.buddy().is_none() { s.edits(.DropChat { pull: s.url.clone() }) }
         .BringIn => if s.buddy() is .Some(b) && s.page is .Some(page) && s.talk() is .Some(it) {
             s.outs.push(.Put { thread: it.0.clone(), words: "${of_pull(page.pull)} " })
@@ -353,7 +422,8 @@ priv fn Beside.does(mut s: Beside, what: BesideDo) {
 pub fn Beside.measured<Msg>(mut s: Beside, w: ui.Scene<Msg>) { s.options = w.rect_of(s.options_id()) ?? s.options }
 
 pub fn Beside.options_id(s: Beside) -> ui.Id { s.at.child("pane").child("head").child("options").child("press") }
-fn Beside.field_id(s: Beside) -> ui.Id { s.at.child("pane").child("choose").child("own").child("field").child("text") }
+fn Beside.own_id(s: Beside) -> ui.Id { s.at.child("pane").child("choose").child("own") }
+fn Beside.field_id(s: Beside) -> ui.Id { kit.composer.stop_id(s.own_id(), "field") }
 fn Beside.name_id(s: Beside) -> ui.Id { kit.panel_id(s.over).child("body").child("both").child("named").child("name").child("text") }
 /// What the window draws the thread's chat in: its messages, and its box.
 pub fn Beside.room_id(s: Beside) -> ui.Id { s.at.child("pane").child("room") }

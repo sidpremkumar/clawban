@@ -3,8 +3,9 @@
 /// keeps it while another page is on show.
 namespace mac
 
-/// The first of the page's four boxes.
+/// The first of the page's four boxes, and that for a question to a new chat.
 const PULL_SLOT: u32 = 800_000
+const ASK_SLOT: u32 = PULL_SLOT + 4
 priv const LIST_WIDE: f32 = 400.0
 priv const PAGE_LEAST: f32 = 600.0
 
@@ -68,7 +69,7 @@ priv fn pull_id() -> ui.Id { pulls_id().child("page").child("own").child("all") 
 priv fn beside_id() -> ui.Id { pulls_id().child("beside").child("all") }
 priv fn pulls_over() -> ui.Id { ui.key("mac").child("pulls-over") }
 
-fn Pulls.new() -> Pulls { Pulls { list: screens.review.List.new(pulls_id().child("list").child("own").child("all"), pulls_over().child("all")), beside: screens.review.Beside.new(beside_id(), pulls_over().child("buddy")) } }
+fn Pulls.new() -> Pulls { Pulls { list: screens.review.List.new(pulls_id().child("list").child("own").child("all"), pulls_over().child("all")), beside: screens.review.Beside.new(beside_id(), pulls_over().child("buddy"), ASK_SLOT) } }
 
 /// The chat takes the list's place where there is too little room for the three.
 fn Pulls.has_list(p: Pulls) -> bool { p.page.is_empty() || p.has_room() }
@@ -103,9 +104,17 @@ fn Pulls.bring_back(mut p: Pulls, unsent: str) -> str {
     "What you wrote about ${p.name()} isn't on GitHub yet. It is under Board, Pull Requests."
 }
 
-fn Pulls.dress(mut p: Pulls, t: kit.Theme) { for page in mut p.page { page.dress(t) } }
+fn Pulls.dress(mut p: Pulls, t: kit.Theme) {
+    for page in mut p.page { page.dress(t) }
+    p.beside.dress(t)
+}
 /// The window closes. What is written is there when it opens again.
-fn Pulls.leave(mut p: Pulls) { for page in mut p.page { page.close() } }
+fn Pulls.leave(mut p: Pulls) {
+    p.ends_page()
+    p.beside.leave()
+}
+/// The page goes, and the chat beside it stays for the next one.
+priv fn Pulls.ends_page(mut p: Pulls) { for page in mut p.page { page.close() } }
 fn Pulls.look(mut p: Pulls, at: base.Moment, zone: base.Span) {
     p.list.now = at
     p.list.zone_minutes = zone.ms / 60_000
@@ -322,7 +331,7 @@ fn Mac.quits(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 
 /// The page is gone, with its boxes. What is still on its way is told like anything else then, and never to the next page.
 fn Window.end_pull(mut w: Window) {
-    w.pulls.leave()
+    w.pulls.ends_page()
     for page in w.pulls.page { for out in page.outs { if out is .Box { slot, order } { w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
     w.pulls.page = []
     w.pulls.asked = []
@@ -464,6 +473,7 @@ fn Window.heed_beside(mut w: Window) {
             }
             .OpenApp { thread } => w.show_thread(thread)
             .Hidden => w.folds_chat(false)
+            .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .Settings(board) => w.board_prefs.to = .Some(board)
             .Keep => {
                 w.left.value.panels.value.review_chat = .Some(std.f64.round(w.pulls.beside.width.to_f64()))
