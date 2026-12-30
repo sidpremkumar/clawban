@@ -208,3 +208,33 @@ test "a mate is let go of at rest only, with its token, and stays with it when t
         for fault in [outside.Fault.TimedOut, .DryRun, .Refused] { assert keeps("go", mate, [("agents.act", fault)])? == ("It didn't work.", [look.clone(), go.clone()], 1) }
     }
 }
+
+test "a mission mate or captain waiting on a prompt enters NeedsYou and clears immediately once answered" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        with_mission(mut o, .Some("mate"))
+        let req: data.Request = data.Request { id: "r-1", kind: .Question, text: "Approve all 5 PRs?", choices: [data.InboxOption { label: "Yes" }] }
+        let cap_req: data.Request = data.Request { id: "r-cap", kind: .Question, text: "Deploy now?" }
+        assert o.grant(.Saw([
+            crew.Found { thread: text_id("mate"), status: .Some(.Waiting), needs_user: true, waiting_since: .Some(AT), waiting_request: .Some("Approve all 5 PRs?"), requests: [req.clone()] }
+            crew.Found { thread: text_id("captain"), status: .Some(.Waiting), needs_user: true, waiting_since: .Some(later(10)), waiting_request: .Some("Deploy now?"), requests: [cap_req.clone()] }
+        ]), AT) is .Done
+        o.tell_waits()
+        let page: data.NeedsYouPage = o.needs_you()
+        assert page.total == 2 && page.on(HOME) == 2
+        // Raw pages leave coordinator requests empty; `Owner.with_requests` populates them for the App only.
+        assert page.items[0].what is .Seat { seat: .MissionMate(mid), requests, .. } && mid == MISSION && requests.is_empty()
+        assert page.items[1].what is .Seat { seat: .Captain, requests, .. } && requests.is_empty()
+        assert o.with_requests(.Own(.NeedsYou(page))) is .Own(.NeedsYou(app_page))
+            && app_page.items[0].what is .Seat { seat: .MissionMate(mid), requests: mate_reqs, .. } && mid == MISSION && mate_reqs == [req]
+            && app_page.items[1].what is .Seat { seat: .Captain, requests: cap_reqs, .. } && cap_reqs == [cap_req]
+        // Answering the mate's request hides it from NeedsYou and clears its seat dot right away.
+        assert o.grant(.Answering { thread: text_id("mate"), request: "r-1", went: true }, later(2)) is .Done
+        o.tell_waits()
+        let after: data.NeedsYouPage = o.needs_you()
+        assert after.total == 1 && after.items[0].what is .Seat { seat: .Captain, .. }
+        assert o.seats(HOME).any({ row => row.seat == .MissionMate(MISSION) && !row.needs_user })
+        assert o.seats(HOME).any({ row => row.seat == .Captain && row.needs_user })
+    }
+}

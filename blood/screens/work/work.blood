@@ -231,6 +231,7 @@ priv fn about(item: data.ActionItem) -> (Option<base.Id<base.of.Card>>, Option<b
         .Card { row, .. } => (.Some(row.id), .None)
         .Inbox(one) => (one.card_id, .None)
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => (.None, .Some(mission))
+        .Seat { seat: .MissionMate(mission), .. } => (.None, .Some(mission))
         _ => (.None, .None)
     }
 }
