@@ -445,6 +445,118 @@ class Grouped(unittest.TestCase):
             self.assertEqual(grouped.units({"a": ("a",), "b": ("b",)}), {**{f"a/{n}_tests.blood": f"a#{1 + n * 3 // 8}" for n in range(8)}, "a/a.blood": "a#1", "b/b_tests.blood": "b"})
 
 
+class PlanOnlyList(unittest.TestCase):
+    """Blood 0.0.26+ plan-only `--list` (`listing: true, cone: ""`) with cones returned on completed run choices."""
+
+    TEXTS = Grouped.TEXTS
+    BLOOD_NAMES = Grouped.BLOOD_NAMES
+
+    def run_plan_only(self, *names, by="", kept=None, kept_head="1" * 40, changed_by_ref=None, reaching=None, whole_by_ref=None, is_ancestor=True, base_commit="1" * 40):
+        changed_by_ref = changed_by_ref or {}
+        whole_by_ref = whole_by_ref or {}
+        reaching = set() if reaching is None else set(reaching)
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for f, text in self.TEXTS.items():
+                (root / f).parent.mkdir(parents=True, exist_ok=True)
+                (root / f).write_text(text)
+            if kept is not None:
+                (root / "build/db").mkdir(parents=True, exist_ok=True)
+                (root / "build/db/cones.json").write_text(json.dumps({"head": kept_head, "cones": kept}))
+            lists, reaching_calls, asked = [], [], []
+
+            def blood(command, **how):
+                if command[:2] == ["git", "rev-parse"]:
+                    return mock.Mock(stdout="4" * 40 + "\n", returncode=0)
+                if command[:3] == ["git", "merge-base", "--is-ancestor"]:
+                    return mock.Mock(returncode=0 if is_ancestor else 1, stdout="")
+                if command[:2] == ["git", "merge-base"]:
+                    return mock.Mock(returncode=0, stdout=base_commit + "\n")
+                if "--list" in command and "--all-reaching" in command:
+                    asks = command[command.index("--all-reaching") + 1:]
+                    reaching_calls.append(asks)
+                    return mock.Mock(returncode=0, stdout=json.dumps({"listing": True, "refusals": [], "choices": [{"name": name, "cone": ""} for name in sorted(reaching)]}))
+                if "--list" in command and "--json" in command:
+                    asks = command[command.index("--list") + 1:]
+                    lists.append(asks)
+                    test_names = [name for ask in asks for name in (self.BLOOD_NAMES[ask] if ask in self.TEXTS else [ask])]
+                    return mock.Mock(returncode=0, stdout=json.dumps({"listing": True, "refusals": [], "choices": [{"name": name, "cone": ""} for name in test_names]}))
+                asks = command[command.index("test") + 1:]
+                asks = [ask for at, ask in enumerate(asks) if ask != "--slowest" and asks[at - 1:at] != ["--slowest"]]
+                asked.append(asks)
+                picked = {asks[at + 1] for at, ask in enumerate(asks) if ask == "-k"}
+                file_asks = [ask for at, ask in enumerate(asks) if ask not in ("-k", "--exact") and asks[at - 1:at] != ["-k"]]
+                test_names = [name for ask in file_asks for name in self.BLOOD_NAMES[ask] if not picked or name in picked]
+                choices = [{**result(name), "cone": f"run-cone:{name}"} for name in test_names]
+                return mock.Mock(returncode=0, stdout=json.dumps({"refusals": [], "ok": True, "choices": choices}))
+
+            have = {"a": ("a",), "b": ("b",), "c": ("c",)}
+            with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(self.TEXTS), packages=lambda: have, not_on_27=lambda: [], is_27=lambda: True), \
+                    mock.patch.object(facts, "whole_why", lambda ref, h=None: whole_by_ref.get(ref, "")), \
+                    mock.patch.object(facts, "changed", lambda ref, head=None: changed_by_ref.get(ref, [])), \
+                    mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": "origin/main"}), \
+                    mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                code = grouped.only_cones() if by == "--cones" else grouped.main(*names)
+                ran = json.loads((root / "build/db/cones.ran.json").read_text()) if (root / "build/db/cones.ran.json").exists() else None
+        return code, out.getvalue().splitlines(), lists, reaching_calls, asked, ran
+
+    def test_keep_and_whole_use_run_cones_without_dead_list_calls(self):
+        # --keep reads cones directly from run results: 0 --list calls.
+        code, said, lists, _, _, ran = self.run_plan_only(by="keep")
+        self.assertEqual((code, lists), (0, []))
+        self.assertEqual(ran["cones"], {name: f"run-cone:{name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")})
+        self.assertIn("cones: 4 tests listed", said)
+        # whole (full run, no kept): 0 --list calls, all cones from run results.
+        code, _, lists, _, _, ran = self.run_plan_only(by="cone")
+        self.assertEqual((code, lists), (0, []))
+        self.assertEqual(ran["cones"], {name: f"run-cone:{name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")})
+        # whole (partial run, no kept): 0 --list calls for the ran group ("b"), 1 plan-only --list for the idle group ("a").
+        code, _, lists, _, asked, ran = self.run_plan_only("b", by="cone")
+        self.assertEqual((code, asked, lists), (0, [["b/b_tests.blood"]], [["a/a_tests.blood", "a/in/b_tests.blood"]]))
+        self.assertEqual(ran["cones"], {"a.one": "listed", 'a.a "b" $c.': "listed", "a.in.too": "listed", "b.two": "run-cone:b.two"})
+
+    def test_by_cone_lists_once_per_group_and_diffs_against_kept_head(self):
+        kept = {name: f"old:{name}" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")}
+        # Commits landed between kept_head and origin/main (origin/main diff is empty, kept_head diff touches a/a.blood).
+        code, said, lists, reaching_calls, asked, ran = self.run_plan_only(
+            by="cone", kept=kept, kept_head="1" * 40, base_commit="2" * 40,
+            changed_by_ref={"origin/main": [], "1" * 40: ["a/a.blood"]}, reaching={"a.one"},
+        )
+        self.assertEqual(code, 0, said)
+        # Exactly one --list call per group (2 groups), not two.
+        self.assertEqual(len(lists), 2)
+        self.assertEqual(reaching_calls, [["a/a.blood"]])
+        self.assertEqual(asked, [["a/a_tests.blood", "a/in/b_tests.blood", "-k", "a.one", "--exact"]])
+        self.assertEqual(ran["cones"]["a.one"], "run-cone:a.one")
+        # If kept_head is not behind HEAD, fall back to running all reached tests.
+        code, said, lists, reaching_calls, asked, ran = self.run_plan_only(
+            by="cone", kept=kept, kept_head="1" * 40, base_commit="2" * 40, is_ancestor=False,
+        )
+        self.assertEqual((code, reaching_calls, len(asked)), (0, [], 2))
+        self.assertIn("all that is reached runs: main's kept head 111111111 is not behind HEAD", said)
+        # If kept_head..origin/main touched a test outside a partial run's `names`, do not carry stale cones into cones.ran.json.
+        code, said, _, _, asked, ran = self.run_plan_only(
+            "b", by="cone", kept=kept, kept_head="1" * 40, base_commit="2" * 40,
+            changed_by_ref={"1" * 40: ["a/a.blood"]}, reaching={"a.one"},
+        )
+        self.assertEqual((code, asked, ran), (0, [], None))
+        # Same for a partial `whole` run when kept_head != merge-base(origin/main).
+        code, _, _, _, asked, ran = self.run_plan_only(
+            "b", by="cone", kept=kept, kept_head="1" * 40, base_commit="2" * 40,
+            whole_by_ref={"origin/main": "b/native/x.m changed"},
+        )
+        self.assertEqual((code, asked, ran), (0, [["b/b_tests.blood"]], None))
+
+    def test_only_cones_and_no_test_packages_work_with_plan_only_list(self):
+        code, said, lists, _, _, ran = self.run_plan_only(by="--cones")
+        self.assertEqual((code, len(lists), said), (0, 2, ["cones: 4 tests listed"]))
+        self.assertEqual(ran["cones"], {name: "listed" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")})
+        # Package with no tests of its own and no kept cones.
+        code, said, lists, _, asked, ran = self.run_plan_only("c", by="cone")
+        self.assertEqual((code, asked, len(lists), said), (0, [], 2, ["these packages have no tests of their own", "cones: 4 tests listed"]))
+        self.assertEqual(ran["cones"], {name: "listed" for name in ("a.one", 'a.a "b" $c.', "a.in.too", "b.two")})
+
+
 class RealCones(unittest.TestCase):
     """With the real Blood, in a made-up workspace: b's test reaches a only through c. A line of a that breaks it changes its cone, so a PR's check
     runs it, and a test that reaches nothing changed is left out."""
@@ -454,10 +566,10 @@ class RealCones(unittest.TestCase):
              "b/b.blood": "namespace b\n\npub fn more() -> u64 { c.twice() + 1u64 }\n",
              "b/b_tests.blood": 'namespace b\n\ntest "more is three" { assert more() == 3u64 }\ntest "alone" { assert 1u64 + 1u64 == 2u64 }\n'}
 
-    def checked(self, root, by):
-        with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(self.FILES), not_on_27=lambda: [], is_27=lambda: True), mock.patch.object(facts, "whole_why", lambda base, have: ""), \
-                mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": "base"}), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
-            code = grouped.main()
+    def checked(self, root, by, base="base"):
+        with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(self.FILES), not_on_27=lambda: [], is_27=lambda: True), mock.patch.object(facts, "whole_why", lambda ref, have: ""), \
+                mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": base}), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
+            code = grouped.only_cones() if by == "--cones" else grouped.main()
         return code, said.getvalue().splitlines()
 
     def test_a_broken_line_reached_only_through_another_package_is_selected_and_fails(self):
@@ -466,27 +578,41 @@ class RealCones(unittest.TestCase):
             for f, text in self.FILES.items():
                 (root / f).parent.mkdir(parents=True, exist_ok=True)
                 (root / f).write_text(text)
-            git = lambda *args: subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
+            git = lambda *args: subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
             git("init", "-q", "-b", "base")
             git("add", "-A")
             git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "base")
+            head = git("rev-parse", "HEAD")
             # main's fill: all pass, and their cones are left for keeping.
             code, said = self.checked(root, "keep")
             self.assertEqual((code, said[-1]), (0, "2 tests in 1 groups, each in exactly one: 2 ran and 0 were reused, failed=0 refused=0"), said)
             cones = json.loads((root / "build/db/cones.ran.json").read_text())["cones"]
             self.assertEqual(sorted(cones), ["b.alone", "b.more is three"])
-            (root / "build/db" / facts.CONES).write_text(json.dumps({"head": "1" * 40, "cones": cones}))
+            # --cones works on Blood 0.0.28's plan-only --list too.
+            (root / "build/db/cones.ran.json").unlink()
+            code, said = self.checked(root, "--cones")
+            self.assertEqual((code, said), (0, ["cones: 2 tests listed"]), said)
+            self.assertEqual(sorted(json.loads((root / "build/db/cones.ran.json").read_text())["cones"]), ["b.alone", "b.more is three"])
+            (root / "build/db" / facts.CONES).write_text(json.dumps({"head": head, "cones": cones}))
             # A PR that changes nothing of it runs nothing.
             code, said = self.checked(root, "cone")
-            self.assertEqual((code, said[-1]), (0, "2 tests in 0 groups, each in exactly one: 0 ran and 0 were reused, 2 were left out, as the same code as main's green run of 111111111, failed=0 refused=0"), said)
+            self.assertEqual((code, said[-1]), (0, f"2 tests in 0 groups, each in exactly one: 0 ran and 0 were reused, 2 were left out, as the same code as main's green run of {head[:9]}, failed=0 refused=0"), said)
             # One that breaks a, which b's test reaches only through c: it runs, and is red. The other is left out.
             (root / "a/a.blood").write_text("namespace a\n\npub fn value() -> u64 { 2u64 }\n")
             code, said = self.checked(root, "cone")
             self.assertEqual(code, 1, said)
-            self.assertIn("left out: 1 tests, as each reaches the same code as main's green run of 111111111 (their cones are the same)", said)
+            self.assertIn(f"left out: 1 tests, as each reaches the same code as main's green run of {head[:9]} (their cones are the same)", said)
             self.assertIn("FAIL  b.more is three: Failed", said)
             self.assertIn("  5 != 3", said)
-            self.assertEqual(said[-1], "2 tests in 1 groups: 1 ran and 0 were reused, 1 were left out, as the same code as main's green run of 111111111, failed=1 refused=0")
+            self.assertEqual(said[-1], f"2 tests in 1 groups: 1 ran and 0 were reused, 1 were left out, as the same code as main's green run of {head[:9]}, failed=1 refused=0")
+            # Even if that change landed on origin/main after `head` (so diff against origin/main is empty), diffing against `head` still catches it.
+            git("add", "a/a.blood")
+            git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "advance main")
+            git("branch", "-f", "origin_main", "HEAD")
+            code, said = self.checked(root, "cone", base="origin_main")
+            self.assertEqual(code, 1, said)
+            self.assertIn("FAIL  b.more is three: Failed", said)
+            self.assertEqual(said[-1], f"2 tests in 1 groups: 1 ran and 0 were reused, 1 were left out, as the same code as main's green run of {head[:9]}, failed=1 refused=0")
 
 
 if __name__ == "__main__":
