@@ -209,7 +209,12 @@ fn Window.heed_card_out(mut w: Window, host: CardHost, out: screens.card.Out) {
                 w.chats.picks_for = CARD_PHOTOS
                 w.chats.asks.push(.PickFiles { win: .Main })
             }
-            .Labels | .LinkIssue | .Delete => ()
+            .CaptureNativeProof => {
+                w.card.photos_for = .Some(card)
+                w.chats.picks_for = CARD_PHOTOS
+                w.chats.asks.push(.PickFiles { win: .Main })
+            }
+            .ConfigureCaptureRecipe | .Labels | .LinkIssue | .Delete => ()
         }
         // A folder is only shown there, never opened.
         .Reveal { path } | .OpenPhoto { path } => w.chats.asks.push(.OpenMedia { path: path.clone() })

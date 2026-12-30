@@ -58,3 +58,23 @@ test "clawban_ui_checkpoint appends a checkpoint with RecordCheckpoint and enfor
     let allowed_read: Did = does(w, "ui_checkpoint", "{\"card\":\"${card_id(11)}\"}")
     assert allowed_read.said.is_some() && allowed_read.asks.is_empty()
 }
+
+test "clawban_ui_checkpoint marks MCP checkpoints strictly annotation_only and never host-verified" {
+    let w: World = world()
+    w.cards[0].visual_checkpoints = [
+        json.keep(data.VisualCheckpoint {
+            id: "cp-ann-1", label: "Agent claim", image_path: "/tmp/a.png", baseline_path: .Some("/tmp/b.png")
+            verdict: .Match, summary: "Self check", recorded_at: NOW, recorded_by: "an agent"
+            source: .AgentAnnotation, is_host_verified: false
+        })
+        json.keep(data.VisualCheckpoint {
+            id: "cp-host-1", label: "Host capture", image_path: "/tmp/root/after.png", baseline_path: .Some("/tmp/root/before.png")
+            verdict: .Match, summary: "Host verified", recorded_at: NOW, recorded_by: "Clawban"
+            source: .HostCapture, is_host_verified: true
+        })
+    ]
+    let did: Did = does(w, "ui_checkpoint", "{\"card\":\"${card_id(11)}\"}")
+    assert did.said.is_some()
+    assert did.at("checkpoints.0.annotation_only") == "true" && did.at("checkpoints.0.is_host_verified") == "false"
+    assert did.at("checkpoints.1.annotation_only") == "false" && did.at("checkpoints.1.is_host_verified") == "true"
+}

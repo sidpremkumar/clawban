@@ -136,8 +136,16 @@ pub fn Home.what_to_test(s: Home, item: data.ActionItem) -> Vec<TestItem> {
             push_unique(mut out, TestItem { text: "${ac.value.id}: ${ac.value.text}", state: criterion_state(ac.value), note: ac.value.evidence.clone() ?? ac.value.proof_signal.clone() })
         }
     }
-    // 2. Card capsule verdict, visual checkpoints, and card notes Proof/Verify section.
+    // 2. Card capsule verdict, D3 capture recipe state, visual checkpoints, and card notes Proof/Verify section.
     if card_id is .Some(cid) && s.card_of(cid) is .Some(page) {
+        if page.capture_recipe is .Some(.Missing { reason, .. }) {
+            push_unique(mut out, TestItem {
+                text: "CaptureRecipeMissing: Configure Capture Recipe or Capture Paired Native Proof"
+                state: .Failed
+                note: reason.clone()
+                manual: false
+            })
+        }
         if page.capsule is .Some(cap) {
             let (st, note): (TestState, str) = match cap.verdict {
                 .Some(v) => (match v.verdict { .Passed => .Done, .Failed | .Blocked => .Failed, .Inconclusive => .Running }, if v.detail != "" { v.detail.clone() } else { "Workshop capsule ${cap.capsule_id}" })
@@ -148,8 +156,18 @@ pub fn Home.what_to_test(s: Home, item: data.ActionItem) -> Vec<TestItem> {
         }
         for kept in page.card.visual_checkpoints {
             let cp = kept.value
-            let st: TestState = match cp.verdict { .Match | .Improved => .Done, .Drift => .Failed }
-            push_unique(mut out, TestItem { text: cp.label.clone(), state: st, note: cp.summary.clone() })
+            let is_host = cp.is_host_verified && cp.source == .HostCapture
+            let st: TestState = if !is_host {
+                .Todo
+            } else {
+                match cp.verdict { .Match | .Improved => .Done, .Drift => .Failed }
+            }
+            let note = if is_host {
+                if cp.summary.is_empty() { "Host verified capture" } else { cp.summary.clone() }
+            } else {
+                if cp.summary.is_empty() { "Annotation only (host capture required)" } else { "Annotation only: ${cp.summary}" }
+            }
+            push_unique(mut out, TestItem { text: cp.label.clone(), state: st, note })
         }
         for one in parse_proof_section(page.card.notes) { push_unique(mut out, one) }
     }

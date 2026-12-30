@@ -12,6 +12,8 @@ pub enum ProofIn {
     Copied { turn: u64 }
     Open { path: str }
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
+    ConfigureCaptureRecipe
+    CaptureNativeProof
 }
 
 struct Proof {
@@ -81,6 +83,8 @@ fn Screen.on_proof(mut s: Screen, k: Known, move input: ProofIn, mut cmds: ui.Cm
                 }
             }
         }
+        .ConfigureCaptureRecipe => s.outs.push(.Wish { card: k.card.id, wish: .ConfigureCaptureRecipe })
+        .CaptureNativeProof => s.outs.push(.Wish { card: k.card.id, wish: .CaptureNativeProof })
     }
 }
 
@@ -121,25 +125,60 @@ priv fn fit_thumb(w: f32, h: f32) -> (f32, f32) {
 }
 
 fn draw_proof(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
-    if k.card.visual_checkpoints.is_empty() { return }
+    let is_recipe_missing = k.capture_recipe is .Some(.Missing { .. })
+    if k.card.visual_checkpoints.is_empty() && !is_recipe_missing { return }
     let cps: Vec<data.VisualCheckpoint> = [one.value.clone() for one in k.card.visual_checkpoints]
     let (m, imp, d): (u64, u64, u64) = data.verdict_counts(cps)
     let is_copied: bool = s.proof.copied.is_on(k.card.id)
     v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
         v.text("name", "UI Proof", t.strong(mut v, .Meta, .TextDim))
-        kit.badge(mut v, "count", "${cps.len()}", kit.BadgeLook { as_: .Mono }, t)
-        kit.one_line(mut v, "tally", verdict_tally(m, imp, d), t.words(mut v, .Meta, .TextFaint))
-        kit.button(mut v, "copy-table", if is_copied { "Copied PR Table" } else { "Copy PR Proof Table" }, kit.ButtonLook {
-            kind: .Plain
-            icon: if is_copied { "checkmark" } else { "doc.on.clipboard" }
-            tint: if is_copied { .Some(t.shade(.Green)) } else { .None }
-            tip: "Copy Markdown UI Proof table for a PR or Linear comment"
-        }, t, .Proof { what: .CopyTable })
+        if !cps.is_empty() {
+            kit.badge(mut v, "count", "${cps.len()}", kit.BadgeLook { as_: .Mono }, t)
+            kit.one_line(mut v, "tally", verdict_tally(m, imp, d), t.words(mut v, .Meta, .TextFaint))
+            kit.button(mut v, "copy-table", if is_copied { "Copied PR Table" } else { "Copy PR Proof Table" }, kit.ButtonLook {
+                kind: .Plain
+                icon: if is_copied { "checkmark" } else { "doc.on.clipboard" }
+                tint: if is_copied { .Some(t.shade(.Green)) } else { .None }
+                tip: "Copy Markdown UI Proof table for a PR or Linear comment"
+            }, t, .Proof { what: .CopyTable })
+        }
     }
+    // D3 Hookless / Native Recovery UX: fail-closed CaptureRecipeMissing with 2 actionable CTAs and ZERO "Skip Proof" waiver.
+    if k.capture_recipe is .Some(.Missing { reason, ui_paths, motion_paths }) {
+        let banner = ui.Style { bg: .Some(t.laid(t.shade(.AmberText), 0.08)), border_w: 1.0, border: .Some(t.laid(t.shade(.AmberText), 0.35)), radius: kit.RADIUS_LG }
+        v.col("recipe-missing", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(banner) }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                kit.badge(mut v, "state", "CaptureRecipeMissing", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.AmberText)), icon: "exclamationmark.triangle.fill" }, t)
+                v.text("label", "Host visual capture recipe required", t.strong(mut v, .Body, .Text))
+            }
+            v.text_box("reason", reason, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+            if !ui_paths.is_empty() || !motion_paths.is_empty() {
+                let kind_note = if !motion_paths.is_empty() {
+                    "Motion diff (${motion_paths.len()} file): paired before/after PNGs + motion video required."
+                } else {
+                    "UI diff (${ui_paths.len()} file): paired before/after PNGs required."
+                }
+                v.text_box("paths", kind_note, .Fill, .Hug, t.words(mut v, .Mono, .TextFaint))
+            }
+            v.row("ctas", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                kit.button(mut v, "configure-recipe", "Configure Capture Recipe", kit.ButtonLook {
+                    kind: .Plain
+                    icon: "slider.horizontal.3"
+                    tip: "Open Workshop Learn or Board Settings Hooks to configure a ui_verify capture recipe"
+                }, t, .Proof { what: .ConfigureCaptureRecipe })
+                kit.button(mut v, "capture-native", "Capture Paired Native Proof", kit.ButtonLook {
+                    kind: .Primary
+                    icon: "camera.viewfinder"
+                    tip: "Import/capture host-verified paired before/after PNGs or motion video into Clawban's SHA-256 capture root"
+                }, t, .Proof { what: .CaptureNativeProof })
+            }
+        }
+    }
+    if cps.is_empty() { return }
     draw_checkpoints_strip(mut v, "strip", cps, s.now, t, { path => s.proof.thumb(path) }, { path => In.Proof { what: .Open { path: path.clone() } } })
 }
 
-/// Shared visual-checkpoint strip renderer (verdict badges, labels, timestamps, summaries, and screenshot/baseline tiles).
+/// Shared visual-checkpoint strip renderer (verdict badges, provenance, labels, timestamps, summaries, and screenshot/baseline/motion tiles).
 pub fn draw_checkpoints_strip<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, cps: Vec<data.VisualCheckpoint>, now: base.Moment, t: kit.Theme, thumb: |str| -> Option<(ui.ImageId, f32, f32)>, on_open: |str| -> Msg) {
     let well = ui.Style { bg: .Some(t.wash(0.03)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG }
     v.col(key, ui.Box { style: v.style(well) }) { mut v =>
@@ -160,10 +199,17 @@ priv struct ArtifactTile {
 
 priv fn draw_checkpoint_item<Msg: std.Clone>(mut v: ui.View<Msg>, i: u64, cp: data.VisualCheckpoint, now: base.Moment, t: kit.Theme, thumb: |str| -> Option<(ui.ImageId, f32, f32)>, on_open: |str| -> Msg) {
     let (tone, icon): (kit.Tone, str) = verdict_style(cp.verdict)
+    let is_host = cp.is_host_verified && cp.source == .HostCapture
     v.col("cp-$i", ui.Box { gap: 5.0, pad: ui.Insets.xy(10.0, 7.0) }) { mut v =>
         v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
             v.text("step", "#${i + 1}", t.words(mut v, .Mono, .TextFaint))
             kit.badge(mut v, "verdict", cp.verdict.label(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(tone)), icon }, t)
+            kit.badge(
+                mut v, "prov",
+                if is_host { "Host Verified" } else { "Annotation" },
+                kit.BadgeLook { as_: .Mono, tint: if is_host { .Some(t.shade(.Green)) } else { .None } },
+                t
+            )
             kit.one_line(mut v, "label", cp.label, t.strong(mut v, .Body, .Text))
             v.text("when", checkpoint_when(now, cp.recorded_at), t.words(mut v, .Mono, .TextFaint))
         }
@@ -174,6 +220,9 @@ priv fn draw_checkpoint_item<Msg: std.Clone>(mut v: ui.View<Msg>, i: u64, cp: da
             draw_artifact_tile(mut v, ArtifactTile { key: "shot", role: "Screenshot", path: cp.image_path.clone(), thumb: thumb(cp.image_path), is_baseline: false }, t, on_open(cp.image_path.clone()))
             if cp.baseline_path is .Some(bp) && !bp.trim().is_empty() {
                 draw_artifact_tile(mut v, ArtifactTile { key: "base", role: "Baseline", path: bp.clone(), thumb: thumb(bp), is_baseline: true }, t, on_open(bp.clone()))
+            }
+            if cp.motion_video_path is .Some(mp) && !mp.trim().is_empty() {
+                draw_artifact_tile(mut v, ArtifactTile { key: "motion", role: "Motion Video", path: mp.clone(), thumb: .None, is_baseline: false }, t, on_open(mp.clone()))
             }
         }
     }

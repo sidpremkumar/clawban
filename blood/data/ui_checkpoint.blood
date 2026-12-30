@@ -28,7 +28,29 @@ pub fn UiCheckVerdict.parse(text: str) -> Option<UiCheckVerdict> {
     }
 }
 
+/// Provenance of a visual checkpoint: MCP agent checkpoints are strictly annotation-only;
+/// only host-captured media rooted in Clawban's immutable SHA-256 capture root counts as verified D3 proof.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum CheckpointSource {
+    AgentAnnotation
+    HostCapture
+}
+
+/// Host-verified paired visual proof state for a card or linked PR (D3).
+@derive(std.Json, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum CaptureRecipeState {
+    Ready
+    /// Repo has UI/motion diff without `.clawban/hooks.json` `ui_verify` or Workshop `process-compose.yaml`
+    /// and no host-captured paired native proof yet. Zero "Skip Proof" waiver exists.
+    Missing {
+        reason: str
+        ui_paths: Vec<str> = []
+        motion_paths: Vec<str> = []
+    }
+}
+
 /// A timestamped visual UI checkpoint and wireframe self-check attached to a card.
+/// MCP-recorded checkpoints always stay `source == .AgentAnnotation` (`is_host_verified == false`).
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct VisualCheckpoint {
     pub id: str
@@ -39,6 +61,42 @@ pub struct VisualCheckpoint {
     @std.Json(omit_empty: true) pub summary: str = ""
     pub recorded_at: base.Moment
     @std.Json(omit_empty: true) pub recorded_by: str = ""
+    /// Provenance: defaults to `.AgentAnnotation`. Only host-side engine capture sets `.HostCapture`.
+    pub source: CheckpointSource = .AgentAnnotation
+    /// True ONLY when captured/imported by Clawban host into its immutable SHA-256 capture root.
+    pub is_host_verified: bool = false
+    @std.Json(omit_empty: true) pub media_sha256: Option<str> = .None
+    @std.Json(omit_empty: true) pub baseline_sha256: Option<str> = .None
+    @std.Json(omit_empty: true) pub motion_video_path: Option<str> = .None
+    @std.Json(omit_empty: true) pub motion_video_sha256: Option<str> = .None
+    @std.Json(omit_empty: true) pub base_sha: Option<str> = .None
+    @std.Json(omit_empty: true) pub head_sha: Option<str> = .None
+}
+
+/// True ONLY when `cp` is genuinely host-captured with valid 64-hex SHA-256 digests pinned to exact 40-hex SHAs.
+pub fn VisualCheckpoint.counts_as_host_proof(cp: VisualCheckpoint, base_sha: str, head_sha: str, require_motion: bool) -> bool {
+    if cp.source != .HostCapture || !cp.is_host_verified { return false }
+    if !is_hex_40(base_sha) || !is_hex_40(head_sha) { return false }
+    let (.Some(cb), .Some(ch)) = (cp.base_sha.clone(), cp.head_sha.clone()) else { return false }
+    if !std.text.eq_ignore_ascii_case(cb, base_sha) || !std.text.eq_ignore_ascii_case(ch, head_sha) { return false }
+    let (.Some(after_h), .Some(before_h)) = (cp.media_sha256.clone(), cp.baseline_sha256.clone()) else { return false }
+    if !is_hex_64(after_h) || !is_hex_64(before_h) { return false }
+    if cp.baseline_path.is_none() || cp.image_path.trim().is_empty() { return false }
+    if require_motion {
+        let (.Some(mp), .Some(mh)) = (cp.motion_video_path.clone(), cp.motion_video_sha256.clone()) else { return false }
+        if mp.trim().is_empty() || !is_hex_64(mh) { return false }
+    }
+    true
+}
+
+/// Positive 40-hex Git commit SHA check (rejects short prefixes, whitespace, and non-hex).
+pub fn is_hex_40(raw: str) -> bool {
+    raw.len() == 40 && std.bytes.of_str(raw).all({ b => std.text.is_ascii_hexdigit(b) })
+}
+
+/// Positive 64-hex SHA-256 digest check.
+pub fn is_hex_64(raw: str) -> bool {
+    raw.len() == 64 && std.bytes.of_str(raw).all({ b => std.text.is_ascii_hexdigit(b) })
 }
 
 /// Deterministic short id (`cp-` + 8 lowercase hex digits) from a UUID.
