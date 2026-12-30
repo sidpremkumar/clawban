@@ -157,14 +157,73 @@ priv fn one_more(at: u64, done: Shared<std.sync.Mutex<u64>>) needs { std.sys.Pro
     if n == at { let _ = (try std.sys.Process.kill(std.os.current_pid().to_u64(), 9)).is_ok() }
 }
 
+/// Targeted fault-injection layer for S2 workflow/store cuts controlled by `FAULT_CUT`.
+priv struct CutState {
+    mode: str
+    target_db: str
+    dir_path: str
+    renamed: bool = false
+    dir_synced: bool = false
+    fired: bool = false
+}
+
+priv layer FaultCut(st: Shared<std.sync.Mutex<CutState>>): std.sys.Fs needs { std.sys.Fs, std.sys.Process } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        let hit_full = Shared.with_mutex(st) { mut s =>
+            if s.mode == "full_disk" && !s.fired { s.fired = true; true } else { false }
+        }
+        if hit_full { fail std.sys.io_of(std.os.ENOSPC, "clawban.bdb") }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        Shared.with_mutex(st) { mut s =>
+            if to == s.target_db { s.renamed = true }
+        }
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let act: u32 = Shared.with_mutex(st) { mut s =>
+            if s.mode == "rename_before_sync" && s.renamed && path == s.dir_path && !s.fired {
+                s.fired = true
+                1u32
+            } else if s.mode == "sync_before_reopen" && s.renamed && s.dir_synced && path == s.target_db && !s.fired {
+                s.fired = true
+                1u32
+            } else {
+                if s.renamed && path == s.dir_path { s.dir_synced = true }
+                0u32
+            }
+        }
+        if act == 1u32 { fail std.sys.io_of(std.os.EIO, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        std.sys.Fs.sync(fd, how)?
+        let kill_now = Shared.with_mutex(st) { mut s =>
+            if s.mode == "after_commit_before_reply" && !s.fired && s.renamed {
+                s.fired = true
+                true
+            } else { false }
+        }
+        if kill_now { let _ = (try std.sys.Process.kill(std.os.current_pid().to_u64(), 9)).is_ok() }
+    }
+    ..
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, std.tasks.PoolTasks } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         let at: u64 = std.num.parse_u64(std.sys.Env.var("DIES_AT") ?? "") ?? 0
-        if at == 0 { begin() } else {
+        let cut: str = std.sys.Env.var("FAULT_CUT") ?? ""
+        if at > 0 {
             let done: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(0)
             defer Shared.release_mutex<u64>(move done)
             provide { Dies(at, done) } { begin() }
-        }
+        } else if !cut.is_empty() {
+            let home = std.sys.Env.var("CLAWBAN_HOME") ?? ""
+            let st = Shared.new_mutex<CutState>(CutState { mode: cut, target_db: "$home/clawban.bdb", dir_path: home })
+            defer Shared.release_mutex<CutState>(move st)
+            provide { FaultCut(st) } { begin() }
+        } else { begin() }
     } } }
 }
 

@@ -126,12 +126,32 @@ test "what was decided, proven, merged and what failed each gets a row, and is t
 
 /// No row of the journal can be saved.
 layer NoJournal: Keeper needs { Keeper } {
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        let res = Keeper.save_with_workflows(home, boards, workflows, [], reset)?
+        SaveResult { journal_failed: !journal_rows.is_empty(), ..res }
+    }
     fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } { fail data.Refused { why: "Full." } }
     fn set_rows(home: str, journal: store.Journal, board: base.Id<base.of.Board>) fails { data.Refused } { fail data.Refused { why: "Full." } }
     ..
 }
 /// The boards can't be saved.
-layer NoBoards: Keeper needs { Keeper } { fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } { fail data.Refused { why: "Full." } } .. }
+layer NoBoards: Keeper needs { Keeper } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) -> Option<str> fails { data.Refused } { fail data.Refused { why: "Full." } }
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } { fail data.Refused { why: "Full." } }
+    ..
+}
 
 test "boards that can't be saved leave no row, and a journal that can't be written doesn't stop the user" {
     provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {

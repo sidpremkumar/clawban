@@ -205,7 +205,7 @@ priv fn starts(place: Place) needs { std.sys.Fs, std.sys.Random, files.Notes } f
 priv fn is_started(place: Place) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } {
     try { starts(place)?; true } catch {
         NotHeld.Busy { .. } | NotHeld.Boards(_) | NotHeld.Away { .. } | NotHeld.Lock { .. } | NoCopy { .. } => false
-        NotSaved.NotOpened | NotSaved.TurnedUp | NotSaved.Moved | NotSaved.NoJson | NotSaved.NotKept | NotSaved.Changed | NotSaved.Disk(_) | NotSaved.Db(_) => false
+        NotSaved.NotOpened | NotSaved.TurnedUp | NotSaved.Moved | NotSaved.NoJson | NotSaved.NotKept | NotSaved.Changed | NotSaved.Reserved { .. } | NotSaved.WorkflowLimit { .. } | NotSaved.Disk(_) | NotSaved.Db(_) => false
     }
 }
 

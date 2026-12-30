@@ -303,6 +303,16 @@ layer Changed: Keeper needs { Keeper } {
         let _ = Keeper.save(home, boards)?
         .Some("clawban.changed-now.bdb")
     }
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        let res = Keeper.save_with_workflows(home, boards, workflows, journal_rows, reset)?
+        SaveResult { theirs: .Some("clawban.changed-now.bdb"), ..res }
+    }
     ..
 }
 

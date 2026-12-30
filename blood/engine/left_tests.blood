@@ -74,6 +74,18 @@ layer Mortal(fate: Shared<std.sync.Mutex<Fate>>): Keeper needs { Keeper } {
         if is_over { fail data.Refused { why: "The engine ended." } }
         .None
     }
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        let (is_last, is_over, is_written): (bool, bool, bool) = Shared.with_mutex(fate) { mut f => { f.saves += 1; (f.saves == f.at + 1, f.saves > f.at, f.is_written) } }
+        if !is_over || is_last && is_written { let _ = Keeper.save_with_workflows(home, boards, workflows, journal_rows, reset)? }
+        if is_over { fail data.Refused { why: "The engine ended." } }
+        SaveResult {}
+    }
     ..
 }
 

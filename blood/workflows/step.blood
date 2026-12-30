@@ -1,0 +1,129 @@
+/// Pure workflow step model, deterministic idempotency keys, retry backoff, and authority/epoch fencing.
+/// Zero I/O (`caps: []`); all clocks are explicit `now_ms: i64`.
+namespace workflows
+
+/// Maximum backoff delay for durable workflow retries (15 minutes).
+pub const MAX_BACKOFF_MS: i64 = 900_000i64
+/// Base backoff delay for first retry (2 seconds).
+pub const BASE_BACKOFF_MS: i64 = 2_000i64
+/// Default maximum step attempts before failing a workflow step.
+pub const DEFAULT_MAX_ATTEMPTS: u32 = 5u32
+
+/// High-level workflow kinds supported by durable board execution.
+@derive(std.Json, Copy, Eq, Show)
+pub enum WorkflowKind {
+    MissionWave
+    ClosingSweep
+    CardExecution
+    OutboxDelivery
+}
+
+pub fn WorkflowKind.tag(k: WorkflowKind) -> str {
+    match k {
+        .MissionWave => "mission_wave"
+        .ClosingSweep => "closing_sweep"
+        .CardExecution => "card_execution"
+        .OutboxDelivery => "outbox_delivery"
+    }
+}
+
+/// Pure specification of a single durable step inside a workflow run.
+@derive(std.Json, Eq)
+pub struct StepSpec {
+    pub run_id: str
+    pub board_id: base.Id<base.of.Board>
+    pub workflow: WorkflowKind
+    pub step_name: str
+    pub attempt: u32 = 1u32
+    pub max_attempts: u32 = DEFAULT_MAX_ATTEMPTS
+    pub epoch: u64 = 1u64
+}
+
+/// Deterministic decision produced by evaluating a step against board authority and epoch.
+@derive(Eq, Show)
+pub enum StepDecision {
+    /// Step is admitted for execution under the board's current epoch.
+    Run {
+        shard: blood_cluster_core.ShardId
+        primary_key: str
+        deliver_at_ms: i64
+    }
+    /// Step is deferred to a later timestamp (`now_ms + backoff`).
+    RetryAt {
+        next_attempt: u32
+        deliver_at_ms: i64
+    }
+    /// Step is blocked because the board is not active Durable or its epoch rotated.
+    Refused {
+        reason: str
+    }
+    /// Step reached a terminal outcome.
+    Terminal {
+        succeeded: bool
+        reason: str
+    }
+}
+
+/// Deterministic single-shard identifier for a board's durable workflows.
+pub fn board_shard(board_id: base.Id<base.of.Board>) -> blood_cluster_core.ShardId {
+    blood_cluster_core.ShardId { group: "clawban:board", id: shard_slot(board_id) }
+}
+
+priv fn shard_slot(board_id: base.Id<base.of.Board>) -> i32 {
+    let h: u64 = data.plain_hash(board_id.text())
+    (h % 256u64).to_i32()
+}
+
+/// Deterministic idempotency primary key scoped to board, epoch, workflow, run, step, and attempt.
+pub fn step_primary_key(spec: StepSpec) -> str {
+    "wf/${spec.board_id.text()}/e${spec.epoch}/${spec.workflow.tag()}/${spec.run_id}/${spec.step_name}/a${spec.attempt}"
+}
+
+/// Computes the bounded message ID (`<= 255B` plaintext, else 64-hex SHA-256 via `outside.Hashes`).
+pub fn step_message_id(spec: StepSpec) -> str needs { outside.Hashes } {
+    blood_cluster_core.message_id_for_primary_key(step_primary_key(spec))
+}
+
+/// Exponential backoff with explicit `now_ms: i64` and upper bound `MAX_BACKOFF_MS`.
+pub fn retry_deliver_at(now_ms: i64, attempt: u32) -> i64 {
+    let shift: u32 = if attempt <= 1u32 { 0u32 } else if attempt > 10u32 { 9u32 } else { attempt - 1u32 }
+    let delay: i64 = BASE_BACKOFF_MS << shift.to_i64()
+    let bounded: i64 = if delay > MAX_BACKOFF_MS || delay < BASE_BACKOFF_MS { MAX_BACKOFF_MS } else { delay }
+    now_ms + bounded
+}
+
+/// Evaluates whether `spec` is admitted under `board`'s current durable workflow authority and epoch.
+pub fn admit_step(board: data.Board, spec: StepSpec, now_ms: i64) -> StepDecision {
+    let .Some(wf) = board.workflow else {
+        return .Refused { reason: "board is in Legacy mode" }
+    }
+    if wf.value.mode != .Durable {
+        return .Refused { reason: "board is in Legacy mode" }
+    }
+    if wf.value.authority != .Active {
+        return .Refused { reason: "durable board is suspended; explicit rearm required" }
+    }
+    if spec.epoch != wf.value.epoch {
+        return .Refused { reason: "stale workflow epoch (${spec.epoch} != ${wf.value.epoch})" }
+    }
+    if spec.attempt == 0u32 || spec.attempt > spec.max_attempts {
+        return .Terminal { succeeded: false, reason: "attempt limit exceeded" }
+    }
+    .Run {
+        shard: board_shard(board.id)
+        primary_key: step_primary_key(spec)
+        deliver_at_ms: now_ms
+    }
+}
+
+/// Computes the next decision after a transient step failure with explicit `now_ms`.
+pub fn after_transient_failure(spec: StepSpec, now_ms: i64, reason: str) -> StepDecision {
+    if spec.attempt >= spec.max_attempts {
+        return .Terminal { succeeded: false, reason: reason.clone() }
+    }
+    let next_attempt = spec.attempt + 1u32
+    .RetryAt {
+        next_attempt
+        deliver_at_ms: retry_deliver_at(now_ms, spec.attempt)
+    }
+}

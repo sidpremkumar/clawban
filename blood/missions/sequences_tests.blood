@@ -72,7 +72,9 @@ priv fn Books.step(mut b: Books, mut d: Dice) {
     else if kind < 39 {
         let passes: bool = d.below(10) < 7
         let which: data.CheckKind = if d.below(2) == 0 { .Bugs } else { .Performance }
-        if b.w.does(minion, .Check { mission: id, check: data.CheckDraft { kind: which, passed: passes, summary: "Ran it" } }) == "" {
+        let req_id: Option<str> = if before.checks.find({ c => c.value.kind == which }) is .Some(c) { c.value.request_id.clone() } else { .None }
+        let who: data.Caller = if b.w.boards.boards[0].value.minion.is_some() { minion } else { mate() }
+        if b.w.does(who, .Check { mission: id, check: data.CheckDraft { kind: which, passed: passes, summary: "Ran it", round: before.check_round, request_id: req_id } }) == "" {
             if which == .Bugs { b.bugs = passes } else { b.speed = passes }
         }
     } else if kind == 39 { asks_checks = b.w.does(.User, .Rerun { mission: id }) == "" }

@@ -1,0 +1,176 @@
+/// Unified diff patch parsing backed by Blood's `diff.patch_rows`, shared by PR review and Home's diff inspector.
+namespace kit.code
+
+/// The most letters of a line that are drawn. Generated or minified files can have huge lines that would stall layout;
+/// picking and copying still use the full `text`.
+pub const LINE_MOST: u64 = 1_000
+
+/// A line of a unified diff, without its leading `+`, `-` or space. `shown` holds precomputed display text only when `text`
+/// exceeds `LINE_MOST`.
+@derive(Eq) pub struct DiffLine {
+    pub kind: LineKind
+    pub text: str
+    pub shown: str = ""
+}
+
+/// The display text for this line: precomputed truncated text for huge lines, otherwise `text`.
+pub fn DiffLine.display(l: DiffLine) -> str { if l.shown.is_empty() { l.text.clone() } else { l.shown.clone() } }
+
+/// The display text with tabs expanded to four spaces, matching what is lexed and drawn.
+pub fn DiffLine.expanded_display(l: DiffLine) -> str {
+    let display = l.display()
+    if display.contains("\t") { display.replace("\t", "    ") } else { display }
+}
+
+/// How a screen reader announces this diff line, e.g. `"added line 12: let x = 1"`.
+pub fn DiffLine.spoken(l: DiffLine) -> str {
+    let text = l.display()
+    match l.kind {
+        .Added { new } => "added line $new: $text"
+        .Removed { old } => "removed line $old: $text"
+        .Same { new, .. } => "line $new: $text"
+        .Part | .Note => text
+    }
+}
+
+@derive(Copy, Eq) pub enum LineKind {
+    /// `@@ -1,4 +1,5 @@`
+    Part
+    Same { old: u32, new: u32 }
+    Added { new: u32 }
+    Removed { old: u32 }
+    /// `\ No newline at end of file`
+    Note
+}
+
+/// Parses a GitHub unified diff patch via Blood's zero-copy `diff.patch_rows` cursor and precomputes display truncation for
+/// lines past `LINE_MOST` once at parse time.
+pub fn parse_patch(patch: str) -> Vec<DiffLine> {
+    if patch.is_empty() { return [] }
+    let out: Vec<DiffLine> = []
+    let (old, new): (u32, u32) = (0, 0)
+    let has_long: bool = false
+    let rows = diff.patch_rows(patch)
+    while rows.next() is .Some(row) {
+        match row {
+            .HunkHeader { header, raw, .. } => {
+                old = clamp_u32(header.a_start)
+                new = clamp_u32(header.b_start)
+                let text = trim_eol(patch, raw)
+                if text.len() > LINE_MOST { has_long = true }
+                out.push(DiffLine { kind: .Part, text })
+            }
+            .Context { old_line, new_line, text, .. } => {
+                let o = clamp_u32(old_line)
+                let n = clamp_u32(new_line)
+                old = o.saturating_add(1)
+                new = n.saturating_add(1)
+                let s = slice_span(patch, text)
+                if s.len() > LINE_MOST { has_long = true }
+                out.push(DiffLine { kind: .Same { old: o, new: n }, text: s })
+            }
+            .Add { new_line, text, .. } => {
+                let n = clamp_u32(new_line)
+                new = n.saturating_add(1)
+                let s = slice_span(patch, text)
+                if s.len() > LINE_MOST { has_long = true }
+                out.push(DiffLine { kind: .Added { new: n }, text: s })
+            }
+            .Delete { old_line, text, .. } => {
+                let o = clamp_u32(old_line)
+                old = o.saturating_add(1)
+                let s = slice_span(patch, text)
+                if s.len() > LINE_MOST { has_long = true }
+                out.push(DiffLine { kind: .Removed { old: o }, text: s })
+            }
+            .NoNewline { raw, .. } => {
+                let text = trim_eol(patch, raw)
+                if text.len() > LINE_MOST { has_long = true }
+                out.push(DiffLine { kind: .Note, text })
+            }
+            .OldFile { .. } | .NewFile { .. } => ()
+            .Meta { text, .. } => {
+                // Handle lines outside a valid hunk header (e.g. malformed `@@` headers or extra context lines past a hunk's count).
+                let line = slice_span(patch, text)
+                if line.starts_with("@@") {
+                    old = 0
+                    new = 0
+                    if line.len() > LINE_MOST { has_long = true }
+                    out.push(DiffLine { kind: .Part, text: line })
+                } else if line.starts_with("+") {
+                    let s = line[1..].clone()
+                    if s.len() > LINE_MOST { has_long = true }
+                    out.push(DiffLine { kind: .Added { new }, text: s })
+                    new = new.saturating_add(1)
+                } else if line.starts_with("-") {
+                    let s = line[1..].clone()
+                    if s.len() > LINE_MOST { has_long = true }
+                    out.push(DiffLine { kind: .Removed { old }, text: s })
+                    old = old.saturating_add(1)
+                } else if line.starts_with("\\") {
+                    if line.len() > LINE_MOST { has_long = true }
+                    out.push(DiffLine { kind: .Note, text: line })
+                } else if !line.is_empty() || !out.is_empty() {
+                    let s = if line.starts_with(" ") { line[1..].clone() } else { line }
+                    if s.len() > LINE_MOST { has_long = true }
+                    out.push(DiffLine { kind: .Same { old, new }, text: s })
+                    old = old.saturating_add(1)
+                    new = new.saturating_add(1)
+                }
+            }
+        }
+    }
+    if has_long { precompute_shown(mut out) }
+    out
+}
+
+/// The first `most` letters, and how many more there are.
+pub fn beginning(text: str, most: u64) -> str {
+    let at = base.end_of_letters(text, most)
+    if at >= text.len() { text.clone() } else { "${text[..at]}… and ${kit.counted(text[at..].char_count(), "more letter")}" }
+}
+
+/// Precomputes `shown` for lines exceeding `LINE_MOST` bytes, checking paired hunk lines once at parse time.
+priv fn precompute_shown(mut all: Vec<DiffLine>) {
+    let i: u64 = 0
+    while i < all.len() {
+        if all[i].text.len() <= LINE_MOST { i += 1; continue }
+        let text = beginning(all[i].text, LINE_MOST)
+        if text != all[i].text {
+            if (all[i].kind is .Removed { .. } | .Added { .. }) && other_of(all, i) is .Some(k) {
+                let end = base.end_of_letters(all[i].text, LINE_MOST)
+                if all[k].text.starts_with(all[i].text[..end]) { text.push(". The change is further along") }
+            }
+            all[i].shown = text
+        }
+        i += 1
+    }
+}
+
+/// The added line that takes the place of a removed one, or the other way round: they stand in the same order.
+priv fn other_of(all: Vec<DiffLine>, at: u64) -> Option<u64> {
+    let (from, removed, added): (u64, Vec<u64>, Vec<u64>) = (at, [], [])
+    while from > 0 && !(all[from - 1].kind is .Same { .. } | .Part) { from -= 1 }
+    for i in from..all.len() { match all[i].kind { .Removed { .. } => removed.push(i), .Added { .. } => added.push(i), .Note => (), _ => break } }
+    let (mine, others) = if all[at].kind is .Removed { .. } { (removed, added) } else { (added, removed) }
+    let k = mine.view_of().find_index({ i => i == at })?
+    if k < others.len() { .Some(others[k]) } else { .None }
+}
+
+priv fn clamp_u32(n: u64) -> u32 { if n > std.u32.MAX.to_u64() { std.u32.MAX } else { n.to_u32() } }
+
+priv fn slice_span(patch: str, span: diff.Span) -> str {
+    let start = patch.floor_char_boundary(std.num.min(span.start, patch.len()))
+    let end = patch.floor_char_boundary(std.num.min(span.end, patch.len()))
+    if start >= end { "" } else { patch[start..end].clone() }
+}
+
+priv fn trim_eol(patch: str, raw: diff.Span) -> str {
+    let end = std.num.min(raw.end, patch.len())
+    let start = std.num.min(raw.start, end)
+    if end > start && patch.byte(end - 1) == '\n' { end -= 1 }
+    if end > start && patch.byte(end - 1) == '\r' { end -= 1 }
+    let s = patch.floor_char_boundary(start)
+    let e = patch.floor_char_boundary(end)
+    if s >= e { "" } else { patch[s..e].clone() }
+}

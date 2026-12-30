@@ -222,3 +222,53 @@ test "a mission's mate is reminded of its questions with the user's words, and n
         }
     }
 }
+
+test "overdue closing sweep surfaces one Home Rerun item while keeping passed sibling green and rejecting stale-round replies" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        o.boards.value.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "minion" } }))
+        o.boards.value.missions.with_value_mut(0) { mut all =>
+            all[0].value.questions = []
+            all[0].value.phase = .Checks
+            all[0].value.stages = [json.keep(data.Stage { brief: BRIEF, card_id: .Some(FIRST), id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 7, lo: 1 } }, title: "Beds" })]
+        }
+        // Poll issues round 1 with correlated request_ids; deliver the outbox letter so check_requested_at is set at AT.
+        let _ = o.act(noticing(.LookAtMissions { board: HOME }), AT)?
+        let out: Vec<Message> = o.due(AT)
+        assert out.len() == 1 && out[0].text.contains("Sweep round 1")
+        let _ = o.sent(out[0].id, .Arrived, AT)
+        let m1: data.Mission = o.boards.value.missions.values_view()[0][0].value.clone()
+        let perf_id: str = (m1.checks[0].value.request_id ?? "").clone()
+        let bugs_id: str = (m1.checks[1].value.request_id ?? "").clone()
+        assert m1.check_round == .Some(1) && m1.check_requested_at == .Some(AT)
+
+        // Performance passes in round 1; Bugs recipient dies and never replies.
+        let _ = o.act(asked_by(.Minion { board: HOME }, .Check { mission: MISSION, check: data.CheckDraft { kind: .Performance, passed: true, summary: "60 fps", round: .Some(1), request_id: .Some(perf_id) } }), AT.plus(base.Span.minutes(3)))?
+        assert o.needs_you().total == 0
+
+        // Advance 20m + 1 poll (24m <= 25m bound): only Bugs is marked failed; Performance stays Passed; no duplicate outbox letter.
+        let before_outbox: u64 = o.boards.value.outbox.len()
+        let overdue_at: base.Moment = AT.plus(base.Span.minutes(24))
+        let _ = o.act(noticing(.LookAtMissions { board: HOME }), overdue_at)?
+        assert o.boards.value.outbox.len() == before_outbox
+        let m_over: data.Mission = o.boards.value.missions.values_view()[0][0].value.clone()
+        assert m_over.checks[0].value.state == .Passed && m_over.checks[0].value.summary == "60 fps"
+        assert m_over.checks[1].value.state == .Failed && m_over.checks[1].value.timed_out == .Some(true)
+
+        // Home surfaces exactly ONE actionable Rerun item for Bugs.
+        o.tell_waits()
+        let page: data.NeedsYouPage = o.needs_you()
+        assert page.total == 1 && page.items[0].verb == .Fix && page.items[0].id == (data.ActionId { subject: "checks:${MISSION.text()}", generation: "1" })
+        assert page.items[0].what == .Rerun { mission: MISSION, title: "Grow mate", round: 1, checks: [.Bugs] }
+
+        // User presses Rerun -> round 2 issued, Home Rerun item clears; delayed round-1 and unscoped Bugs passes are rejected!
+        let _ = o.act(asked_by(.User, .Rerun { mission: MISSION }), overdue_at.plus(base.Span.seconds(5)))?
+        o.tell_waits()
+        assert o.needs_you().total == 0
+        let stale: Done = o.act_all([asked_by(.Minion { board: HOME }, .Check { mission: MISSION, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Stale R1", round: .Some(1), request_id: .Some(bugs_id) } })], overdue_at.plus(base.Span.seconds(10)))
+        assert stale.answers[0].is_err()
+        let unscoped: Done = o.act_all([asked_by(.Minion { board: HOME }, .Check { mission: MISSION, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Unscoped" } })], overdue_at.plus(base.Span.seconds(11)))
+        assert unscoped.answers[0].is_err()
+        assert o.boards.value.missions.values_view()[0][0].value.phase == .Checks
+    }
+}
