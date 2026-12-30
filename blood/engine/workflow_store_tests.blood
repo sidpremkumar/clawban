@@ -1,0 +1,211 @@
+/// Engine-level tests for workflow-only saves (unchanged-board bypass closure, Home cache invalidation + News),
+/// single-commit fault-injection reconciliation (old/old or new/new, 0 phantom journal rows, 0 leaked effects),
+/// and backup restore (Durable board suspension, epoch rotation, 0 auto-starts, explicit user rearm).
+namespace engine
+
+const WF_BOARD: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_00F1 } }
+const LEGACY_BOARD: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_00F2 } }
+
+priv fn durable_workspace(at: base.Moment) -> data.Workspace {
+    data.Workspace {
+        boards: [
+            json.keep(data.Board {
+                created_at: at
+                id: WF_BOARD
+                name: "Durable"
+                sort_order: json.Order { value: 1.0 }
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+            })
+            json.keep(data.Board {
+                created_at: at
+                id: LEGACY_BOARD
+                name: "Legacy"
+                sort_order: json.Order { value: 2.0 }
+            })
+        ]
+    }
+}
+
+/// Fault-injecting Keeper wrapper returning `.ReconciledNew` on save (simulating post-rename dir-sync / post-sync reopen fault).
+priv layer ReconciledSave: Keeper needs { Keeper } {
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        workflows: redact.CleanWorkflowBatch
+        journal_rows: Vec<data.JournalEntry>
+        reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        let res = Keeper.save_with_workflows(home, boards, workflows, journal_rows, reset)?
+        SaveResult { fate: .ReconciledNew(data.Refused { why: "dir-sync failed after rename" }), ..res }
+    }
+    ..
+}
+
+/// Fault-injecting Keeper wrapper that fails save cleanly (pre-commit rollback).
+priv layer RolledBackSave: Keeper needs { Keeper } {
+    fn save_with_workflows(
+        _home: str
+        _boards: Option<json.Kept<data.Workspace>>
+        _workflows: redact.CleanWorkflowBatch
+        _journal_rows: Vec<data.JournalEntry>
+        _reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        fail data.Refused { why: "Disk full before commit." }
+    }
+    ..
+}
+
+test "workflow-only save closes unchanged-board bypass, invalidates Home cache, and emits news" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "wf-owner")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen(), durable_workspace(AT))?
+            // Populate Home (`NeedsYou`) cache.
+            let _ = o.needs_you()
+            o.tell_waits()
+            assert o.waits_at == .Some(o.revision)
+            let rev_before = o.revision
+            let news_before = o.last()
+
+            // Workflow-only batch with ZERO board changes must NOT be bypassed by `next == o.boards`.
+            let wf_batch = redact.CleanWorkflowBatch.of([
+                redact.clean_wf_run(redact.RawWorkflowRun {
+                    run_id: "wf-only-1", board_id: WF_BOARD.text(), kind: "mission_wave", status: "running", epoch: 1u64, created_at_ms: AT.ms, updated_at_ms: AT.ms
+                }, o.redactor)
+            ])
+            let done = o.act_all_with_workflows([], wf_batch, AT)
+            assert done.answers.is_empty() && done.after.is_empty()
+            // Persisted to clawban.bdb under wf:run:wf-only-1!
+            let persisted = Shared.with_mutex(held) { h => try h.wf_inspect("wf:run:wf-only-1") }?
+            assert persisted.is_some()
+            // Home cache invalidated (revision bumped) and news emitted!
+            assert o.revision > rev_before
+            let events = o.news("one", news_before).events
+            assert events.contains(.Changed(.Boards))
+        }
+    } }
+}
+
+test "reconciled-new and rolled-back save outcomes yield strictly new/new or old/old with zero phantom journal entries and zero leaked effects" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "wf-fault")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen(), durable_workspace(AT))?
+            let before_boards = o.boards.clone()
+            let wf_rec = redact.CleanWorkflowBatch.of([
+                redact.clean_wf_op(redact.RawWorkflowOp {
+                    op_id: "op-rb", run_id: "r1", board_id: WF_BOARD.text(), step: "s", status: "running", attempt: 1u32, epoch: 1u64, updated_at_ms: AT.ms
+                }, o.redactor)
+            ])
+
+            // 1. RolledBack save -> old/old in memory & disk, 0 wf rows, 0 journal rows, 0 leaked effects!
+            let create_cmd = data.Ask {
+                change: "c-rb"
+                by: .User
+                command: .Board(.Edit { board: WF_BOARD, edits: [.Name("RolledBackName")] })
+            }
+            let rb_done = provide { RolledBackSave } { o.act_all_with_workflows([create_cmd], wf_rec, AT) }
+            assert rb_done.answers[0].is_err() && rb_done.after.is_empty()
+            assert o.boards == before_boards
+            assert Shared.with_mutex(held) { h => try h.wf_inspect("wf:op:op-rb") }?.is_none()
+            assert o.diary.journal.last() == 0u64
+
+            // 2. ReconciledNew (disk already has new state after post-rename dir-sync/reopen fault) ->
+            //    Owner installs new state ONCE (new/new), sets trouble, and emits ZERO outside `after` effects!
+            let wf_rec2 = redact.CleanWorkflowBatch.of([
+                redact.clean_wf_op(redact.RawWorkflowOp {
+                    op_id: "op-new", run_id: "r1", board_id: WF_BOARD.text(), step: "s", status: "running", attempt: 1u32, epoch: 1u64, updated_at_ms: AT.ms
+                }, o.redactor)
+            ])
+            let edit_cmd = data.Ask {
+                change: "c-new"
+                by: .User
+                command: .Board(.Edit { board: WF_BOARD, edits: [.Name("ReconciledName")] })
+            }
+            let rn_done = provide { ReconciledSave } { o.act_all_with_workflows([edit_cmd], wf_rec2, AT) }
+            assert rn_done.after.is_empty() // zero leaked effects
+            let .Some(wb) = o.boards.value.board(WF_BOARD) else { assert false; return }
+            assert wb.name == "ReconciledName" // memory == new
+            assert Keeper.words(place.path())?.contains("\"ReconciledName\"") // disk == new
+            assert Shared.with_mutex(held) { h => try h.wf_inspect("wf:op:op-new") }?.is_some()
+            assert o.trouble.is_some()
+        }
+    } }
+}
+
+test "backup restore strips wf:, suspends Durable boards, rotates epoch, starts 0 workflows, and requires explicit user rearm" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "wf-restore")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let db_path = dir.join("data/clawban.bdb")?
+        let export_path = dir.join("data/clawban.export.bdb")?
+
+        // 1. Live engine with Durable board (epoch 1) + Legacy board + active wf: due/run records.
+        if true {
+            let held = hold(place)?
+            defer let_go(move held)
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start("live", place, held, seen(), durable_workspace(AT))?
+                let batch = redact.CleanWorkflowBatch.of([
+                    redact.clean_wf_run(redact.RawWorkflowRun {
+                        run_id: "live-run-1", board_id: WF_BOARD.text(), kind: "mission_wave", status: "running", epoch: 1u64, created_at_ms: AT.ms, updated_at_ms: AT.ms
+                    }, o.redactor)
+                    redact.clean_wf_due(AT.ms, 1u64, 901i64, "live-run-1", 1u64, o.redactor)
+                    redact.clean_wf_meta(1u32, 1u64, 2u64, false, .None)
+                ])
+                assert o.commit_workflows(batch, AT).is_none()
+                assert Shared.with_mutex(held) { h => h.wf_ready_count() } == 1u64
+                // Export/backup copy strips wf: keys and sets is_backup = true.
+                Shared.with_mutex(held) { h => try h.export_copy("clawban.export.bdb") }?
+            }
+        }
+
+        // 2. Restore backup over clawban.bdb and start a fresh engine.
+        std.sys.Fs.rename(export_path, db_path)?
+        let restored = hold(place)?
+        defer let_go(move restored)
+        provide { InStore(place, restored) } {
+            let o: Owner = Owner.start("restored", place, restored, seen())?
+
+            // Zero workflows started on restore!
+            assert Shared.with_mutex(restored) { h => h.wf_ready_count() } == 0u64
+            assert Shared.with_mutex(restored) { h => try h.wf_keys("wf:run:") }?.is_empty()
+            assert Shared.with_mutex(restored) { h => try h.wf_keys("wf:due:") }?.is_empty()
+
+            // Durable board is suspended with rotated epoch (1 -> 2); Legacy board stays untouched (.None).
+            let dur = o.boards.value.board(WF_BOARD) ?? { assert false; return }
+            let leg = o.boards.value.board(LEGACY_BOARD) ?? { assert false; return }
+            assert dur.is_durable() && !dur.is_durable_active() && dur.workflow_epoch() == 2u64
+            assert !leg.is_durable() && leg.workflow.is_none()
+
+            // wf:meta recorded rotated epoch and restored_from_backup = true.
+            let meta = Shared.with_mutex(restored) { h => h.wf_meta() }
+            assert meta.epoch >= 2u64 && meta.restored_from_backup
+
+            // Pure workflow step admission refuses the suspended board.
+            let step_e2 = workflows.StepSpec { run_id: "r2", board_id: WF_BOARD, workflow: .MissionWave, step_name: "go", epoch: 2u64 }
+            assert workflows.admit_step(dur, step_e2, AT.ms) is .Refused { .. }
+
+            // Non-user (Captain/Agent) cannot rearm Durable board!
+            let bad_rearm = data.Ask { change: "rearm-cap", by: .Captain { board: WF_BOARD }, command: .Crew(.FromBefore(.RearmDurable(WF_BOARD))) }
+            assert (try o.act(bad_rearm, AT)).is_err()
+
+            // Explicit user rearm restores Active authority at the rotated epoch (2), while fencing out old epoch (1).
+            let user_rearm = data.Ask { change: "rearm-user", by: .User, command: .Crew(.FromBefore(.RearmDurable(WF_BOARD))) }
+            let _ = o.act(user_rearm, AT)?
+            let armed = o.boards.value.board(WF_BOARD) ?? { assert false; return }
+            assert armed.is_durable_active() && armed.workflow_epoch() == 2u64
+            assert workflows.admit_step(armed, workflows.StepSpec { epoch: 1u64, ..step_e2.clone() }, AT.ms) is .Refused { .. }
+            assert workflows.admit_step(armed, step_e2, AT.ms) is .Run { .. }
+        }
+    } }
+}

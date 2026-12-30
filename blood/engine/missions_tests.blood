@@ -188,6 +188,17 @@ layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bo
         Shared.with_mutex(states) { mut all => all.push(boards.value.clone()) }
         .None
     }
+    fn save_with_workflows(
+        home: str
+        boards: Option<json.Kept<data.Workspace>>
+        _workflows: redact.CleanWorkflowBatch
+        _journal_rows: Vec<data.JournalEntry>
+        _reset: store.WorkflowReset
+    ) -> SaveResult fails { data.Refused } {
+        if is_over { fail data.Refused { why: "Nothing was changed. The engine ended." } }
+        if boards is .Some(b) { Shared.with_mutex(states) { mut all => all.push(b.value.clone()) } }
+        SaveResult {}
+    }
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {}
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "logs")) catch { e => fail data.Refused { why: e.text() } } }
     fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } { fail data.Refused { why: "Gone." } }

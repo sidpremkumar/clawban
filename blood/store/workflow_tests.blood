@@ -1,0 +1,332 @@
+/// Tests for `wf:` reservation, `BloodDbMessageStorage`, quotas, bounded pruning, startup ready-heap,
+/// `copy_to` schema preservation + pre-fetch stripping, and 3-outcome fault injection.
+namespace store
+
+const WF_AT: str = "/home/wf-data"
+const WF_NOW_MS: i64 = 1_760_000_000_000i64
+
+priv fn open_fresh_held(path: str) -> Held needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotHeld, NotSaved } {
+    let place = Place.new(path) catch { _ => fail NotHeld.Lock { why: "bad path" } }
+    let h = Held.take(place, .Engine)?
+    errdefer h.release()
+    let _ = h.open()
+    h.save(json.keep(data.Workspace {}))?
+    h
+}
+
+priv fn wf_msg(id: i64, shard_id: i32, payload: str) -> blood_cluster_core.PersistedMessage {
+    blood_cluster_core.PersistedMessage {
+        id
+        request_id: id
+        shard_id: blood_cluster_core.ShardId { group: "clawban:board", id: shard_id }
+        entity_type: "ClawbanWorkflow"
+        entity_id: "board-1"
+        kind: blood_cluster_core.MSG_KIND_REQUEST
+        tag: "Step"
+        payload_json: payload.clone()
+        headers_json: "{\"Authorization\":\"Bearer secret-hdr-token\"}"
+    }
+}
+
+test "generic Held.doc, Held.keep, prefix replacements, and AppDb.commit refuse raw wf: keys" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let h = open_fresh_held(WF_AT)?
+        defer h.release()
+        assert (try h.doc("wf:meta")) is .Err(.Reserved { .. })
+        assert (try h.doc("wf:run:1")) is .Err(.Reserved { .. })
+        assert (try h.keep([put_text("wf:run:1", "{}")])) is .Err(.Reserved { .. })
+        assert (try h.keep([], "wf:")) is .Err(.Reserved { .. })
+        assert (try h.keep([], "wf:run:")) is .Err(.Reserved { .. })
+        assert (try h.keep([], "wf")) is .Err(.Reserved { .. })
+        assert (try h.keep([], "w")) is .Err(.Reserved { .. })
+        assert (try h.db.commit([put_text("wf:meta", "{}")])) is .Err(.Reserved { .. })
+        assert (try h.db.rebuild([put_text("wf:run:raw", "{}")])) is .Err(.Reserved { .. })
+        // Non-overlapping generic keys still work normally.
+        h.keep([put_text("settings", "{\"schema\":1}")])?
+        assert h.doc("settings")? == .Some(std.bytes.of_str("{\"schema\":1}"))
+    } }
+}
+
+test "BloodDbMessageStorage deduplicates 256-byte keys with reply, redacts payloads, and loads ready-heap once" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let h0 = open_fresh_held(WF_AT)?
+        // Legacy DB with 0 wf: keys keeps index completely empty.
+        assert !h0.wf_has_any() && h0.wf_ready_count() == 0u64 && h0.wf_quota().live_rows == 0u64
+        h0.release()
+
+        let place = Place.new(WF_AT)?
+        let held = Shared.new_mutex<Held>(Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<Held>(move held) { move h => h.release() }
+        let opened = Shared.with_mutex(held) { mut h => h.open() }
+        assert opened is .Boards(_)
+        assert Shared.with_mutex(held) { h => h.wf_startup_loads() } == 1u64
+
+        let redactor = keys.Redactor.new()
+        redactor.register("top-secret-wf-cred")
+        provide { BloodDbMessageStorageLayer(held, redactor) } {
+            let shard = blood_cluster_core.ShardId { group: "clawban:board", id: 7i32 }
+            let pk_256 = "p".repeat(256)
+            let m1 = wf_msg(501i64, 7i32, "{\"secret\":\"top-secret-wf-cred\",\"step\":\"a\"}")
+            assert blood_cluster_core.MessageStorage.save_request(m1, .Some(pk_256.clone()), .Some(WF_NOW_MS + 100i64))? == .Success
+
+            // Raw secret must never hit disk.
+            let stored_msg = Shared.with_mutex(held) { h => try h.wf_inspect("wf:msg:501") }? ?? ""
+            assert !stored_msg.contains("top-secret-wf-cred") && !stored_msg.contains("secret-hdr-token")
+
+            // Physical key for 256-byte primary key is 71-byte wf:key:<64hex>.
+            let k_keys = Shared.with_mutex(held) { h => try h.wf_keys("wf:key:") }?
+            assert k_keys.len() == 1u64 && k_keys[0].len() == 71u64
+
+            // Duplicate before reply returns original_id + .None.
+            assert blood_cluster_core.MessageStorage.save_request(wf_msg(502i64, 7i32, "{}"), .Some(pk_256.clone()), .None)? == .Duplicate {
+                original_id: 501i64
+                last_reply: .None
+            }
+
+            // Not due yet, then due at WF_NOW_MS + 100, leased, reset, replied.
+            assert blood_cluster_core.MessageStorage.unprocessed_messages([shard.clone()], WF_NOW_MS + 99i64, 8i32)?.is_empty()
+            let claimed = blood_cluster_core.MessageStorage.unprocessed_messages([shard.clone()], WF_NOW_MS + 100i64, 8i32)?
+            assert claimed.len() == 1u64 && claimed[0].id == 501i64
+            assert blood_cluster_core.MessageStorage.unprocessed_messages([shard.clone()], WF_NOW_MS + 200i64, 8i32)?.is_empty()
+            blood_cluster_core.MessageStorage.reset_shards([shard.clone()])?
+            let reclaimed = blood_cluster_core.MessageStorage.unprocessed_messages([shard.clone()], WF_NOW_MS + 201i64, 8i32)?
+            assert reclaimed.len() == 1u64 && reclaimed[0].id == 501i64
+
+            // Startup ready-heap load count stayed 1 across all polls (zero runtime DB scans).
+            assert Shared.with_mutex(held) { h => h.wf_startup_loads() } == 1u64
+
+            // Save WithExit reply -> duplicate returns cached reply.
+            let rep = blood_cluster_core.PersistedReply.WithExit {
+                id: 601i64
+                request_id: 501i64
+                exit_json: blood_cluster_core.json_exit_success("{\"ok\":true}")
+            }
+            blood_cluster_core.MessageStorage.save_reply(rep)?
+            assert blood_cluster_core.MessageStorage.replies_for([501i64])? == [rep.clone()]
+            assert blood_cluster_core.MessageStorage.save_request(wf_msg(503i64, 7i32, "{}"), .Some(pk_256), .None)? == .Duplicate {
+                original_id: 501i64
+                last_reply: .Some(rep)
+            }
+        }
+    } }
+}
+
+test "wf: delta caps (64 ops / 64 KiB counting deletes), reserved headroom, and bounded pruning are enforced" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let h = open_fresh_held(WF_AT)?
+        defer h.release()
+        let redactor = keys.Redactor.new()
+
+        // 1. Delta op cap counts deletes: 40 puts + 25 deletes = 65 ops -> refused!
+        let too_many = redact.CleanWorkflowBatch.empty()
+        for i in 0..40u64 {
+            too_many.push(redact.clean_wf_op(redact.RawWorkflowOp {
+                op_id: "op-$i", run_id: "r1", board_id: "b1", step: "s", status: "running", attempt: 1u32, epoch: 1u64, updated_at_ms: WF_NOW_MS
+            }, redactor))
+        }
+        for i in 0..25u64 {
+            if redact.clean_wf_delete("wf:op:del-$i") is .Some(d) { too_many.push(d) }
+        }
+        assert (try h.save_with_workflows(.None, too_many)) is .Err(.WorkflowLimit { .. })
+
+        // 2. Delta byte cap (>64 KiB) -> refused!
+        let big_delta = redact.CleanWorkflowBatch.empty()
+        let pad_val = "{\"blob\":\"${"a".repeat(20_000)}\"}"
+        for i in 0..4i64 {
+            big_delta.push(redact.clean_wf_msg(redact.RawWorkflowMsg {
+                id: 900i64 + i, request_id: 900i64 + i, shard_group: "g", shard_id: 0i32, entity_type: "E", entity_id: "e", kind: 0i32, tag: "t"
+                payload_json: pad_val.clone(), headers_json: "{}"
+            }, redactor))
+        }
+        assert (try h.save_with_workflows(.None, big_delta)) is .Err(.WorkflowLimit { .. })
+
+        // 3. Soft cap vs reserved headroom: fill WorkflowIndex right below soft row cap (3,072),
+        // verify non-reserved batch fails while reserved batch succeeds inside reserved headroom (<= 4,096),
+        // and >4,096 fails even for reserved.
+        let idx = WorkflowIndex.new()
+        for i in 0..WF_SOFT_ROWS {
+            idx.live_sizes.insert("wf:op:seed-$i", 128u64)
+            idx.live_bytes += 128u64
+            idx.live_rows += 1u64
+        }
+        let one_normal = redact.CleanWorkflowBatch.of([
+            redact.clean_wf_op(redact.RawWorkflowOp {
+                op_id: "extra-1", run_id: "r1", board_id: "b1", step: "s", status: "running", attempt: 1u32, epoch: 1u64, updated_at_ms: WF_NOW_MS
+            }, redactor)
+        ])
+        assert (try idx.validate_batch(one_normal)) is .Err(.WorkflowLimit { .. })
+
+        let one_reserved = redact.CleanWorkflowBatch.of_reserved([
+            redact.clean_wf_meta(1u32, 2u64, 1u64, false, .None)
+        ])
+        idx.validate_batch(one_reserved)?
+
+        for i in WF_SOFT_ROWS..WF_HARD_ROWS {
+            idx.live_sizes.insert("wf:op:res-$i", 128u64)
+            idx.live_bytes += 128u64
+            idx.live_rows += 1u64
+        }
+        assert (try idx.validate_batch(one_reserved)) is .Err(.WorkflowLimit { .. })
+        // Pure delete still allowed even at hard cap!
+        let cleanup = redact.CleanWorkflowBatch.of_reserved([redact.clean_wf_delete("wf:op:seed-0") ?? { assert false; return }])
+        idx.validate_batch(cleanup)?
+
+        // 4. Bounded pruning: 100 old terminal rows (>14d) + 5 recent -> one turn prunes at most 64 ops / 64 KiB, oldest first.
+        let old_ts = WF_NOW_MS - WF_PRUNE_AGE_MS - 1_000i64
+        let prune_idx = WorkflowIndex.new()
+        for i in 0..100u64 { prune_idx.terminal_rows.insert("wf:exit:$i", old_ts + i.to_i64()) }
+        for i in 0..5u64 { prune_idx.terminal_rows.insert("wf:exit:recent-$i", WF_NOW_MS - 1_000i64) }
+        let plan = prune_idx.plan_prune(WF_NOW_MS)
+        assert plan.len() == WF_PRUNE_MAX_OPS && plan.physical_bytes() <= WF_PRUNE_MAX_BYTES && plan.is_all_deletes()
+        assert !plan.records().any({ r => r.key().contains("recent") })
+    } }
+}
+
+test "copy_to preserves source About.schema and strips journal/ + wf: BEFORE payload fetch on backup and export" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let d = db_at(WF_AT)?
+        defer d.close()
+        // Use source schema 0 (different from DB_SCHEMA = 1) to prove source About.schema is preserved verbatim.
+        let redactor = keys.Redactor.new()
+        let wf_rec = redact.clean_wf_run(redact.RawWorkflowRun {
+            run_id: "run-secret", board_id: "b1", kind: "mission_wave", status: "running", epoch: 3u64, created_at_ms: 100i64, updated_at_ms: 100i64
+        }, redactor)
+        d.replace([put_text("settings", "{\"schema\":1}"), put_text("journal/a", "secret-journal")], About { schema: 0u32 })?
+        let _ = d.commit_outcome([], redact.CleanWorkflowBatch.of([wf_rec]))
+        // Inject an intentionally malformed (unwrapped) raw BloodDB row under `wf:op:poison` so that ANY payload
+        // fetch (`d.get("wf:op:poison")`) would fail with `ERR_VALUE`. If copy_to / export_to succeed, payload fetch was skipped!
+        let poison_bytes = std.bytes.Bytes.new()
+        poison_bytes.push_str("{\"not_wrapped\":true}")
+        let .Some(h_raw) = std.mem.replace(mut d.handle, .None) else { assert false; return }
+        let raw_ok: Option<u64> = try blooddb.commit_batch(mut h_raw, [.PutJson { id: "wf:op:poison", doc: poison_bytes }], "")
+        d.takes(move h_raw)
+        assert raw_ok.is_some()
+
+        // Both backup and export paths must succeed without touching wf: payloads and preserve schema 0.
+        d.copy_to(APP_BACKUP, "journal/", .Backup)?
+        d.export_to("clawban.export.bdb")?
+
+        for copy_name in [APP_BACKUP, "clawban.export.bdb"] {
+            let c = AppDb.closed(files.Folder.open(WF_AT)?, copy_name)
+            defer c.close()
+            c.open()?
+            assert c.about.schema == 0u32
+            assert c.about.is_backup
+            assert c.keys("wf:")?.is_empty()
+            assert c.keys("journal/")?.is_empty()
+            assert c.get("settings")? == .Some(std.bytes.of_str("{\"schema\":1}"))
+        }
+    } }
+}
+
+/// Fault-injection Fs layer failing specific phases of replace/commit:
+/// `mode == 1`: fail dir-sync after rename (`fail_times` times).
+/// `mode == 2`: fail reopen after dir-sync (`fail_times` times).
+/// `mode == 3`: fail rename itself (pre-rename rollback).
+@derive(Copy) priv struct FaultState {
+    mode: u32
+    renamed: bool
+    dir_synced: bool
+    fails_left: u32
+    dir_sync_attempts: u32
+    reopen_attempts: u32
+}
+
+priv layer FaultFs(st: Shared<std.sync.Mutex<FaultState>>, target_path: str, dir_path: str): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if to == target_path {
+            let pre_fail = Shared.with_mutex(st) { mut s =>
+                if s.mode == 3u32 && s.fails_left > 0u32 { s.fails_left -= 1u32; true } else { false }
+            }
+            if pre_fail { fail std.sys.io_of(std.os.ENOSPC, to) }
+        }
+        std.sys.Fs.rename(from, to)?
+        if to == target_path { Shared.with_mutex(st) { mut s => s.renamed = true } }
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let should_fail = Shared.with_mutex(st) { mut s =>
+            if s.mode == 1u32 && s.renamed && path == dir_path && s.fails_left > 0u32 {
+                s.fails_left -= 1u32
+                s.dir_sync_attempts += 1u32
+                true
+            } else if s.mode == 2u32 && s.renamed && s.dir_synced && path == target_path && s.fails_left > 0u32 {
+                s.fails_left -= 1u32
+                s.reopen_attempts += 1u32
+                true
+            } else {
+                if s.renamed && path == dir_path { s.dir_synced = true }
+                false
+            }
+        }
+        if should_fail { fail std.sys.io_of(std.os.EIO, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "3-outcome reconciliation across pre-rename, post-rename dir-sync, and post-sync reopen faults yields only old/old or new/new" {
+    let target = "$WF_AT/$APP_DB"
+
+    // Case A: Pre-rename ENOSPC -> RolledBack (old/old), temp cleaned up.
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let d = db_at(WF_AT)?
+        defer d.close()
+        d.replace([put_text("k", "old")], About { schema: DB_SCHEMA })?
+        let st = Shared.new_mutex<FaultState>(FaultState { mode: 3u32, renamed: false, dir_synced: false, fails_left: 1u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
+        defer Shared.release_mutex<FaultState>(move st)
+        let out = provide { FaultFs(st, target, WF_AT) } { d.rebuild_outcome([put_text("k", "new")], redact.CleanWorkflowBatch.empty()) }
+        assert out is .RolledBack(_)
+        assert d.get("k")? == .Some(std.bytes.of_str("old"))
+        assert left_in(WF_AT)? == [APP_DB]
+    }
+
+    // Case B1: One-shot failure AFTER rename BEFORE dir-sync -> freeze+reload+compare+retry dir-sync -> Installed (new/new).
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let d = db_at(WF_AT)?
+        defer d.close()
+        d.replace([put_text("k", "old")], About { schema: DB_SCHEMA })?
+        let st = Shared.new_mutex<FaultState>(FaultState { mode: 1u32, renamed: false, dir_synced: false, fails_left: 1u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
+        defer Shared.release_mutex<FaultState>(move st)
+        let out = provide { FaultFs(st, target, WF_AT) } { d.rebuild_outcome([put_text("k", "new")], redact.CleanWorkflowBatch.empty()) }
+        assert out is .Installed && !d.is_frozen
+        assert d.get("k")? == .Some(std.bytes.of_str("new"))
+    }
+
+    // Case B2: Persistent failure AFTER rename BEFORE dir-sync -> freeze+reload+compare -> ReconciledNew (disk has new, handle frozen).
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let d = db_at(WF_AT)?
+        defer d.close()
+        d.replace([put_text("k", "old")], About { schema: DB_SCHEMA })?
+        let st = Shared.new_mutex<FaultState>(FaultState { mode: 1u32, renamed: false, dir_synced: false, fails_left: 9u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
+        defer Shared.release_mutex<FaultState>(move st)
+        let out = provide { FaultFs(st, target, WF_AT) } { d.rebuild_outcome([put_text("k", "new")], redact.CleanWorkflowBatch.empty()) }
+        assert out is .ReconciledNew { .. } && d.is_frozen
+        d.open()?
+        assert !d.is_frozen && d.get("k")? == .Some(std.bytes.of_str("new"))
+    }
+
+    // Case C1: One-shot failure AFTER dir-sync BEFORE reopen -> freeze+reload+compare -> Installed (new/new).
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let d = db_at(WF_AT)?
+        defer d.close()
+        d.replace([put_text("k", "old")], About { schema: DB_SCHEMA })?
+        let st = Shared.new_mutex<FaultState>(FaultState { mode: 2u32, renamed: false, dir_synced: false, fails_left: 1u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
+        defer Shared.release_mutex<FaultState>(move st)
+        let out = provide { FaultFs(st, target, WF_AT) } { d.rebuild_outcome([put_text("k", "new")], redact.CleanWorkflowBatch.empty()) }
+        assert out is .Installed && !d.is_frozen
+        assert d.get("k")? == .Some(std.bytes.of_str("new"))
+    }
+
+    // Case C2: Persistent failure AFTER dir-sync BEFORE reopen -> ReconciledNew (frozen until reopened; disk has new).
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let d = db_at(WF_AT)?
+        defer d.close()
+        d.replace([put_text("k", "old")], About { schema: DB_SCHEMA })?
+        let st = Shared.new_mutex<FaultState>(FaultState { mode: 2u32, renamed: false, dir_synced: false, fails_left: 9u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
+        defer Shared.release_mutex<FaultState>(move st)
+        let out = provide { FaultFs(st, target, WF_AT) } { d.rebuild_outcome([put_text("k", "new")], redact.CleanWorkflowBatch.empty()) }
+        assert out is .ReconciledNew { .. } && d.is_frozen
+        d.open()?
+        assert !d.is_frozen && d.get("k")? == .Some(std.bytes.of_str("new"))
+    }
+}

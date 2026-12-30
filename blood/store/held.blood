@@ -23,6 +23,8 @@ pub linear struct Held {
     boards: Boards
     /// The engine's own file, open once there are boards in it.
     db: AppDb
+    /// In-memory index of `wf:` quota usage, startup-loaded ready-heap, and terminal rows (empty on Legacy boards).
+    wf: WorkflowIndex = WorkflowIndex.new()
     /// What it has of the boards. `.None` when a save failed, until the next one has looked.
     known: Option<Map<str, str>> = .None
     /// The boards are still in `workspace.json`.
@@ -63,6 +65,9 @@ pub fn NotHeld.refusal(e: NotHeld, place: Place) -> data.Refused {
         .Lock { why } => data.Refused { why: "Clawban can't get hold of its data folder, and wrote nothing.", quoted: "${place.path()}: $why" }
     }
 }
+
+/// Whether the opened database is a backup or export copy (triggers restore suspension and epoch rotation).
+pub fn Held.is_backup(h: Held) -> bool { h.db.about.is_backup }
 
 /// Says that there were boards. It lies beside the folder, since the folder itself can go.
 priv fn sign(place: Place) -> str { "${place.path()}.had-boards" }

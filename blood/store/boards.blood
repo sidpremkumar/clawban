@@ -9,6 +9,22 @@ const MOST: u64 = 1_073_741_824
 /// Why a file isn't used. It says where, and never what is there: that may be private.
 @derive(Eq) struct Unfit { why: str }
 
+/// Controls whether prior `wf:` rows are kept or dropped during an atomic rebuild (e.g. backup restore).
+@derive(Copy, Eq)
+pub enum WorkflowReset {
+    KeepPrior
+    DropPrior
+}
+
+/// Explicit outcome returned by [[Held.save_with_workflows]].
+pub enum SaveOutcome {
+    /// Confirmed durable on disk and installed once (new/new).
+    Installed
+    /// Disk has the new state (verified via freeze+reload+compare after rename/sync/commit fault),
+    /// but durability/handle had an error; caller installs new state in memory and emits zero outside effects.
+    ReconciledNew(NotSaved)
+}
+
 pub enum NotSaved {
     /// The folder's boards weren't opened by this process, or couldn't be.
     NotOpened
@@ -23,6 +39,10 @@ pub enum NotSaved {
     NotKept
     /// The former file isn't what was opened any more.
     Changed
+    /// Generic API attempted to access the reserved `wf:` workflow namespace.
+    Reserved { key: str }
+    /// Workflow delta or live `wf:` quota limit exceeded.
+    WorkflowLimit { why: str }
     Db(NoDb)
 }
 
@@ -35,6 +55,8 @@ pub fn NotSaved.text(e: NotSaved) -> str {
         .Disk(why) => why.text()
         .NotKept => "Nothing is saved until there is a copy of your files as they were."
         .Changed => "Nothing is saved, because $BOARDS was changed while Clawban took it over. Open Clawban again."
+        .Reserved { key } => "Nothing is saved, because $key is reserved for redacted workflow storage."
+        .WorkflowLimit { why } => "Nothing is saved, because workflow storage limit was exceeded: $why"
         .Db(why) => why.text()
     }
 }
@@ -49,12 +71,20 @@ pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs, std.sys.Random,
     h.is_importing = false
     h.is_replacing = false
     h.known = .None
+    h.wf.reset()
     h.db.shut()
     if !h.folder.is_same() { return .Unreadable { why: "the folder was moved" } }
     if h.who is .App { return .Unreadable { why: "only the engine opens them" } }
     let found = if h.is_there(APP_DB) { h.read_db() } else { look(h.place) ?? h.read_former() }
     h.boards = match found { .New => .New, .Boards(_) => if h.is_importing { .New } else { .Open }, _ => .Closed }
-    if !(h.boards is .Open) { h.db.shut() }
+    if !(h.boards is .Open) { h.db.shut() } else {
+        // One-time startup load of wf: quota index & ready-heap (zero extra reads when 0 wf: keys exist).
+        if (try h.wf.load_from(h.db)) is .Err(why) {
+            h.boards = .Closed
+            h.db.shut()
+            return .Unreadable { why: why.text() }
+        }
+    }
     if found is .Boards(_) { let _ = h.has_sign() }
     found
 }
@@ -146,31 +176,101 @@ priv fn unfit(e: std.json.Bad, bytes: [u8]) -> Unfit {
 /// Replaces the boards. When it returns, the drive has them; when it fails, what was there is as it was. Only what changed is written.
 /// The first save of boards that were in `workspace.json` makes the file, with all that lay in others beside them.
 pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    let _ = h.save_with_workflows(.Some(boards.clone()), redact.CleanWorkflowBatch.empty())?
+}
+
+/// Single-commit atomic save of optional `boards` + opaque redacted `workflows` + optional `journal_rows`.
+/// Enforces all `wf:` delta and live quota caps before touching disk, and surfaces explicit 3-way reconciliation outcomes.
+pub fn Held.save_with_workflows(
+    mut h: Held
+    boards: Option<json.Kept<data.Workspace>>
+    workflows: redact.CleanWorkflowBatch
+    journal_rows: [data.JournalEntry] = []
+    reset: WorkflowReset = .KeepPrior
+) -> SaveOutcome needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     if h.boards is .Closed { fail .NotOpened }
     if !h.folder.is_same() { fail .Moved }
-    let docs = parted(boards)
-    let had = h.known.clone() ?? Map.new()
-    for (key, text) in docs.entries() { if had.lookup(key) != Option.Some(text.clone()) && (try std.json.Value.parse(text)).is_err() { fail .NoJson } }
+    let drop_prior = reset is .DropPrior
+    if !drop_prior {
+        h.wf.validate_batch(workflows)?
+    } else if !workflows.is_empty() {
+        let fresh_wf = WorkflowIndex.new()
+        fresh_wf.validate_batch(workflows)?
+    }
+    if boards.is_none() && workflows.is_empty() && journal_rows.is_empty() && !drop_prior { return .Installed }
     if h.boards is .New {
+        let .Some(b) = boards else { fail .NotOpened }
+        let docs = parted(b)
+        for (_, text) in docs.entries() { if (try std.json.Value.parse(text)).is_err() { fail .NoJson } }
         if h.is_there(APP_DB) != h.is_replacing || !h.is_importing && h.is_there(BOARDS) { fail .TurnedUp }
         if (h.is_importing || FORMER.any({ one => h.is_there(one.0) })) && !h.is_older_kept { fail .NotKept }
-        h.create(docs, boards.value.last_seq)?
-    } else {
-        h.stays_ours()?
+        let outcome = h.create_with_workflows(docs, b.value.last_seq, workflows, journal_rows)?
+        h.known = .Some(docs)
+        h.wf.reset()
+        h.wf.loaded = true
+        h.wf.apply_committed(workflows)
+        h.is_backed_up = true
+        h.boards = .Open
+        let _ = h.has_sign()
+        return outcome
+    }
+    h.stays_ours()?
+    let docs_opt: Option<Map<str, str>> = .None
+    let changes: Vec<Change> = []
+    if boards is .Some(b) {
+        let docs = parted(b)
+        let had = h.known.clone() ?? Map.new()
+        for (key, text) in docs.entries() { if had.lookup(key) != Option.Some(text.clone()) && (try std.json.Value.parse(text)).is_err() { fail .NoJson } }
         if h.known.is_none() { had = h.boards_there() catch { e => fail no_db(e) } }
-        let changes: Vec<Change> = []
         for (key, text) in docs.entries() { if had.lookup(key) != Option.Some(text.clone()) { changes.push(put_text(key, text)) } }
         for key in had.keys_view() { if !docs.contains_str(key) { changes.push(Change { key: key.clone() }) } }
+        docs_opt = .Some(docs)
         // Until this is done nobody knows what the file has.
         h.known = .None
-        // Once a day it is written anew, or what the user took away would stay in it.
-        let is_due = !h.is_backed_up && h.backs_up()
-        (if is_due || h.db.about.is_backup { h.db.rebuild(changes)? } else { h.db.commit(changes)? }) catch { e => fail no_db(e) }
     }
-    h.known = .Some(docs)
-    h.is_backed_up = true
-    h.boards = .Open
-    let _ = h.has_sign()
+    for row in journal_rows { changes.push(row_of(row)) }
+    let was_backup: bool = h.db.about.is_backup
+    // Once a day it is written anew, or what the user took away would stay in it.
+    let is_due: bool = !h.is_backed_up && h.backs_up()
+    let outcome: CommitOutcome = if is_due || was_backup || drop_prior {
+        h.db.rebuild_outcome(changes, workflows, drop_prior || was_backup)
+    } else {
+        h.db.commit_outcome(changes, workflows)
+    }
+    match outcome {
+        .Installed => {
+            if docs_opt is .Some(docs) { h.known = .Some(docs) }
+            if drop_prior || was_backup {
+                let loads = h.wf.startup_loads
+                h.wf.reset()
+                h.wf.startup_loads = loads
+                h.wf.loaded = true
+            }
+            h.wf.apply_committed(workflows)
+            h.is_backed_up = true
+            h.boards = .Open
+            let _ = h.has_sign()
+            .Installed
+        }
+        .ReconciledNew { why } => {
+            if docs_opt is .Some(docs) { h.known = .Some(docs) }
+            if drop_prior || was_backup {
+                let loads = h.wf.startup_loads
+                h.wf.reset()
+                h.wf.startup_loads = loads
+                h.wf.loaded = true
+            }
+            h.wf.apply_committed(workflows)
+            h.is_backed_up = true
+            h.boards = .Open
+            .ReconciledNew(no_db(why))
+        }
+        .RolledBack(why) => {
+            // Re-sync in-memory wf index if db is open so rollback never leaves stale quota state.
+            if h.db.is_open() { let _ = (try h.wf.load_from(h.db)).is_ok() }
+            fail no_db(why)
+        }
+    }
 }
 
 /// Whether anything has the name now, a link too, or iCloud has a file of it that this Mac hasn't got. When macOS doesn't say, yes.
@@ -182,14 +282,24 @@ priv fn Held.is_only_away(h: Held, name: str) -> bool needs { std.sys.Fs, files.
 /// Another Mac may have changed the file, when iCloud took it away and brought it back, or it is gone. What this engine has open is still what
 /// it saved: that gets the name again, and what stands there now goes beside it.
 fn Held.stays_ours(mut h: Held) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
-    if h.db.is_doubtful { h.known = .None; h.db.open() catch { e => fail no_db(e) } }
+    if h.db.is_doubtful || h.db.is_frozen {
+        h.known = .None
+        h.db.open() catch { e => fail no_db(e) }
+        h.wf.load_from(h.db) catch { e => fail no_db(e) }
+    }
     if h.db.is_same() { return }
     // What only iCloud has is this one, taken from this Mac.
     if !h.is_only_away(APP_DB) && h.is_there(APP_DB) { h.theirs = .Some(h.set_aside("clawban.changed-") catch { e => fail unsaved(e) }) }
     h.db.rebuild([]) catch { e => fail no_db(e) }
 }
 
-fn no_db(e: NoDb) -> NotSaved { if e is .Disk(why) { unsaved(why) } else { .Db(e.clone()) } }
+fn no_db(e: NoDb) -> NotSaved {
+    match e {
+        .Disk(why) => unsaved(why)
+        .Reserved { key } => .Reserved { key: key.clone() }
+        other => .Db(other.clone())
+    }
+}
 fn unsaved(e: files.Failed) -> NotSaved { if e.why is .Gone && e.doing is .Save { .Moved } else { .Disk(e.clone()) } }
 
 /// Copies what an earlier process left, before this one's first save, but for the journal: what was forgotten in that is to be gone. A copy less

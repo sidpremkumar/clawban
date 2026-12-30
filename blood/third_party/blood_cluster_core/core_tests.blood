@@ -1,0 +1,125 @@
+/// Unit tests for stripped MIT unary `blood_cluster_core` contract and `MemoryMessageStorage`.
+namespace blood_cluster_core
+
+priv fn sample_msg(id: i64, shard: ShardId, tag: str) -> PersistedMessage {
+    PersistedMessage {
+        id
+        request_id: id
+        shard_id: shard.clone()
+        entity_type: "ClawbanWorkflow"
+        entity_id: "board-1"
+        kind: MSG_KIND_REQUEST
+        tag: tag.clone()
+        payload_json: "{\"step\":\"run\"}"
+        headers_json: "{}"
+    }
+}
+
+test "primaryKey hashing uses injected outside.Hashes for >255 bytes and preserves <=255 bytes" {
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let short_pk = "ClawbanWorkflow/board-1/Start/k1"
+        assert message_id_for_primary_key(short_pk) == short_pk
+        let exactly_255 = "a".repeat(255)
+        assert message_id_for_primary_key(exactly_255) == exactly_255
+        let at_256 = "a".repeat(256)
+        let hashed = message_id_for_primary_key(at_256)
+        assert hashed.len() == 64u64
+        assert hashed == sha256_hex(at_256)
+        assert !hashed.contains("/")
+        // Deterministic across calls
+        assert message_id_for_primary_key(at_256) == hashed
+    } }
+}
+
+test "JSON exit encodings match Effect 4.2.1 unary format" {
+    assert json_exit_success("{\"ok\":true}") == "{\"_tag\":\"Success\",\"value\":{\"ok\":true}}"
+    assert json_exit_void() == "{\"_tag\":\"Success\"}"
+    assert json_exit_fail("{\"_tag\":\"StepError\"}") == "{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"_tag\":\"StepError\"}}]}"
+    assert json_exit_die("boom") == "{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Die\",\"defect\":\"boom\"}]}"
+}
+
+test "ShardId round-trip and SnowflakeCounter explicit-clock monotonicity" {
+    let sid = ShardId { group: "clawban:board", id: 12i32 }
+    assert sid.to_key() == "clawban:board:12"
+    assert ShardId.from_key(sid.to_key())? == sid
+    assert (try ShardId.from_key("no-colon")).is_err()
+
+    let c = SnowflakeCounter.new(9i32)
+    let a = c.next(SNOWFLAKE_EPOCH_MS + 1000i64)
+    let b = c.next(SNOWFLAKE_EPOCH_MS + 1000i64)
+    let d = c.next(SNOWFLAKE_EPOCH_MS + 900i64) // clock regression stays monotonic
+    let e = c.next(SNOWFLAKE_EPOCH_MS + 1005i64)
+    assert a < b && b < d && d < e
+    assert snowflake_parts(a).machine_id == 9i32
+    assert snowflake_parts(a).sequence == 0i32
+    assert snowflake_parts(b).sequence == 1i32
+    assert snowflake_parts(e).timestamp_ms == SNOWFLAKE_EPOCH_MS + 1005i64
+}
+
+test "MemoryMessageStorage unary duplicate-with-reply, deliver_at, lease expiry, and shard reset" {
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let store = MemoryMessageStorage.new()
+        let inner = store.share_inner()
+        defer MemoryMessageStorage.release(move store)
+        provide { MemoryMessageStorageLayer(move inner) } {
+            assert MessageStorage.is_enabled()
+            let shard = ShardId { group: "workflow", id: 1i32 }
+            let pk_256 = "k".repeat(256)
+            let m1 = sample_msg(1001i64, shard, "Dispatch")
+            assert MessageStorage.save_request(m1, .Some(pk_256.clone()), .Some(5_000i64))? == .Success
+
+            // Duplicate before reply returns original_id with last_reply = .None
+            let m_dup_early = sample_msg(1002i64, shard, "Dispatch")
+            assert MessageStorage.save_request(m_dup_early, .Some(pk_256.clone()), .None)? == .Duplicate {
+                original_id: 1001i64
+                last_reply: .None
+            }
+
+            // Not due before deliver_at
+            assert MessageStorage.unprocessed_messages([shard.clone()], 4_999i64, 16i32)?.is_empty()
+            assert MessageStorage.unprocessed_message_by_id(1001i64, 4_999i64)?.is_none()
+
+            // Due at deliver_at
+            let claimed = MessageStorage.unprocessed_messages([shard.clone()], 5_000i64, 16i32)?
+            assert claimed.len() == 1u64 && claimed[0].id == 1001i64
+
+            // Leased -> second poll before LEASE_TIMEOUT_MS returns empty
+            assert MessageStorage.unprocessed_messages([shard.clone()], 5_000i64 + LEASE_TIMEOUT_MS - 1i64, 16i32)?.is_empty()
+
+            // After LEASE_TIMEOUT_MS, reclaimable
+            let reclaimed = MessageStorage.unprocessed_messages([shard.clone()], 5_000i64 + LEASE_TIMEOUT_MS, 16i32)?
+            assert reclaimed.len() == 1u64 && reclaimed[0].id == 1001i64
+
+            // reset_shards releases claim immediately
+            MessageStorage.reset_shards([shard.clone()])?
+            let after_reset = MessageStorage.unprocessed_messages([shard.clone()], 5_000i64 + LEASE_TIMEOUT_MS + 1i64, 16i32)?
+            assert after_reset.len() == 1u64
+
+            // Save unary WithExit reply -> marks processed and duplicate returns cached reply
+            let rep = PersistedReply.WithExit {
+                id: 2001i64
+                request_id: 1001i64
+                exit_json: json_exit_success("{\"done\":true}")
+            }
+            MessageStorage.save_reply(rep)?
+            assert MessageStorage.replies_for([1001i64])? == [rep.clone()]
+            assert MessageStorage.unprocessed_messages([shard.clone()], 9_000_000i64, 16i32)?.is_empty()
+
+            let m_dup_after = sample_msg(1003i64, shard, "Dispatch")
+            assert MessageStorage.save_request(m_dup_after, .Some(pk_256), .None)? == .Duplicate {
+                original_id: 1001i64
+                last_reply: .Some(rep)
+            }
+        }
+    } }
+}
+
+test "MessageStorage.Null is disabled and no-ops cleanly" {
+    provide { MessageStorage.Null } {
+        assert !MessageStorage.is_enabled()
+        let shard = ShardId { group: "workflow", id: 0i32 }
+        assert MessageStorage.save_request(sample_msg(1i64, shard, "Noop"), .None, .None)? == .Success
+        assert MessageStorage.unprocessed_messages([shard], 100i64, 8i32)?.is_empty()
+        assert MessageStorage.replies_for([1i64])?.is_empty()
+    }
+}

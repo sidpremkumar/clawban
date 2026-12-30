@@ -8,6 +8,8 @@ namespace data
     /// Cards whose agent nobody looked at since, and by [[pull_key]] the pull requests nobody read. The first time is taken in without a
     /// word, as nobody can tell when what it shows happened.
     @std.Json(omit_empty: true) pub cards: Vec<base.Id<base.of.Card>> = []
+    /// Durable boards suspended on backup restore until the user explicitly rearms them.
+    @std.Json(omit_empty: true) pub durable_boards: Vec<base.Id<base.of.Board>> = []
     @std.Json(omit_empty: true) pub pulls: Vec<str> = []
     /// Missions under way that wait for the user to go on with them.
     @std.Json(omit_empty: true) pub missions: Vec<base.Id<base.of.Mission>> = []
@@ -33,7 +35,7 @@ namespace data
     Linear { cards: u32, missions: u32 }
 }
 
-@derive(std.Json, Eq) pub enum BeforeAct { Go(base.Id<base.of.Mission>), Send(str), Drop(str), ToLinear, Close }
+@derive(std.Json, Eq) pub enum BeforeAct { Go(base.Id<base.of.Mission>), Send(str), Drop(str), ToLinear, Close, RearmDurable(base.Id<base.of.Board>) }
 
 /// Whether that was before this Clawban had the folder.
 pub fn Workspace.is_old(w: Workspace, at: base.Moment) -> bool { if w.before is .Some(b) { at.ms <= b.value.since.ms } else { false } }

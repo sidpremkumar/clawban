@@ -1,0 +1,596 @@
+/// Opaque compile-time `CleanWorkflowRecord` boundary for durable `wf:` rows in `clawban.bdb`.
+/// Uses ONLY `base`, `keys`, `outside`, and `std.json` (`blood/redact/package.blood` stays untouched).
+/// Private fields and zero public JSON deserializers guarantee no unredacted `wf:` payload can cross into `store/`.
+namespace redact
+
+pub const WF_PREFIX: str = "wf:"
+pub const WF_MAX_KEY_LEN: u64 = 256u64
+pub const WF_META_KEY: str = "wf:meta"
+priv const MAX_JSON_DEPTH: u64 = 16u64
+priv const MAX_WF_TEXT_LEN: u64 = 32_768u64
+
+/// Opaque redacted workflow record for a single `wf:` key (put or delete).
+/// Private fields + no `std.Json` derive prevent external construction or raw JSON deserialization.
+@derive(Eq)
+pub struct CleanWorkflowRecord {
+    priv key: str
+    priv payload: Option<Clean>
+    priv reserved: bool
+    priv is_terminal: bool
+    priv terminal_at_ms: Option<i64>
+}
+
+pub fn CleanWorkflowRecord.key(r: CleanWorkflowRecord) -> str { r.key.clone() }
+pub fn CleanWorkflowRecord.payload(r: CleanWorkflowRecord) -> Option<Clean> { r.payload.clone() }
+pub fn CleanWorkflowRecord.json_str(r: CleanWorkflowRecord) -> Option<str> { r.payload.clone().map({ move p => p.as_str() }) }
+pub fn CleanWorkflowRecord.is_delete(r: CleanWorkflowRecord) -> bool { r.payload.is_none() }
+pub fn CleanWorkflowRecord.is_reserved(r: CleanWorkflowRecord) -> bool { r.reserved }
+pub fn CleanWorkflowRecord.is_terminal(r: CleanWorkflowRecord) -> bool { r.is_terminal }
+pub fn CleanWorkflowRecord.terminal_at_ms(r: CleanWorkflowRecord) -> Option<i64> { r.terminal_at_ms }
+
+/// Accounting size of a single physical `wf:` op (counting deletes as key + 64B overhead).
+pub fn CleanWorkflowRecord.physical_bytes(r: CleanWorkflowRecord) -> u64 {
+    let val_len: u64 = if r.payload is .Some(p) { p.as_str().len() } else { 0u64 }
+    r.key.len() + val_len + 64u64
+}
+
+/// Ordered batch of opaque `CleanWorkflowRecord`s to commit atomically inside `clawban.bdb`.
+/// No `std.Json` derive; every element must come from `redact.clean_wf_*`.
+@derive(Eq)
+pub struct CleanWorkflowBatch {
+    priv records: Vec<CleanWorkflowRecord>
+    priv allow_reserved: bool
+}
+
+pub fn CleanWorkflowBatch.empty() -> CleanWorkflowBatch { CleanWorkflowBatch { records: [], allow_reserved: false } }
+pub fn CleanWorkflowBatch.reserved_empty() -> CleanWorkflowBatch { CleanWorkflowBatch { records: [], allow_reserved: true } }
+pub fn CleanWorkflowBatch.of(records: Vec<CleanWorkflowRecord>) -> CleanWorkflowBatch { CleanWorkflowBatch { records: records.clone(), allow_reserved: false } }
+pub fn CleanWorkflowBatch.of_reserved(records: Vec<CleanWorkflowRecord>) -> CleanWorkflowBatch { CleanWorkflowBatch { records: records.clone(), allow_reserved: true } }
+pub fn CleanWorkflowBatch.push(mut b: CleanWorkflowBatch, rec: CleanWorkflowRecord) { b.records.push(rec.clone()) }
+pub fn CleanWorkflowBatch.records(b: CleanWorkflowBatch) -> Vec<CleanWorkflowRecord> { b.records.clone() }
+pub fn CleanWorkflowBatch.is_empty(b: CleanWorkflowBatch) -> bool { b.records.is_empty() }
+pub fn CleanWorkflowBatch.len(b: CleanWorkflowBatch) -> u64 { b.records.len() }
+pub fn CleanWorkflowBatch.allow_reserved(b: CleanWorkflowBatch) -> bool { b.allow_reserved || b.records.all({ r => r.reserved }) }
+pub fn CleanWorkflowBatch.is_all_deletes(b: CleanWorkflowBatch) -> bool { !b.records.is_empty() && b.records.all({ r => r.is_delete() }) }
+
+pub fn CleanWorkflowBatch.physical_bytes(b: CleanWorkflowBatch) -> u64 {
+    let total: u64 = 0u64
+    for r in b.records { total += r.physical_bytes() }
+    total
+}
+
+// ============================================================================
+// Key Helpers & Strict Validation (<= 256B, 9 allowed wf: namespaces)
+// ============================================================================
+
+/// Returns true iff `key` is a structurally valid `wf:` physical key within the 9 reserved namespaces and <= 256 bytes.
+pub fn is_valid_wf_key(key: str) -> bool {
+    if key.len() > WF_MAX_KEY_LEN || !key.starts_with(WF_PREFIX) { return false }
+    let allowed = key == WF_META_KEY
+        || key.starts_with("wf:run:")
+        || key.starts_with("wf:msg:")
+        || key.starts_with("wf:key:")
+        || key.starts_with("wf:exit:")
+        || key.starts_with("wf:due:")
+        || key.starts_with("wf:gate:")
+        || key.starts_with("wf:op:")
+        || key.starts_with("wf:proof:")
+    if !allowed || key.contains("..") { return false }
+    let b: [u8] = key
+    for ch in b {
+        if ch <= 32u8 || ch >= 127u8 { return false }
+    }
+    true
+}
+
+/// Computes `wf:key:<64hex>` using injected `outside.Hashes.sha256`. Always 71 bytes (<= 256B).
+pub fn wf_key_hash(primary_key: str) -> str needs { outside.Hashes } {
+    let hex = std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(primary_key)))
+    "wf:key:$hex"
+}
+
+/// Formats zero-padded 20-digit unsigned decimal string for lexicographic chronological ordering.
+pub fn pad20(v: u64) -> str {
+    let s = "$v"
+    if s.len() >= 20u64 { s } else { "${"0".repeat(20u64 - s.len())}$s" }
+}
+
+/// Computes `wf:due:<when20>:<seq20>` (always 48 bytes, strictly sorted by `(when_ms, seq)`).
+pub fn wf_due_key(when_ms: i64, seq: u64) -> str {
+    let clamped: u64 = if when_ms < 0i64 { 0u64 } else { when_ms.to_u64() }
+    "wf:due:${pad20(clamped)}:${pad20(seq)}"
+}
+
+/// Formats a safe, bounded `wf:<kind>:<suffix>` key (<= 256B). Hashes any oversized or unsafe identifier via SHA-256.
+priv fn wf_scoped_key(prefix: str, raw_id: str) -> str needs { outside.Hashes } {
+    let trimmed = raw_id.trim()
+    let max_suffix: u64 = if WF_MAX_KEY_LEN > prefix.len() { WF_MAX_KEY_LEN - prefix.len() } else { 0u64 }
+    let is_safe = !trimmed.is_empty() && trimmed.len() <= max_suffix && !trimmed.contains("..") && is_token_ascii(trimmed)
+    if is_safe {
+        return "$prefix$trimmed"
+    }
+    let hex = std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(raw_id)))
+    "${prefix}h_$hex"
+}
+
+priv fn is_token_ascii(s: str) -> bool {
+    let b: [u8] = s
+    for ch in b {
+        if !(std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.' || ch == ':') {
+            return false
+        }
+    }
+    true
+}
+
+// ============================================================================
+// Recursive JSON & Text Redaction (depth-bounded, redact-before-cut)
+// ============================================================================
+
+priv fn is_sensitive_json_key(key: str) -> bool {
+    let lo = std.text.lower(key.trim())
+    lo == "authorization" || lo == "cookie" || lo == "set-cookie" || lo == "x-api-key" || lo == "api_key" || lo == "apikey"
+        || lo == "password" || lo == "passwd" || lo == "secret" || lo == "token" || lo == "access_token" || lo == "refresh_token"
+        || lo == "id_token" || lo == "private_key" || lo == "client_secret" || lo == "bearer" || lo == "credentials"
+        || lo.ends_with("_token") || lo.ends_with("_secret") || lo.ends_with("_key") || lo.ends_with("password")
+}
+
+priv fn write_scrubbed_json(val: std.json.Value, redactor: keys.Redactor, depth: u64, mut out: std.bytes.Bytes) {
+    if depth >= MAX_JSON_DEPTH { out.push_str("null"); return }
+    match val {
+        .Null => out.push_str("null")
+        .Bool { value } => out.push_str(if value { "true" } else { "false" })
+        .Number { value } => out.push_str(std.json.encode<std.json.Value>(.Number { value: value.clone() }))
+        .Str { value } => out.push_str(std.json.encode<str>(strip_secrets_and_pii(value, redactor)))
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0u64..items.len() {
+                if i > 0u64 { out.push_byte(',') }
+                write_scrubbed_json(items[i], redactor, depth + 1u64, mut out)
+            }
+            out.push_byte(']')
+        }
+        .Object { keys: obj_keys, values: obj_vals } => {
+            out.push_byte('{')
+            let n = std.num.min(obj_keys.len(), obj_vals.len())
+            for i in 0u64..n {
+                if i > 0u64 { out.push_byte(',') }
+                let k = obj_keys[i].clone()
+                out.push_str(std.json.encode<str>(k))
+                out.push_byte(':')
+                if is_sensitive_json_key(k) {
+                    out.push_str(std.json.encode<str>(REDACTED))
+                } else {
+                    write_scrubbed_json(obj_vals[i], redactor, depth + 1u64, mut out)
+                }
+            }
+            out.push_byte('}')
+        }
+    }
+}
+
+/// Parses and scrubs a JSON payload or wraps scrubbed text; strips secrets BEFORE any length cut.
+priv fn clean_json_payload(raw: str, redactor: keys.Redactor, empty_fallback: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return empty_fallback.clone() }
+    let encoded: str = if (try std.json.Value.parse(trimmed)) is .Ok(parsed) {
+        let out = std.bytes.Bytes.with_capacity(trimmed.len())
+        write_scrubbed_json(parsed, redactor, 0u64, mut out)
+        std.text.from_utf8_lossy(out)
+    } else {
+        let cleaned = strip_secrets_and_pii(trimmed, redactor)
+        let bounded = base.first_chars(cleaned, MAX_WF_TEXT_LEN)
+        std.json.encode<str>(bounded)
+    }
+    if encoded.len() <= MAX_WF_TEXT_LEN { encoded } else { empty_fallback.clone() }
+}
+
+priv fn clean_short_token(raw: str, max_len: u64, fallback: str, redactor: keys.Redactor) -> str {
+    let scrubbed = strip_secrets_and_pii(raw.trim(), redactor)
+    allow_token(scrubbed, max_len, fallback)
+}
+
+priv fn clean_wf_status(raw: str) -> str {
+    match std.text.lower(raw.trim()) {
+        "pending" | "running" | "waiting" | "completed" | "failed" | "canceled" | "suspended" | "open" | "resolved" | "passed" | "rejected" => std.text.lower(raw.trim())
+        _ => "pending"
+    }
+}
+
+priv fn is_terminal_status(status: str) -> bool {
+    status == "completed" || status == "failed" || status == "canceled" || status == "resolved"
+}
+
+// ============================================================================
+// Untrusted Input Structs & Sole Allowlist Constructors
+// ============================================================================
+
+pub struct RawWorkflowRun {
+    pub run_id: str
+    pub board_id: str
+    pub kind: str
+    pub status: str
+    pub epoch: u64
+    pub created_at_ms: i64
+    pub updated_at_ms: i64
+    pub due_at_ms: Option<i64> = .None
+    pub terminal_at_ms: Option<i64> = .None
+    pub reserved: bool = false
+}
+
+pub struct RawWorkflowMsg {
+    pub id: i64
+    pub request_id: i64
+    pub shard_group: str
+    pub shard_id: i32
+    pub entity_type: str
+    pub entity_id: str
+    pub kind: i32
+    pub tag: str
+    pub payload_json: str
+    pub headers_json: str
+    pub trace_id: Option<str> = .None
+    pub span_id: Option<str> = .None
+    pub sampled: Option<bool> = .None
+    pub reply_id: Option<i64> = .None
+    pub processed: bool = false
+    pub last_read_ms: Option<i64> = .None
+    pub deliver_at_ms: Option<i64> = .None
+    pub due_key: Option<str> = .None
+    pub last_reply_id: Option<i64> = .None
+    pub epoch: u64 = 1u64
+    pub terminal_at_ms: Option<i64> = .None
+    pub reserved: bool = false
+}
+
+pub struct RawWorkflowExit {
+    pub id: i64
+    pub request_id: i64
+    pub exit_json: str
+    pub recorded_at_ms: i64
+    pub epoch: u64 = 1u64
+    pub reserved: bool = true
+}
+
+pub struct RawWorkflowGate {
+    pub gate_id: str
+    pub run_id: str
+    pub board_id: str
+    pub kind: str
+    pub status: str
+    pub created_at_ms: i64
+    pub resolved_at_ms: Option<i64> = .None
+    pub reserved: bool = false
+}
+
+pub struct RawWorkflowOp {
+    pub op_id: str
+    pub run_id: str
+    pub board_id: str
+    pub step: str
+    pub status: str
+    pub attempt: u32
+    pub epoch: u64
+    pub updated_at_ms: i64
+    pub reserved: bool = false
+}
+
+pub struct RawWorkflowProof {
+    pub proof_id: str
+    pub run_id: str
+    pub board_id: str
+    pub digest: str
+    pub status: str
+    pub recorded_at_ms: i64
+    pub reserved: bool = false
+}
+
+@derive(std.Json, Eq) priv struct CleanRunDoc {
+    run_id: str
+    board_id: str
+    kind: str
+    status: str
+    epoch: u64
+    created_at_ms: i64
+    updated_at_ms: i64
+    @std.Json(omit_empty: true) due_at_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) terminal_at_ms: Option<i64> = .None
+}
+
+@derive(std.Json, Eq) priv struct CleanMsgDoc {
+    id: i64
+    request_id: i64
+    shard_group: str
+    shard_id: i32
+    entity_type: str
+    entity_id: str
+    kind: i32
+    tag: str
+    payload_json: str
+    headers_json: str
+    @std.Json(omit_empty: true) trace_id: Option<str> = .None
+    @std.Json(omit_empty: true) span_id: Option<str> = .None
+    @std.Json(omit_empty: true) sampled: Option<bool> = .None
+    @std.Json(omit_empty: true) reply_id: Option<i64> = .None
+    processed: bool
+    @std.Json(omit_empty: true) last_read_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) deliver_at_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) due_key: Option<str> = .None
+    @std.Json(omit_empty: true) last_reply_id: Option<i64> = .None
+    epoch: u64
+    @std.Json(omit_empty: true) terminal_at_ms: Option<i64> = .None
+}
+
+@derive(std.Json, Eq) priv struct CleanKeyIndexDoc {
+    key_hash: str
+    msg_id: i64
+    epoch: u64
+}
+
+@derive(std.Json, Eq) priv struct CleanExitDoc {
+    id: i64
+    request_id: i64
+    exit_json: str
+    recorded_at_ms: i64
+    epoch: u64
+}
+
+@derive(std.Json, Eq) priv struct CleanDueDoc {
+    when_ms: i64
+    seq: u64
+    msg_id: i64
+    run_id: str
+    epoch: u64
+}
+
+@derive(std.Json, Eq) priv struct CleanGateDoc {
+    gate_id: str
+    run_id: str
+    board_id: str
+    kind: str
+    status: str
+    created_at_ms: i64
+    @std.Json(omit_empty: true) resolved_at_ms: Option<i64> = .None
+}
+
+@derive(std.Json, Eq) priv struct CleanOpDoc {
+    op_id: str
+    run_id: str
+    board_id: str
+    step: str
+    status: str
+    attempt: u32
+    epoch: u64
+    updated_at_ms: i64
+}
+
+@derive(std.Json, Eq) priv struct CleanProofDoc {
+    proof_id: str
+    run_id: str
+    board_id: str
+    digest: str
+    status: str
+    recorded_at_ms: i64
+}
+
+@derive(std.Json, Copy, Eq) priv struct CleanMetaDoc {
+    version: u32
+    epoch: u64
+    next_seq: u64
+    restored_from_backup: bool
+    @std.Json(omit_empty: true) restored_at_ms: Option<i64> = .None
+}
+
+/// Constructs an opaque redacted `wf:run:<id>` record.
+pub fn clean_wf_run(raw: RawWorkflowRun, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
+    let key = wf_scoped_key("wf:run:", raw.run_id)
+    let status = clean_wf_status(raw.status)
+    let terminal = is_terminal_status(status)
+    let term_at: Option<i64> = if terminal { if raw.terminal_at_ms is .Some(t) { .Some(t) } else { .Some(raw.updated_at_ms) } } else { .None }
+    let doc = CleanRunDoc {
+        run_id: clean_short_token(raw.run_id, 128u64, "run", redactor)
+        board_id: clean_short_token(raw.board_id, 64u64, "board", redactor)
+        kind: clean_short_token(raw.kind, 64u64, "workflow", redactor)
+        status
+        epoch: raw.epoch
+        created_at_ms: raw.created_at_ms
+        updated_at_ms: raw.updated_at_ms
+        due_at_ms: raw.due_at_ms
+        terminal_at_ms: term_at
+    }
+    CleanWorkflowRecord {
+        key
+        payload: .Some(Clean { json: std.json.encode<CleanRunDoc>(doc) })
+        reserved: raw.reserved || terminal
+        is_terminal: terminal
+        terminal_at_ms: term_at
+    }
+}
+
+/// Constructs an opaque redacted `wf:msg:<id>` record (secrets & PII stripped from payload/headers).
+pub fn clean_wf_msg(raw: RawWorkflowMsg, redactor: keys.Redactor) -> CleanWorkflowRecord {
+    let key = "wf:msg:${raw.id}"
+    let payload_clean = clean_json_payload(raw.payload_json, redactor, "{}")
+    let headers_clean = clean_json_payload(raw.headers_json, redactor, "{}")
+    let due_clean: Option<str> = match raw.due_key {
+        .Some(dk) => if is_valid_wf_key(dk) && dk.starts_with("wf:due:") { .Some(dk.clone()) } else { .None }
+        .None => .None
+    }
+    let trace_clean = raw.trace_id.clone().map({ move t => clean_short_token(t, 64u64, "", redactor) })
+    let span_clean = raw.span_id.clone().map({ move s => clean_short_token(s, 32u64, "", redactor) })
+    let doc = CleanMsgDoc {
+        id: raw.id
+        request_id: raw.request_id
+        shard_group: clean_short_token(raw.shard_group, 64u64, "default", redactor)
+        shard_id: raw.shard_id
+        entity_type: clean_short_token(raw.entity_type, 128u64, "workflow", redactor)
+        entity_id: clean_short_token(raw.entity_id, 128u64, "entity", redactor)
+        kind: raw.kind
+        tag: clean_short_token(raw.tag, 64u64, "step", redactor)
+        payload_json: payload_clean
+        headers_json: headers_clean
+        trace_id: trace_clean
+        span_id: span_clean
+        sampled: raw.sampled
+        reply_id: raw.reply_id
+        processed: raw.processed
+        last_read_ms: raw.last_read_ms
+        deliver_at_ms: raw.deliver_at_ms
+        due_key: due_clean
+        last_reply_id: raw.last_reply_id
+        epoch: raw.epoch
+        terminal_at_ms: raw.terminal_at_ms
+    }
+    CleanWorkflowRecord {
+        key
+        payload: .Some(Clean { json: std.json.encode<CleanMsgDoc>(doc) })
+        reserved: raw.reserved || raw.processed
+        is_terminal: raw.processed
+        terminal_at_ms: raw.terminal_at_ms
+    }
+}
+
+/// Constructs an opaque `wf:key:<sha256>` deduplication index record (never persists raw primary key).
+pub fn clean_wf_key_index(primary_key: str, msg_id: i64, epoch: u64) -> CleanWorkflowRecord needs { outside.Hashes } {
+    let key = wf_key_hash(primary_key)
+    let key_hash = key["wf:key:".len()..].clone()
+    let doc = CleanKeyIndexDoc { key_hash, msg_id, epoch }
+    CleanWorkflowRecord {
+        key
+        payload: .Some(Clean { json: std.json.encode<CleanKeyIndexDoc>(doc) })
+        reserved: false
+        is_terminal: false
+        terminal_at_ms: .None
+    }
+}
+
+/// Constructs an opaque redacted `wf:exit:<request_id>` terminal reply record.
+pub fn clean_wf_exit(raw: RawWorkflowExit, redactor: keys.Redactor) -> CleanWorkflowRecord {
+    let key = "wf:exit:${raw.request_id}"
+    let exit_clean = clean_json_payload(raw.exit_json, redactor, "{\"_tag\":\"Success\"}")
+    let doc = CleanExitDoc {
+        id: raw.id
+        request_id: raw.request_id
+        exit_json: exit_clean
+        recorded_at_ms: raw.recorded_at_ms
+        epoch: raw.epoch
+    }
+    CleanWorkflowRecord {
+        key
+        payload: .Some(Clean { json: std.json.encode<CleanExitDoc>(doc) })
+        reserved: raw.reserved
+        is_terminal: true
+        terminal_at_ms: .Some(raw.recorded_at_ms)
+    }
+}
+
+/// Constructs an opaque `wf:due:<when20>:<seq20>` ready-queue record.
+pub fn clean_wf_due(when_ms: i64, seq: u64, msg_id: i64, run_id: str, epoch: u64, redactor: keys.Redactor) -> CleanWorkflowRecord {
+    let key = wf_due_key(when_ms, seq)
+    let doc = CleanDueDoc {
+        when_ms
+        seq
+        msg_id
+        run_id: clean_short_token(run_id, 128u64, "run", redactor)
+        epoch
+    }
+    CleanWorkflowRecord {
+        key
+        payload: .Some(Clean { json: std.json.encode<CleanDueDoc>(doc) })
+        reserved: false
+        is_terminal: false
+        terminal_at_ms: .None
+    }
+}
+
+/// Constructs an opaque redacted `wf:gate:<id>` record.
+pub fn clean_wf_gate(raw: RawWorkflowGate, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
+    let key = wf_scoped_key("wf:gate:", raw.gate_id)
+    let status = clean_wf_status(raw.status)
+    let terminal = is_terminal_status(status)
+    let doc = CleanGateDoc {
+        gate_id: clean_short_token(raw.gate_id, 128u64, "gate", redactor)
+        run_id: clean_short_token(raw.run_id, 128u64, "run", redactor)
+        board_id: clean_short_token(raw.board_id, 64u64, "board", redactor)
+        kind: clean_short_token(raw.kind, 64u64, "gate", redactor)
+        status
+        created_at_ms: raw.created_at_ms
+        resolved_at_ms: raw.resolved_at_ms
+    }
+    CleanWorkflowRecord {
+        key
+        payload: .Some(Clean { json: std.json.encode<CleanGateDoc>(doc) })
+        reserved: raw.reserved || terminal
+        is_terminal: terminal
+        terminal_at_ms: raw.resolved_at_ms
+    }
+}
+
+/// Constructs an opaque redacted `wf:op:<id>` record.
+pub fn clean_wf_op(raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
+    let key = wf_scoped_key("wf:op:", raw.op_id)
+    let status = clean_wf_status(raw.status)
+    let terminal = is_terminal_status(status)
+    let doc = CleanOpDoc {
+        op_id: clean_short_token(raw.op_id, 128u64, "op", redactor)
+        run_id: clean_short_token(raw.run_id, 128u64, "run", redactor)
+        board_id: clean_short_token(raw.board_id, 64u64, "board", redactor)
+        step: clean_short_token(raw.step, 64u64, "step", redactor)
+        status
+        attempt: raw.attempt
+        epoch: raw.epoch
+        updated_at_ms: raw.updated_at_ms
+    }
+    CleanWorkflowRecord {
+        key
+        payload: .Some(Clean { json: std.json.encode<CleanOpDoc>(doc) })
+        reserved: raw.reserved || terminal
+        is_terminal: terminal
+        terminal_at_ms: if terminal { .Some(raw.updated_at_ms) } else { .None }
+    }
+}
+
+/// Constructs an opaque redacted `wf:proof:<id>` record (hex digest + allowlisted status only).
+pub fn clean_wf_proof(raw: RawWorkflowProof, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
+    let key = wf_scoped_key("wf:proof:", raw.proof_id)
+    let status = clean_wf_status(raw.status)
+    let doc = CleanProofDoc {
+        proof_id: clean_short_token(raw.proof_id, 128u64, "proof", redactor)
+        run_id: clean_short_token(raw.run_id, 128u64, "run", redactor)
+        board_id: clean_short_token(raw.board_id, 64u64, "board", redactor)
+        digest: allow_hex(raw.digest, 64u64)
+        status
+        recorded_at_ms: raw.recorded_at_ms
+    }
+    CleanWorkflowRecord {
+        key
+        payload: .Some(Clean { json: std.json.encode<CleanProofDoc>(doc) })
+        reserved: raw.reserved
+        is_terminal: true
+        terminal_at_ms: .Some(raw.recorded_at_ms)
+    }
+}
+
+/// Constructs an opaque `wf:meta` singleton record (always permitted to use reserved headroom).
+pub fn clean_wf_meta(version: u32, epoch: u64, next_seq: u64, restored_from_backup: bool, restored_at_ms: Option<i64>) -> CleanWorkflowRecord {
+    let doc = CleanMetaDoc { version, epoch, next_seq, restored_from_backup, restored_at_ms }
+    CleanWorkflowRecord {
+        key: WF_META_KEY.clone()
+        payload: .Some(Clean { json: std.json.encode<CleanMetaDoc>(doc) })
+        reserved: true
+        is_terminal: false
+        terminal_at_ms: .None
+    }
+}
+
+/// Constructs a validated delete tombstone for a `wf:` key (always allowed in reserved/cleanup headroom).
+pub fn clean_wf_delete(key: str) -> Option<CleanWorkflowRecord> {
+    if !is_valid_wf_key(key) { return .None }
+    .Some(CleanWorkflowRecord {
+        key: key.clone()
+        payload: .None
+        reserved: true
+        is_terminal: false
+        terminal_at_ms: .None
+    })
+}

@@ -1,0 +1,110 @@
+/// Unit tests for opaque `redact.CleanWorkflowRecord` redaction, key validation, and hashing.
+namespace redact
+
+test "CleanWorkflowRecord covers all 9 wf: namespaces and strips secrets, headers, tokens, and PII" {
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let redactor = keys.Redactor.new()
+        redactor.register("super-secret-workflow-token-999")
+        let gh_token = "ghp_${"SyntheticSecret".repeat(3)}"
+
+        // 1. wf:run:
+        let run = clean_wf_run(RawWorkflowRun {
+            run_id: "run-42"
+            board_id: "board-1"
+            kind: "mission_wave"
+            status: "completed"
+            epoch: 2u64
+            created_at_ms: 1_000i64
+            updated_at_ms: 2_000i64
+        }, redactor)
+        assert run.key() == "wf:run:run-42"
+        assert run.is_terminal() && run.terminal_at_ms() == .Some(2_000i64)
+
+        // 2. wf:msg: redacts sensitive JSON keys, registered secrets, prefixed tokens, and emails
+        let msg = clean_wf_msg(RawWorkflowMsg {
+            id: 77i64
+            request_id: 77i64
+            shard_group: "clawban:board"
+            shard_id: 3i32
+            entity_type: "ClawbanWorkflow"
+            entity_id: "board-1"
+            kind: 0i32
+            tag: "Step"
+            payload_json: "{\"note\":\"send $gh_token and super-secret-workflow-token-999 to nurse@clinic.example\",\"api_key\":\"raw-key-1\",\"nested\":{\"password\":\"hunter2\",\"safe\":42}}"
+            headers_json: "{\"Authorization\":\"Bearer secret-jwt-value\",\"x-trace\":\"ok\"}"
+        }, redactor)
+        assert msg.key() == "wf:msg:77"
+        let msg_json = msg.json_str() ?? ""
+        assert !msg_json.contains("SyntheticSecret")
+        assert !msg_json.contains("super-secret-workflow-token-999")
+        assert !msg_json.contains("nurse@clinic.example")
+        assert !msg_json.contains("raw-key-1")
+        assert !msg_json.contains("hunter2")
+        assert !msg_json.contains("secret-jwt-value")
+        assert msg_json.contains("[REDACTED]")
+        assert msg_json.contains("42")
+
+        // 3. wf:key:<sha256> never persists raw 256+ byte primary key
+        let pk_256 = "secret-pk-${"x".repeat(250)}"
+        let krec = clean_wf_key_index(pk_256, 77i64, 2u64)
+        assert krec.key().starts_with("wf:key:")
+        assert krec.key().len() == 71u64
+        assert !(krec.json_str() ?? "").contains("secret-pk-")
+
+        // 4. wf:exit:
+        let ex = clean_wf_exit(RawWorkflowExit {
+            id: 78i64
+            request_id: 77i64
+            exit_json: "{\"_tag\":\"Success\",\"value\":{\"token\":\"$gh_token\",\"ok\":true}}"
+            recorded_at_ms: 3_000i64
+            epoch: 2u64
+        }, redactor)
+        assert ex.key() == "wf:exit:77"
+        assert ex.is_terminal() && !(ex.json_str() ?? "").contains("SyntheticSecret")
+
+        // 5. wf:due:<when20>:<seq20> sorts chronologically
+        let d1 = clean_wf_due(500i64, 2u64, 77i64, "run-42", 2u64, redactor)
+        let d2 = clean_wf_due(1_000i64, 1u64, 78i64, "run-42", 2u64, redactor)
+        let dneg = clean_wf_due(-50i64, 0u64, 79i64, "run-42", 2u64, redactor)
+        assert d1.key().len() == 48u64 && d2.key().len() == 48u64
+        assert dneg.key() == "wf:due:00000000000000000000:00000000000000000000"
+        assert d1.key() < d2.key()
+
+        // 6-9. wf:gate:, wf:op:, wf:proof:, wf:meta
+        let gate = clean_wf_gate(RawWorkflowGate { gate_id: "g-1", run_id: "run-42", board_id: "board-1", kind: "approval", status: "open", created_at_ms: 1_000i64 }, redactor)
+        let op = clean_wf_op(RawWorkflowOp { op_id: "op-1", run_id: "run-42", board_id: "board-1", step: "build", status: "running", attempt: 1u32, epoch: 2u64, updated_at_ms: 1_500i64 }, redactor)
+        let proof = clean_wf_proof(RawWorkflowProof { proof_id: "p-1", run_id: "run-42", board_id: "board-1", digest: "deadbeef01234567", status: "passed", recorded_at_ms: 2_500i64 }, redactor)
+        let meta = clean_wf_meta(1u32, 2u64, 9u64, false, .None)
+        assert gate.key() == "wf:gate:g-1"
+        assert op.key() == "wf:op:op-1"
+        assert proof.key() == "wf:proof:p-1"
+        assert meta.key() == "wf:meta" && meta.is_reserved()
+    } }
+}
+
+test "oversized or unsafe wf: IDs are hashed <=256B and clean_wf_delete rejects invalid keys" {
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let redactor = keys.Redactor.new()
+        let huge = "bad/../id\t\n${"z".repeat(300)}"
+        let rec = clean_wf_run(RawWorkflowRun {
+            run_id: huge
+            board_id: "board-1"
+            kind: "mission_wave"
+            status: "pending"
+            epoch: 1u64
+            created_at_ms: 10i64
+            updated_at_ms: 10i64
+        }, redactor)
+        assert rec.key().len() <= WF_MAX_KEY_LEN
+        assert is_valid_wf_key(rec.key())
+        assert rec.key().starts_with("wf:run:h_")
+
+        assert clean_wf_delete("wf:run:ok-1").is_some()
+        assert clean_wf_delete("wf:meta").is_some()
+        assert clean_wf_delete("boards/1").is_none()
+        assert clean_wf_delete("wf:unknown:1").is_none()
+        assert clean_wf_delete("wf:run:../escape").is_none()
+        assert clean_wf_delete("wf:run:has\ttab").is_none()
+        assert clean_wf_delete("wf:run:${"a".repeat(260)}").is_none()
+    } }
+}

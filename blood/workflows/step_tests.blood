@@ -1,0 +1,66 @@
+/// Pure unit tests for workflow step admission, epoch fencing, idempotency keys, and retry backoff.
+namespace workflows
+
+const BOARD_ID: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 42 } }
+const NOW_MS: i64 = 1_760_000_000_000i64
+
+priv fn make_board(wf: Option<data.BoardWorkflowConfig>) -> data.Board {
+    data.Board {
+        created_at: base.Moment { ms: NOW_MS }
+        id: BOARD_ID
+        name: "Durable Board"
+        sort_order: json.Order { value: 1.0 }
+        workflow: wf.clone().map({ move cfg => json.keep(cfg) })
+    }
+}
+
+priv fn make_spec(epoch: u64, attempt: u32) -> StepSpec {
+    StepSpec {
+        run_id: "run-1"
+        board_id: BOARD_ID
+        workflow: .MissionWave
+        step_name: "dispatch"
+        attempt
+        max_attempts: 3u32
+        epoch
+    }
+}
+
+test "Legacy boards and suspended Durable boards refuse workflow step admission" {
+    let legacy = make_board(.None)
+    assert admit_step(legacy, make_spec(1u64, 1u32), NOW_MS) is .Refused { .. }
+
+    let suspended = make_board(.Some(data.BoardWorkflowConfig { mode: .Durable, authority: .Suspended, epoch: 2u64 }))
+    assert admit_step(suspended, make_spec(2u64, 1u32), NOW_MS) is .Refused { .. }
+
+    // Stale epoch is fenced out even when Active
+    let active_e2 = make_board(.Some(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 2u64 }))
+    assert admit_step(active_e2, make_spec(1u64, 1u32), NOW_MS) is .Refused { .. }
+
+    // Matching active epoch is admitted deterministically
+    let admitted = admit_step(active_e2, make_spec(2u64, 1u32), NOW_MS)
+    assert admitted is .Run { deliver_at_ms, .. } && deliver_at_ms == NOW_MS
+}
+
+test "retry_deliver_at and after_transient_failure bound attempts and backoff" {
+    assert retry_deliver_at(10_000i64, 1u32) == 12_000i64
+    assert retry_deliver_at(10_000i64, 2u32) == 14_000i64
+    assert retry_deliver_at(10_000i64, 20u32) == 10_000i64 + MAX_BACKOFF_MS
+
+    let s1 = make_spec(1u64, 1u32)
+    assert after_transient_failure(s1, 10_000i64, "timeout") == .RetryAt { next_attempt: 2u32, deliver_at_ms: 12_000i64 }
+    let s3 = make_spec(1u64, 3u32)
+    assert after_transient_failure(s3, 10_000i64, "timeout") == .Terminal { succeeded: false, reason: "timeout" }
+}
+
+test "step_message_id hashes keys longer than 255 bytes via outside.Hashes" {
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let short_spec = make_spec(1u64, 1u32)
+        assert step_message_id(short_spec) == step_primary_key(short_spec)
+
+        let long_spec = StepSpec { run_id: "r".repeat(260), ..short_spec }
+        let mid = step_message_id(long_spec)
+        assert mid.len() == 64u64
+        assert mid == blood_cluster_core.sha256_hex(step_primary_key(long_spec))
+    } }
+}
