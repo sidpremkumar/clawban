@@ -29,7 +29,7 @@ priv fn Rig.strip(r: Rig, i: u64 = 0) -> str { std.text.join([one.words.clone() 
 
 test "the workbench has the plan at the left and the one thing it asks at the right" {
     for (second, asks, wanted) in [
-        (false, false, "Approve the plan?|No visual blueprint canvas yet|Details · 1 decision · 1 assumed|STAGES|Mission mate chat"), (false, true, "What are the ropes made of?|QUEUED DECISIONS|Press 1|Sound plan|Acceptance criteria · 0/1 passing")
+        (false, false, "Approve the plan?|No visual blueprint canvas yet|Details · 1 decision · 1 assumed|STAGES|Mission mate chat"), (false, true, "What are the ropes made of?|QUEUED DECISIONS|Press 1|Sound plan|ACCEPTANCE CHAIN")
         (true, false, "Continue to Wave 2|Every rope hangs where its boat lies"), (true, true, "What are the ropes made of?")
     ] {
         let r = at_bench_with(second, asks) { mut row => row.mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "mate" } })); if !second { row.mission.review = .Some(json.keep(samples.review(2))); row.verdict = .Some(.NeedsWork) } }
@@ -252,7 +252,7 @@ test "while the minion reviews a plan, the rail shows the live pipeline and revi
     for words in [
         "Pipeline: ✓ Plan › ● Review › Approve › Build › Checks", "STEP 2 OF 5 · REVIEW", "Minion working", "The minion reviews the plan"
         "Reviewing plan", "In progress", "Minion is vetting rev 2 across 5 lenses", "Product", "Arch", "Design", "DevEx", "Security"
-        "Scoping · ", "Acceptance criteria · ", "Keep planning"
+        "Scoping · ", "ACCEPTANCE CHAIN", "Keep planning"
     ] { if !r.shows(words) { std.test.assert_eq("reviewing workbench", "missing", words.clone()) } }
     assert !r.shows("Approve the plan?") && !r.shows("Approve and make 4 cards") && r.find("Approve anyway").is_none()
     // Approve anyway is tucked into Mission actions and still asks before approving.

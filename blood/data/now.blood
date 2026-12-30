@@ -123,7 +123,7 @@ priv fn MissionRow.now_in(row: MissionRow, cards: [CardRow], has_minion: bool, l
     match m.phase {
         .Proposed => MissionNow { title: "Proposed", about: "Nothing starts until you say so.", who: .You, next: .Some(.Plan) }
         .Planning => planning(who, lead)
-        .Approve => row.approving(who, lead)
+        .Approve => row.approving(has_minion, who, lead)
         .Build => row.building(cards, has_minion, who, lead)
         .Checks => row.checking(has_minion)
         .Done => MissionNow { title: "Done", about: "Nothing more happens here. If something is left to do, take it back.", who: .Nobody }
@@ -150,9 +150,8 @@ pub fn MissionRow.in_review(row: MissionRow) -> bool {
     row.mission.phase == .Approve && row.next.contains(.ApproveAnyway) && !row.may_approve() && (row.verdict ?? .Pass) == .Pass
 }
 
-priv fn MissionRow.approving(row: MissionRow, who: str, lead: Lead) -> MissionNow {
+priv fn MissionRow.approving(row: MissionRow, has_minion: bool, who: str, lead: Lead) -> MissionNow {
     let m: view Mission = row.mission
-    let has_minion: bool = page.board.minion.is_some()
     let verdict: Option<Verdict> = if row.verdict.is_some() { row.verdict } else { m.counted_verdict() }
     let may = row.may_approve()
     if verdict is .Some(v) && v != .Pass {

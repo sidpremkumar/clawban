@@ -191,20 +191,18 @@ test "a proposal runs as picked or is declined, and nothing begins by itself" {
 
 test "a plan shows all that the user approves" {
     let r = planned()
-    // By default, verbose briefs, file globs, scoping lenses, and AC proof signals stay folded so the plan is scannable.
+    // By default, verbose briefs, file globs and scoping lenses stay folded so the plan is scannable. A few criteria are whole.
     for words in [
         "Reviewing plan", "rev 2", "In progress", "Minion is vetting rev 2 across 5 lenses", "STAGES · 3 WAVES · UP TO 2 IN PARALLEL", "2 parallel", "Depends on S2, S3"
-        "Briefs & files", "Scoping · 1 covered · 1 empty · 1 unsearched", "Acceptance criteria · 0/1 passing"
+        "Briefs & files", "Scoping · 1 covered · 1 empty · 1 unsearched", "ACCEPTANCE CHAIN", "0/1 passing", "AC-1, Failing: Every berth shows a lamp after dark"
         "1 thing is still assumed, not decided.", "Keep planning"
     ] { if !r.shows(words) { assert words == "is on screen" } }
-    assert !r.shows("lamps/b") && !r.shows("Code: Covered, 2 citations") && !r.shows("Proof: a picture of the pier at night")
-    // Expanding each fold reveals the underlying briefs, write scopes, scoping lenses, and acceptance criteria on demand.
+    assert !r.shows("lamps/b") && !r.shows("Code: Covered, 2 citations")
+    // Expanding each fold reveals the underlying briefs, write scopes, and scoping lenses on demand.
     r.press("Briefs & files")
     for words in ["lamps/b", "+1"] { if !r.shows(words) { assert words == "is on screen" } }
     r.press("Scoping · ")
     for words in ["Code: Covered, 2 citations", "Related features: nothing said"] { if !r.shows(words) { assert words == "is on screen" } }
-    r.press("Acceptance criteria · ")
-    for words in ["AC-1, Failing: Every berth shows a lamp after dark", "Proof: a picture of the pier at night"] { if !r.shows(words) { assert words == "is on screen" } }
     // While the minion is reviewing, Approve is hidden instead of tempting an override.
     assert !r.shows("Approve the plan?") && !r.shows("Approve and make 4 cards") && r.find("Approve anyway").is_none()
     r.press("Details · 1 decision · 1 assumed")
@@ -508,7 +506,14 @@ test "a change to an approved plan is the user's, one by one, and nothing presse
     samples.change(mut r.page.missions[1])
     r.news()
     r.press("Sort the ropes, cards done")
-    for words in ["1 amendment pending", "AMENDMENTS (2) · ESCAPES (1)", "Amendment 2, PENDING: Splice twice", "AC-2 → AC-2b", "(S2) Every long rope is spliced twice", "Proof: a pull test of each", "New brief for S2: Splice each long rope twice.", "Two ropes belong to the next harbour."] { if !r.shows(words) { assert words == "is on screen" } }
+    for words in ["1 amendment pending", "AMENDMENTS (1): 1 approved", "ESCAPES (1): 1 scope", "Amendment 2, PENDING: Splice twice"] { if !r.shows(words) { assert words == "is on screen" } }
+    // What it stands for, and what is over, is behind a press.
+    let behind: Vec<(str, Vec<str>)> = [("ALL OF AMENDMENT 2: Why · 1 criterion · 1 new brief", ["One splice slipped in the test.", "AC-2 → AC-2b", "(S2) Every long rope is spliced twice", "Proof: a pull test of each", "New brief for S2: Splice each long rope twice."]), ("AMENDMENTS (1)", ["Amendment 1, APPROVED: Count the short ropes, too"]), ("ESCAPES (1)", ["Two ropes belong to the next harbour."])]
+    for (name, all) in behind {
+        for words in all { assert !r.shows(words) }
+        r.press(name)
+        for words in all { if !r.shows(words) { assert words == "is on screen" } }
+    }
     r.press("Plan amended, digest 77d0e4b2")
     for words in ["Original (never changes)", "sha256:9f3ab201", "Effective (1 approved amendment)", "Frozen on Fri, Jan 2"] { assert r.shows(words) }
     // Another mission comes to the front: this one's doesn't turn into that one's.
@@ -526,14 +531,14 @@ test "a change to an approved plan is the user's, one by one, and nothing presse
         r.a.s.answered(samples.id(2), "")
         r.settle()
     }
-    // Folded it stays so until a newer one comes, though no more wait than before.
-    r.press("AMENDMENTS (2)")
+    // One that waits stands above whatever the user folded, and once decided it is with the others.
+    r.press("AMENDMENTS (1)")
     r.news()
-    assert !r.shows("Amendment 2, ")
+    assert r.shows("Amendment 2, PENDING") && !r.shows("Amendment 1, ")
     r.page.missions[1].mission.amendments[1].value.status = .Approved
     r.page.missions[1].mission.amendments.push(json.keep(data.Amendment { seq: 3, summary: "Tar them", reason: "Rain." }))
     r.news()
-    assert r.shows("Amendment 3, PENDING: Tar them")
+    assert r.shows("Amendment 3, PENDING: Tar them") && r.shows("AMENDMENTS (2): 2 approved") && !r.shows("Amendment 2, ")
     // One that was decided elsewhere is over, whatever the screen was about to send.
     r.page.missions[1].mission.amendments[2].value.status = .Rejected
     r.news()
@@ -616,19 +621,19 @@ test "a number that is held answers no second question, one out of view has none
         r.page.missions[0].mission.questions.remove(0)?; r.news()
         assert r.play("+1") == "" && r.play("$let_go; +1") == "answer 1 second Gas"
     }
-    // Below the view and above it no number answers, and one does once the options come into view.
-    for (far, by) in [(-9000.0f32, 60.0f32), (9000.0, -60.0)] {
-        let (r, said) = (asking(true, 300.0), "")
-        r.input(.Wheel { x: 4.0, y: 200.0, dy: far })
-        assert r.play("+1; -1") == ""
-        for _ in 0..60 { if said == "" { r.input(.Wheel { x: 4.0, y: 200.0, dy: by }); said = r.play("+1; -1") } }
-        assert "$far $said" == "$far answer 1 Hemp"
-    }
+    // The question is what the mission shows first, so its options are in view. Above the view no number answers, and one does once they come back.
+    let first = asking(true, 300.0)
+    assert first.play("+1; -1") == "answer 1 Hemp"
+    let (r, said) = (asking(true, 300.0), "")
+    r.input(.Wheel { x: 4.0, y: 200.0, dy: 9000.0 })
+    assert r.play("+1; -1") == ""
+    for _ in 0..90 { if said == "" { r.input(.Wheel { x: 4.0, y: 200.0, dy: -60.0 }); said = r.play("+1; -1") } }
+    assert said == "answer 1 Hemp"
 }
 
 test "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" {
     for (at, wanted) in [
-        ("build", "Board|Build: Sort the ropes|Plan amended|S1 proof stale|#12|AMENDMENTS (2)|Approve amendment 2|Reject|Continue to Wave 2"), ("checks", "Run checks again|Finish anyway|Mission actions")
+        ("build", "Board|Build: Sort the ropes|Approve amendment 2|Reject|ALL OF AMENDMENT 2|Plan amended|S1 proof stale|#12|AMENDMENTS (1)|ESCAPES (1)|Continue to Wave 2"), ("checks", "Run checks again|Finish anyway|Mission actions")
         ("folded", "Build: Sort the ropes|Continue W2|Show on board"), ("board", "Board|Continue to Wave 2|Run to the end|Start planning|Not now")
     ] {
         let r = rig()
@@ -643,7 +648,7 @@ test "Tab reaches all that a build, the checks, a folded mission and the board's
 
 test "every control is reached with Tab, has a name, and gets the focus back" {
     let r = planned()
-    assert r.misses("Board|Light the pier|Review: Light the pier|Make plan canvas|Mission actions|Details|Show all|Briefs & files|Scoping|Acceptance criteria|What's missing|Keep planning") == ""
+    assert r.misses("Board|Light the pier|Review: Light the pier|Make plan canvas|Mission actions|Details|Show all|Briefs & files|Scoping|What's missing|Keep planning") == ""
     r.press("Scoping · ")
     assert r.misses("Code: Covered") == ""
     let code = r.find("Code: Covered")
@@ -829,4 +834,69 @@ test "NeedsWork plan keeps Keep planning primary and demotes Approve out of prim
     ]
     r.news()
     assert r.shows("TIMED OUT") && r.shows("timed out before reporting") && !r.shows("proposes fixes as new cards")
+}
+
+test "a long text is there by its first sentence, and all of it after a press" {
+    for (text, want) in [
+        ("Splice twice", "Splice twice"), ("**Verify** it on `S1`", "Verify it on S1"), ("Every rope is spliced twice. Then it is tarred.", "Every rope is spliced twice.")
+        ("The ropes, e.g. those of hemp, e.g. Manila, last. Others don't.", "The ropes, e.g. those of hemp, e.g. Manila, last."), ("No. The ropes stay where they are", "No. The ropes stay where they are"), ("", "")
+    ] { std.test.assert_eq(text, gist(text), want.clone()) }
+    let long = gist("rope ".repeat(200))
+    assert long.char_count() <= 140 && long.ends_with("…") && is_long("rope ".repeat(200)) && !is_long("**Splice** twice")
+    let r = rig()
+    samples.change(mut r.page.missions[1])
+    r.page.missions[1].mission.escapes[0].value.description = "Two ropes belong to the next harbour. Its master wants them back before spring."
+    r.news()
+    let _ = r.play("Sort the ropes, cards done; ESCAPES (1)")
+    assert r.shows("Two ropes belong to the next harbour.") && !r.shows("back before spring")
+    r.press("Show all")
+    assert r.shows("back before spring")
+    r.press("Show less")
+    assert !r.shows("back before spring")
+}
+
+/// Whether all of that control is in view.
+priv fn Rig.has_whole(r: Rig, name: str) -> bool { r.w.rect_of(r.find(name)) is .Some(at) && at.h > 0.0 && r.w.rect_of(r.a.s.list_id()) is .Some(view) && at.y >= view.y && at.y + at.h <= view.y + view.h }
+priv fn Rig.tall(r: Rig) -> f32 { if r.w.rect_of(r.a.s.at.child("body")) is .Some(at) { at.h } else { 0.0 } }
+
+test "what waits for the user is at the top of the mission, with its buttons, however long the rest is" {
+    let r = rig(900.0)
+    samples.change(mut r.page.missions[1])
+    r.page.missions[1].mission.amendments[1].value.summary = "The ropes are spliced twice from now on. ".repeat(20)
+    r.page.missions[1].mission.amendments[1].value.updated_briefs[0].value.brief = "Splice it and show it. ".repeat(200)
+    r.news()
+    r.press("Sort the ropes, cards done")
+    assert r.has_whole("Approve amendment 2") && r.has_whole("Reject")
+    // A plan's buttons come before its stages.
+    r.page.missions[0].next = [.Approve, .SendBack]
+    r.news()
+    r.press("Light the pier")
+    let stages = r.a.s.list_id().child("rows").child("strip").child("plan").child("approve").child("stages")
+    let (Some(go), Some(stage)) = (r.w.rect_of(r.find("Approve and make 4 cards")), r.w.rect_of(stages.child("S1"))) else { assert false; return }
+    assert go.y < stage.y && r.has_whole("Approve and make 4 cards")
+    // So does a question, also one that comes in later.
+    r.page.missions[0].mission.questions = [json.keep(data.Question { id: samples.id(71), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
+    r.news()
+    assert r.has_whole("Hemp")
+}
+
+test "many criteria stand behind their sum, and a few are whole" {
+    let r = planned()
+    assert r.shows("AC-1, Failing")
+    let one = r.page.missions[0].mission.acceptance[0].value.clone()
+    r.page.missions[0].mission.acceptance = [json.keep(data.Acceptance { id: "AC-$n", ..one.clone() }) for n in 1..6u64]
+    r.news()
+    assert r.shows("ACCEPTANCE CHAIN: 0/5 passing") && !r.shows("AC-1, Failing")
+    r.press("ACCEPTANCE CHAIN")
+    assert r.shows("AC-5, Failing")
+}
+
+test "a chat that asks something keeps its room under the missions" {
+    let r = planned(640.0)
+    std.test.assert_eq("low window", r.tall(), 230.0)
+    r = planned(900.0)
+    let was = r.tall()
+    r.a.s.chat_asks = true
+    r.settle()
+    assert r.tall() < was && r.tall() >= 140.0
 }

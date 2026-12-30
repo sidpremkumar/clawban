@@ -1,0 +1,65 @@
+/// Long texts of a mission in few words: the first sentence of each, a section behind its sum, and all of it after a press.
+namespace screens.missions
+
+/// The most characters of a gist: about two lines in the panel.
+priv const GIST: u64 = 140
+/// What ends before that is no sentence, but a "No." or an "S3."
+priv const SENTENCE: u64 = 24
+/// A list or a section with more rows than this shows them only when the user wants them.
+const FEW: u64 = 3
+
+/// The text on one line and without its marks, up to the end of its first sentence, or cut where that is long.
+fn gist(text: str) -> str {
+    let words = in_one(text)
+    let end = words.len()
+    for i in SENTENCE..words.len() {
+        if i + 2 >= words.len() { break }
+        let (at, next) = (words.byte(i), words.byte(i + 2))
+        // "e.g. This" goes on, as does "v1. 2".
+        if (at == '.' || at == '?' || at == '!') && words.byte(i + 1) == ' ' && next >= 'A' && next <= 'Z' && words.byte(i - 2) != '.' { end = i + 1; break }
+    }
+    let first: str = words[..end].clone()
+    base.cut(first, GIST, true)
+}
+priv fn in_one(text: str) -> str { base.one_line(kit.text.plain(text)) }
+fn is_long(text: str) -> bool { gist(text) != in_one(text) }
+
+/// Whether the user turned that part of the mission from how it is by itself.
+fn Screen.is_turned(s: Screen, id: base.Id<base.of.Mission>, key: str) -> bool { s.own_at(id) is .Some(i) && s.own[i].turned.contains(key) }
+
+priv fn draw_more(mut v: ui.View<In>, id: base.Id<base.of.Mission>, key: str, open: bool, t: kit.Theme) {
+    v.row("more", ui.Box {}) { mut v => kit.button(mut v, "all", if open { "Show less" } else { "Show all" }, kit.ButtonLook { kind: .Bare }, t, .Turn { mission: id, key: key.clone() }) }
+}
+
+/// A text by its gist. A short one is whole and has no button.
+fn draw_gist(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, key: str, text: str, look: ui.StyleId, t: kit.Theme) {
+    let (long, open) = (is_long(text), s.is_turned(id, key))
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        v.text_box("words", if !long { text.clone() } else if open { kit.text.plain(text.trim()) } else { gist(text) }, .Fill, .Hug, look)
+        if long { draw_more(mut v, id, key, open, t) }
+    }
+}
+
+/// A list by the gist of its first few, with one button for the rest of all of them.
+fn draw_points(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, key: str, all: Vec<str>, tone: kit.Tone, t: kit.Theme) {
+    if all.is_empty() { return }
+    let (long, open) = (all.len() > FEW || all.any({ one => is_long(one) }), s.is_turned(id, key))
+    v.col(key, ui.Box { gap: 3.0 }) { mut v =>
+        let some: Vec<str> = if open || !long { all.clone() } else { [gist(all[i]) for i in 0..std.num.min(all.len(), FEW)] }
+        bullets(mut v, "each", some, tone, t)
+        if long { draw_more(mut v, id, key, open, t) }
+    }
+}
+
+/// A part of the mission behind one line that sums it up. `folds` is how it is until the user presses that line.
+@inline
+fn draw_section(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, key: str, title: str, says: str, tone: kit.Tone, folds: bool, room: f32, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    let open = s.is_turned(id, key) == folds
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        pressed(mut v, "fold", if says == "" { title.clone() } else { "$title: $says" }, "", if open { ui.EXPANDED } else { 0u8 }, .Fill, ui.Style {}, t, .Turn { mission: id, key: key.clone() }) { mut v =>
+            kit.symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextFaint))
+            sum(mut v, "line", std.num.max(room - 24.0 - t.icon(.Micro), 0.0), title, says, tone, t)
+        }
+        if open { body(mut v) }
+    }
+}

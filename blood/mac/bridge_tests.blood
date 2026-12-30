@@ -227,8 +227,8 @@ test "published mission canvases in Bridge and Work get live board status and Gr
     r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: .Query { query: q.clone(), minutes: 60 }, page: .Query(data.Series {}), revision: 1 }) })
     assert r.tells().any({ one => one.0 == bslot && one.1 == "__clawbanReply" })
 
-    // 2. Work: published canvas on a mission's Plan tab gets __clawbanBoard and Grafana query answers too.
-    r.hear(.Do { it: .Work })
+    // 2. The Work-like view over a board: published canvas on a mission's Plan tab gets __clawbanBoard and Grafana query answers too.
+    r.a.window.open_subject_on_board(board, .Mission { board, mission: mrow.mission.id })
     r.brings(.Boards, .Boards(f.boards.clone()))
     r.brings(.Board(board), .Board(bp))
     r.brings(.Missions(board), .Missions(f.missions.clone()))

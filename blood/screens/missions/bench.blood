@@ -140,6 +140,7 @@ fn draw_now(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
             small(mut v, "about", now.about, .TextDim, t)
             let look = kit.ButtonLook { kind: .Primary, room: inner }
             match now.next {
+                .Some(.TakeChange { .. }) => draw_waiting_changes(mut v, s, row, t)
                 .Some(.Look { pulls }) => draw_waiting_pulls(mut v, s, pulls, now.who is .You, inner, t)
                 .Some(.MarkDone) => v.row("acts", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v =>
                     let from = v.scope_id().child("done").child("press")

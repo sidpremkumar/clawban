@@ -56,9 +56,9 @@ pub enum In {
     Details { mission: base.Id<base.of.Mission> }
     Whole { mission: base.Id<base.of.Mission> }
     Scoping { mission: base.Id<base.of.Mission> }
-    Chain { mission: base.Id<base.of.Mission> }
     StageDetails { mission: base.Id<base.of.Mission> }
-    Amendments { mission: base.Id<base.of.Mission> }
+    /// Opens or folds a part of the mission, by its name.
+    Turn { mission: base.Id<base.of.Mission>, key: str }
     /// The newer plan, from its top.
     Newest
     Fold
@@ -102,11 +102,10 @@ struct Own {
     details: bool = false
     whole: bool = false
     scoping_open: bool = false
-    chain_open: Option<bool> = .None
     stage_details: bool = false
     picked: Option<Picked> = .None
-    /// Whether they opened or folded the amendments, and the newest that waited then: a newer one opens them.
-    amendments: Option<(u32, bool)> = .None
+    /// The parts they opened or folded, by name: each is then the other way round than by itself.
+    turned: Vec<str> = []
     asked: Vec<Asked> = []
     /// What the engine hasn't answered yet, with the note or the answer that went along, and why it didn't take the last one.
     waits: Option<Act> = .None
@@ -132,6 +131,8 @@ pub struct Screen {
     pub room: f32 = 0.0
     /// The most that what is under the tabs and the title may take, where a phone has little room. 0 for no such limit.
     pub most: f32 = 0.0
+    /// The agent of the chat under it asks something there, so that the chat needs the room.
+    pub chat_asks: bool = false
     /// The Shipping Yard lists the missions itself.
     pub has_tabs: bool = true
     /// The mission on show has the workbench, so its blueprint is beside it.
@@ -287,11 +288,10 @@ fn Screen.arrange(mut s: Screen) {
                 s.bench.strip = kit.Scroll.new(sizes, .Across)
             }
         } } else if !s.folded {
-            // A question says itself what goes on. Its options have to be in view for the number keys.
-            if s.row(id) is .Some(r) && s.rows[r].mission.questions.is_empty() { parts.push(.Now) }
-            parts.push(.Overview)
+            // What the user has to do goes first. A question says itself what goes on, and its options have to be in view for the number keys.
+            if s.row(id) is .Some(r) { parts.push(if s.rows[r].mission.questions.is_empty() { .Now } else { .Asks(id) }) }
             if s.row(id) is .Some(r) { match s.rows[r].mission.phase { .Approve => parts.push(.Plan), .Build => parts.push(.Build), .Checks => parts.push(.Checks), _ => () } }
-            if s.row(id) is .Some(r) && s.rows[r].mission.questions.len() > 0 { parts.push(.Asks(id)) }
+            parts.push(.Overview)
         }
         .None => {
             for r in s.rows { if r.mission.questions.len() > 0 { parts.push(.Asks(r.mission.id)) } }
@@ -307,9 +307,11 @@ fn Screen.arrange(mut s: Screen) {
     if parts == s.parts { return }
     let sizes: Vec<f32> = []
     for part in parts { sizes.push(if s.parts.view_of().find_index({ p => p == part }) is .Some(i) { s.list.size(i) } else { GUESS }) }
-    let first = s.list.first()
+    // Who is at the top sees what comes in above it.
+    let (first, at_top) = (s.list.first(), s.list.offset() == 0.0)
     let stays: Option<u64> = if first < s.parts.len() { parts.view_of().find_index({ p => p == s.parts[first] }) } else { .None }
     if stays is .Some(row) { s.list.refill(sizes, row) } else { s.list = kit.Scroll.new(sizes) }
+    if at_top { s.list.to(0.0) }
     s.parts = move parts
 }
 
@@ -389,16 +391,7 @@ fn Screen.autonomy(s: Screen, m: data.Mission) -> data.Autonomy {
     if s.own_at(m.id) is .Some(i) && s.own[i].autonomy is .Some(picked) { picked } else { m.autonomy }
 }
 
-/// Whether the amendments are unfolded. By themselves they are while one waits.
-fn Screen.amends(s: Screen, m: data.Mission) -> bool {
-    let newest = newest_pending(m)
-    if s.own_at(m.id) is .Some(i) && s.own[i].amendments is .Some((then, open)) && newest <= then { open } else { newest > 0 }
-}
-
 fn Screen.scoping_open(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.own_at(id) is .Some(i) && s.own[i].scoping_open }
-fn Screen.chain_open(s: Screen, row: data.MissionRow) -> bool {
-    if s.own_at(row.mission.id) is .Some(i) && s.own[i].chain_open is .Some(open) { open } else { row.stale.len() > 0 }
-}
 fn Screen.stage_details(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.own_at(id) is .Some(i) && s.own[i].stage_details }
 
 /// The lens whose findings show.
@@ -696,14 +689,9 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .Details { mission } => if s.own_at(mission) is .Some(i) { s.own[i].details = !s.own[i].details }
         .Whole { mission } => if s.own_at(mission) is .Some(i) { s.own[i].whole = !s.own[i].whole }
         .Scoping { mission } => if s.own_at(mission) is .Some(i) { s.own[i].scoping_open = !s.own[i].scoping_open }
-        .Chain { mission } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) {
-            let open = s.chain_open(s.rows[r])
-            s.own[i].chain_open = .Some(!open)
-        }
         .StageDetails { mission } => if s.own_at(mission) is .Some(i) { s.own[i].stage_details = !s.own[i].stage_details }
-        .Amendments { mission } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) {
-            let open = s.amends(s.rows[r].mission)
-            s.own[i].amendments = .Some((newest_pending(s.rows[r].mission), !open))
+        .Turn { mission, key } => if s.own_at(mission) is .Some(i) {
+            if s.own[i].turned.contains(key) { s.own[i].turned.retain({ one => one != key }) } else { s.own[i].turned.push(key.clone()) }
         }
         .Newest => {
             s.reading = .None

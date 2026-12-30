@@ -365,6 +365,9 @@ impl shell.App<Win, Msg> for Mac {
         a.window.home.screen.pages.dress(look, a.theme.scaled(1.0))
         a.window.work.screen.pages.dress(look, a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
+        // A question in the chat has more of the panel than the missions over it, and what is said before it stays in view.
+        a.window.missions.screen.chat_asks = a.window.chats.thread is .Some(_) && a.window.chats.screen.talks[a.window.chats.screen.now].waits_for_user()
+        a.window.chats.screen.tallest = a.window.missions.screen.room * (if a.window.has_missions() { 0.28 } else { 0.45 })
         a.window.lay_drawn(look, a.theme)
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) } else { a.window.chats.screen.want_pictures() }
         a.window.lay_inbox(a.theme, measure, stops)
@@ -381,10 +384,10 @@ impl shell.App<Win, Msg> for Mac {
     }
 
     fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if !(win is .Main) || !a.window.is_open { [] } else if a.window.side.on is .Bridge { a.window.bridge.pages.web() } else if a.window.side.on is .Home {
-        let out = a.window.home.screen.pages.web()
+        let out = if a.window.shows_home_task() { a.window.work.screen.pages.web() } else { a.window.home.screen.pages.web() }
         if a.window.shows_drawn() { out.append_move(a.window.chats.pages.cards.web()) }
         out
-    } else if a.window.side.on is .Work {
+    } else if a.window.shows_board_task() {
         a.window.work.screen.pages.web()
     } else {
         let out = a.window.pages()

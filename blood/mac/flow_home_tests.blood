@@ -606,8 +606,9 @@ test "Home Missions in Progress and nested sidebar missions jump straight to wor
     r.hear(.Side { what: .Give(.Mission { board: board_id, mission: mission_id }) })
     assert r.a.window.side.on == .Board(board_id) && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
 
-    // Work's mission jump shares `open_mission_bench` too (closing Try-It / restoring Workshop sidebar and opening workbench).
-    r.goes(.Work)
+    // The Work-like view's mission jump shares `open_mission_bench` too (closing Try-It / restoring Workshop sidebar and opening workbench).
+    r.a.window.open_subject_on_board(board_id, .Mission { board: board_id, mission: mission_id })
+    assert r.a.window.shows_board_task()
     r.a.window.tryit.full = true
     r.a.window.workshop.return_ctx.retracted = true
     r.a.window.workshop.return_ctx.restore_sidebar = true

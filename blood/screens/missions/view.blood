@@ -2,6 +2,8 @@
 namespace screens.missions
 
 const SIDE: f32 = 12.0
+/// What the bars over a mission, some lines of the chat under it and the box to write in need, however low the window is.
+priv const CHAT_LEAST: f32 = 410.0
 /// In a narrower panel the canvas's button is an icon, to leave the title some room.
 priv const ROOMY: f32 = 460.0
 
@@ -17,7 +19,9 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         let whole = if s.room > 0.0 { s.room } else { v.vp().h }
         // A plan is there to read while the minion does, too.
         let asks = if on is .Some(i) { s.rows[i].mission.phase == .Approve || s.rows[i].mission.questions.len() > 0 } else { s.parts.any({ part => part is .Waits(_) | .Asks(_) }) }
-        let most = std.num.max(whole * (if asks { 0.54 } else { 0.34 }), 140.0)
+        let most = std.num.max(whole * (if asks && !s.chat_asks { 0.54 } else { 0.34 }), 140.0)
+        // A phone gives the chat its own room.
+        if t.device is .Mac { most = std.num.min(most, std.num.max(whole - t.scaled(CHAT_LEAST), 140.0)) }
         if s.most > 0.0 { most = std.num.min(most, s.most) }
         v.col("body", ui.Box { h: kit.pt(std.num.min(s.list.total(), most)) }) { mut v => draw_parts(mut v, s, on, t) }
         kit.rule(mut v, "under", t)
@@ -31,7 +35,7 @@ priv fn draw_rail(mut v: ui.View<In>, key: str, s: Screen, r: u64, t: kit.Theme)
         v.describe(0, "What the mission asks")
         draw_header(mut v, s, s.rows[r], t)
         let whole = if s.room > 0.0 { s.room } else { v.vp().h }
-        let most = std.num.max(whole - chat_height(whole, has_focus(m)) - t.scaled(130.0), 140.0)
+        let most = std.num.max(whole - chat_height(whole, has_focus(m) && !s.chat_asks) - t.scaled(130.0), 140.0)
         v.col("body", ui.Box { h: if hides { .Fill } else { kit.pt(std.num.min(s.list.total(), most)) } }) { mut v => draw_parts(mut v, s, .Some(r), t) }
         draw_chat_bar(mut v, s, m, t)
         kit.rule(mut v, "under", t)
