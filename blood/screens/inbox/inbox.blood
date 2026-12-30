@@ -47,6 +47,8 @@ pub enum In {
     Copied { turn: u64 }
     /// What settles one of `needs`.
     Act { key: str, act: screens.sent.Act }
+    /// Resets a tripped loop circuit breaker on a card tied to an Inbox item.
+    ResetLoop { key: str, card: base.Id<base.of.Card> }
 }
 
 @derive(Copy, Eq) enum Group { Agents, Needs, Minion, Review }
@@ -371,6 +373,7 @@ pub fn Inbox.on(mut s: Inbox, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Crew { what } => s.on_crew(what, mut cmds)
         .Act { key, act } => if s.need(key) is .Some(item) && screens.sent.command_of(act, item.what) is .Some(command) { s.asks_for(key, command) }
+        .ResetLoop { key, card } => s.asks_for(key, .Agent(.ResetLoop { card }))
     }
 }
 

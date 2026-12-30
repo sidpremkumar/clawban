@@ -513,3 +513,24 @@ test "with 300 cards 50 letters, 50 turns of the wheel and a new list are soon d
     a.s.relist()
     assert std.perf.now_ns() - start < 1_000_000_000
 }
+
+test "a loop-paused card shows Reset Loop & Resume in Work's chat view and sends ResetLoop once" {
+    let a = seated()
+    let cid = lamps()
+    a.opens(cid, "flow-115", 5)
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW), summary: .Some("PR #12 checks failing") }
+    if a.s.card is .Some(raw) {
+        let page = raw.clone()
+        page.row.stuck = .Some(guard.clone())
+        if page.card.agent is .Some(kept) {
+            page.card.agent = .Some(json.keep(data.Agent { loop_guard: .Some(json.keep(guard)), ..kept.value.clone() }))
+        }
+        a.s.take(.Card(cid), .Card(page), 2)
+    }
+    let words = a.says()
+    assert words.contains("Loop paused") && words.contains("3x CI") && words.contains("PR #12 checks failing") && words.contains("Reset Loop & Resume")
+    assert a.does(.Do { act: .ResetLoop }) == [.Agent(.ResetLoop { card: cid })]
+    // Busy until response and page arrive.
+    assert a.does(.Do { act: .ResetLoop }).is_empty()
+    assert a.s.went(1, .Refused(data.Refused { why: "Could not reset." })) && a.says().contains("Could not reset.")
+}

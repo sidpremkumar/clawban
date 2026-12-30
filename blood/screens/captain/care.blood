@@ -72,11 +72,12 @@ priv fn draw_agent_strips(mut v: ui.View<In>, s: Panel, k: Known, row: data.Card
         return kit.rule(mut v, "after-gone", t)
     }
     if row.stuck is .Some(guard) {
+        v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Agent { what: .ResetLoop })
         v.col("stuck", strip()) { mut v =>
             let paused = guard.paused_at.is_some()
             kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(t.shade(if paused { .Red } else { .Amber })) }, t)
             if guard.summary is .Some(why) && why != "" { words(mut v, "why", why, t, .TextDim) }
-            kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy }, t, .Agent { what: .ResetLoop })
+            kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy, tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering (⌘⇧⏎)" }, t, .Agent { what: .ResetLoop })
         }
         kit.rule(mut v, "after-stuck", t)
     }

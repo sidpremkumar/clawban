@@ -14,8 +14,8 @@ priv const GUESS: f32 = 44.0
 @derive(Copy, Eq) pub enum Subject { Card(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
 @derive(Copy, Eq) pub enum Mode { List, Columns, Known }
 @derive(Copy, Eq) pub enum Tab { Result, Plan, Changes }
-/// A button of a mission's plan or a card's result.
-@derive(Copy, Eq) pub enum Act { Plan, Approve, ApproveAnyway, KeepPlanning, TakeChange, LeaveChange, Continue, Rerun, FinishAnyway, MarkDone, Reopen, Accept }
+/// A button of a mission's plan or a card's result / chat.
+@derive(Copy, Eq) pub enum Act { Plan, Approve, ApproveAnyway, KeepPlanning, TakeChange, LeaveChange, Continue, Rerun, FinishAnyway, MarkDone, Reopen, Accept, ResetLoop }
 /// What to do with words that were typed for a run that another one replaced.
 @derive(Copy, Eq) pub enum Stray { Send, Edit, Discard }
 
@@ -143,6 +143,7 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
         .Boards(boards) => {
             s.boards = boards.clone()
             s.has_boards = true
+            s.sent.news("reset-")
             if s.project is .Some(id) && !boards.boards.view_of().any({ b => b.id == id }) { s.project = .None }
         }
         .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.sent.news() }
@@ -151,6 +152,7 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
         .Board(it) => {
             s.reads_of.retain({ one => one.board != it.board.id })
             s.reads_of.push(Read { board: it.board.id, page: it.clone(), revision })
+            s.sent.news("reset-")
         }
         .Missions(it) => {
             let .Missions(board) = read else { return }
@@ -218,6 +220,17 @@ fn Work.mission_of(s: Work, id: base.Id<base.of.Mission>) -> Option<data.Mission
 }
 fn Work.open_mission(s: Work) -> Option<data.MissionRow> { if s.open is .Some(.Mission { mission, .. }) { s.mission_of(mission) } else { .None } }
 fn Work.open_card(s: Work) -> Option<data.CardRow> { if s.open is .Some(.Card(id)) { s.row_of(id) } else { .None } }
+
+/// The open card's id and loop-guard state if its CI / steer circuit breaker is tripped.
+fn Work.open_stuck(s: Work) -> Option<(base.Id<base.of.Card>, data.LoopGuard)> {
+    let row = s.open_card()?
+    if row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
+    if s.card is .Some(page) && page.card.id == row.id {
+        if page.card.agent is .Some(a) && a.value.stuck() is .Some(guard) { return .Some((row.id, guard)) }
+        if page.row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
+    }
+    .None
+}
 
 fn Work.role_of(s: Work, row: data.CardRow) -> Option<data.ColumnRole> {
     let i = s.read_at(row.board)?
@@ -381,7 +394,11 @@ fn seen_by(row: data.MissionRow, act: Act) -> Option<u32> {
 }
 
 priv fn Work.does(mut s: Work, act: Act, seen: Option<u32>) {
-    if s.open_card() is .Some(row) { if act == .Accept { let _ = s.asks("do-${row.id.text()}", .Card(.DismissTurn { card: row.id, dismissed: true })) }; return }
+    if s.open_card() is .Some(row) {
+        if act == .Accept { let _ = s.asks("do-${row.id.text()}", .Card(.DismissTurn { card: row.id, dismissed: true })) }
+        else if act == .ResetLoop { let _ = s.asks("reset-${row.id.text()}", .Agent(.ResetLoop { card: row.id })) }
+        return
+    }
     let .Some(row) = s.open_mission() else { return }
     let (mission, plan_revision) = (row.mission.id, seen)
     let command: data.Command = match act {
@@ -395,7 +412,7 @@ priv fn Work.does(mut s: Work, act: Act, seen: Option<u32>) {
         .FinishAnyway => .Mission(.FinishAnyway { mission })
         .MarkDone => .Mission(.MarkDone { mission })
         .Reopen => .Mission(.Reopen { mission })
-        .Accept => return
+        .Accept | .ResetLoop => return
     }
     let _ = s.asks(act_key(row), command)
 }

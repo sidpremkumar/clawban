@@ -623,3 +623,35 @@ test "Home, Work, and Reviews switch via menu commands (⌘1-⌘3), Workshop spl
     r.hear(.Do { it: .Work })
     assert r.a.window.side.on is .Work
 }
+
+test "Home's inline card chat shows Reset Loop & Resume when loop-paused and dispatches ResetLoop without leaving Home" {
+    let r = homely()
+    r.hear(.Home { what: .CatchUp { open: false } })
+    let board_id = samples.pier()
+    let worker_id = samples.id(0x73)
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(samples.FLOW_NOW), summary: .Some("PR #14 checks failing") }
+    r.press("Harbour, 1 agent working. Open graph in right panel")
+    let bpage = data.BoardPage {
+        board: data.Board {
+            id: board_id, name: "Harbour", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-h-cap" }, runtime: .Some(.T3) }))
+        }
+        cards: [
+            data.CardRow { id: worker_id, board: board_id, column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Rotate the lamps", agent: .Some(.Failed), thread: .Some(base.TextId { text: "t-h-worker" }), can_chat: true, runtime: .Some(.T3), stuck: .Some(guard) },
+        ]
+    }
+    r.brings(.Board(board_id), .Board(bpage))
+    r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
+    assert r.a.window.side.on is .Home && r.a.window.home_talk().is_some()
+    assert r.says("Loop paused") && r.says("3x CI") && r.says("PR #14 checks failing") && r.says("Reset Loop & Resume")
+
+    let _ = r.commands()
+    r.press("Reset Loop & Resume")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.ResetLoop { card: worker_id })
+    // Busy until engine responds; duplicate press does nothing.
+    r.press("Reset Loop & Resume")
+    assert r.commands().is_empty()
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.a.window.home.resetting.is_none()
+}

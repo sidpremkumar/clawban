@@ -323,7 +323,8 @@ priv fn draw_about(mut v: ui.View<In>, s: Home, title: str, board: Option<base.I
 priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let (key, title) = (key_of(item), title_of(item))
     let chosen = key == s.picked && !s.shows_going()
-    let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
+    let stuck = s.stuck_for(item)
+    let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || (stuck is .Some((_, g)) && g.paused_at.is_some())
     let busy = s.sent.is_busy(key)
     let board_label = if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }
     let under = "$board_label · ${sort_words(item)}"
@@ -367,7 +368,10 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                             kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(11.0), t.color(.TextDim))
                         }
                         kit.one_line(mut v, "under", under, t.words(mut v, .Meta, .TextDim))
-                        if s.pull_for(item) is .Some(p) {
+                        if stuck is .Some((_, guard)) {
+                            let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
+                            kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(st_tone)) }, t)
+                        } else if s.pull_for(item) is .Some(p) {
                             let (_, ctone, _) = checks_badge_info(p.checks)
                             kit.badge(mut v, "pr", "#${p.number}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
                         } else if s.try_target(item) is .Some(target) {
@@ -407,12 +411,16 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
 /// The buttons of an item in narrow mode, the main one first, and what each does.
 priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let (key, open): (str, In) = (key_of(item), .Show(place_of(item)))
-    let acts: Vec<(str, In)> = [(screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }) for act in screens.sent.acts_of(item.what)]
+    let stuck = s.stuck_for(item)
+    let acts: Vec<(str, In)> = [(screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }) for act in screens.sent.acts_of(item.what) if !(act == .ResetLoop && stuck.is_some())]
     if s.is_open && s.is_wide() {
         acts.push(("Inspect in Triage", .InspectNeed { key: key.clone() }))
     }
     if item.what is .Card { row, .. } {
         let out: Vec<(str, In)> = []
+        if stuck is .Some((card_id, _)) {
+            out.push(("Reset Loop & Resume", .ResetLoop { key: key.clone(), card: card_id }))
+        }
         if s.try_target(item) is .Some(target) {
             let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
             out.push((lbl, .TryInWorkshop { key: key.clone() }))
@@ -421,6 +429,11 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
         out.push(("Open", open))
         out.append_move(move acts)
         return out
+    }
+    if stuck is .Some((card_id, _)) {
+        let out: Vec<(str, In)> = [("Reset Loop & Resume", .ResetLoop { key: key.clone(), card: card_id })]
+        out.append_move(move acts)
+        acts = out
     }
     if s.try_target(item) is .Some(target) {
         let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
@@ -436,9 +449,17 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
 
 priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let (key, title, behind, ask) = (key_of(item), title_of(item), s.behind(item), s.asked(item))
-    let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
+    let stuck = s.stuck_for(item)
+    let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || (stuck is .Some((_, g)) && g.paused_at.is_some())
     draw_card(mut v, s, title, t) { mut v =>
         draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }, t)
+        if stuck is .Some((_, guard)) {
+            let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
+            v.row("loop-info", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(st_tone)) }, t)
+                if guard.summary is .Some(why) && why != "" { kit.one_line(mut v, "why", why, t.words(mut v, .Meta, .TextDim)) }
+            }
+        }
         if item.what is .Review { url, .. } {
             if s.sent.trouble_of(summary_sent_key(url)) is .Some(err) {
                 v.text("sum-trouble", err.line(), t.words(mut v, .Meta, .RedText))
@@ -452,7 +473,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }
         // The form says itself what went wrong with it.
         if (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) && s.sent.trouble_of(key) is .Some(it) { v.text("trouble", it.line(), t.words(mut v, .Meta, .RedText)) }
-        draw_buttons(mut v, s, key, s.buttons(item), ask.is_none(), t)
+        draw_buttons(mut v, s, key, s.buttons(item), ask.is_none() || stuck.is_some(), t)
     }
 }
 
@@ -469,7 +490,7 @@ priv fn draw_buttons(mut v: ui.View<In>, s: Home, key: str, all: Vec<(str, In)>,
     let widths: Vec<f32> = [kit.button_width(mut v, one.0, t) for one in all]
     kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
         let (name, does) = all[i].clone()
-        let sends = does is .Do { .. }
+        let sends = does is .Do { .. } | .ResetLoop { .. }
         let is_sum_busy = does is .SummarizePull { url } && s.is_summarizing(url)
         let disabled = is_sum_busy || ((sends || does is .TryInWorkshop { .. } || does is .SummarizePull { .. }) && (s.apart != "" || (sends && s.sent.is_busy(key))))
         kit.button(mut v, "button-$i", name, kit.ButtonLook { kind: if i == 0 && leads { .Primary } else { .Plain }, busy: is_sum_busy || (i == 0 && sends && s.sent.is_busy(key)), disabled, room }, t, does)
@@ -539,12 +560,28 @@ priv fn draw_empty_window(mut v: ui.View<In>, s: Home, t: kit.Theme) {
 priv fn draw_failing_pull(mut v: ui.View<In>, s: Home, card: data.CardRow, pull: data.Pull, t: kit.Theme) {
     let board_name = s.name_of(card.board)
     let title = "#${pull.number} ${if pull.title != "" { pull.title.clone() } else { card.title.clone() }}: checks failing"
-    v.col("whole", ui.Box { max_w: WHOLE }) { mut v =>
-        draw_pressed(mut v, "$title, $board_name", .None, false, t, .Show(.Pull { url: pull.url.clone() })) { mut v =>
-            kit.symbol(mut v, "icon", "xmark.circle", t.icon(.Meta), t.color(.RedText))
-            kit.one_line(mut v, "words", title, t.words(mut v, .Body, .Text))
-            kit.badge(mut v, "ci", "CI failing", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t)
-            v.text("board", board_name, t.words(mut v, .Meta, .TextFaint))
+    let rkey = "reset-card-${card.id.text()}"
+    v.col("whole", ui.Box { max_w: WHOLE, gap: 4.0 }) { mut v =>
+        v.row("line-row", ui.Box { w: .Fill, align: .Center, gap: SIDE }) { mut v =>
+            v.col("link", ui.Box { w: .Fill }) { mut v =>
+                draw_pressed(mut v, "$title, $board_name", .None, false, t, .Show(.Pull { url: pull.url.clone() })) { mut v =>
+                    kit.symbol(mut v, "icon", "xmark.circle", t.icon(.Meta), t.color(.RedText))
+                    kit.one_line(mut v, "words", title, t.words(mut v, .Body, .Text))
+                    if card.stuck is .Some(guard) {
+                        kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if guard.paused_at.is_some() { .Red } else { .Amber })) }, t)
+                    } else {
+                        kit.badge(mut v, "ci", "CI failing", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t)
+                    }
+                    v.text("board", board_name, t.words(mut v, .Meta, .TextFaint))
+                }
+            }
+            if card.stuck.is_some() {
+                let busy = s.sent.is_busy(rkey)
+                kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Plain, icon: "arrow.counterclockwise", busy, disabled: s.apart != "" || busy, tip: "Clear the loop circuit breaker and resume automated steering" }, t, .ResetLoop { key: rkey.clone(), card: card.id })
+            }
+        }
+        if s.sent.trouble_of(rkey) is .Some(err) {
+            v.text("trouble", err.line(), t.words(mut v, .Meta, .RedText))
         }
     }
 }

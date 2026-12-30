@@ -132,6 +132,7 @@ fn Work.detail_wide(s: Work) -> f32 { if s.is_split() { s.width - s.talk_wide() 
 
 fn draw_page(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     v.key(.Escape, ui.Mods {}, In.Back)
+    if s.open_stuck().is_some() { v.key(.Enter, ui.Mods { cmd: true, shift: true }, In.Do { act: .ResetLoop }) }
     draw_page_top(mut v, s, t)
     if s.open_card().is_none() && s.open_mission().is_none() { return kit.empty_state(mut v, "coming", .Loading, "", "Opening it", "", t) { _ => } }
     v.row("halves", ui.Box { h: .Fill, style: v.style(kit.coming(ui.Style {}, kit.COMING, 4.0)) }) { mut v =>
@@ -161,6 +162,7 @@ priv fn draw_page_top(mut v: ui.View<In>, s: Work, t: kit.Theme) {
 priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     v.col("talk", ui.Box { w: kit.pt(s.talk_wide()), h: .Fill }) { mut v =>
         v.describe(0, "Chat")
+        if s.open_stuck() is .Some((card_id, guard)) { draw_stuck_strip(mut v, s, card_id, guard, t) }
         kit.scroll(mut v, "list", "What was said and done", s.talk, kit.ScrollLook {}, t, { what => In.Talk { what } }) { mut v, i =>
             let line = s.talk_lines[i].clone()
             kit.held(mut v, talk_key(line), s.talk, i, ui.Insets { left: INSIDE, right: INSIDE, top: if i == 0 { INSIDE } else { 0.0 }, bottom: 10.0 }) { mut v => draw_talk_line(mut v, s, line, t) }
@@ -168,6 +170,20 @@ priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
         if s.open_card() is .Some(row) { draw_steering(mut v, s, row, t) }
         draw_composer(mut v, s, t)
     }
+}
+
+/// Strip over the card's chat when its CI/steer loop circuit breaker is tripped.
+priv fn draw_stuck_strip(mut v: ui.View<In>, s: Work, card_id: base.Id<base.of.Card>, guard: data.LoopGuard, t: kit.Theme) {
+    let key = "reset-${card_id.text()}"
+    let paused = guard.paused_at.is_some()
+    let busy = s.sent.is_busy(key)
+    v.col("stuck", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.all(INSIDE) }) { mut v =>
+        kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(t.shade(if paused { .Red } else { .Amber })) }, t)
+        if guard.summary is .Some(why) && why != "" { v.text_box("why", why, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+        kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy, disabled: s.apart != "" || busy, tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering (⌘⇧⏎)" }, t, .Do { act: .ResetLoop })
+        if s.sent.trouble_of(key) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+    }
+    kit.rule(mut v, "after-stuck", t)
 }
 
 /// Only the words are new: it is the card's `hands_off`, and off unless the user turns it on.

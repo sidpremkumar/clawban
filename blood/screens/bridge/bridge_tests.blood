@@ -352,3 +352,26 @@ test "all of an item stays in its window, just wide enough for two panes or narr
         }
     }
 }
+
+test "a loop-paused card and a loop-paused Inbox item can both be reset directly from the Bridge" {
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: NOW }), summary: .Some("PR #5 checks failing") }
+    let stuck_card = data.CardRow { stuck: .Some(guard), ..card(5, "Light the lamps", .Failed) }
+    let r = rig([waits(1, true, 1, .Card { row: stuck_card.clone(), requests: [] })], 1000.0)
+    assert r.says().contains("Reset Loop & Resume")
+    r.click(r.button("reset"))
+    let sent1: Vec<data.Command> = [command.clone() for out in std.mem.replace(mut r.a.s.outs, []) if out is .Do { command, .. }]
+    assert sent1 == [.Agent(.ResetLoop { card: id(5) })]
+
+    let ask = data.InboxItem { created_at: base.Moment { ms: NOW }, card_id: .Some(id(5)), detail: "", id: base.TextId { text: "loop-5" }, kind: .Action, summary: "Loop paused: Light the lamps — Loop paused · 3x CI" }
+    let r2 = rig([waits(1, true, 1, .Inbox(ask))], 1000.0)
+    assert r2.a.s.reads().contains(.Card(id(5)))
+    let page = data.CardPage {
+        card: data.Card { id: id(5), board_id: id(1), column_id: id(50), title: "Light the lamps", created_at: base.Moment { ms: 1 }, updated_at: base.Moment { ms: 1 }, sort_order: json.Order { value: 1.0 } }
+        row: stuck_card
+    }
+    r2.takes(.Card(page))
+    assert r2.says().contains("Reset Loop & Resume")
+    r2.click(r2.button("reset"))
+    let sent2: Vec<data.Command> = [command.clone() for out in std.mem.replace(mut r2.a.s.outs, []) if out is .Do { command, .. }]
+    assert sent2 == [.Agent(.ResetLoop { card: id(5) })]
+}

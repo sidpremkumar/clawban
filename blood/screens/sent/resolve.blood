@@ -2,7 +2,7 @@
 namespace screens.sent
 
 /// What a button of a waiting item does.
-@derive(Copy, Eq) pub enum Act { Approve, KeepPlanning, Continue, Dismiss }
+@derive(Copy, Eq) pub enum Act { Approve, KeepPlanning, Continue, Dismiss, ResetLoop }
 
 /// "Wave 2 (S2, S3)", or the one stage that is left of it.
 pub fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }
@@ -14,19 +14,26 @@ pub fn command_of(act: Act, what: data.Waits) -> Option<data.Command> {
         (.KeepPlanning, .Approve { mission, revision, amendment, .. }) => .Some(if amendment is .Some(seq) { .Mission(.ResolveAmendment { mission, seq, approved: false }) } else { .Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }) })
         (.KeepPlanning, .SendBack { mission, revision, .. }) => .Some(.Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }))
         (.Continue, .Continue { mission, wave, stages, .. }) => .Some(.Mission(.Continue { mission, stage: .Some(wave_name(wave, stages)) }))
-        // What an agent finished, to try or to review. One that failed is mended on its card.
+        // What an agent finished, to try or to review.
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look | .Review) { .Some(.Card(.DismissTurn { card: row.id, dismissed: true })) } else { .None }
+        // A loop-paused or stuck agent can be reset right where it waits.
+        (.ResetLoop, .Card { row, .. }) => if row.stuck.is_some() { .Some(.Agent(.ResetLoop { card: row.id })) } else { .None }
         _ => .None
     }
 }
 
-/// The acts that settle it, the main one first. None for what only its own place settles: a pull request, a failed agent, a question.
+/// The acts that settle it, the main one first. None for what only its own place settles: a pull request, an unstuck failed agent, a question.
 pub fn acts_of(what: data.Waits) -> Vec<Act> {
     match what {
         .Approve { .. } => [.Approve, .KeepPlanning]
         .SendBack { .. } => [.KeepPlanning]
         .Continue { .. } => [.Continue]
-        .Card { row, .. } => if row.needs is .Some(.Look | .Review) { [.Dismiss] } else { [] }
+        .Card { row, .. } => {
+            let out: Vec<Act> = []
+            if row.stuck.is_some() { out.push(.ResetLoop) }
+            if row.needs is .Some(.Look | .Review) { out.push(.Dismiss) }
+            out
+        }
         _ => []
     }
 }
@@ -39,6 +46,7 @@ pub fn act_words(act: Act, what: data.Waits) -> str {
         (.KeepPlanning, .SendBack { .. }) => data.SEND_BACK
         (.Continue, .Continue { wave, stages, .. }) => "Continue to ${wave_name(wave, stages)}"
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look) { "Tried it" } else { "Reviewed" }
+        (.ResetLoop, _) => "Reset Loop & Resume"
         _ => ""
     }
 }

@@ -110,10 +110,13 @@ pub enum In {
     Show(Place)
     /// 1-click Boot & Try in Workshop for the item with this key.
     TryInWorkshop { key: str }
-    /// Inline PR Approve / Merge / Summarize right from the Home inspector desk.
+    /// Inline PR Approve / Merge / Summarize / Rerun Failed CI right from the Home inspector desk.
     ApprovePull { key: str, url: str }
     MergePull { key: str, url: str }
     SummarizePull { url: str }
+    RerunFailed { key: str, pull: str, check: str }
+    /// Clear a card's tripped loop circuit breaker (CI / steer loop) directly from Home.
+    ResetLoop { key: str, card: base.Id<base.of.Card> }
     /// Decoded PR image pixels from the shell (`image == .None` when it couldn't decode).
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     /// Open a cached PR image in macOS Preview.
@@ -195,6 +198,8 @@ pub struct Home {
     summaries: Vec<PullSummary> = []
     /// In-flight SummarizePull requests `(cmd_n, pull_key, head_sha)`.
     summarizing: Vec<(u64, str, str)> = []
+    /// In-flight RerunFailed requests `(cmd_n, sent_key)`.
+    rerunning: Vec<(u64, str)> = []
     /// Cached Markdown layouts for expanded PR descriptions and AI summaries.
     laid_docs: Vec<LaidDoc> = []
     sizes: kit.text.Sizes = kit.text.Sizes {}
@@ -477,6 +482,27 @@ fn Home.card_id_of(s: Home, item: data.ActionItem) -> Option<base.Id<base.of.Car
     }
 }
 
+/// Card id and active loop-guard state if `item`'s card is currently loop-paused or stuck.
+fn Home.stuck_for(s: Home, item: data.ActionItem) -> Option<(base.Id<base.of.Card>, data.LoopGuard)> {
+    if item.what is .Card { row, .. } {
+        if row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
+        if s.card_of(row.id) is .Some(cp) {
+            if cp.card.agent is .Some(a) && a.value.stuck() is .Some(guard) { return .Some((row.id, guard)) }
+            if cp.row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
+        }
+        return .None
+    }
+    let cid = s.card_id_of(item)?
+    if s.card_of(cid) is .Some(cp) {
+        if cp.card.agent is .Some(a) && a.value.stuck() is .Some(guard) { return .Some((cid, guard)) }
+        if cp.row.stuck is .Some(guard) { return .Some((cid, guard.clone())) }
+    }
+    if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.stuck is .Some(guard) {
+        return .Some((cid, guard.clone()))
+    }
+    .None
+}
+
 /// Primary pull request associated with an action item (from card row or loaded PullPage).
 fn Home.pull_for(s: Home, item: data.ActionItem) -> Option<data.Pull> {
     match item.what {
@@ -491,7 +517,14 @@ fn Home.pull_for(s: Home, item: data.ActionItem) -> Option<data.Pull> {
             if s.card_of(row.id) is .Some(cp) && !cp.row.pulls.is_empty() { return .Some(cp.row.pulls[0].clone()) }
             .None
         }
-        _ => if s.card_id_of(item) is .Some(cid) && s.card_of(cid) is .Some(cp) && !cp.row.pulls.is_empty() { .Some(cp.row.pulls[0].clone()) } else { .None }
+        _ => if s.card_id_of(item) is .Some(cid) {
+            if s.card_of(cid) is .Some(cp) && !cp.row.pulls.is_empty() { return .Some(cp.row.pulls[0].clone()) }
+            if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && !row.pulls.is_empty() {
+                if row.pulls.find({ p => p.state is .Open }) is .Some(p) { return .Some(p.clone()) }
+                return .Some(row.pulls[0].clone())
+            }
+            .None
+        } else { .None }
     }
 }
 
@@ -637,7 +670,7 @@ pub fn Home.take(mut s: Home, page: data.Page) {
     let got_needs = false
     match page {
         .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.sent.news() }
-        .Boards(boards) => { s.boards = boards.clone(); s.has_boards = true }
+        .Boards(boards) => { s.boards = boards.clone(); s.has_boards = true; s.sent.news("reset-card-") }
         .Inbox(rows) => s.inbox = rows.clone()
         .Own(.Journal(journal)) => {
             s.journal = journal.clone()
@@ -648,6 +681,7 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         .Card(card) => {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
+            s.sent.news("reset-card-")
             s.order_photos()
             return
         }
@@ -655,6 +689,7 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             let want = data.pull_key(pull.pull.url)
             s.pulls.retain({ one => data.pull_key(one.pull.url) != want })
             s.pulls.push(pull.clone())
+            s.sent.news("rerun-")
             if s.desk_tab is .Diff && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) && data.pull_key(pp.pull.url) == want {
                 s.diff.sync(pp)
             }
@@ -1073,7 +1108,14 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bo
     s.changing.retain({ one => one.0 != n })
     let sum_req = s.summarizing.find({ one => one.0 == n })
     s.summarizing.retain({ one => one.0 != n })
+    let rerun_req = s.rerunning.find({ one => one.0 == n })
+    s.rerunning.retain({ one => one.0 != n })
     let .Some(it) = s.sent.went(n, how) else {
+        if rerun_req is .Some((_, rkey)) {
+            s.sent.news(rkey)
+            s.outs.push(.Say { text: "The failed jobs run again." })
+            return false
+        }
         if sum_req is .Some((_, pk, req_head)) {
             s.sent.news("summary-$pk")
             if !notes.is_empty() && !notes[0].trim().is_empty() {
@@ -1095,7 +1137,7 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bo
         if change is .Some((_, words)) { s.outs.push(.Changed { follows: words.clone() }) }
         return false
     }
-    if sum_req.is_some() {
+    if sum_req.is_some() || rerun_req.is_some() || it.key.starts_with("reset-card-") {
         s.outs.push(.Say { text: it.why })
         return true
     }
@@ -1196,6 +1238,18 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .ApprovePull { key, url } => { s.pending_focus = .None; s.approve_pull(key, url) }
         .MergePull { key, url } => { s.pending_focus = .None; s.merge_pull(key, url) }
         .SummarizePull { url } => { s.pending_focus = .None; s.summarize_pull(url) }
+        .RerunFailed { key, pull, check } => {
+            s.pending_focus = .None
+            if s.asks(key.clone(), .Pull(.Act { pull: pull.clone(), act: .RerunFailed { check: check.clone() } })) is .Some(n) {
+                s.rerunning.push((n, key))
+            }
+        }
+        .ResetLoop { key, card } => {
+            s.pending_focus = .None
+            if s.asks(key.clone(), .Agent(.ResetLoop { card })).is_some() && s.item(key).is_some() {
+                s.advance_after(key)
+            }
+        }
         .Picture { path, image, w, h } => s.pictured(path, image, w, h)
         .OpenPullPhoto { path } => s.opens_pull_photo(path)
         .PickDeskTab { tab } => {

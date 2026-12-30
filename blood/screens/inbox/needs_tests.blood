@@ -79,3 +79,23 @@ test "what a coordinator still has comes once its time is over, and the tray ove
     r.press("Inbox: 1 to settle")
     assert r.says().split("Weed the path").len() == 3
 }
+
+test "a loop-paused card is reset from both the minion's Inbox item and To settle" {
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: NOW }), summary: .Some("PR #9 checks failing") }
+    let stuck_card = data.CardRow { stuck: .Some(guard), ..card(8, "Fix CI", .Some(.Failed)) }
+    let loop_row = data.InboxRow {
+        board: id(1), card: .Some(id(8)), needs_user: true
+        item: data.InboxItem { id: base.TextId { text: "loop-8" }, kind: .Action, card_id: .Some(id(8)), created_at: base.Moment { ms: NOW }, reviewed_at: .Some(base.Moment { ms: NOW }), summary: "Loop paused: Fix CI — Loop paused · 3x CI", detail: "3x CI" }
+    }
+    let r = rig([loop_row], [stuck_card.clone()])
+    assert r.says().contains("Loop paused") && r.says().contains("3x CI") && r.says().contains("Reset Loop & Resume")
+    r.press("Reset Loop & Resume")
+    assert r.sent() == [(.Agent(.ResetLoop { card: id(8) }), false)]
+
+    // Also when surfaced directly as a stuck Card item in To settle.
+    let r2 = rig([], [stuck_card.clone()])
+    r2.needs([need(1, "card:8", .Fix, .Card { row: stuck_card, requests: [] })])
+    assert r2.says().contains("Reset Loop & Resume")
+    r2.press("Reset Loop & Resume")
+    assert r2.sent() == [(.Agent(.ResetLoop { card: id(8) }), false)]
+}

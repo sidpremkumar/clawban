@@ -812,3 +812,66 @@ test "Forge Mark surface stays fixed-size with exact clear_seq across home-calm 
     }
     assert checked == 7
 }
+
+test "a loop-paused card is reset directly from Home for both Inbox and Card items, in Triage and Catch-Up, and failed CI checks can rerun" {
+    let f = samples.flow()
+    let cid = samples.id(0x7C)
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW), summary: .Some("PR #99 checks failing (333cccc)") }
+    let pr_url = "https://github.com/acme/harbour/pull/99"
+    let run_url = "https://github.com/acme/harbour/actions/runs/77/job/456"
+    let stuck_row = data.CardRow {
+        id: cid, board: samples.pier(), column: samples.id(0x90), order: json.Order { value: 1.0 }
+        title: "Fix flaky CI", agent: .Some(.Failed), needs: .Some(.Failed), stuck: .Some(guard.clone())
+        pulls: [data.Pull { url: pr_url.clone(), number: 99, title: "Fix flaky CI", state: .Open, checks: .Failing, review: .None }]
+    }
+    f.boards.agents.push(stuck_row.clone())
+    let loop_inbox = data.InboxItem {
+        id: base.TextId { text: "loop-7c" }, kind: .Action, card_id: .Some(cid), created_at: NOW, reviewed_at: .Some(NOW)
+        summary: "Loop paused: Fix flaky CI — Loop paused · 3x CI"
+        detail: "Automated steering and nudges are paused after **3** distinct failed attempts (`ci_loop`)."
+    }
+    f.needs.items.push(data.ActionItem {
+        id: data.ActionId { subject: "inbox:loop-7c", generation: "1" }, verb: .Unblock, board_id: .Some(samples.pier()), board_name: "Harbour"
+        subject_id: "loop-7c", blocking: true, waiting_since: .Some(NOW), what: .Inbox(loop_inbox)
+    })
+
+    let a = after(SOON, f)
+    let loop_key = "inbox:loop-7c@1"
+    let _ = a.does(.Select { key: loop_key.clone() })
+    a.s.take(.Pull(data.PullPage {
+        pull: data.Pull { url: pr_url.clone(), number: 99, title: "Fix flaky CI", state: .Open, checks: .Failing, review: .None, head: .Some("abc1234") }
+        checks: [data.PullCheck { name: "ios-tests", end: .Failed, url: .Some(run_url.clone()), required: true }]
+    }))
+    let desk_words = a.says()
+    assert desk_words.contains("Loop paused") && desk_words.contains("3x CI") && desk_words.contains("PR #99 checks failing (333cccc)") && desk_words.contains("Reset Loop & Resume") && desk_words.contains("Rerun Failed")
+
+    // Re-running a failed GitHub Actions check dispatches PullAct.RerunFailed from Home.
+    let rerun_outs = a.does(.RerunFailed { key: "rerun-77", pull: pr_url.clone(), check: run_url.clone() })
+    assert sent(rerun_outs) == [.Pull(.Act { pull: pr_url.clone(), act: .RerunFailed { check: run_url.clone() } })]
+    // Duplicate press while busy is ignored; completion clears busy and announces.
+    assert a.does(.RerunFailed { key: "rerun-77", pull: pr_url.clone(), check: run_url.clone() }).is_empty()
+    let .Some(rn) = ordered(rerun_outs) else { assert false; return }
+    assert !a.s.went(rn, .Done) && std.mem.replace(mut a.s.outs, []).any({ o => o is .Say { text } && text == "The failed jobs run again." })
+
+    // Resetting the loop from Home sends AgentCommand.ResetLoop and advances Triage selection; refusal brings it back with the error.
+    let reset_outs = a.does(.ResetLoop { key: loop_key.clone(), card: cid })
+    assert sent(reset_outs) == [.Agent(.ResetLoop { card: cid })]
+    assert a.does(.ResetLoop { key: loop_key.clone(), card: cid }).is_empty()
+    let .Some(n) = ordered(reset_outs) else { assert false; return }
+    assert a.s.went(n, .Refused(data.Refused { why: "Engine busy." })) && a.s.picked == loop_key && a.says().contains("Engine busy.")
+
+    // Catch-Up mode also surfaces Reset Loop & Resume on the Needs-You card and the Blocked / Failed failing-PR row.
+    let _ = a.does(.CatchUp { open: true })
+    let catchup_words = a.says()
+    assert catchup_words.contains("Loop paused") && catchup_words.contains("3x CI") && catchup_words.contains("Reset Loop & Resume")
+    let fail_outs = a.does(.ResetLoop { key: "reset-card-${cid.text()}", card: cid })
+    assert sent(fail_outs) == [.Agent(.ResetLoop { card: cid })]
+
+    // Direct stuck Card item (without an Inbox item) also shows Reset Loop & Resume via screens.sent.
+    let card_only = data.ActionItem {
+        id: data.ActionId { subject: "card:${cid.text()}", generation: "1" }, verb: .Fix, board_id: .Some(samples.pier()), board_name: "Harbour"
+        subject_id: cid.text(), blocking: true, waiting_since: .Some(NOW), what: .Card { row: stuck_row, requests: [] }
+    }
+    assert screens.sent.acts_of(card_only.what) == [.ResetLoop]
+    assert screens.sent.command_of(.ResetLoop, card_only.what) == .Some(.Agent(.ResetLoop { card: cid }))
+}
