@@ -56,12 +56,16 @@ fn Window.shows_home_task(w: Window) -> bool { w.has_home_task() && !w.tryit.ful
 /// True whenever the Work-like task view is drawn on screen (on a board or inside Home's right panel).
 fn Window.shows_work_page(w: Window) -> bool { w.shows_board_task() || w.shows_home_task() }
 
-/// Seeds Work's open card from `w.card.known` when `.Card(id)` is already held in `w.reads`
-/// (so `data.Pages` will not re-send it until the card changes on the engine).
+/// Seeds Work's open card and resolved hooks from `w.card` when `.Card(id)` / `.Hooks { board, card: .Some(id) }`
+/// are already held in `w.reads` (so `data.Pages` will not re-send them until they change on the engine).
 priv fn Window.seed_work_card(mut w: Window, subject: screens.work.Subject) {
     let .Card(id) = subject else { return }
-    if w.work.screen.has_card(id) { return }
-    if w.card.page_of(id) is .Some((page, rev)) { w.work.screen.take(.Card(id), .Card(page), rev) }
+    if !w.work.screen.has_card(id) {
+        if w.card.page_of(id) is .Some((page, rev)) { w.work.screen.take(.Card(id), .Card(page), rev) }
+    }
+    if !w.work.screen.has_hooks() {
+        if w.card.hooks_of(id) is .Some((board, eff, rev)) { w.work.screen.take(.Hooks { board, card: .Some(id) }, .Own(.Hooks(eff)), rev) }
+    }
 }
 
 /// Opens `subject` full-pane in the Work-like view over the current board.

@@ -173,3 +173,48 @@ test "opening a card via a link or when its CardPage is already held shows its P
     assert !r.a.window.work.screen.has_card(card_id)
     assert r.says("Check every coil against the manifest.") && !r.says("Opening the plan")
 }
+
+test "transitioning from Home Still Going or Card details preserves already-held Work.hooks on the Plan tab" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo }), json.keep(data.Column { id: samples.id(7), name: "At sea", role: .InProgress })]
+    let card_id = samples.id<base.of.Card>(30)
+    let cpage = data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "Verify deck hooks.", sort_order: json.Order {} }
+        row: data.CardRow { board: samples.pier(), ..page.cards[0].clone() }
+    }
+    let hooks_read: data.Read = .Hooks { board: samples.pier(), card: .Some(card_id) }
+    let eff = data.EffectiveHooks { repo_trust: .Trusted, review_flavor: .Some(.Strict), review_flavor_source: .Repo, repo_error: .Some("Invalid .clawban/hooks.json") }
+
+    // 1. Open the card inside Home's Still Going panel and load its CardPage + resolved repo hooks.
+    r.a.window.home.screen.picked_going = .Some(samples.pier())
+    r.hear(.Minute)
+    r.a.window.open_home_task(samples.pier(), .Card(card_id))
+    r.hear(.Minute)
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    r.brings(.Card(card_id), .Card(cpage.clone()))
+    r.brings(hooks_read.clone(), .Own(.Hooks(eff.clone())))
+    assert r.a.window.shows_home_task() && r.a.window.reads.contains(hooks_read.clone()) && r.a.window.work.screen.has_hooks()
+
+    // 2. "Open on board" runs `leaves_work(.Card(id))` -> `arrive()` -> `open_board_task` in one turn while `.Hooks` stays in `w.reads`.
+    r.a.window.work.screen.outs.push(.Show(.Card(card_id)))
+    r.hear(.Minute)
+    assert r.a.window.shows_board_task() && r.a.window.reads.contains(hooks_read.clone()) && r.a.window.work.screen.has_hooks()
+    r.press("Plan")
+    assert r.says("Strict · repo") && r.says("Invalid .clawban/hooks.json")
+
+    // 3. Opening Work from a board where Card details already holds `.Hooks` also seeds `Work.hooks` immediately.
+    r.press("Back to board")
+    assert !r.a.window.reads.contains(hooks_read.clone())
+    r.a.window.open_card(card_id)
+    r.hear(.Minute)
+    r.brings(.Card(card_id), .Card(cpage))
+    r.brings(hooks_read.clone(), .Own(.Hooks(eff)))
+    assert r.a.window.reads.contains(hooks_read.clone())
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    assert r.a.window.shows_board_task() && r.a.window.work.screen.has_hooks()
+    r.press("Plan")
+    assert r.says("Strict · repo") && r.says("Invalid .clawban/hooks.json")
+}

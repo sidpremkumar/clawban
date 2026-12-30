@@ -48,6 +48,13 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
                 .Chat(data.ChatPage { items: [data.ChatItem { id: "a1", by: .Agent, state: .Running, text: f.chat_text.clone() }], thread: data.Thread { id: thread.clone(), runtime: .T3, status: .Running, title: "Live" } })
             }
         }
+        if what is .Pull(url) {
+            if url.ends_with("/slow") {
+                Shared.with_mutex(state) { mut f => f.far += 1 }
+                while !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
+            }
+            return .Pull(data.PullPage { pull: data.Pull { checks: .Passing, number: if url.ends_with("/slow") { 2 } else { 1 }, review: .None, state: .Open, title: url.clone(), url: url.clone() } })
+        }
         if what is .Journal {
             while !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
             return .Own(.Journal(data.JournalPage {}))
@@ -689,5 +696,39 @@ test "a card page is prioritized ahead of Journal and flushed to the window imme
             ok
         }
         std.test.assert_eq("card prioritized and flushed", held, [true, true, true, true])
+    }
+}
+
+test "read_far streams each remote page as it arrives and drops pages that left the screen mid-batch" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let ok: Vec<bool> = []
+            let fast = "https://github.com/o/r/pull/1"
+            let slow = "https://github.com/o/r/pull/2/slow"
+            settles(l, [.Boards])
+            l.show([.Pull(fast.clone()), .Pull(slow.clone()), .Boards])
+            // First pull page flushes immediately while the second pull read is still blocked.
+            ok.push(next(l) is .Some(.Page { it: data.Held { read: .Pull(got), .. } }) && got == fast)
+            begins(state, 1)
+            set(state) { mut f =>
+                ok.push(f.far == 1 && !f.may_go_on)
+                f.may_go_on = true
+            }
+            ok.push(next(l) is .Some(.Page { it: data.Held { read: .Pull(got), .. } }) && got == slow)
+
+            // When the blocked second page leaves the screen mid-batch, draining `far` suppresses sending it.
+            let fast2 = "https://github.com/o/r/pull/3"
+            let slow2 = "https://github.com/o/r/pull/4/slow"
+            set(state) { mut f => f.may_go_on = false }
+            l.show([.Pull(fast2.clone()), .Pull(slow2), .Boards])
+            ok.push(next(l) is .Some(.Page { it: data.Held { read: .Pull(got), .. } }) && got == fast2)
+            begins(state, 2)
+            l.show([.Pull(fast2), .Boards])
+            ok.push(updates(l, state, "Orchard"))
+            set(state) { mut f => f.may_go_on = true }
+            ok.push(l.came.recv_timeout(50_000_000) is .Err(_) && updates(l, state, "Grove"))
+            ok
+        }
+        std.test.assert_eq("read_far streams and drains", held, [true, true, true, true, true, true])
     }
 }

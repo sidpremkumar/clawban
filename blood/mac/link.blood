@@ -554,14 +554,45 @@ priv fn read_far(far: std.sync.Channel<Need>, came: std.sync.Channel<Came>) need
             next = far.try_recv().ok()
         }
         let fresh = std.mem.replace(mut r.fresh, [])
-        let is_read = r.reads()
-        // That took a while. What left the screen meanwhile isn't told any more, and what is new there is read right after this.
-        while move (far.try_recv()).ok() is .Some(need) {
-            r.hears(need)
-            r.due = .Some(0)
+        let now = std.sys.Clock.now()
+        r.pages.keep(r.shown)
+        let batch = r.shown.clone()
+        let (is_read, changed) = (true, false)
+        for what in batch {
+            let asked = r.pages.refresh_one(what, .Some(now)) catch { data.Gone { .. } => {
+                is_read = false
+                break
+            } }
+            if !asked { continue }
+            // That took a while. What left the screen meanwhile isn't told any more, and what is new there is read right after this.
+            while move (far.try_recv()).ok() is .Some(need) {
+                r.hears(need)
+                changed = true
+            }
+            if far.is_closed() { return }
+            let done_fresh: Vec<(u64, data.Read)> = [one.clone() for one in fresh if one.1 == what]
+            if !done_fresh.is_empty() { fresh.retain { one => one.1 != what } }
+            r.tells(came, true, done_fresh)
+            if changed { break }
         }
-        if far.is_closed() { return }
-        r.tells(came, is_read, fresh)
+        if !is_read {
+            while move (far.try_recv()).ok() is .Some(need) {
+                r.hears(need)
+                changed = true
+            }
+            if far.is_closed() { return }
+        }
+        if is_read && changed {
+            let left: Vec<(u64, data.Read)> = []
+            for one in fresh {
+                if r.shown.contains(one.1) { r.fresh.push(one.clone()) } else { left.push(one.clone()) }
+            }
+            if !left.is_empty() { r.tells(came, true, left) }
+            r.due = .Some(0)
+        } else {
+            r.due = if changed { .Some(0) } else { r.pages.due(now) }
+            if !fresh.is_empty() { r.tells(came, is_read, fresh) }
+        }
     }
 }
 
