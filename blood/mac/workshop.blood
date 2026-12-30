@@ -614,8 +614,8 @@ priv fn agent_status_text(st: data.AgentStatus) -> str {
     match st { .Completed => "Completed", .Idle => "Idle", .Failed => "Failed", .Interrupted => "Interrupted", .Cancelled => "Cancelled", .Missing => "Missing", .RolledBack => "Rolled back", _ => "Agent" }
 }
 
-priv fn card_row_has_ref(row: data.CardRow) -> bool {
-    (row.branch is .Some(br) && !br.trim().is_empty()) || !row.pulls.is_empty()
+priv fn card_row_can_take_over(has_ws: bool, row: data.CardRow) -> bool {
+    has_ws && (row.agent.is_some() || (row.branch is .Some(br) && !br.trim().is_empty()) || !row.pulls.is_empty())
 }
 
 fn Window.jump_context(w: Window) -> screens.workshop.JumpContext {
@@ -630,7 +630,7 @@ fn Window.jump_context(w: Window) -> screens.workshop.JumpContext {
             cards.push(screens.workshop.JumpCard {
                 board_id: b.id, board_name: b.name.clone(), card_id: row.id, title: row.title.clone()
                 has_agent: row.agent.is_some(), agent_label: if row.agent is .Some(st) { agent_status_text(st) } else { "" }
-                can_take_over: has_ws && card_row_has_ref(row), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
+                can_take_over: card_row_can_take_over(has_ws, row), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
             })
         }
     }
@@ -642,7 +642,7 @@ fn Window.jump_context(w: Window) -> screens.workshop.JumpContext {
             cards.push(screens.workshop.JumpCard {
                 board_id: cb.id, board_name: cb.name.clone(), card_id: row.id, title: row.title.clone()
                 has_agent: row.agent.is_some(), agent_label: if row.agent is .Some(st) { agent_status_text(st) } else { "" }
-                can_take_over: has_ws && card_row_has_ref(row), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
+                can_take_over: card_row_can_take_over(has_ws, row), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
             })
         }
     }

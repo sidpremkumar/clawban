@@ -129,6 +129,7 @@ test "jump_context requires a workspace plus a branch or PR for Take Over, exclu
     let c_unstarted = number<base.of.Card>(61)
     let c_branch = number<base.of.Card>(62)
     let c_no_repo_pr = number<base.of.Card>(63)
+    let c_agent = number<base.of.Card>(64)
     r.page(boards(2))
     r.came(.Page { it: data.Held { read: .Board(b_plain), revision: 2, page: .Board(data.BoardPage {
         board: data.Board { id: b_plain, name: "Notes", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, columns: [json.keep(data.Column { id: col, name: "To Do", role: .Todo })] }
@@ -146,12 +147,14 @@ test "jump_context requires a workspace plus a branch or PR for Take Over, exclu
         cards: [
             data.CardRow { id: c_unstarted, board: b_repo, column: col, order: json.Order {}, title: "Unstarted Idea" }
             data.CardRow { id: c_branch, board: b_repo, column: col, order: json.Order {}, title: "Ready Branch", branch: .Some("feat/ready") }
+            data.CardRow { id: c_agent, board: b_repo, column: col, order: json.Order {}, title: "Running Agent", agent: .Some(.Running) }
         ]
     }) } })
     let ctx = r.a.window.jump_context()
     assert ctx.cards.find({ c => c.card_id == c_unstarted }) is .Some(u) && !u.can_take_over
     assert ctx.cards.find({ c => c.card_id == c_no_repo_pr }) is .Some(n) && !n.can_take_over
     assert ctx.cards.find({ c => c.card_id == c_branch }) is .Some(ok) && ok.can_take_over
+    assert ctx.cards.find({ c => c.card_id == c_agent }) is .Some(ag) && ag.can_take_over
     assert !screens.workshop.match_jump_items("701", ctx).any({ hit => hit.action is .TakeOverCard { .. } })
 }
 
