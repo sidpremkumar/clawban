@@ -524,3 +524,52 @@ test "reviews can be disabled, show the active GitHub filter, and load more chun
     r.press("Enable Reviews")
     assert r.outs() == "do 0"
 }
+
+test "a number that no list has is looked up on GitHub, and one of a repository by its name" {
+    let r = open()
+    let at = r.a.s.search_id()
+    r.input(.Focus { id: at })
+    r.type_in("412")
+    assert r.a.s.reads() == [.AllPulls] && r.says("Looking for #412 on GitHub…")
+    let turn = r.a.s.look.turn
+    r.a.s.on(.LookUp { turn }, mut ui.Cmds.new<ListIn>())
+    let read = data.Read.FindPull { text: "412", repos: ["acme/garden", "acme/harbour"] }
+    assert r.a.s.reads() == [.AllPulls, read.clone()]
+    let there = "https://github.com/acme/garden/pull/412"
+    let page = data.PullsPage { rest: [row(data.Pull { url: there.clone(), review_requested: false, state: .Merged, ..a_pull(412, "Dig a pond") })] }
+    r.a.s.take(read, .Pulls(page.clone()))
+    r.settle()
+    // It is there whatever the tab shows.
+    assert r.numbers() == "412" && r.says("Dig a pond") && r.says("On GitHub") && r.outs() == ""
+    r.key(.Enter)
+    std.test.assert_eq("Return", r.outs(), "pull $there")
+    r.key(.Escape)
+    assert r.a.s.look.words == "" && r.a.s.reads() == [.AllPulls]
+    // Return before the answer opens it once it is there.
+    r.input(.Focus { id: at })
+    r.type_in("garden#412")
+    r.key(.Enter)
+    let soon = data.Read.FindPull { text: "garden#412", repos: ["acme/garden", "acme/harbour"] }
+    assert r.a.s.reads().contains(soon) && r.outs() == ""
+    r.a.s.take(soon, .Pulls(page))
+    std.test.assert_eq("found", r.outs(), "pull $there")
+}
+
+test "a number that isn't there, and GitHub that can't be asked, say so in the list" {
+    let r = open()
+    let at = r.a.s.search_id()
+    r.input(.Focus { id: at })
+    r.type_in("412")
+    r.key(.Enter)
+    let read = r.a.s.look.read.clone() ?? { assert false; return }
+    assert r.a.s.unfound(read, "GitHub didn't answer.") && !r.a.s.unfound(.AllPulls, "No.")
+    r.settle()
+    assert r.says("GitHub can't be asked for #412") && r.says("GitHub didn't answer.")
+    r.press("Try Again")
+    assert r.outs() == "anew" && r.says("Looking for #412")
+    r.a.s.take(read, .Pulls(data.PullsPage {}))
+    r.settle()
+    assert r.says("#412 isn't there")
+    r.press("Show all")
+    assert r.a.s.query.value == "" && r.a.s.look.words == "" && r.numbers() != ""
+}

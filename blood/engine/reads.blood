@@ -71,13 +71,18 @@ pub layer InT3(follower: Shared<std.sync.Mutex<themes.Follower>>): Looks needs {
 }
 
 /// Whether it may be read outside, which takes long.
-pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .PullPhotos(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Theme { .. } || what is .Importable { .. } || what is .Chat { .. } || what is .Hooks { .. } }
+pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .PullPhotos(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .FindPull { .. } || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Theme { .. } || what is .Importable { .. } || what is .Chat { .. } || what is .Hooks { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let out: Needed = Needed {}
     match what {
         .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } | .Drawn { .. } | .Chat { .. } => return .Some(out)
+        .FindPull { text, .. } => {
+            // Only a number without its owner is looked for in the boards' repositories.
+            if data.pull_typed(text) is .Some((repo, _)) && !repo.contains("/") { out.from = folders(o.boards.value) }
+            return .Some(out)
+        }
         .PullPhotos(url) => {
             if !data.is_web(url) { return .None }
             let key: str = data.pull_key(url)
@@ -560,6 +565,7 @@ fn read_far_with_cursors(what: data.Read, wants: Needed, homes: Homes) -> (data.
     let page: data.Page = match what {
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
         .PullPhotos(url) => .Own(.PullPhotos(read_pull_photos(wants.from.get_cloned(0) ?? "", url)?))
+        .FindPull { text, repos } => .Pulls(typed_pulls(text, repos, wants.from, homes)?)
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
         .SearchThreads(_) => .Own(.FoundThreads(all_threads(wants.apps)?))
         .Importable { from, .. } => read_importable(from, wants)?
@@ -709,6 +715,19 @@ priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> (data.PullsPag
     }
     out.has_more = !cursors.is_empty()
     (out, cursors)
+}
+
+/// What GitHub has under the words that somebody typed. What isn't there is no failure: a number is in few of the repositories.
+priv fn typed_pulls(text: str, repos: Vec<str>, folders: Vec<str>, homes: Homes) -> data.PullsPage needs { outside.GitHub, Passes } fails { outside.Failed } {
+    let known: Vec<str> = repos.clone()
+    for folder in folders { if (try outside.GitHub.repo(homes.whole(folder))) is .Ok(repo) { known.push(repo) } }
+    let urls: Vec<str> = data.pulls_typed(text, known)
+    if urls.is_empty() { return data.PullsPage {} }
+    let found: outside.FoundPulls = match (try outside.GitHub.search(std.text.join(urls, " "))) {
+        .Ok(all) => all
+        .Err(why) => if why.fault == .NotFound { outside.FoundPulls {} } else { fail why.clone() }
+    }
+    data.PullsPage { rest: [data.PullRow { pull: pull.clone() } for pull in found.pulls], trouble: if found.why is .Some(why) { .Some(Passes.clean(why.why)) } else { .None } }
 }
 
 /// The threads of each app by itself. One that isn't on this Mac has none, and one that can't be read is named. It fails when no app

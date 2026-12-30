@@ -8,6 +8,8 @@ Review / Cards switch moves between the two views. Turning it off leaves the car
 ## What it shows
 
 - **Queue (left).** GitHub searches (default: `review-requested:@me`, editable in the sliders menu) plus PRs added by link.
+  A PR's number (`27731`, `#27731`, `web-app#27731`) or link in the search is looked up on GitHub, whoever is asked to review it: a pasted link
+  opens at once, and an open PR joins the queue. A bare number is looked for in the repos that the queue and your boards know.
   PRs you wrote stay out unless you added them by link (or turn on "Also show PRs I wrote" in the settings). Grouped by repo:
   click a repo to fold it, or its eye to hide the whole repo (a "hidden repos" link at the bottom brings them back). Each row
   has the author's avatar, the CI state, the review decision, the comment count and the PR's labels. The queue is read again

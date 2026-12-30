@@ -1,0 +1,20 @@
+/// What counts as the name of a pull request when somebody types it.
+namespace data
+
+test "a pull request is typed as its address, with its repository or as a number alone" {
+    for (text, wanted) in [
+        ("https://github.com/acme/Garden/pull/7/files?w=1#top", ("acme/Garden", 7u64)), (" github.com/acme/garden/pull/7 ", ("acme/garden", 7)), ("acme/garden#7", ("acme/garden", 7)), ("garden#7", ("garden", 7)), ("#27731", ("", 27731)), ("27731", ("", 27731))
+    ] { std.test.assert_eq(text, pull_typed(text), .Some(wanted.clone())) }
+    for text in ["", "#", "0", "7a", "7 8", "plan 7", "a/b/c#7", "a b#7", "7#8#9", "#-7", "2147483648", "99999999999999999999999", "https://github.com/acme/garden/issues/7", "https://example.com/acme/garden/pull/7", "acme\")/garden#7"] { std.test.assert_eq(text, pull_typed(text), .None) }
+}
+
+test "a number alone may be in each repository that is known, and an address is only itself" {
+    let known: Vec<str> = ["acme/garden", "acme/harbour", "ACME/Garden", "no owner", "a/b/c", "acme/bad name"]
+    std.test.assert_eq("a number", pulls_typed("#7", known), ["https://github.com/acme/garden/pull/7", "https://github.com/acme/harbour/pull/7"])
+    std.test.assert_eq("a repository's", pulls_typed("Harbour#7", known), ["https://github.com/acme/harbour/pull/7"])
+    std.test.assert_eq("one elsewhere", pulls_typed("sea/pond#7", known), ["https://github.com/sea/pond/pull/7"])
+    let review: str = "https://linear.app/acme/review/plan-the-pond-0123456789ab"
+    std.test.assert_eq("a review link of Linear's", pulls_typed(" $review", known), [review])
+    assert pulls_typed("the pond", known).is_empty() && pulls_typed("7", []).is_empty()
+    assert pulls_typed("7", ["acme/r$n" for n in 0..50]).len() == MOST_LOOKED_UP
+}
