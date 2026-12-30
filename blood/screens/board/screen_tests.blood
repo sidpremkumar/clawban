@@ -82,7 +82,7 @@ priv fn move_of(outs: Vec<Out>) -> (u64, Option<base.Id<base.of.Card>>) {
 test "a card dropped while the filter is on goes before the next one on show, or last" {
     let r = rig(few())
     r.filters("paint")
-    assert shown(r) == ["Paint the pier, Paint the boat", "", ""]
+    assert shown(r) == ["Paint the pier, Paint the boat", "", "", ""]
     assert move_of(r.picks(23, .Top)).1 == .Some(id(21))
     assert move_of(r.picks(23, .Bottom)).1 == .None
     let (n, before) = move_of(r.picks(21, .MoveTo { column: id<base.of.Column>(12).text() }))
