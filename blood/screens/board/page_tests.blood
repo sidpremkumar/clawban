@@ -334,3 +334,17 @@ test "a card named after a pasted pull request gets its title once GitHub answer
         assert new.named(id(5), now, page) == wanted
     }
 }
+
+test "Take Over on a card face requires a configured workspace on the board" {
+    let with_pr = data.CardRow { branch: .Some("feat/dock"), pulls: [pr(7)], ..with_agent(21, 12, "Paint", .Completed) }
+    let no_ws = page([with_pr.clone()])
+    assert !columns(no_ws, site())[1].cards[0].can_take_over
+
+    let with_t3 = page([with_pr.clone()])
+    with_t3.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p-1" }, project_title: "harbour", workspace_root: "/made-up/harbour" }))
+    assert columns(with_t3, site())[1].cards[0].can_take_over
+
+    let with_rex = page([with_pr])
+    with_rex.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/harbour", repo_title: "harbour" }))
+    assert columns(with_rex, site())[1].cards[0].can_take_over
+}

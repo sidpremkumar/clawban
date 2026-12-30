@@ -462,7 +462,11 @@ priv fn card_page_has_repo(page: Option<data.CardPage>) -> bool {
     let .Some(p) = page else { return false }
     (p.card.rex is .Some(x) && !x.value.repo_path.is_empty())
         || (p.card.t3 is .Some(x) && !x.value.workspace_root.is_empty())
-        || (p.card.agent is .Some(a) && a.value.worktree_path is .Some(w) && !w.trim().is_empty())
+        || card_page_has_worktree(p)
+}
+
+priv fn card_page_has_worktree(page: data.CardPage) -> bool {
+    page.card.agent is .Some(a) && a.value.worktree_path is .Some(w) && !w.trim().is_empty()
 }
 
 fn Home.board_repo_known(s: Home, board: base.Id<base.of.Board>) -> Option<bool> {
@@ -525,7 +529,7 @@ fn Home.branch_of(s: Home, item: data.ActionItem) -> str {
     ""
 }
 
-/// Resolves the 1-click "Boot & Try in Workshop" target when the item is tied to a card/PR/branch with a repo.
+/// Resolves the 1-click "Boot & Try in Workshop" target only when the item is tied to a card or board with a local repository.
 pub fn Home.try_target(s: Home, item: data.ActionItem) -> Option<TryTarget> {
     let branch = s.branch_of(item)
     let title = title_of(item)
@@ -537,6 +541,7 @@ pub fn Home.try_target(s: Home, item: data.ActionItem) -> Option<TryTarget> {
                 .None => row.agent.is_some() || !branch.is_empty() || !row.pulls.is_empty() || card_page_has_repo(cp)
             }
             if !repo_ok { return .None }
+            if cp is .Some(page) && branch.is_empty() && !card_page_has_worktree(page) { return .None }
             let pull_url = if s.pull_for(item) is .Some(p) { p.url.clone() } else { "" }
             .Some(TryTarget { card: .Some(row.id), board: .Some(row.board), branch, pull_url, title })
         }
@@ -546,17 +551,28 @@ pub fn Home.try_target(s: Home, item: data.ActionItem) -> Option<TryTarget> {
             let board = item.board_id
             let repo_ok = if board is .Some(bid) {
                 match s.board_repo_known(bid) { .Some(has) => has || card_page_has_repo(cp), .None => true }
-            } else { card_page_has_repo(cp) || !branch.is_empty() }
+            } else { card_page_has_repo(cp) }
             if !repo_ok { return .None }
+            if cp is .Some(page) && branch.is_empty() && !card_page_has_worktree(page) { return .None }
             let pull_url = if s.pull_for(item) is .Some(p) { p.url.clone() } else { "" }
             .Some(TryTarget { card: .Some(cid), board, branch, pull_url, title })
         }
         .Review { url, .. } => {
             let cid = s.card_id_of(item)
             let board: Option<base.Id<base.of.Board>> = if item.board_id.is_some() { item.board_id } else if cid is .Some(c) && s.boards.agents.find({ row => row.id == c }) is .Some(row) { .Some(row.board) } else { .None }
-            let has_repo = if board is .Some(bid) { s.board_repo_known(bid) ?? true } else { false }
-            if cid.is_none() && !has_repo && branch.is_empty() { return .None }
-            .Some(TryTarget { card: cid, board, branch, pull_url: url.clone(), title })
+            if cid is .Some(c) {
+                let cp = s.card_of(c)
+                let repo_ok = match board {
+                    .Some(bid) => match s.board_repo_known(bid) { .Some(has) => has || card_page_has_repo(cp), .None => true }
+                    .None => card_page_has_repo(cp)
+                }
+                if !repo_ok { return .None }
+                if cp is .Some(page) && branch.is_empty() && !card_page_has_worktree(page) { return .None }
+                return .Some(TryTarget { card: .Some(c), board, branch, pull_url: url.clone(), title })
+            }
+            let has_repo = board is .Some(bid) && s.board_repo_known(bid) == .Some(true)
+            if !has_repo { return .None }
+            .Some(TryTarget { card: .None, board, branch, pull_url: url.clone(), title })
         }
         _ => .None
     }
@@ -615,6 +631,8 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
             if !out.contains(.Card(cid)) { out.push(.Card(cid)) }
             let board: Option<base.Id<base.of.Board>> = if item.board_id.is_some() { item.board_id } else if s.boards.agents.find({ c => c.id == cid }) is .Some(c) { .Some(c.board) } else { .None }
             if board is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
+        } else if item.what is .Review { .. } && item.board_id is .Some(bid) && !out.contains(.Board(bid)) {
+            out.push(.Board(bid))
         }
         if s.pull_url_for(item) is .Some(url) {
             if !out.contains(.Pull(url.clone())) { out.push(.Pull(url.clone())) }
