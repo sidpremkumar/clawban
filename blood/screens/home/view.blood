@@ -394,6 +394,7 @@ fn sort_words(item: data.ActionItem) -> str { screens.sent.sort_of(item.what) }
 fn Home.behind(s: Home, item: data.ActionItem) -> str {
     let words: str = match item.what {
         .Question { question, .. } => question.context.clone() ?? ""
+        .Seat { says, .. } => if s.asked(item) is .Some(ask) { ask.text.clone() } else { says.clone() ?? "" }
         .Inbox(one) => one.detail.clone()
         .Card { row, .. } => if row.needs == .Some(.Failed) { row.failure.clone() ?? "" } else if s.asked(item) is .Some(ask) { ask.text.clone() } else { "" }
         .Approve { mission, .. } => if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
@@ -430,6 +431,9 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     if s.try_target(item) is .Some(target) {
         let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
         acts.push((lbl, .TryInWorkshop { key: key.clone() }))
+    }
+    if item.what is .Seat { .. } && s.asked(item) is .Some(ask) && ask.url is .Some(url) {
+        acts.push(("Open Page", .Show(.Page { url: url.clone() })))
     }
     if item.what is .Review { url, .. } {
         let sum_lbl = if s.is_summarizing(url) { "Summarizing…" } else if s.summary_of(url).is_some() { "Re-summarize" } else { "Summarize" }

@@ -56,8 +56,8 @@ fn PullScreen.checks_submit(mut s: PullScreen, page: data.PullPage) {
 }
 
 /// The part of a diff that has these lines, as places in `all`.
-priv fn part_with(all: Vec<DiffLine>, on: Lines) -> Option<(u64, u64)> {
-    let at = all.view_of().find_index({ line => line.place() == .Some((on.side, on.last)) })?
+priv fn part_with(all: Vec<kit.code.DiffLine>, on: Lines) -> Option<(u64, u64)> {
+    let at = all.view_of().find_index({ line => place_of(line) == .Some((on.side, on.last)) })?
     let (from, to) = (at, at)
     while from > 0 && !(all[from - 1].kind is .Part) { from -= 1 }
     while to < all.len() && !(all[to].kind is .Part) { to += 1 }
@@ -65,28 +65,28 @@ priv fn part_with(all: Vec<DiffLine>, on: Lines) -> Option<(u64, u64)> {
 }
 
 /// The same line, whatever its number is.
-priv fn is_like(a: DiffLine, b: DiffLine) -> bool {
+priv fn is_like(a: kit.code.DiffLine, b: kit.code.DiffLine) -> bool {
     a.text == b.text && match a.kind { .Part => b.kind is .Part, .Same { .. } => b.kind is .Same { .. }, .Added { .. } => b.kind is .Added { .. }, .Removed { .. } => b.kind is .Removed { .. }, .Note => b.kind is .Note }
 }
 
-priv fn is_same_part(a: Vec<DiffLine>, b: Vec<DiffLine>) -> bool {
+priv fn is_same_part(a: Vec<kit.code.DiffLine>, b: Vec<kit.code.DiffLine>) -> bool {
     if a.len() != b.len() { return false }
     for i in 0..a.len() { if !is_like(a[i], b[i]) { return false } }
     true
 }
 
 /// The whole part of the diff around lines that are picked, to find them by when the page is another one. Empty when they are outdated already.
-fn PullScreen.around(s: PullScreen, on: Lines) -> Vec<DiffLine> {
+fn PullScreen.around(s: PullScreen, on: Lines) -> Vec<kit.code.DiffLine> {
     if s.still_there(on) && s.file_of(on.path) is .Some(file) && part_with(s.files.lines[file], on) is .Some((from, to)) { s.files.lines[file].slice(from, to) } else { [] }
 }
 
 /// The same lines at the page's commit. They are where they were, or their whole part of the diff is unchanged and stands once somewhere
 /// else in the file. Anything less is left as it was, and shows as outdated.
-fn PullScreen.anchored(s: PullScreen, on: Lines, was: Vec<DiffLine>) -> Lines {
+fn PullScreen.anchored(s: PullScreen, on: Lines, was: Vec<kit.code.DiffLine>) -> Lines {
     if s.still_there(on) { return Lines { head: s.head(), ..on.clone() } }
     let .Some(file) = s.file_of(on.path) else { return on.clone() }
     if was.is_empty() { return on.clone() }
-    let all: view Vec<DiffLine> = s.files.lines[file]
+    let all: view Vec<kit.code.DiffLine> = s.files.lines[file]
     let found: Option<u64> = .None
     let i: u64 = 0
     while i < all.len() {
@@ -100,9 +100,9 @@ fn PullScreen.anchored(s: PullScreen, on: Lines, was: Vec<DiffLine>) -> Lines {
     }
     let .Some(start) = found else { return on.clone() }
     // Both stand at the same place in that part as before.
-    let place: Vec<Option<(data.DiffSide, u32)>> = [line.place() for line in was]
+    let place: Vec<Option<(data.DiffSide, u32)>> = [place_of(line) for line in was]
     let (.Some(a), .Some(b)) = (place.view_of().find_index({ one => one == .Some((on.side, on.first)) }), place.view_of().find_index({ one => one == .Some((on.side, on.last)) })) else { return on.clone() }
-    let (.Some((_, first)), .Some((_, last))) = (all[start + a].place(), all[start + b].place()) else { return on.clone() }
+    let (.Some((_, first)), .Some((_, last))) = (place_of(all[start + a]), place_of(all[start + b])) else { return on.clone() }
     Lines { first, last, read: s.reads_at(on.path, on.side, first, last), head: s.head(), ..on.clone() }
 }
 

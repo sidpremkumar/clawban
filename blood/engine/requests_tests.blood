@@ -136,6 +136,16 @@ test "an agent or a coordinator whose chat says something else of waiting reques
             let looks: Vec<data.Event> = if is_reason { [.Changed(.LookAtThread(text_id(thread)))] } else { [] }
             std.test.assert_eq(" at ", o.news(o.name, before, true).events == looks, true)
         }
+        // A waiting coordinator whose chat lists a different pending request triggers a look, throttled while unchanged.
+        o.found = [crew.Found { thread: text_id("captain"), status: .Some(.Waiting), needs_user: true, requests: [a_request("b-1", .Approval)] }]
+        let seat_steps: Vec<(i64, Vec<str>, bool)> = [(75_000i64, ["b-1"], false), (76_000, ["b-2"], true), (77_000, ["b-2"], false), (78_000, [], true)]
+        for (ms, ids, is_reason) in seat_steps {
+            let before: u64 = o.last()
+            let page: data.ChatPage = data.ChatPage { requests: [a_request(id, .Approval) for id in ids], thread: data.Thread { id: text_id("captain"), runtime: .T3, status: .Waiting, title: "Beds" } }
+            o.compare_chat(page, base.Moment { ms: AT.ms + ms })
+            let looks: Vec<data.Event> = if is_reason { [.Changed(.LookAtThread(text_id("captain")))] } else { [] }
+            std.test.assert_eq("seat at $ms", o.news(o.name, before, true).events == looks, true)
+        }
     }
 }
 
@@ -278,6 +288,35 @@ test "over the socket only the app gets what agents ask, and the MCP server does
             let _ = b.ask(listener, fd, .Hello { build: "7" })?
             assert b.ask(listener, fd, .Read(.Card(FIRST)))? is .Page(.Card(page)) && page.requests.len() == count
             assert b.ask(listener, fd, .Read(.Bridge))? is .Page(.Bridge(rows)) && rows[0].what is .Card { requests, .. } && requests.len() == count
+        }
+    }
+}
+
+test "over the socket only the app gets what coordinator seats ask on Bridge and NeedsYou, and non-App peers don't" {
+    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers, TestHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        seat_somebody(mut b.server.owner)
+        with_mission(mut b.server.owner, .Some("mate"))
+        let req: data.Request = a_request("m-1", .Question)
+        assert b.server.owner.grant(.Saw([
+            crew.Found { thread: text_id("mate"), status: .Some(.Waiting), needs_user: true, waiting_since: .Some(AT), waiting_request: .Some("Dig m-1?"), requests: [req] }
+        ]), AT) is .Done
+        b.server.owner.tell_waits()
+        assert b.server.owner.read(.NeedsYou)? is .Own(.NeedsYou(raw)) && raw.items.len() == 1 && raw.items[0].what is .Seat { requests, .. } && requests.is_empty()
+        for (program, count) in [(data.Program.App, 1u64), (.Server, 0)] {
+            let fd: std.os.Fd = b.joined(listener, .Some(program))?
+            defer std.sys.Net.close_quiet(move fd)
+            let _ = b.ask(listener, fd, .Hello { build: "7" })?
+            assert b.ask(listener, fd, .Read(.Bridge))? is .Page(.Bridge(rows)) && rows.len() == 1 && rows[0].what is .Seat { seat: .MissionMate(_), requests, .. } && requests.len() == count
+            if program == .App {
+                assert b.ask(listener, fd, .Read(.NeedsYou))? is .Page(.Own(.NeedsYou(page))) && page.items.len() == 1 && page.items[0].what is .Seat { seat: .MissionMate(_), requests, .. } && requests.len() == 1
+            } else {
+                assert b.ask(listener, fd, .Read(.NeedsYou))? is .Refused(_)
+            }
         }
     }
 }

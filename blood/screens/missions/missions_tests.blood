@@ -401,6 +401,7 @@ test "a folded mission keeps what it waits for in reach, and says what goes on" 
     r.page.missions[0].mission.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: r.page.missions[0].mission.plan_revision, summary: "Tighten error path", verdict: .NeedsWork }))
     r.page.missions[0].verdict = .Some(.NeedsWork)
     r.page.missions[0].next = [.SendBack, .ApproveAnyway]
+    r.board.seats = [data.SeatRow { seat: .Captain, status: .Some(.Idle) }]
     r.a.s.folded = true
     r.news()
     assert r.shows(data.KEEP_PLANNING) && r.shows(data.NEEDS_WORK_HELP) && !r.shows(data.SEND_BACK) && !r.shows(data.BLOCKED_HELP)

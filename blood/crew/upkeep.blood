@@ -49,6 +49,11 @@ struct Desk {
     is_live: Option<bool> = .None
     /// How it was when it was last seen, whenever that was.
     status: Option<data.AgentStatus> = .None, needs_user: bool = false
+    waiting_since: Option<base.Moment> = .None
+    waiting_request: Option<str> = .None
+    requests: Vec<data.Request> = []
+    /// It waits on the user and its requests haven't been read since it started waiting or T3 wrote to it.
+    owes_asks: bool = false
     /// Clawban did something with it, or its chat says something else than what is known.
     is_called: bool = false
     /// Until when something isn't tried again.
@@ -168,6 +173,7 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
         u.measured_at = .Some(now)
         u.measure(seen, is_time)
     }
+    u.hear_asks(all)
     u.report(all)
     if keys.is_empty() { return .None }
     let next: base.Moment = (u.looked_at ?? now).plus(EVERY)
@@ -176,9 +182,9 @@ pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> 
     .Some(if next.ms < soon.ms { next } else { soon })
 }
 
-/// How often T3 is asked for news beside the minute, if at all. That somebody asks stays on the board while the user is in another app.
+/// How often T3 is asked for news beside the minute, if at all. Any waiting coordinator on an open board stays on the fast pace.
 priv fn Upkeep.pace(u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>) -> Option<base.Span> {
-    if all.any({ one => u.shown == .Some(one.board) && one.in_t3() && u.desk(one.key()).needs_user }) { return .Some(if shown.is_some() { ASKED } else { ASKED_BEHIND }) }
+    if all.any({ one => one.in_t3() && u.desk(one.key()).needs_user }) { return .Some(if shown.is_some() { ASKED } else { ASKED_BEHIND }) }
     if all.any({ one => shown == .Some(one.board) }) { .Some(MEASURED) } else { .None }
 }
 
@@ -207,22 +213,22 @@ fn Upkeep.hear_news(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { o
     u.stamp = news.stamp.clone()
     for one in all {
         if news.threads is .Some(threads) { if !(threads.any { id => data.same_thread(id, one.who.thread_id) }) { continue } }
-        let _ = u.desks.modify(one.key(), { mut desk => desk.new_title = true; desk.new_words = true; desk.new_size = true; desk.new_state = true })
+        let _ = u.desks.modify(one.key(), { mut desk => desk.new_title = true; desk.new_words = true; desk.new_size = true; desk.new_state = true; desk.owes_asks = true })
     }
 }
 
-/// Looks at the threads of the board that is shown, those that still have to hear something, and captains whose title may be new.
+/// Looks at the threads of the board that is shown, any coordinator with fresh news, those that still have to hear something, and captains whose title may be new.
 fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>, now: base.Moment) needs { outside.Agents, Keeps } {
     u.desks.for_each_mut { _, mut desk => desk.at_work = .None; desk.is_live = .None }
     // Rex is asked by itself, so that neither app hides how those in the other one are.
-    let in_rex: Vec<Worker> = [one.clone() for one in all if !one.in_t3() && shown == .Some(one.board)]
+    let in_rex: Vec<Worker> = [one.clone() for one in all if !one.in_t3()]
     if !in_rex.is_empty() { u.take_in(in_rex, outside.Agents.look([one.who.thread_id.clone() for one in in_rex]) ?? []) }
     let there: Vec<Worker> = [one.clone() for one in all if one.in_t3()]
     let asked: Vec<Worker> = []
     for one in there {
         let desk: Desk = u.desk(one.key())
         let is_behind: bool = u.shown == .Some(one.board) && (one.who.instructions_version ?? 0) < data.INSTRUCTIONS
-        if shown == .Some(one.board) || is_behind || (one.seat == .Captain && desk.new_title && !desk.is_held(.Title, now)) { asked.push(one.clone()) }
+        if shown == .Some(one.board) || desk.new_state || is_behind || (one.seat == .Captain && desk.new_title && !desk.is_held(.Title, now)) { asked.push(one.clone()) }
     }
     if asked.is_empty() { return }
     let sights: Vec<outside.Sight> = u.judged(there, asked, now) ?? {
@@ -247,9 +253,8 @@ priv fn Upkeep.look_after_news(mut u: Upkeep, all: Vec<Worker>, shown: Option<ba
     u.take_in([new[i].clone() for i in there], [sights[i].clone() for i in there])
 }
 
-priv fn Upkeep.has_news(u: Upkeep, one: Worker, shown: Option<base.Id<base.of.Board>>) -> bool {
-    let desk: Desk = u.desk(one.key())
-    desk.new_state && (desk.is_called || (u.shown == .Some(one.board) && (shown.is_some() || desk.needs_user)))
+priv fn Upkeep.has_news(u: Upkeep, one: Worker, _shown: Option<base.Id<base.of.Board>>) -> bool {
+    u.desk(one.key()).new_state
 }
 
 /// Only one in T3 counts as at work or not: nobody in Rex is told anything here.
@@ -264,15 +269,48 @@ fn Upkeep.take_in(mut u: Upkeep, asked: Vec<Worker>, sights: Vec<outside.Sight>)
                     if in_t3 { desk.at_work = .Some(agent.status.is_active()) }
                     desk.is_live = .Some(agent.is_live())
                     desk.status = .Some(agent.status)
-                    desk.needs_user = agent.needs_input()
+                    let asks_now: bool = agent.needs_input()
+                    if asks_now {
+                        if !desk.needs_user || desk.waiting_request != agent.waiting_request { desk.owes_asks = true }
+                        desk.waiting_since = agent.updated_at
+                        desk.waiting_request = agent.waiting_request.clone()
+                    } else {
+                        desk.waiting_since = .None
+                        desk.waiting_request = .None
+                        desk.requests = []
+                        desk.owes_asks = false
+                    }
+                    desk.needs_user = asks_now
                 }
                 .Gone => {
                     desk.missed += 1
                     desk.is_live = .None
-                    if desk.missed > 1 { desk.status = .Some(.Missing); desk.needs_user = false }
+                    if desk.missed > 1 {
+                        desk.status = .Some(.Missing)
+                        desk.needs_user = false
+                        desk.waiting_since = .None
+                        desk.waiting_request = .None
+                        desk.requests = []
+                        desk.owes_asks = false
+                    }
                 }
                 .Unread(_) => {}
             }
+        })
+    }
+}
+
+/// Reads the pending requests of each T3 coordinator that waits on the user, once when it starts waiting and again after new T3 writes.
+priv fn Upkeep.hear_asks(mut u: Upkeep, all: Vec<Worker>) needs { outside.Agents } {
+    for one in all {
+        if !one.in_t3() { continue }
+        let key: str = one.key()
+        let desk: Desk = u.desk(key)
+        if !desk.needs_user || !desk.owes_asks { continue }
+        let page: data.ChatPage = outside.Agents.chat(one.who.thread_id, 1, .None) catch { outside.Failed { .. } => { continue } }
+        let _ = u.desks.modify(key, { mut d =>
+            d.owes_asks = false
+            d.requests = page.requests.clone()
         })
     }
 }
@@ -486,7 +524,10 @@ fn Upkeep.report(mut u: Upkeep, all: Vec<Worker>) needs { Keeps } {
     for one in all {
         let desk: Desk = u.desk(one.key())
         if desk.filled.is_none() && desk.status.is_none() { continue }
-        found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, status: desk.status, needs_user: desk.needs_user })
+        found.push(Found {
+            thread: one.who.thread_id.clone(), filled: desk.filled, status: desk.status, needs_user: desk.needs_user
+            waiting_since: desk.waiting_since, waiting_request: desk.waiting_request.clone(), requests: desk.requests.clone()
+        })
     }
     if found == u.found { return }
     Keeps.saw(found)
@@ -519,7 +560,7 @@ priv fn Upkeep.hear_calls(mut u: Upkeep, news: data.News) {
         let .Changed(.LookAtThread(thread)) = event else { continue }
         let key: str = data.thread_key(thread)
         if !u.desks.contains(key) { continue }
-        let _ = u.desks.modify(key, { mut desk => desk.new_state = true; desk.is_called = true })
+        let _ = u.desks.modify(key, { mut desk => desk.new_state = true; desk.owes_asks = true; desk.is_called = true })
         u.is_called = true
     }
 }

@@ -5,7 +5,7 @@ namespace screens.bridge
 /// None too for an agent whose question isn't known here. Then it is answered in its app.
 fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<screens.sent.Ask> {
     match row.what {
-        .Question { .. } => screens.sent.question_ask(row.what)
+        .Question { .. } | .Seat { .. } => screens.sent.question_ask(row.what)
         .Card { row: card, requests } => if card.needs != .Some(.Answer) { .None } else if requests.is_empty() && s.page_of(card.id) is .Some(page) { screens.sent.ask_of(page.requests, card.thread) } else { screens.sent.ask_of(requests, card.thread) }
         _ => .None
     }
@@ -22,6 +22,7 @@ fn Bridge.forget(mut s: Bridge) {
 priv fn Bridge.still_asks(s: Bridge, t: screens.sent.Typed) -> bool {
     let .Some(row) = s.item(t.key) else { return false }
     if s.asked(row) is .Some(ask) { return ask.is_for(t) }
+    if !t.secret && row.what is .Seat { thread, .. } { return thread.text == t.who }
     !t.secret && row.what is .Card { row: card, .. } && card.needs == .Some(.Answer) && screens.sent.name_of(card.thread) == t.who
 }
 
@@ -43,7 +44,7 @@ fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cm
 priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: screens.sent.Ask, said: screens.sent.Said) {
     let key = key_of(row)
     match row.what {
-        .Question { .. } => if screens.sent.answer_of(row.what, said) is .Some(answer) { s.asks(key, answer, ask.id) }
+        .Question { .. } | .Seat { .. } => if screens.sent.answer_of(row.what, said, ask.id) is .Some(answer) { s.asks(key, answer, ask.id, ask.kind == .Secret) }
         .Card { row: card, .. } => if card.thread is .Some(thread) { s.asks(key, .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }), ask.id, ask.kind == .Secret) }
         _ => {}
     }
@@ -85,7 +86,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
     let (key, place, ask) = (key_of(row), place_of(row), s.asked(row))
     // The agent's app is on the Mac. A phone has its chat.
     let on_phone = t.device is .IPhone
-    let (open, app): (str, str) = match place { .Mission { .. } => ("Open Mission", ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => { let app: str = if is_rex { "Rex" } else { "T3 Code" }; (if on_phone { "Open Chat" } else { "Open in $app" }, app) }, .Pull { .. } => ("Open Pull Request", ""), _ => ("Open Card", "") }
+    let (open, app): (str, str) = match place { .Mission { .. } => ("Open Mission", ""), .Seat { seat, .. } => (match seat { .Captain => "Open Captain", .Minion => "Open Minion", .MissionMate(_) => "Open Mission" }, ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => { let app: str = if is_rex { "Rex" } else { "T3 Code" }; (if on_phone { "Open Chat" } else { "Open in $app" }, app) }, .Pull { .. } => ("Open Pull Request", ""), _ => ("Open Card", "") }
     let look = if ask is .Some(it) { s.sent.look(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
     look.room = s.inside()
     draw_form(mut v, t) { mut v =>
@@ -100,7 +101,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         if row.what is .Inbox(_) { v.scope("drawn", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
         if row.what is .Continue { mission, stages, .. } { for words in s.stages_of(mission, stages) { v.text("stage-$words", words, t.words(mut v, .Body, .TextDim)) } }
         if ask is .Some(it) {
-            if row.what is .Card { .. } { v.text("asks", it.text, t.words(mut v, .Body, .Text)) }
+            if row.what is .Card { .. } | .Seat { .. } { v.text("asks", it.text, t.words(mut v, .Body, .Text)) }
             if it.kind != .Link {
                 let words: ui.TextField = if s.sent.draft(key, it.id) is .Some(typed) { typed.words } else { ui.TextField {} }
                 kit.form(mut v, "ask-${it.id}", if it.kind == .Secret { "The secret" } else { "Your answer" }, words, look, t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })

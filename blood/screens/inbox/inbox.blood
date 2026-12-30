@@ -309,6 +309,7 @@ priv fn Inbox.forget(mut s: Inbox) {
 /// Whether that is still asked. While its agent waits and nobody knows yet with what, as after a start or an answer, words for a plain question stay.
 priv fn Inbox.still_asks(s: Inbox, t: screens.sent.Typed) -> bool {
     if s.ask(t.key) is .Some(it) { return it.is_for(t) }
+    if !t.secret && s.need(t.key) is .Some(item) && item.what is .Seat { thread, .. } { return thread.text == t.who }
     !t.secret && s.agent(t.key) is .Some(card) && screens.sent.name_of(card.thread) == t.who
 }
 
@@ -385,7 +386,7 @@ priv fn Inbox.heard(mut s: Inbox, key: str, ask: str, move what: kit.FormIn) {
         s.use_form(key)
         let .Some(said) = s.sent.hears(key, it, move what) else { return }
         if s.need(key) is .Some(item) {
-            if screens.sent.answer_of(item.what, said) is .Some(command) { s.asks_for(key, command, ask) }
+            if screens.sent.answer_of(item.what, said, ask) is .Some(command) { s.asks_for(key, command, ask, it.kind == .Secret) }
         } else if s.agent(key) is .Some(card) && card.thread is .Some(thread) {
             s.asks_for(key, .Agent(.Answer { thread: thread.clone(), request: ask.clone(), picked: said.picked, text: said.text, each: said.each }), ask, it.kind == .Secret)
         } else if s.item(key) is .Some(row) {

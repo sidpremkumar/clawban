@@ -56,11 +56,11 @@ namespace data
 /// Single authoritative turn/gate function for mission plan approval.
 pub fn Mission.plan_attention(m: Mission, has_minion: bool, lead: Lead) -> PlanAttention {
     if m.phase != .Approve || !m.questions.is_empty() { return .None }
-    if m.stages.is_empty() { return .SendBack { blocked: false } }
     if m.counted_verdict() is .Some(verdict) && verdict != .Pass {
         let blocked = verdict == .Blocked
         return if !lead.has_stopped() { .MateRevising { blocked } } else { .SendBack { blocked } }
     }
+    if m.stages.is_empty() { return .None }
     if has_minion && !m.is_reviewed() { return .InReview }
     .Approve
 }

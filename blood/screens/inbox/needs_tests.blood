@@ -109,3 +109,17 @@ test "what a coordinator still has comes once its time is over, and the tray ove
     r.press("Inbox: 1 to settle")
     assert r.says().split("Weed the path").len() == 3
 }
+
+test "a mission mate's question shows in the board Inbox and tray, answers inline, and opens its mission" {
+    let r = rig([])
+    let req: data.Request = data.Request { id: "r-mate", kind: .Question, text: "Which green PRs should I approve?", choices: [data.InboxOption { label: "All 5 PRs" }, data.InboxOption { label: "Only DDL" }] }
+    let seat_item: data.ActionItem = need(1, "seat:mission:m-61", .Unblock, .Seat {
+        seat: .MissionMate(id(61)), title: "Intelligence V1", thread: base.TextId { text: "mm-1" }, says: .Some("Which green PRs should I approve?"), requests: [req]
+    })
+    r.needs([seat_item])
+    assert r.in_order(["To settle, 1", "Intelligence V1", "Mission mate · Which green PRs should I approve?", "All 5 PRs"]) && r.a.s.waiting() == 1 && r.a.s.has_tray()
+    r.press("All 5 PRs")
+    assert r.sent() == [(.Agent(.Answer { thread: base.TextId { text: "mm-1" }, request: "r-mate", picked: ["All 5 PRs"], text: .None }), false)]
+    r.press("Open Mission")
+    assert r.shown() == [.Mission { board: id(1), mission: id(61) }]
+}

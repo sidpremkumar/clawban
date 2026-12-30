@@ -136,6 +136,19 @@ test "missions that wait on the user come first, in the board's order" {
     assert r.has("A build, Build, needs work") && !r.has("A build, Build, blocked")
 }
 
+test "a mission whose mate is waiting on a native prompt sorts first and shows the asks badge" {
+    let all: Vec<data.MissionRow> = [mission(20, "Quiet build"), mission(21, "Analytics v0")]
+    let mate_waits: data.BridgeRow = waits(.Seat {
+        seat: .MissionMate(id(21)), title: "Analytics v0", thread: base.TextId { text: "mate-21" }
+        says: .Some("Approve all 5 PRs?"), requests: [data.Request { id: "r-1", kind: .Question, text: "Approve all 5 PRs?" }]
+    })
+    let r = rig(all, [], [mate_waits])
+    same(r.titles(), "Analytics v0, Quiet build")
+    assert r.has("Up next: Answer 1 question, Analytics v0")
+    assert r.has("Analytics v0, Build, asks")
+    assert r.has("Quiet build, Build")
+}
+
 test "what waits is open, what is in motion or finished is folded, and a press turns it" {
     let all: Vec<data.MissionRow> = [mission(20, "Harbour wall"), mission(21, "Old", .Done, 0, 9), mission(22, "New", .Done, 0, 1)]
     let cards: Vec<data.CardRow> = [card(4, "Runs"), card(5, "Broke", .Failed, .Some(.Failed)), card(6, "Asks", .Waiting, .Some(.Answer))]

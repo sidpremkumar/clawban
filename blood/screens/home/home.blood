@@ -23,6 +23,8 @@ priv const CAUGHT: str = "caught-up"
     /// The chat of the card's agent.
     Chat(base.Id<base.of.Card>)
     Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    /// A board's captain, minion or mission mate chat.
+    Seat { board: base.Id<base.of.Board>, seat: data.Seat }
     Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
     /// The app the card's agent runs in.
     App { card: base.Id<base.of.Card> }
@@ -347,7 +349,7 @@ priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
             return .None
         }
         .Some(.Mission(mid)) => {
-            if waiting.find({ one => match one.what { .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => mission == mid, _ => false } }) is .Some(found) { return .Some(key_of(found)) }
+            if waiting.find({ one => match one.what { .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => mission == mid, .Seat { seat: .MissionMate(mission), .. } => mission == mid, _ => false } }) is .Some(found) { return .Some(key_of(found)) }
             if waiting.find({ one => one.what is .Card { row, .. } && row.mission == .Some(mid) }) is .Some(found) { return .Some(key_of(found)) }
             return .None
         }
@@ -362,6 +364,7 @@ priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
         }
         .Some(.Thread(tid)) => {
             if waiting.find({ one => one.what is .Card { row, .. } && row.thread is .Some(t) && data.same_thread(t, tid) }) is .Some(found) { return .Some(key_of(found)) }
+            if waiting.find({ one => one.what is .Seat { thread, .. } && data.same_thread(thread, tid) }) is .Some(found) { return .Some(key_of(found)) }
             let .Some(bid) = target.board else { return .None }
             let on_board: Vec<data.ActionItem> = [one.clone() for one in waiting if one.board_id == .Some(bid)]
             if on_board.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
@@ -419,10 +422,15 @@ pub fn Home.is_focused_on(s: Home, place: data.Place) -> bool {
         .Card(cid) => s.card_id_of(item) == .Some(cid)
         .Mission(mid) => match item.what {
             .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => mission == mid
+            .Seat { seat: .MissionMate(mission), .. } => mission == mid
             .Card { row, .. } => row.mission == .Some(mid)
             _ => false
         }
-        .Thread(tid) => item.what is .Card { row, .. } && row.thread is .Some(t) && data.same_thread(t, tid)
+        .Thread(tid) => match item.what {
+            .Card { row, .. } => row.thread is .Some(t) && data.same_thread(t, tid)
+            .Seat { thread, .. } => data.same_thread(thread, tid)
+            _ => false
+        }
         .Canvas(_) => false
     }
 }
@@ -602,6 +610,9 @@ fn Home.thread_for(s: Home, item: data.ActionItem) -> Option<base.TextId<base.of
     if item.what is .Card { row, .. } {
         return if row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
     }
+    if item.what is .Seat { thread, runtime, .. } {
+        return if runtime == .T3 && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
+    }
     if s.card_id_of(item) is .Some(cid) {
         if s.card_of(cid) is .Some(cp) {
             if cp.card.agent is .Some(agent) && agent.value.can_chat() { return .Some(agent.value.thread_id.clone()) }
@@ -643,6 +654,7 @@ priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
         if item.board_id is .Some(board) {
             let needs_mission = match item.what {
                 .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } => true
+                .Seat { seat: .MissionMate(_), .. } => true
                 .Card { row, .. } => row.mission.is_some()
                 _ => false
             }
@@ -1054,7 +1066,7 @@ fn Home.desk_whole_id(s: Home, key: str) -> ui.Id { s.pane_id().child("rows").ch
 /// What answers the item here, if it asks something that can be answered here.
 fn Home.asked(_s: Home, item: data.ActionItem) -> Option<screens.sent.Ask> {
     match item.what {
-        .Question { .. } => screens.sent.question_ask(item.what)
+        .Question { .. } | .Seat { .. } => screens.sent.question_ask(item.what)
         .Inbox(one) => {
             let pick: Option<u64> = if one.pick is .Some(at) { .Some(at.to_u64()) } else { .None }
             let choices: Vec<kit.Choice> = [kit.Choice { text: one.options[i].value.label.clone(), title: one.options[i].value.label.clone(), detail: one.options[i].value.detail.clone() ?? "", recommended: pick == .Some(i) } for i in 0..one.options.len()]
@@ -1073,6 +1085,7 @@ fn place_of(item: data.ActionItem) -> Place {
         .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) }
         .Inbox(one) => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
+        .Seat { seat, .. } => if item.board_id is .Some(board) { match seat { .MissionMate(mission) => .Mission { board, mission }, _ => .Seat { board, seat } } } else { .Page { url: "" } }
         .Review { url, .. } => .Pull { url: url.clone() }
         .Gate { gate, .. } => .Board(gate.board)
     }
@@ -1416,7 +1429,7 @@ priv fn words_of(said: screens.sent.Said) -> str { if said.picked.is_empty() { s
 
 priv fn Home.answers(mut s: Home, item: data.ActionItem, ask: screens.sent.Ask, said: screens.sent.Said) {
     let command: data.Command = match item.what {
-        .Question { .. } => if screens.sent.answer_of(item.what, said) is .Some(answer) { answer } else { return }
+        .Question { .. } | .Seat { .. } => if screens.sent.answer_of(item.what, said, ask.id) is .Some(answer) { answer } else { return }
         .Inbox(one) => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words_of(said), on_own: false }) } else { return }
         .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
         _ => return
