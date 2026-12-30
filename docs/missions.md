@@ -172,6 +172,9 @@ A mission's tab shows that mission's own chat, not the board captain's:
 
 ### The message board
 
+What you answer in one place counts everywhere: an answer to a card's agent, an Inbox item, a mission's question or a mate's own
+prompt also goes to the board's captain, who then doesn't ask you the same again. Approvals and secrets don't.
+
 The captain and the mates talk through a message board per board. A mission's mate posts status,
 hand-offs and questions for the board's captain with `clawban_post_to_board`; the
 board's captain writes to a mission's mate with `clawban_tell_mission_mate`. The

@@ -149,6 +149,25 @@ test "an agent or a coordinator whose chat says something else of waiting reques
     }
 }
 
+test "what the user answered a mission's mate or the minion goes to the board's captain, and no approval or secret does" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        // Whose question it is, its kind, what was said, and whether the captain hears it.
+        let cases: Vec<(str, data.RequestKind, str, bool)> = [
+            ("minion", .Question, "Clay", true), ("minion", .Approval, "Approve", false), ("minion", .Secret, "s3cr3t", false), ("minion", .Question, "", false), ("captain", .Question, "Clay", false), ("t", .Question, "Clay", false)
+        ]
+        for (thread, kind, said, hears) in cases {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            o.boards.value.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: text_id("minion") }))
+            o.found = [crew.Found { thread: text_id(thread), status: .Some(.Waiting), needs_user: true, requests: [a_request("a-1", kind)] }]
+            assert o.grant(.Answering { thread: text_id(thread), request: "a-1", went: false }, AT) is .Done && letters(o).is_empty()
+            assert o.grant(.Answering { thread: text_id(thread), request: "a-1", went: true, said: said.clone() }, AT) is .Done
+            std.test.assert_eq("$thread $said", letters(o).len(), if hears { 1 } else { 0 })
+            if hears { assert letters(o)[0].seat == .Captain && texts(o)[0].starts_with("[Clawban] The user answered a question of the board's minion: \"Dig a-1?\" -> \"Clay\".") }
+        }
+    }
+}
+
 /// Answers that request of `t` as it is done outside, and gives why it failed, "" when it didn't.
 priv fn answers(owner: Shared<std.sync.Mutex<Owner>>, state: Shared<std.sync.Mutex<outside.Known>>, request: str, by_user: bool) -> str needs { Rules, Saves, files.Notes } fails { data.Gone } {
     provide { Its(owner), ItsChairs(owner, .Nothing), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, NobodyWaits, Notes(state) } {

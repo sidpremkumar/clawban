@@ -22,6 +22,9 @@ fn answered(m: data.Mission, d: data.Decision) -> str {
     "[Clawban] Decision D${d.number} on mission \"${base.noted(m.title)}\" (the user's words): ${base.in_a_line(d.question)} -> ${d.answer}"
 }
 
+/// The same for the board's captain, when the mission has its own mate.
+fn known_elsewhere(told: str) -> str { "$told\n(The mission's mate has it and acts on it. Take it as said to you too: don't ask the user the same again, and there is nothing to pass on.)" }
+
 /// The user's own words in the place of what the mate assumed.
 fn assumed_anew(m: data.Mission, old: str, new: str) -> str {
     let now: str = if new.trim().is_empty() { "Don't assume it any more." } else { "Now: ${base.noted(new, SAID_MOST)}" }

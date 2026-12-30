@@ -444,7 +444,10 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             // A decision is part of what the approval freezes. A plan with an open question comes only from an older file.
             if step.by != .User && m.phase == .Approve { fail no("The plan waits for the user's approval, so only they answer now, on the question's card.", m.title) }
             let at: u64 = answer(mut m, question, words, voice(step.by), step.now.seen.at)?
-            step.tell(m, answered(m, m.decisions[at].value))
+            let told: str = answered(m, m.decisions[at].value)
+            step.tell(m, told)
+            // The captain would ask the user the same again.
+            if m.has_mate() && step.board.captain.is_some() && !(step.by is .Captain { .. }) { step.tell_captain(known_elsewhere(told)) }
         }
         .Edit { edits, .. } => {
             if step.by != .User { check_waiting(m, edits)? }

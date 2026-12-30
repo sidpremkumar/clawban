@@ -290,9 +290,12 @@ priv fn agent_does(command: data.AgentCommand, by: bool) needs { outside.Agents,
         .Unsend { thread, message } => outside.Agents.act(thread, .Unsend { message: message.clone() }, by)?
         .Push { thread, message, deliver } => outside.Agents.act(thread, .Push { message: message.clone(), deliver }, by)?
         .Answer { thread, request, picked, text, each } => {
-            Chairs.answering(thread, request, false)?
+            Chairs.answering(thread, request, false, "")?
             outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone(), each: each.clone() }, by)?
-            let _ = (try Chairs.answering(thread, request, true)).is_ok()
+            let said: Vec<str> = picked.clone()
+            for one in each { if !one.trim().is_empty() { said.push(one.clone()) } }
+            if text is .Some(words) && !words.trim().is_empty() { said.push(words.clone()) }
+            let _ = (try Chairs.answering(thread, request, true, std.text.join(said, "; "))).is_ok()
         }
         .Stop { thread } => outside.Agents.act(thread, .Stop, by)?
         .Show { thread } => outside.Agents.act(thread, .Show, by)?

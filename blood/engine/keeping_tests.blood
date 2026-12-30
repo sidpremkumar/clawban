@@ -230,7 +230,9 @@ test "a mission mate or captain waiting on a prompt enters NeedsYou and clears i
             && app_page.items[0].what is .Seat { seat: .MissionMate(mid), requests: mate_reqs, .. } && mid == MISSION && mate_reqs == [req]
             && app_page.items[1].what is .Seat { seat: .Captain, requests: cap_reqs, .. } && cap_reqs == [cap_req]
         // Answering the mate's request hides it from NeedsYou and clears its seat dot right away.
-        assert o.grant(.Answering { thread: text_id("mate"), request: "r-1", went: true }, later(2)) is .Done
+        assert o.grant(.Answering { thread: text_id("mate"), request: "r-1", went: true, said: "Yes" }, later(2)) is .Done
+        // Its board's captain hears what they said.
+        assert letters(o).len() == 1 && letters(o)[0].seat == .Captain && texts(o)[0].contains("the mate of mission \"") && texts(o)[0].contains("\"Approve all 5 PRs?\" -> \"Yes\"")
         o.tell_waits()
         let after: data.NeedsYouPage = o.needs_you()
         assert after.total == 1 && after.items[0].what is .Seat { seat: .Captain, .. }
