@@ -144,7 +144,10 @@ test "NeedsWork SendBack renders Keep planning copy without Approve" {
     it.what = .SendBack { mission: id, title: "Raise the beds", revision: 2, blocked: false }
     f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
     a.gets(f)
-    assert a.says().contains(data.PLAN_NEEDS_WORK) && a.says().contains(data.KEEP_PLANNING) && !a.says().contains("Approve")
+    // Another mission in progress may be at "Approve": what counts is that this one has no such button.
+    let words = a.says()
+    assert words.contains(data.PLAN_NEEDS_WORK) && words.contains(data.KEEP_PLANNING)
+    for button in ["Approve, button", "Approve plan", "Approve anyway"] { assert !words.contains(button) }
 }
 
 test "without an engine it keeps what it has and sends nothing" {

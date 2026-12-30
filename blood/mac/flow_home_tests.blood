@@ -636,6 +636,21 @@ test "Home's inline card chat shows Reset Loop & Resume when loop-paused and dis
     }
     r.brings(.Board(board_id), .Board(bpage))
     r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
+    // The card opens as Work has it, with the same strip over its chat.
+    assert r.a.window.side.on is .Home && r.a.window.home.task == .Some(.Card(worker_id))
+    assert r.says("Loop paused") && r.says("3x CI") && r.says("PR #14 checks failing") && r.says("Reset Loop & Resume")
+    let _ = r.commands()
+    r.press("Reset Loop & Resume")
+    let of_task = r.commands()
+    assert of_task.len() == 1 && of_task[0].1 == .Agent(.ResetLoop { card: worker_id }) && r.a.window.side.on is .Home
+    r.press("Reset Loop & Resume")
+    assert r.commands().is_empty()
+    r.came(.Ended { n: of_task[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+
+    // A T3 thread that belongs to the card opens as a chat in the graph's place.
+    r.press("Back to graph")
+    r.a.window.home.chat = .Some(HomeChat { board: board_id, thread: base.TextId { text: "t-h-worker" }, title: "Rotate the lamps", who: "T3 thread", place: "card ${worker_id.text()}", card: .Some(worker_id) })
+    r.hear(.Front { is: true })
     assert r.a.window.side.on is .Home && r.a.window.home_talk().is_some()
     assert r.says("Loop paused") && r.says("3x CI") && r.says("PR #14 checks failing") && r.says("Reset Loop & Resume")
 
