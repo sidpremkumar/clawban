@@ -508,7 +508,38 @@ test "the button in a card's corner opens the menu of the columns, which moves t
     let r = rig(few())
     let outs = r.does(.Board(.Moves { at: board.Slot { col: 0, ix: 0 } }))
     assert outs.len() == 1 && outs[0] is .Menu { of: .Move(at), .. } && at == board.Slot { col: 0, ix: 0 }
-    assert r.s.menu<In>(.Move(board.Slot { col: 0, ix: 0 }), { move what => what }).lines().contains("Doing")
+    let move_lines = r.s.menu<In>(.Move(board.Slot { col: 0, ix: 0 }), { move what => what }).lines()
+    assert move_lines.contains("Doing") && move_lines.contains("Done")
+    let card_lines = r.s.menu<In>(.Card(board.Slot { col: 0, ix: 0 }), { move what => what }).lines()
+    assert card_lines.contains("Mark as Done") && card_lines.contains("Done")
+}
+
+test "a card can be marked done while the Done column is hidden, and comes back if the move is refused" {
+    let r = rig(few())
+    assert !r.s.site.shows_done && shown(r).len() == 3
+    let done_col = id<base.of.Column>(14)
+    let outs = r.picks(21, .MoveTo { column: done_col.text() })
+    assert outs == [Out.Do { n: 1, command: .Card(.Move { card: id(21), column: done_col, before: .None }) }]
+    assert !r.s.site.shows_done && shown(r)[0] == "Rope for the pier, Paint the boat"
+    // A refused move restores the card cleanly.
+    r.ends(1, no())
+    assert shown(r)[0] == "Paint the pier, Rope for the pier, Paint the boat"
+    // Also works when the Done column is explicitly hidden in Board Settings.
+    r.p.board.columns[3].value.hidden = true
+    r.news()
+    assert r.s.menu<In>(.Card(board.Slot { col: 0, ix: 0 }), { move what => what }).lines().contains("Mark as Done")
+    let outs = r.picks(21, .MoveTo { column: done_col.text() })
+    assert outs == [Out.Do { n: 2, command: .Card(.Move { card: id(21), column: done_col, before: .None }) }]
+    r.ends(2, .Done)
+    let .Some(fresh) = r.wants() else { assert false; return }
+    r.p.cards[0].column = done_col
+    r.fresh(fresh)
+    assert !r.s.site.shows_done && shown(r)[0] == "Rope for the pier, Paint the boat"
+    // When Done is shown, a card already in Done does not offer Mark as Done.
+    r.p.board.columns[3].value.hidden = false
+    r.news()
+    let _ = r.does(.Option(.ShowDone { is: true }))
+    assert shown(r).len() == 4 && !r.s.menu<In>(.Card(board.Slot { col: 3, ix: 0 }), { move what => what }).lines().contains("Mark as Done")
 }
 
 test "Home's way to a board's agents opens its list of those at work once the board is on show, and only once" {

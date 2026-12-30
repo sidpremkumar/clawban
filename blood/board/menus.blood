@@ -12,6 +12,9 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     if !b.has_card(at) { return m }
     let card = b.cols[at.col].cards[at.ix]
     m.item("Rename", send(about(card.id, .Rename)))
+    if !(b.cols[at.col].done && !b.cols[at.col].canceled) {
+        if b.done_column() is .Some(done) { m.item("Mark as Done", send(about(card.id, .MoveTo { column: done.id }))) }
+    }
     m.begin("Move to")
     b.columns_for(mut m, at, send)
     m.line()
@@ -63,9 +66,24 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     m
 }
 
+/// The columns a card can move to: all columns of the board when provided, else those on show.
+priv fn Board.move_columns(b: Board) -> Vec<MoveColumn> {
+    if !b.around.columns.is_empty() { return b.around.columns.clone() }
+    [MoveColumn { id: c.id.clone(), title: c.title.clone(), done: c.done && !c.canceled } for c in b.cols]
+}
+
+/// The column "Mark as Done" sends a card to: an unhidden Done column first, else any Done column.
+priv fn Board.done_column(b: Board) -> Option<MoveColumn> {
+    let all = b.move_columns()
+    if all.find({ c => c.done && !c.hidden }) is .Some(shown) { return .Some(shown) }
+    all.find({ c => c.done })
+}
+
 /// The columns, of which the card is in one.
 priv fn Board.columns_for<Msg>(b: Board, mut m: shell.Menu<Msg>, at: Slot, send: |In| -> Msg) {
-    for c in b.cols { m.choice(c.title, send(about(b.cols[at.col].cards[at.ix].id, .MoveTo { column: c.id.clone() })), c.id == b.cols[at.col].id) }
+    let card = b.cols[at.col].cards[at.ix].id
+    let here = b.cols[at.col].id
+    for c in b.move_columns() { m.choice(c.title, send(about(card, .MoveTo { column: c.id.clone() })), c.id == here) }
 }
 
 /// The same alone, from the button on the card's face.
