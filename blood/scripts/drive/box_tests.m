@@ -387,6 +387,17 @@ int main(void) {
         bool heard = shell_composer_heard(1, 1) == TEXT;
         check("another theme and zoom reach a half-written draft, and its height is told",
             [NSString stringWithFormat:@"ink %.0f, higher %d, told %d", ink(), shell_composer_height(1, 1) > low, heard], @"ink 1, higher 1, told 1");
+        // `NSTextView.font` is the first letter's, so a draft that begins with code must not take its size from there.
+        g_box.string = @"`a` b";
+        uint32_t code[] = { 0, 3, 1 };
+        for (int i = 0; i < 5; i++) {
+            shell_composer_looks(1, 1, code, 3);
+            [g_box setSelectedRange:NSMakeRange(g_box.string.length, 0)];
+            [g_box insertText:@"c" replacementRange:NSMakeRange(NSNotFound, 0)];
+        }
+        NSFont *(^font)(NSUInteger) = ^(NSUInteger i) { return (NSFont *)[g_box.textStorage attribute:NSFontAttributeName atIndex:i effectiveRange:NULL]; };
+        check("text behind code that begins a draft keeps its size and isn't code",
+            [NSString stringWithFormat:@"code %.1f, text %.1f %.1f, fixed %d %d", font(0).pointSize, font(4).pointSize, font(g_box.string.length - 1).pointSize, font(0).fixedPitch, font(4).fixedPitch], @"code 18.8, text 20.0 20.0, fixed 1 0");
         g_win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:15 backing:NSBackingStoreBuffered defer:NO];
         NSView *red = [g_win standardWindowButton:NSWindowCloseButton], *green = [g_win standardWindowButton:NSWindowZoomButton];
         NSString *(^lights)(void) = ^{ return [NSString stringWithFormat:@"%.0f %.0f %.0f", NSMinX(red.frame), NSHeight(g_win.frame) - NSMaxY([red convertRect:red.bounds toView:nil]), NSMinX(green.frame) - NSMinX(red.frame)]; };

@@ -26,7 +26,7 @@ priv fn with_owl(on: bool) -> data.ReviewConfig { data.ReviewConfig { buddies: [
 /// Beside number 37, on that board.
 priv fn seated(board: Option<data.Board>) -> Seat {
     let window = ui.key("window")
-    let k = Seat { a: Side { s: Beside.new(window.child("beside"), window.child("buddy")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<BesideIn>(4096, 900.0, 900.0) }
+    let k = Seat { a: Side { s: Beside.new(window.child("beside"), window.child("buddy"), 7), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<BesideIn>(4096, 900.0, 900.0) }
     k.w.prefer(.Instant)
     k.a.s.room = 900.0
     k.a.s.on_board(board)
@@ -61,9 +61,13 @@ priv fn Seat.edits(mut k: Seat) -> Vec<data.ReviewEdit> {
 }
 /// The menu, a "*" before what is ticked.
 priv fn Seat.lines(k: Seat) -> Vec<str> { [if one is .Some(it) { "${if it.1 { "*" } else { "" }}${it.0}" } else { "-" } for one in k.a.s.menu()] }
+/// Done in the box for the user's own question.
+priv fn Seat.boxed(mut k: Seat, heard: kit.composer.Heard) {
+    k.a.s.on(.Typed { heard: heard.clone() }, mut ui.Cmds.new<BesideIn>())
+    k.settle()
+}
 priv fn Seat.asks_own(mut k: Seat, words: str) {
-    k.input(.Focus { id: k.a.s.field_id() })
-    k.input(.Commit { text: words.clone() })
+    k.boxed(.Text { edit: 100_000, text: words.clone(), links: [], from: words.len(), to: words.len(), height: 20.0 })
 }
 
 test "the first message says what the pull request is, that nothing is to be changed, and ends with the question" {
@@ -163,7 +167,7 @@ test "nothing starts before the user presses, one press starts one chat, and a f
     k.asks_own("Is it safe?")
     assert k.starts().is_empty() && k.a.s.sent.unsent().len() == 1
     k.press("Start")
-    k.input(.Key { key: .Enter, mods: ui.Mods {} })
+    k.boxed(.Return)
     k.a.s.on(.Ask { words: "Why?" }, mut ui.Cmds.new<BesideIn>())
     let all = k.starts()
     assert all.len() == 1 && all[0].1 == .Pull { pull: address(37), title: "Undo deleting a trip" } && all[0].2 == opening(a_page(), "Is it safe?", mark()) && k.says("Starting the thread…")
@@ -196,7 +200,7 @@ test "what is typed beside a question that was pressed goes into the chat's box,
     assert k.a.s.talk().is_none() && k.a.s.words(k.a.s.pull_row()) == "Another one"
     let _ = k.outs()
     k.a.s.goes_to(address(37), .Some(a_page()))
-    let put = k.outs()
+    let put: Vec<BesideOut> = [one.clone() for one in k.outs() if !(one is .Box { .. })]
     assert put.len() == 1 && put[0] is .Put { thread: to, words } && to == thread("new") && words == "Is the undo tested?"
     assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Another one"]
     // Another board has neither the chat nor the question.
@@ -218,6 +222,33 @@ test "a question stays while its board is there and for reviews, and goes with i
         if is_deleted { k.a.s.has_boards([row_of(2), row_of(3)]) } else { k.takes(data.Board { review: .None, ..review_board(data.ReviewConfig {}, 1, false) }) }
         assert [one.words.clone() for one in k.a.s.sent.unsent()] == ["Why?"]
     }
+}
+
+test "the box for a question is as high as its lines, which the agent hears, and each pull request has its own words in it" {
+    let k = seated(.Some(review_board(data.ReviewConfig {})))
+    k.a.s.dress(k.a.t)
+    k.settle()
+    let text: str = "Start with this one.\n\nThen:\n- 38\n- 39"
+    k.asks_own("Start")
+    let low = k.w.rect_of(k.a.s.field_id())
+    k.boxed(.Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 90.0 })
+    let high = k.w.rect_of(k.a.s.field_id())
+    assert low is .Some(a) && high is .Some(b) && b.h == 90.0 && b.h > a.h
+    // Under a long text it scrolls, so the button stays in sight.
+    k.boxed(.Text { edit: 100_000, text: "$text\n", links: [], from: 0, to: 0, height: 900.0 })
+    assert k.w.rect_of(k.a.s.field_id()) is .Some(it) && it.h < 200.0
+    let _ = k.outs()
+    k.a.s.goes_to(address(38), .Some(data.PullPage { pull: a_pull(38, "Ask before deleting"), ..a_page() }))
+    assert k.a.s.own.text == "" && k.outs().any({ one => one is .Box { slot: 7, order: .Edit { .. } } })
+    k.a.s.goes_to(address(37), .Some(a_page()))
+    assert k.a.s.own.text == "$text\n"
+    // The window closes and opens again.
+    k.a.s.leave()
+    k.a.s.dress(k.a.t)
+    assert k.a.s.own.text == "$text\n" && k.starts().is_empty()
+    k.boxed(.Return)
+    let all = k.starts()
+    assert all.len() == 1 && all[0].2.ends_with("\n\n$text")
 }
 
 test "without a project no chat can begin, and it says what to do" {
@@ -263,6 +294,29 @@ test "a new buddy needs a face and a name, is told that it reviews nothing yet, 
     assert k.a.s.went(k.starts()[0].0, .Done) && !k.a.s.has_sheet()
 }
 
+test "the pull request's own chat becomes a buddy with its thread, and no other chat starts" {
+    let k = seated(.Some(review_board(with_thread("own"))))
+    k.a.s.on(.Do(.KeepChat), mut ui.Cmds.new<BesideIn>())
+    k.settle()
+    assert k.a.s.has_sheet() && k.says("It keeps its thread and all that was said.")
+    k.input(.Focus { id: k.a.s.name_id() })
+    k.input(.Commit { text: "Owl" })
+    for _ in 0..2 { k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>()) }
+    let asked: Vec<(u64, data.Command)> = []
+    for one in k.outs() { if one is .Do { n, command } { asked.push((n, command.clone())) } }
+    assert asked.len() == 1 && asked[0].1 is .Board(.Review { edit, .. }) && edit == .KeepChat { pull: address(37), thread: thread("own"), emoji: FACES[0], name: "Owl" }
+    assert k.a.s.went(asked[0].0, .Refused(data.Refused { why: "Not now." }))
+    k.settle()
+    assert k.says("Not now.") && k.a.s.has_sheet()
+    k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>())
+    let again = k.outs()
+    assert again.any({ one => if one is .Do { n, .. } { k.a.s.went(n, .Done) } else { false } }) && !k.a.s.has_sheet()
+    // A buddy is one already.
+    k.takes(review_board(with_owl(true)))
+    k.a.s.on(.Do(.KeepChat), mut ui.Cmds.new<BesideIn>())
+    assert !k.a.s.has_sheet()
+}
+
 test "a buddy's emoji of several parts is never cut in two" {
     for (typed, face) in [("👨‍👩‍👧‍👦", "👨‍👩‍👧‍👦"), (" 👩🏽‍🚀🏴‍☠️ ", "👩🏽‍🚀🏴‍☠️"), ("🧑‍💻", "🧑‍💻"), ("🇳🇱", "🇳🇱"), ("👋🏽", "👋🏽"), ("🦉", "🦉"), ("🌱🌱🌱🌱🌱", "🌱🌱🌱🌱")] {
         let k = seated(.Some(review_board(data.ReviewConfig {})))
@@ -296,7 +350,7 @@ test "a buddy goes along to the next pull request, and brings one in only when t
 
 test "the menu says whose chats there are, and what forgets one here" {
     let k = seated(.Some(review_board(with_thread("own"))))
-    assert k.lines() == ["*A Chat Just for This PR", "New Review Buddy…", "-", "Open in T3 Code", "Start a Different Chat for This PR"]
+    assert k.lines() == ["*A Chat Just for This PR", "New Review Buddy…", "-", "Open in T3 Code", "Turn into a Review Buddy…", "Start a Different Chat for This PR"]
     k.press("Chat options")
     assert k.outs().any({ one => one is .Menu { .. } })
     k.a.s.on(.Do(.Forget), mut ui.Cmds.new<BesideIn>())

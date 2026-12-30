@@ -37,8 +37,8 @@ bool shell_keys_to_blood(NSWindow *window) {
     [s addAttribute:NSFontAttributeName value:[NSFont monospacedSystemFontOfSize:self.font.pointSize * 0.94 weight:NSFontWeightSemibold] range:number];
     return s;
 }
-- (void)dressFor:(NSTextView *)box ink:(NSColor *)ink accent:(NSColor *)accent {
-    self.font = box.font, self.ink = ink, self.back = [accent colorWithAlphaComponent:0.2], self.ring = [accent colorWithAlphaComponent:0.5];
+- (void)dressIn:(NSFont *)font ink:(NSColor *)ink accent:(NSColor *)accent {
+    self.font = font, self.ink = ink, self.back = [accent colorWithAlphaComponent:0.2], self.ring = [accent colorWithAlphaComponent:0.5];
 }
 - (NSSize)cellSize {
     NSSize s = self.label.size;
@@ -78,6 +78,8 @@ bool shell_keys_to_blood(NSWindow *window) {
 @property bool listOpen;
 // The last edit it was given.
 @property uint64_t edit;
+// What plain text is written in. Not `font`: that is the first letter's, so in a draft that begins with code it is the code's.
+@property (nonatomic) NSFont *letters;
 @property NSColor *ink, *faint, *accent, *codeBack, *blockBack;
 @property NSArray<NSValue *> *blocks;
 @property NSUndoManager *undoes;
@@ -319,7 +321,10 @@ static bool brings_files(id<NSDraggingInfo> drag) { return has_files(drag.draggi
 }
 - (NSArray<NSPasteboardType> *)writablePasteboardTypes { return @[NSPasteboardTypeString]; }
 
-- (NSDictionary<NSAttributedStringKey, id> *)plain { return @{ NSFontAttributeName: self.font, NSForegroundColorAttributeName: self.ink ?: NSColor.textColor }; }
+@synthesize letters = _letters;
+- (NSFont *)letters { return _letters ?: self.font; }
+- (void)setLetters:(NSFont *)font { _letters = font, self.font = font; }
+- (NSDictionary<NSAttributedStringKey, id> *)plain { return @{ NSFontAttributeName: self.letters, NSForegroundColorAttributeName: self.ink ?: NSColor.textColor }; }
 
 - (void)didChangeText {
     [super didChangeText];
@@ -359,7 +364,7 @@ static bool brings_files(id<NSDraggingInfo> drag) { return has_files(drag.draggi
 - (void)drawRect:(NSRect)r {
     [super drawRect:r];
     if (self.string.length > 0 || self.hasMarkedText) return;
-    [self.accessibilityPlaceholderValue drawAtPoint:NSMakePoint(ROOM, 0) withAttributes:@{ NSFontAttributeName: self.font, NSForegroundColorAttributeName: self.faint ?: NSColor.placeholderTextColor }];
+    [self.accessibilityPlaceholderValue drawAtPoint:NSMakePoint(ROOM, 0) withAttributes:@{ NSFontAttributeName: self.letters, NSForegroundColorAttributeName: self.faint ?: NSColor.placeholderTextColor }];
 }
 // A screen reader hears the pills' labels, not a sign for "something".
 - (NSString *)accessibilityValue {
@@ -474,7 +479,7 @@ void shell_composer_open(uint64_t host, uint32_t slot) {
     c.automaticQuoteSubstitutionEnabled = NO;
     c.automaticDashSubstitutionEnabled = NO;
     c.automaticLinkDetectionEnabled = NO;
-    c.font = [NSFont systemFontOfSize:12.5];
+    c.letters = [NSFont systemFontOfSize:12.5];
     scroll.documentView = c;
     [g_boxes objectForKey:w][@(slot)] = c;
     shell_slot_put(host, slot, scroll);
@@ -499,13 +504,13 @@ void shell_composer_look(uint64_t host, uint32_t slot, float points, const float
     if (!c || count < 20) return;
     NSColor *(^color)(int) = ^(int i) { return [NSColor colorWithSRGBRed:colors[i * 4] green:colors[i * 4 + 1] blue:colors[i * 4 + 2] alpha:colors[i * 4 + 3]]; };
     c.ink = color(0), c.faint = color(1), c.accent = color(2), c.codeBack = color(3), c.blockBack = color(4);
-    c.font = [NSFont systemFontOfSize:points];
+    c.letters = [NSFont systemFontOfSize:points];
     c.insertionPointColor = c.accent;
     c.selectedTextAttributes = @{ NSBackgroundColorAttributeName: [c.accent colorWithAlphaComponent:0.35] };
     c.typingAttributes = c.plain;
     [c.textStorage enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0, c.string.length) options:0 usingBlock:^(NSTextAttachment *a, NSRange r, BOOL *stop) {
         (void)r, (void)stop;
-        [(ComposerPill *)a.attachmentCell dressFor:c ink:c.ink accent:c.accent];
+        [(ComposerPill *)a.attachmentCell dressIn:c.letters ink:c.ink accent:c.accent];
     }];
     c.needsDisplay = YES;
     // Its height is another one now. The letters that are there get their colours with the looks, which come next.
@@ -522,7 +527,7 @@ void shell_composer_name(uint64_t host, uint32_t slot, const uint8_t *label, siz
 static NSAttributedString *pill(Composer *c, NSString *label, NSUInteger number, NSString *link) {
     ComposerPill *cell = [[ComposerPill alloc] initTextCell:label];
     cell.number = number;
-    [cell dressFor:c ink:c.ink ?: NSColor.textColor accent:c.accent ?: NSColor.controlAccentColor];
+    [cell dressIn:c.letters ink:c.ink ?: NSColor.textColor accent:c.accent ?: NSColor.controlAccentColor];
     NSTextAttachment *a = [NSTextAttachment new];
     a.attachmentCell = cell;
     NSMutableAttributedString *s = [[NSAttributedString attributedStringWithAttachment:a] mutableCopy];
@@ -564,7 +569,7 @@ void shell_composer_looks(uint64_t host, uint32_t slot, const uint32_t *looks, s
     // An input method's own underlining stays while a word is being put together.
     if (!c || c.hasMarkedText) return;
     NSTextStorage *s = c.textStorage;
-    NSFont *mono = [NSFont monospacedSystemFontOfSize:c.font.pointSize * 0.94 weight:NSFontWeightRegular];
+    NSFont *mono = [NSFont monospacedSystemFontOfSize:c.letters.pointSize * 0.94 weight:NSFontWeightRegular];
     [s beginEditing];
     NSRange all = NSMakeRange(0, s.length);
     [s addAttributes:c.plain range:all];
@@ -580,7 +585,7 @@ void shell_composer_looks(uint64_t host, uint32_t slot, const uint32_t *looks, s
         NSUInteger start = walk(s.string, looks[i], &at, &done);
         NSRange r = NSMakeRange(start, walk(s.string, looks[i + 1], &at, &done) - start);
         if (looks[i + 2] == MARKER) {
-            [s addAttributes:@{ NSFontAttributeName: [NSFont boldSystemFontOfSize:c.font.pointSize], NSForegroundColorAttributeName: c.accent } range:r];
+            [s addAttributes:@{ NSFontAttributeName: [NSFont boldSystemFontOfSize:c.letters.pointSize], NSForegroundColorAttributeName: c.accent } range:r];
             continue;
         }
         [s addAttribute:NSFontAttributeName value:mono range:r];
@@ -637,7 +642,7 @@ float shell_composer_height(uint64_t host, uint32_t slot) {
     Composer *c = box(host, slot);
     if (!c) return 0;
     [c.layoutManager ensureLayoutForTextContainer:c.textContainer];
-    return (float)ceil(fmax([c.layoutManager defaultLineHeightForFont:c.font], NSHeight([c.layoutManager usedRectForTextContainer:c.textContainer])) + 2);
+    return (float)ceil(fmax([c.layoutManager defaultLineHeightForFont:c.letters], NSHeight([c.layoutManager usedRectForTextContainer:c.textContainer])) + 2);
 }
 
 // Every box of a window by its slot, U+001E behind each.

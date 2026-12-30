@@ -90,6 +90,31 @@ test "every kind of entry says what it is, how far it is and what it is about" {
     }
 }
 
+test "what an agent sends to the user is its reply, and any other call stays one" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let words = "```json\n{\n  \"a\": 1\n}\n``` hunter2hunter2"
+        let sent = object([("sentMessage", quoted(words))])
+        let given = object([("message", quoted(words))])
+        let cases: Vec<(str, str, str, bool)> = [
+            ("send_to_user", "completed", object([("content", quoted(sent))]), true), ("mcp__app__send_to_user", "completed", object([("content", quoted(sent))]), true),
+            ("send_to_user", "completed", sent.clone(), true), ("send_to_user", "completed", quoted(sent), true),
+            ("send_to_user", "completed", object([("content", "[${object([("type", quoted("text")), ("text", quoted(sent))])}]")]), true),
+            // It still runs, it failed, it doesn't say that the user has it, it said nothing, and it is another tool.
+            ("send_to_user", "running", "null", false), ("send_to_user", "failed", object([("content", quoted(sent))]), false),
+            ("mcp__mail__send_to_user", "completed", quoted("Sent"), false), ("send_to_user", "completed", object([("sentMessage", quoted(" "))]), false),
+            ("mcp__app__send", "completed", sent.clone(), false),
+        ]
+        let page = page_of("t", rows_of([("dynamic_tool", status.clone(), object([("toolName", quoted(name)), ("input", given.clone()), ("output", output.clone())])) for (name, status, output, _) in cases]))?
+        assert page.items.len() == cases.len()
+        for i in 0..cases.len() {
+            let (name, status, output, is_reply) = cases[i].clone()
+            let line = entry_line(page.items[i])
+            if is_reply { std.test.assert_eq("$name $output", line, "agent done words: ${words.replace("\"", "").replace("hunter2hunter2", "[REDACTED]")}") }
+            else { assert line.contains(" mcp (") && line.contains(": Called send") }
+        }
+    }
+}
+
 test "a chat comes in pages, the newest first, each from the oldest to the newest" {
     provide { std.sys.Host, Sqlite, Writer } {
         let sql = rows_of([("assistant_message", "completed", "{\"text\":\"$i\"}") for i in 0..5])
