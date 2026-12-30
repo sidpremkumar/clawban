@@ -285,3 +285,21 @@ test "RecordCheckpoint validates fields, appends without dirtying Linear sync, a
     }
     assert does(mut w, .RecordCheckpoint { card: c(1), label: "Over cap", image_path: "/tmp/over.png", verdict: .Match }).contains("50 visual checkpoints")
 }
+
+test "card_page populates CaptureRecipeMissing for unverified UI checkpoints / Durable open PRs and Ready once host-verified or ui_verify configured" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, ENG, 0, "UI card")
+    let seen = data.Seen { at: base.Moment { ms: 1_000 }, zone_minutes: 0 }
+
+    // 1. Plain card without checkpoints or durable PR -> None.
+    assert card_page(w, c(1), seen) is .Some(.Card(p0)) && p0.capture_recipe.is_none()
+
+    // 2. Agent-only annotation checkpoint without host capture or ui_verify hook -> CaptureRecipeMissing!
+    assert does(mut w, .RecordCheckpoint { card: c(1), label: "Agent shot", image_path: "/tmp/a.png", verdict: .Improved }) == ""
+    assert card_page(w, c(1), seen) is .Some(.Card(p1)) && p1.capture_recipe is .Some(.Missing { .. })
+
+    // 3. Host-verified checkpoint flips CaptureRecipeState to Ready!
+    w.cards[i].value.visual_checkpoints[0].value.source = .HostCapture
+    w.cards[i].value.visual_checkpoints[0].value.is_host_verified = true
+    assert card_page(w, c(1), seen) is .Some(.Card(p2)) && p2.capture_recipe == .Some(.Ready)
+}

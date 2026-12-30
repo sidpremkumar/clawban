@@ -73,8 +73,8 @@ priv fn on_line(c: data.AnchoredDraft) -> str {
     object(parts)
 }
 
-/// Its whole name, never the beginning of one.
-priv fn is_commit(head: str) -> bool { head.len() >= 40 && std.bytes.of_str(head).all({ b => std.text.is_ascii_hexdigit(b) }) }
+/// Its exact 40-hex commit SHA, never a prefix or overlong string.
+priv fn is_commit(head: str) -> bool { data.is_hex_40(head) }
 
 /// Only the commit the user saw. GitHub compares it as it merges, so nothing can slip in between.
 priv fn merge(held: Shared<std.sync.Mutex<Held>>, id: PullId, head: str, method: data.MergeMethod, as_admin: bool) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
@@ -134,15 +134,10 @@ fn missing_in(said: str) -> Vec<str> {
     out
 }
 
-/// Like `act_on`, failing closed on governed PRs when `--admin` merge or custom `zsh -lc` `.Run` is attempted.
+/// Like `act_on`, failing closed on governed PRs via canonical `data.check_governed_pull_act`.
 pub fn act_on_governed(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct, governed: bool) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    if governed {
-        if what is .Merge { as_admin: true, .. } {
-            fail outside.refused("ERR_ADMIN_MERGE_BLOCKED: --admin merge bypass is strictly blocked on governed pull requests.")
-        }
-        if what is .Run { .. } {
-            fail outside.refused("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests.")
-        }
+    if data.check_governed_pull_act(governed, what) is .Some(why) {
+        fail outside.refused(why)
     }
     act_on(held, pull, what)?
 }

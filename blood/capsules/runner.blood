@@ -73,7 +73,7 @@ pub fn run_red_to_green(capsule: Capsule, base_ref: str, head_ref: str) -> Capsu
 @derive(std.Json, Eq) pub struct RepoBootRecipe { pub steps: Vec<data.BootStep> = [], pub boot_steps: Vec<data.BootStep> = [] }
 @derive(std.Json) priv struct RaceCheckPayload { note: str, schedule: str, run: u8 }
 
-pub fn is_hex_sha(s: str) -> bool { s.len() == 40 && std.bytes.of_str(s).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }) }
+pub fn is_hex_sha(s: str) -> bool { data.is_hex_40(s) }
 pub fn is_safe_git_ref(r: str) -> bool { !r.is_empty() && r.len() <= 64 && !r.starts_with("-") && !r.contains("..") && std.bytes.of_str(r).all({ ch => std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == '~' || ch == '^' }) }
 pub fn recipe_fingerprint(steps: Vec<data.BootStep>) -> str { std.json.encode<Vec<data.BootStep>>(steps) }
 

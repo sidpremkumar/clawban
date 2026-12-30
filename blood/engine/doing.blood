@@ -145,10 +145,10 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Crew(.Seat { .. }) => if errand.leaver is .Some(who) { leave(who.thread_id, who.rex) } else { .Ok(()) }
         .Canvas(.Draw { .. }) => (try Drawer.draw(errand)).map({ move drawn => more.drawn = .Some(drawn) })
         .Pull(.Act { pull, act: .Run { action } }) => {
-            if errand.is_governed {
-                return .Err(outside.refused("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests."))
+            if workflows.check_governed_pull_act(errand.is_governed, .Run { action: action.clone() }) is .Some(why) {
+                return .Err(outside.refused(why))
             }
-            own_command(pull, action, mut more)?
+            own_command(pull, action, errand.is_governed, mut more)?
         }
         .Card(.Delete { .. }) => { if errand.ends is .Some(agent) { Passes.revoke(agent) }; .Ok(()) }
         .Board(.Delete { board }) => { Passes.end_on(board); .Ok(()) }
@@ -156,10 +156,10 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         .Board(what) => first(what)?.map({ move answer => more = answer })
         .Agent(what) => try agent_does(what, errand.by_user)
         .Pull(.Act { pull, act }) => {
-            if errand.is_governed && workflows.check_governed_pull_act(true, act) is .Some(why) {
+            if workflows.check_governed_pull_act(errand.is_governed, act) is .Some(why) {
                 return .Err(outside.refused(why))
             }
-            try outside.GitHub.act(pull, act)
+            try outside.GitHub.act(pull, act, errand.is_governed)
         }
         .App(what) => try app_done(what)
         .Card(.MoveIssue { issue, role, column }) => follow(issue, role, column)?
@@ -231,12 +231,12 @@ priv fn states_of(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole
 }
 
 /// A button of the user's, by its id as the settings have it now. What it printed goes to whoever pressed it, and into no log.
-priv fn own_command(pull: str, action: str, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+priv fn own_command(pull: str, action: str, governed: bool, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let page: Option<data.Page> = try { .Some(data.Engine.read(.Settings)?) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
     let .Some(.Settings(all)) = page else { return .Err(outside.failed(.NotReady, "The settings can't be read, so nothing was run.")) }
     let buttons: Vec<json.Kept<data.ReviewAction>> = all.settings.review.value.actions ?? all.board_actions
     let .Some(one) = buttons.find({ one => one.value.id == action }) else { return .Err(outside.failed(.NotFound, "This button isn't in the settings any more, so nothing was run.")) }
-    (try outside.GitHub.run(pull, one.value.command)).map({ move said => if !said.is_empty() { more.notes.push(Passes.clean(said)) } })
+    (try outside.GitHub.run(pull, one.value.command, governed)).map({ move said => if !said.is_empty() { more.notes.push(Passes.clean(said)) } })
 }
 
 /// A message to the agent of a card. Once it got through, and not when nobody knows whether it did, the engine hears that the user

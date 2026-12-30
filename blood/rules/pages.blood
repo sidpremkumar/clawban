@@ -205,6 +205,25 @@ priv fn whole_cards(boards: data.Workspace, board: data.Board) -> Vec<data.Card>
     cards
 }
 
+/// Derives D3 `CaptureRecipeState` for a card from its board's configured `ui_verify` hook and checkpoints.
+priv fn card_capture_recipe(board: data.Board, card: data.Card) -> Option<data.CaptureRecipeState> {
+    let has_host_proof: bool = card.visual_checkpoints.any({ cp => cp.value.is_host_verified && cp.value.source == .HostCapture })
+    let has_ui_hook: bool = board.lifecycle_hooks is .Some(h)
+        && h.value.ui_verify is .Some(uv)
+        && ((uv.value.recipe.clone() ?? "").trim() != "" || (uv.value.command.clone() ?? "").trim() != "")
+    if has_host_proof || has_ui_hook { return .Some(.Ready) }
+    let has_agent_annotation: bool = !card.visual_checkpoints.is_empty()
+    let has_open_pr: bool = card.agent is .Some(a) && a.value.pull_requests.any({ p => p.value.state == .Some(.Open) })
+    if has_agent_annotation || (board.is_durable() && has_open_pr) {
+        return .Some(.Missing {
+            reason: "Host visual capture recipe missing: configure .clawban/hooks.json ui_verify or capture paired native proof."
+            ui_paths: []
+            motion_paths: []
+        })
+    }
+    .None
+}
+
 priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.Seen) -> Option<data.Page> {
     let .Ok(i) = try card_at(boards, id) else { return .None }
     let .Ok(b) = try board_at(boards, boards.cards[i].value.board_id) else { return .None }
@@ -214,5 +233,7 @@ priv fn card_page(boards: data.Workspace, id: base.Id<base.of.Card>, seen: data.
     for column in board.columns {
         for at in in_column(boards, column.value.id) { if family.parents.lookup(at) == .Some(i) { children.push(card_row(boards, board, at, family, known)) } }
     }
-    .Some(.Card(data.CardPage { card: boards.cards[i].value.clone(), children, row: card_row(boards, board, i, family, known), capsule: card_capsule(boards, boards.cards[i].value, known) }))
+    let card_val: data.Card = boards.cards[i].value.clone()
+    let capture_recipe: Option<data.CaptureRecipeState> = card_capture_recipe(board, card_val)
+    .Some(.Card(data.CardPage { card: card_val.clone(), children, row: card_row(boards, board, i, family, known), capsule: card_capsule(boards, card_val, known), capture_recipe }))
 }

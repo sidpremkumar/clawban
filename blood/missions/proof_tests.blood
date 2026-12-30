@@ -167,3 +167,14 @@ test "recorded proof is of the commit that is given, or else of the pull request
     w.pr(0, .Merged)
     assert w.stale().is_none()
 }
+
+test "missions.prove rejects short or non-40-hex commit SHAs on both call head and per-AC head" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [criterion("AC-1", "S1")])?
+    assert w.does(mate(), proving("S1", "Ran it\n- [x] AC-1: Saw it", .Some("abc1234"), [])).contains("ERR_SHA_NOT_40HEX")
+    assert w.does(mate(), proving("S1", "Ran it", .Some(SHA1), [data.PassingDraft { id: "AC-1", evidence: .Some("Saw it"), head: .Some("abc1234") }])).contains("ERR_SHA_NOT_40HEX")
+    // A cached short PR head also never satisfies sha_of.
+    w.read_pr(0, "## Proof\n- [x] AC-1: Saw it", .Some("abc1234"))
+    w.pr(0, .Open)
+    let _ = w.looks()
+    assert w.m().acceptance[0].value.status == .Failing
+}

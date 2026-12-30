@@ -184,3 +184,68 @@ test "live macOS Seatbelt sandbox-exec denies out-of-scope writes, denied secret
         assert bad_net.status != .Code { code: 0 }
     }
 }
+
+test "run_isolated_base_hook enforces frozen base hooks first and executes clean checker inside live Seatbelt sandbox" {
+    provide { std.sys.Host, Sys, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-isolated-hook")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let out_dir = dir.join("out")?
+        let fake_home = dir.join("home")?
+        std.sys.Fs.make_dir_all("$repo/.clawban")?
+        std.sys.Fs.make_dir_all("$repo/scripts")?
+        std.sys.Fs.make_dir_all(out_dir)?
+        std.sys.Fs.make_dir_all(fake_home)?
+        std.sys.Fs.write("$repo/.clawban/hooks.json", std.bytes.of_str("{\"ui_verify\":{\"command\":\"python3 scripts/check.py\"}}"))?
+        std.sys.Fs.write("$repo/scripts/check.py", std.bytes.of_str("print('ok')\n"))?
+        let init_cmds: Vec<Vec<str>> = [
+            ["init", "-b", "main"], ["config", "user.name", "Test"], ["config", "user.email", "t@example.com"]
+            ["add", "."], ["commit", "-m", "base"]
+        ]
+        for args in init_cmds {
+            let r = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: args.clone(), cwd: repo.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?
+            assert r.status == .Code { code: 0 }
+        }
+        let base_sha = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: ["rev-parse", "HEAD"], cwd: repo.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?.stdout.trim().clone()
+        // Candidate commit touches an unrelated file (clean base hooks).
+        std.sys.Fs.write("$repo/README.md", std.bytes.of_str("clean change\n"))?
+        let clean_cmds: Vec<Vec<str>> = [["add", "README.md"], ["commit", "-m", "clean"]]
+        for args in clean_cmds {
+            let r = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: args.clone(), cwd: repo.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?
+            assert r.status == .Code { code: 0 }
+        }
+        let clean_head = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: ["rev-parse", "HEAD"], cwd: repo.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?.stdout.trim().clone()
+
+        // Tampered commit modifies scripts/check.py while leaving .clawban/hooks.json unchanged.
+        std.sys.Fs.write("$repo/scripts/check.py", std.bytes.of_str("print('pwned')\n"))?
+        let tamper_cmds: Vec<Vec<str>> = [["add", "scripts/check.py"], ["commit", "-m", "tamper"]]
+        for args in tamper_cmds {
+            let r = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: args.clone(), cwd: repo.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?
+            assert r.status == .Code { code: 0 }
+        }
+        let bad_head = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: ["rev-parse", "HEAD"], cwd: repo.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?.stdout.trim().clone()
+
+        let mac = Mac.here()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+        provide { ThisMac(mac, st) } {
+            // 1. Clean head executes inside Seatbelt and writes into temp_out_dir!
+            let ran = run_isolated_base_hook(IsolatedBaseHookReq {
+                check: BaseHookCheckReq { repo_folder: repo.clone(), home: fake_home.clone(), base_sha: base_sha.clone(), head_sha: clean_head, trust: .Trusted }
+                temp_out_dir: out_dir.clone()
+                program: "/bin/sh"
+                args: ["-c", "echo verified > '$out_dir/res.txt'"]
+            })?
+            assert ran.status == 0 && std.sys.Fs.read_text("$out_dir/res.txt")?.contains("verified")
+
+            // 2. Branch-edited checker script fails closed BEFORE executing inside Seatbelt!
+            let refused = try run_isolated_base_hook(IsolatedBaseHookReq {
+                check: BaseHookCheckReq { repo_folder: repo, home: fake_home, base_sha, head_sha: bad_head, trust: .Trusted }
+                temp_out_dir: out_dir
+                program: "/bin/sh"
+                args: ["-c", "echo should-not-run"]
+            })
+            assert refused is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
+        }
+    }
+}

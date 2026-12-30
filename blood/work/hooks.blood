@@ -225,3 +225,30 @@ pub fn verify_candidate_against_base_hooks(req: BaseHookCheckReq) -> data.Frozen
     }
     frozen
 }
+
+/// Request to execute a frozen base-hook verification command strictly inside a macOS Seatbelt sandbox.
+pub struct IsolatedBaseHookReq {
+    pub check: BaseHookCheckReq
+    pub temp_out_dir: str
+    pub other_board_worktrees: Vec<str> = []
+    pub program: str
+    pub args: Vec<str> = []
+    pub timeout_ms: u64 = 60_000u64
+}
+
+/// Verifies base-commit hooks against the candidate diff FIRST, then runs the verification command inside
+/// `sandboxed_read_only_run` (macOS `/usr/bin/sandbox-exec` Seatbelt: no network egress, writes only to `temp_out_dir`,
+/// no reads of secrets or sibling board worktrees).
+pub fn run_isolated_base_hook(req: IsolatedBaseHookReq) -> outside.Ran needs { outside.Programs, outside.Hashes } fails { outside.Failed } {
+    let _ = verify_candidate_against_base_hooks(req.check)?
+    let run = sandboxed_read_only_run(
+        req.temp_out_dir
+        req.check.home
+        req.other_board_worktrees
+        req.program
+        req.args
+        .Some(req.check.repo_folder.clone())
+        req.timeout_ms
+    )
+    outside.Programs.run(run)?
+}

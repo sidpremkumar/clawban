@@ -43,8 +43,8 @@ test "each act is sent once with its words as input, and in a dry run not at all
         let d = Desk.new(if looks { [ok("$HEAD\n"), ok("$HEAD\n"), ok("{}")] } else { [ok(r#"{"data":{}}"#)] })
         defer Desk.close(move d)
         provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
-            provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, act)).fault is .DryRun && d.runs().len() == (if looks { 1 } else { 0 }) } }
-            provide { Gh(d.held) } { outside.GitHub.act(PULL, act)? }
+            provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, act, false)).fault is .DryRun && d.runs().len() == (if looks { 1 } else { 0 }) } }
+            provide { Gh(d.held) } { outside.GitHub.act(PULL, act, false)? }
         } }
         let runs = d.runs()
         if looks {
@@ -62,19 +62,19 @@ test "what names nobody, no commit or nothing of GitHub's sends nothing" {
     let d = Desk.new([ok("")])
     defer Desk.close(move d)
     provide { Desks, Hub(d.wire), Gh(d.held) } {
-        outside.GitHub.act(PULL, .Reviewers { add: [], remove: [] })?
-        outside.GitHub.act(PULL, .Labels { add: [], remove: [] })?
-        for head in ["", "a1b2c3", "--admin", "$HEAD "] { assert failure(try outside.GitHub.act(PULL, .Merge { head: head.clone(), method: .Squash, as_admin: true })).why.contains("only merged at the commit") }
-        for check in ["https://github.com/other/trailhead/actions/runs/77", "https://ci.example.com/o/r/actions/runs/1", "https://github.com/o/r", "https://github.com/o/r/actions/runs/x", ""] { assert failure(try outside.GitHub.act(PULL, .RerunFailed { check: check.clone() })).fault is .Refused }
+        outside.GitHub.act(PULL, .Reviewers { add: [], remove: [] }, false)?
+        outside.GitHub.act(PULL, .Labels { add: [], remove: [] }, false)?
+        for head in ["", "a1b2c3", "--admin", "$HEAD ", "${HEAD}a"] { assert failure(try outside.GitHub.act(PULL, .Merge { head: head.clone(), method: .Squash, as_admin: true }, false)).why.contains("only merged at the commit") }
+        for check in ["https://github.com/other/trailhead/actions/runs/77", "https://ci.example.com/o/r/actions/runs/1", "https://github.com/o/r", "https://github.com/o/r/actions/runs/x", ""] { assert failure(try outside.GitHub.act(PULL, .RerunFailed { check: check.clone() }, false)).fault is .Refused }
         for (head, verdict, on_line) in [("", data.PullVerdict.Approve, false), ("a1b2c3", .Approve, false), ("", .Comment, true), ("", .RequestChanges, true), ("", .Comment, false), ("", .RequestChanges, false), ("a1b2c3", .Comment, false), ("main", .RequestChanges, false)] {
             let comments: Vec<data.AnchoredDraft> = if on_line { [on(3, 3)] } else { [] }
-            assert failure(try outside.GitHub.act(PULL, .Review { head: head.clone(), verdict, text: data.PublicDraft.new("x"), comments })).why.contains("only sent for the commit")
+            assert failure(try outside.GitHub.act(PULL, .Review { head: head.clone(), verdict, text: data.PublicDraft.new("x"), comments }, false)).why.contains("only sent for the commit")
         }
         for sha in ["", "c".repeat(40)] {
             let stale = data.AnchoredDraft { head_sha: sha.clone(), ..on(4, 4) }
-            assert failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict: .Comment, text: data.PublicDraft.new("x"), comments: [on(3, 3), stale] })).why.contains("about another commit")
+            assert failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict: .Comment, text: data.PublicDraft.new("x"), comments: [on(3, 3), stale] }, false)).why.contains("about another commit")
         }
-        assert failure(try outside.GitHub.act(PULL, .Run { action: "x" })).fault is .Refused && failure(try outside.GitHub.act("nope", .Comment { text: data.PublicDraft.new("x") })).fault is .Refused
+        assert failure(try outside.GitHub.act(PULL, .Run { action: "x" }, false)).fault is .Refused && failure(try outside.GitHub.act("nope", .Comment { text: data.PublicDraft.new("x") }, false)).fault is .Refused
     }
     assert d.runs().is_empty()
 }
@@ -85,7 +85,7 @@ test "a review isn't sent when the pull request has other commits by now, or whe
             let d = Desk.new([ran.clone()])
             defer Desk.close(move d)
             provide { Desks, Hub(d.wire), Gh(d.held) } {
-                let said = failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict, text: data.PublicDraft.new("x"), comments: [on(3, 3)] }))
+                let said = failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict, text: data.PublicDraft.new("x"), comments: [on(3, 3)] }, false))
                 assert said.fault is .Refused && (ran.status != 0 || said.why.contains("other commits than the ones you looked at")) && d.runs().len() == 1
             }
         }
@@ -110,12 +110,12 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
         let d = Desk.new([ran.clone()])
         defer Desk.close(move d)
         provide { Desks, Hub(d.wire), Gh(d.held) } {
-            let said = failure(try outside.GitHub.act(PULL, act))
+            let said = failure(try outside.GitHub.act(PULL, act, false))
             assert said.fault == (if why.starts_with("GitHub has no") { outside.Fault.NotFound } else { .Refused }) && said.why == why && said.quoted == quoted && d.runs().len() == 1
             check(d.held)?
             let unsure = outside.Failed { fault: .TimedOut, why: "gh took too long and was ended. Clawban doesn't know whether it did what it was asked to." }
             Shared.with_mutex(d.wire) { mut w => w.fails = .Some(unsure.clone()) }
-            assert failure(try outside.GitHub.act(PULL, act)) == unsure && d.runs().len() == 2
+            assert failure(try outside.GitHub.act(PULL, act, false)) == unsure && d.runs().len() == 2
         }
     }
     for (said, names) in [("could not add label: 'security-audit' not found\n", ["security-audit"].to_vec()), ("could not add label: 'help wanted' not found", ["help wanted"]), ("labels not found: foo, bar", ["foo", "bar"]), ("Label not found: 'foo'", ["foo"]), ("GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)", []), ("HTTP 404: Not Found (https://api.github.com/graphql)", []), ("", [])] { assert missing_in(said) == names }
@@ -137,14 +137,14 @@ test "after an answer that was lost nobody knows, and what never got out wasn't 
             let d = Desk.new(if looks { [ok("$HEAD\n"), bad(said)] } else { [bad(said)] })
             defer Desk.close(move d)
             provide { Desks, Hub(d.wire), Gh(d.held) } {
-                assert "$said ${failure(try outside.GitHub.act(PULL, act)).fault == fault}" == "$said true" && d.runs().len() == (if looks { 2 } else { 1 })
+                assert "$said ${failure(try outside.GitHub.act(PULL, act, false)).fault == fault}" == "$said true" && d.runs().len() == (if looks { 2 } else { 1 })
             }
         }
     }
     // The same in the answer itself.
     let d = Desk.new([ok(r#"{"data":{"addPullRequestReviewThreadReply":null},"errors":[{"message":"Something went wrong while executing your query."}]}"#)])
     defer Desk.close(move d)
-    provide { Desks, Hub(d.wire), Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, .Reply { thread: "T1", text: data.PublicDraft.new("x") })).fault is .TimedOut }
+    provide { Desks, Hub(d.wire), Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, .Reply { thread: "T1", text: data.PublicDraft.new("x") }, false)).fault is .TimedOut }
 }
 
 priv fn reference(name: str) -> str { "\"$${CLAWBAN_$name}\"" }
@@ -197,31 +197,34 @@ test "a command of the user's gets the values as variables, and says how it went
     defer Shared.release_mutex<outside.System>(move mac)
     provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
         provide { Gh(d.held) } {
-            assert outside.GitHub.run(PULL, "review {url} --title {title}")? == "done"
+            assert outside.GitHub.run(PULL, "review {url} --title {title}", false)? == "done"
             let run = d.runs()[1]
             assert run.tool == "zsh" && run.args == ["-lc", r#"review "${CLAWBAN_PR_URL}" --title "${CLAWBAN_PR_TITLE}""#] && !run.reads && run.timeout_ms == 300_000
             assert run.env == [("CLAWBAN_PR_URL", PULL), ("CLAWBAN_PR_NUMBER", "4"), ("CLAWBAN_REPO", "acme/trailhead"), ("CLAWBAN_OWNER", "acme"), ("CLAWBAN_REPO_NAME", "trailhead"), ("CLAWBAN_HEAD_BRANCH", "map-tiles"), ("CLAWBAN_BASE_BRANCH", "main"), ("CLAWBAN_PR_TITLE", "Tiles; rm -rf /")]
             let many = std.text.join(["line $n\n\n" for n in 1..=20], "")
             d.says([facts.clone(), bad("two problems\n", many, 3)])
-            let failed = failure(try outside.GitHub.run(PULL, "x"))
+            let failed = failure(try outside.GitHub.run(PULL, "x", false))
             assert failed.why == "The command exited with status 3." && failed.quoted.starts_with("line 10\nline 11\n") && failed.quoted.ends_with("line 20\ntwo problems") && failed.quoted.split("\n").len() == 12
             d.says([facts.clone(), bad("", "-----BEGIN PRIVATE KEY-----\n${"abc\n".repeat(20)}-----END PRIVATE KEY-----\nEnd", 3)])
-            std.test.assert_eq("a key", failure(try outside.GitHub.run(PULL, "x")).quoted, "[REDACTED PEM PRIVATE KEY]\nEnd")
+            std.test.assert_eq("a key", failure(try outside.GitHub.run(PULL, "x", false)).quoted, "[REDACTED PEM PRIVATE KEY]\nEnd")
             // One that hangs shows what it said until then.
             Shared.with_mutex(d.wire) { mut w => w.fails = .Some(outside.Failed { fault: .TimedOut, why: "zsh took too long.", quoted: many.trim().clone() }) }
-            let slow = failure(try outside.GitHub.run(PULL, "x"))
+            let slow = failure(try outside.GitHub.run(PULL, "x", false))
             assert slow.fault is .TimedOut && slow.why.contains("5 minutes") && slow.quoted.starts_with("line 9\nline 10\n")
             Shared.with_mutex(d.wire) { mut w => w.fails = .None }
             // Without GitHub, only a command that doesn't need it runs.
             d.says([bad("HTTP 502"), ok("ok")])
-            assert outside.GitHub.run(PULL, "open {url}")? == "ok"
+            assert outside.GitHub.run(PULL, "open {url}", false)? == "ok"
             d.says([bad("HTTP 502"), ok("ok")])
             let before = d.runs().len()
-            assert failure(try outside.GitHub.run(PULL, "git checkout {head}")).quoted == "HTTP 502" && d.runs().len() == before + 1
+            assert failure(try outside.GitHub.run(PULL, "git checkout {head}", false)).quoted == "HTTP 502" && d.runs().len() == before + 1
+            // Governed PRs refuse both `--admin` merge and custom `zsh -lc` commands through `Gh`.
+            assert failure(try outside.GitHub.act(PULL, .Merge { head: HEAD, method: .Squash, as_admin: true }, true)).why.contains("ERR_ADMIN_MERGE_BLOCKED")
+            assert failure(try outside.GitHub.run(PULL, "open {url}", true)).why.contains("ERR_CUSTOM_SHELL_BLOCKED")
         }
         d.says([facts.clone()])
         let before = d.runs().len()
-        provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } { assert failure(try outside.GitHub.run(PULL, "x")).fault is .DryRun && d.runs().len() == before + 1 } }
+        provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } { assert failure(try outside.GitHub.run(PULL, "x", false)).fault is .DryRun && d.runs().len() == before + 1 } }
     } }
 }
 
