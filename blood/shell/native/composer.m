@@ -321,6 +321,8 @@ static bool brings_files(id<NSDraggingInfo> drag) { return has_files(drag.draggi
 }
 - (NSArray<NSPasteboardType> *)writablePasteboardTypes { return @[NSPasteboardTypeString]; }
 
+@synthesize letters = _letters;
+- (NSFont *)letters { return _letters ?: self.font; }
 - (void)setLetters:(NSFont *)font { _letters = font, self.font = font; }
 - (NSDictionary<NSAttributedStringKey, id> *)plain { return @{ NSFontAttributeName: self.letters, NSForegroundColorAttributeName: self.ink ?: NSColor.textColor }; }
 
