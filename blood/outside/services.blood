@@ -265,6 +265,10 @@ pub shareable service GitHub {
     fn run(pull: str, command: str, governed: bool) -> str fails { Failed };
     /// Puts a picture on it, in a comment or at the end of its description, and gives the Markdown that shows it.
     fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed };
+    /// If `url` points to a file inside a GitHub repository (`github.com/<o>/<r>/blob/...`, `.../raw/...`, or
+    /// `raw.githubusercontent.com/<o>/<r>/...`), asks GitHub for its signed download address so private-repo images
+    /// can be fetched through `Web` without passing GitHub credentials. Returns `.None` for other URLs or missing files.
+    fn raw_url(url: str) -> Option<str> fails { Failed };
     /// Labels, and who can be asked for a review.
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed };
     /// Queries classic branch protection, GitHub Rulesets (`/rules/branches/{base}`), and GraphQL `mergeQueue`

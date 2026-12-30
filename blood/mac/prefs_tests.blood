@@ -124,7 +124,7 @@ test "a secret half typed on a card's page stays there untouched under Settings,
     r.gets(settings_page("clawban-classic"))
     r.opens_card(21)
     r.card(page_of(21, "Paint the pier", [data.Request { id: "k", kind: .Secret, text: "The key?" }]))
-    r.hear(.Card { what: .Page { what: .Form { ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } } } })
+    r.hear(.Card { what: .Page { what: .Form { ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } } } } })
     let _ = r.commands()
     r.hear(.Do { it: .Settings })
     assert !r.says("The key?") && r.a.window.card.screen.has_answer("made-up-key") && !r.leaks("made-up-key")
@@ -264,7 +264,7 @@ test "what is typed is saved when Settings close, also by a link or as the app q
         let from_box = shell.App.typed(r.a, Win.Main, PREFS_SLOT, .Text { edit: 100_000, text: "Sail at dawn", links: [], from: 0, to: 0, height: 20.0 })
         assert from_box is .Some(.Prefs { .. })
         if move from_box is .Some(msg) { r.hear(move msg) }
-        r.sets(.Entry { which: .LinearKey, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+        r.sets(.Entry { which: .LinearKey, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } })
         assert r.commands().is_empty() && !r.a.work().chats.contains("made-up-key")
         r.hear(way.clone())
         let sent = [one.1.clone() for one in r.commands()]
@@ -338,7 +338,7 @@ priv fn at_key(which: screens.settings.Entry) -> Rig {
     r.fills_key(which)
     r
 }
-priv fn Rig.fills_key(mut r: Rig, which: screens.settings.Entry) { r.sets(.Entry { which, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } }) }
+priv fn Rig.fills_key(mut r: Rig, which: screens.settings.Entry) { r.sets(.Entry { which, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } }) }
 
 test "a key half typed in Settings is nowhere else, and is gone with its page, with Settings, with the window and with the engine" {
     for (which, keep) in key_fields() {

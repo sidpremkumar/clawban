@@ -38,6 +38,8 @@ pub fn of_group(group: data.AgentGroup) -> State {
 
 fn is_open(p: data.Pull) -> bool { p.state == .Open }
 
+fn open_pull_pill(pulls: [data.Pull]) -> str { data.queued_label(pulls) ?? "Pull request open" }
+
 /// A card at `at`. `asks`: something open in `NeedsYouPage` is about it. `role` is the kind of column it is in, once its board is read.
 /// What waits on the user comes first, then what is over, then what its agent does.
 pub fn of_card(row: data.CardRow, asks: bool, role: Option<data.ColumnRole>, at: base.Moment) -> Stands {
@@ -47,18 +49,19 @@ pub fn of_card(row: data.CardRow, asks: bool, role: Option<data.ColumnRole>, at:
     if role is .Some(.Done) | .Some(.Canceled) || row.settled { return Stands { state: .Done, pill: lost } }
     let Some(status) = row.agent else { return Stands { state: .Planned } }
     let open = row.pulls.view_of().any({ p => is_open(p) })
+    let pull_pill = open_pull_pill(row.pulls)
     if row.group(at) is .Some(group) {
         // Its group counts one that hasn't begun as running.
         let state = if group == .Running { of_status(status) } else { of_group(group) }
         // Finished isn't done while its pull request is open.
-        if state == .Done && open { return Stands { state: .InProgress, pill: "Pull request open" } }
+        if state == .Done && open { return Stands { state: .InProgress, pill: pull_pill } }
         return Stands { state, pill: match group {
-            .Failed | .NeedsInput | .YourTurn => row.waits_for(), .ToReview => "Pull request open", .WithCaptain => "With the captain", .Background => "In the background"
+            .Failed | .NeedsInput | .YourTurn => row.waits_for(), .ToReview => pull_pill, .WithCaptain => "With the captain", .Background => "In the background"
             .Running | .RecentlyFinished => lost
         } }
     }
     let state = of_status(status)
-    if state == .Done && status != .Cancelled && open { return Stands { state: .InProgress, pill: "Pull request open" } }
+    if state == .Done && status != .Cancelled && open { return Stands { state: .InProgress, pill: pull_pill } }
     Stands { state, pill: if status == .Cancelled { "Cancelled" } else if status == .Failed { row.waits_for() } else { lost } }
 }
 

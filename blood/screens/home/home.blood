@@ -1241,9 +1241,10 @@ priv fn Home.does(mut s: Home, key: str, act: screens.sent.Act) {
     if s.asks(key, command).is_some() && !(item.what is .Gate { .. }) { s.advance_after(key) }
 }
 
-/// Whether `page` can be merged cleanly without admin bypass.
+/// Whether `page` can be merged cleanly without admin bypass (or added to its base branch's merge queue).
 fn can_merge_pull(page: data.PullPage) -> Result<(), str> {
     if !(page.pull.state is .Open) { return .Err("Pull request is not open.") }
+    if page.pull.queued { return .Err(if page.pull.place is .Some(n) { "Already in the merge queue (#$n)." } else { "Already in the merge queue." }) }
     if page.pull.draft || page.merge is .Draft { return .Err("It is still a draft.") }
     if page.merge is .Dirty || page.pull.conflicts == .Some(true) { return .Err("It has merge conflicts.") }
     if (page.pull.head ?? "") == "" { return .Err("GitHub didn't report its head commit.") }
@@ -1254,9 +1255,20 @@ fn can_merge_pull(page: data.PullPage) -> Result<(), str> {
     }
 }
 
+/// Button label and enabled tooltip for merging (or enqueueing) a pull request from Home.
+fn merge_pull_words(page: data.PullPage) -> (str, str) {
+    if page.pull.queued {
+        let label = if page.pull.place is .Some(n) { "In Merge Queue #$n" } else { "In Merge Queue" }
+        return (label, "Already in the merge queue.")
+    }
+    if page.pull.merge_queue { return ("Add to Merge Queue", "Add this pull request to the merge queue") }
+    ("Merge PR", "Merge this pull request now")
+}
+
 /// Whether `page` can be approved right from Home.
 fn can_approve_pull(page: data.PullPage) -> Result<(), str> {
     if !(page.pull.state is .Open) { return .Err("Pull request is not open.") }
+    if page.pull.queued { return .Err("Already in the merge queue.") }
     if page.pull.draft { return .Err("Draft pull requests can't be approved.") }
     if page.pull.mine { return .Err("You can't approve your own pull request.") }
     if page.pull.review is .Approved && !page.pull.review_requested { return .Err("Already approved.") }
@@ -1276,7 +1288,7 @@ priv fn Home.merge_pull(mut s: Home, key: str, url: str) {
     let .Some(page) = s.pull_of(url) else { return }
     if can_merge_pull(page) is .Err(_) { return }
     let head = page.pull.head.clone() ?? ""
-    let cmd: data.Command = .Pull(.Act { pull: url.clone(), act: .Merge { head, method: s.merge_method, as_admin: false } })
+    let cmd: data.Command = .Pull(.Act { pull: url.clone(), act: .Merge { head, method: s.merge_method, as_admin: false, queue: page.pull.merge_queue } })
     if s.asks(key, cmd).is_some() { s.advance_after(key) }
 }
 

@@ -92,7 +92,7 @@ test "each of several questions has its own words, which come back whole and as 
     let request = data.Request { id: "q", kind: .Question, many: true, text: "1. Which wood?\n\n2. Which days?\n\nBefore the rain.", choices: [data.InboxOption { label: label.clone() } for label in ["1. Oak", "1. Elm", "2. Monday"]], asks: [data.Asks { text: "Which wood?" }, data.Asks { text: "Which days?", many: true }] }
     let ask = ask_of([request], .None) ?? { assert false; return }
     assert ask.text == "The agent asks 2 questions.\n\nBefore the rain." && ask.choices[1].title == "Elm" && ask.choices[2].of == 1 && ask.choices[2].text == "2. Monday"
-    let types: fn(str, u64) -> kit.FormIn = { text, of => .Words { of, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }
+    let types: fn(str, u64) -> kit.FormIn = { text, of => .Words { of, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: text.clone() } } } }
     let s = Sent.new()
     // One without an answer holds all of them back.
     assert s.hears("a", ask, .Pick { ix: 0 }).is_none() && s.hears("a", ask, .Send).is_none()

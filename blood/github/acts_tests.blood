@@ -31,6 +31,8 @@ priv fn every_act() -> Vec<(data.PullAct, str, str)> {
         (.Merge { head: HEAD, method: .Squash, as_admin: false }, "pr merge $PULL --squash --match-head-commit $HEAD", "")
         (.Merge { head: HEAD, method: .Merge, as_admin: false }, "pr merge $PULL --merge --match-head-commit $HEAD", "")
         (.Merge { head: HEAD, method: .Rebase, as_admin: true }, "pr merge $PULL --rebase --match-head-commit $HEAD --admin", "")
+        (.Merge { head: HEAD, method: .Squash, as_admin: false, queue: true }, "pr merge $PULL --match-head-commit $HEAD", "")
+        (.Merge { head: HEAD, method: .Rebase, as_admin: true, queue: true }, "pr merge $PULL --rebase --match-head-commit $HEAD --admin", "")
     ]
 }
 
@@ -97,6 +99,7 @@ test "what GitHub refuses comes back in its words, and nothing is sent a second 
     // The act, what `gh` says, and what the user hears.
     for (act, ran, why, quoted) in [
         (data.PullAct.Merge { head: HEAD, method: .Squash, as_admin: true }, bad("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)"), moved, "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)")
+        (.Merge { head: HEAD, method: .Squash, as_admin: false, queue: true }, bad("GraphQL: Head branch was modified. Review and try the merge again. (enqueuePullRequest)"), "It wasn't added to the merge queue: it has other commits than the ones you looked at.", "GraphQL: Head branch was modified. Review and try the merge again. (enqueuePullRequest)")
         (.Merge { head: HEAD, method: .Squash, as_admin: false }, bad("Pull request is not mergeable"), "GitHub refused that.", "Pull request is not mergeable")
         (.Resolve { thread: "T1", resolved: true }, ok(r#"{"data":{"resolveReviewThread":null},"errors":[{"type":"FORBIDDEN","message":"No access."}]}"#), "GitHub refused that.", "No access.")
         (.Comment { text: data.PublicDraft.new("x") }, bad("gh: Validation Failed (HTTP 422)", r#"{"message":"Validation Failed"}"#), "GitHub refused that.", "gh: Validation Failed (HTTP 422)")

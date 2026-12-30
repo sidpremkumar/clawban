@@ -261,7 +261,7 @@ test "a card that is held when the yard opens goes back to its place, and nothin
 test "a card's name that is typed when the yard opens is taken, and a new card's words wait in their field" {
     let r = beside_yard()
     r.boards(.Rename { on: .Card { at: board.Slot { col: 0, ix: 1 } } })
-    r.boards(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Tar the pier" } } })
+    r.boards(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Tar the pier" } } })
     r.turns()
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 is .Card(.Edit { card, edits }) && card == number(21) && edits.len() == 1
@@ -325,7 +325,7 @@ test "a secret half typed in the captain's chat is gone when the yard shows anot
         let r = in_yard()
         r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
         assert r.says("The key?")
-        r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+        r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } } })
         r.yards(chat)
         r.yards(.Board)
         assert r.chat_is("captain-1")

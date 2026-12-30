@@ -101,7 +101,7 @@ test "what is typed about a mission is there again after a look elsewhere and af
     let subj: screens.work.Subject = .Mission { board: samples.beds_board(), mission: samples.id(0xE3) }
     r.a.window.open_subject_on_board(samples.beds_board(), subj)
     r.hear(.Minute)
-    r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Only the roses" } } } })
+    r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Only the roses" } } } })
     r.press("Home, ")
     r.a.window.open_subject_on_board(samples.beds_board(), subj)
     r.hear(.Minute)
@@ -171,7 +171,7 @@ test "embedded Work card_ui flushes unsaved notes on quit, survives crash recove
 
     // Type unsaved notes via WORK_CARD_SLOT and a secret answer into embedded card_ui.
     if shell.App.typed(r.a, Win.Main, WORK_CARD_SLOT, .Text { edit: 100_000, text: "Updated notes before quit", links: [], from: 25, to: 25, height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
-    r.hear(.Work { what: .Card { what: .Form { ask: "sec-q", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "top-secret-tok" } } } } } })
+    r.hear(.Work { what: .Card { what: .Form { ask: "sec-q", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "top-secret-tok" } } } } } })
     assert r.a.window.work.screen.card_ui.has_answer("top-secret-tok")
 
     // Crash recovery persists embedded card_ui drafts (without secrets) and restores them into a fresh Mac rig.

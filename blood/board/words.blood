@@ -49,21 +49,33 @@ pub fn pull_words(pulls: [Pull], short: bool) -> str {
             .Merged => "Merged · #${first.number}"
             .Closed => "Closed · #${first.number}"
             .Draft => "Draft #${first.number}"
-            .Open => if first.signal_words() == "" { "Review #${first.number}" } else { "Review #${first.number} · ${first.signal_words()}" }
+            .Open => {
+                if first.queued || first.signal is .Queued { .. } {
+                    let head = match first.signal { .Queued { place } if place > 0 => "Queue #$place · #${first.number}", _ => "Queued · #${first.number}" }
+                    if first.failing { "$head · failing" } else { head }
+                } else if first.signal_words() == "" { "Review #${first.number}" } else { "Review #${first.number} · ${first.signal_words()}" }
+            }
         }
     }
-    let (open, merged, failing) = (0u64, 0u64, 0u64)
-    let (an_open, a_merged) = (0u64, 0u64)
+    let (open, queued, merged, failing) = (0u64, 0u64, 0u64, 0u64)
+    let (an_open, a_queued, a_merged) = (0u64, 0u64, 0u64)
     for p in pulls {
-        if p.open() { open += 1; an_open = p.number }
+        if p.open() {
+            if p.queued || p.signal is .Queued { .. } { queued += 1; a_queued = p.number }
+            else { open += 1; an_open = p.number }
+        }
         if p.state is .Merged { merged += 1; a_merged = p.number }
         if p.failing { failing += 1 }
     }
-    if open == 0 {
+    if open == 0 && queued == 0 {
         return if merged == 0 { "${kit.counted(all, "PR")} closed" } else if merged == 1 { "Merged · PR #$a_merged" } else { "${kit.counted(merged, "PR")} merged" }
     }
+    if open == 0 {
+        let base = if queued == 1 { "Queued · #$a_queued" } else { "${kit.counted(queued, "PR")} queued" }
+        return if failing > 0 { "$base · $failing failing" } else if merged > 0 { "$base · $merged merged" } else { base }
+    }
     let base = if open == 1 { "Review #$an_open" } else { "Review ${kit.counted(open, "PR")}" }
-    if failing > 0 { "$base · $failing failing" } else if merged > 0 { "$base · $merged merged" } else { base }
+    if failing > 0 { "$base · $failing failing" } else if queued > 0 { "$base · $queued queued" } else if merged > 0 { "$base · $merged merged" } else { base }
 }
 
 fn Pull.step(p: Pull) -> kit.PullStep {

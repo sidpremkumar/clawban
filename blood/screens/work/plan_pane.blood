@@ -364,7 +364,7 @@ priv fn draw_pull(mut v: ui.View<In>, s: Work, p: data.Pull, t: kit.Theme) {
             kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(tone))
             v.col("words", ui.Box { gap: 2.0 }) { mut v =>
                 v.text("title", "#${p.number} ${screens.pulls.title_of(p)}", t.strong(mut v, .Body, .Text))
-                v.text("under", std.text.join([one.clone() for one in [word.clone(), "checks ${proof_of(p.checks).word()}", screens.pulls.size_of(p)] if one != ""], " · "), t.words(mut v, .Meta, .TextDim))
+                v.text("under", std.text.join([one.clone() for one in [word.clone(), screens.pulls.queue_of(p), "checks ${proof_of(p.checks).word()}", screens.pulls.size_of(p)] if one != ""], " · "), t.words(mut v, .Meta, .TextDim))
             }
             kit.button(mut v, "open", "Open", kit.ButtonLook {}, t, .Show(.Page { url: p.url.clone() }))
         }

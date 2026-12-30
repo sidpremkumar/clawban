@@ -10,8 +10,8 @@ pub fn proof_in(body: str) -> Option<str> {
     let fence: Option<str> = .None
     let level: Option<u64> = .None
     let found: Vec<str> = []
-    for line in without_comments(body.replace("\r\n", "\n").replace("\r", "\n")).split("\n") {
-        if fence_of(line.trim()) is .Some(mark) {
+    for line in base.strip_html_comments(body.replace("\r\n", "\n").replace("\r", "\n")).split("\n") {
+        if base.fence_mark(line.trim_view()) is .Some(mark) {
             if fence is .Some(open) { if line.trim().starts_with(open) { fence = .None } } else { fence = .Some(mark) }
         } else if fence.is_none() { if heading(line) is .Some((depth, title)) {
             let is_proof = TITLES[..].any({ t => t == title })
@@ -58,175 +58,34 @@ priv fn heading(line: str) -> Option<(u64, str)> {
 
 priv fn is_decoration(b: u8) -> bool { b == '*' || b == '_' || b == ':' || b == '`' || std.text.is_ascii_space(b) }
 
-/// The backticks or tildes that begin or end a block of code.
-priv fn fence_of(line: str) -> Option<str> {
-    let bytes = std.bytes.of_str(line)
-    if bytes.len() == 0 || (bytes[0] != '`' && bytes[0] != '~') { return .None }
-    let at: u64 = 0
-    while at < bytes.len() && bytes[at] == bytes[0] { at += 1 }
-    if at >= 3 { .Some(line[..at].clone()) } else { .None }
-}
-
 fn index(text: str, what: str) -> Option<u64> {
     let at: Option<u64> = try text.find(what)
     at
 }
 
-/// Where a word comes next, asked for places that only go forward. Each part of the text is searched once, and nothing after the
-/// last one, so a text full of openings without an end takes no longer than any other.
-struct Ahead { word: str, asked: bool = false, next: Option<u64> = .None }
-
-fn Ahead.from(mut a: Ahead, text: str, at: u64) -> Option<u64> {
-    if a.asked && (a.next ?? at) >= at { return a.next }
-    a.asked = true
-    a.next = if index(text[at..], a.word) is .Some(more) { .Some(at + more) } else { .None }
-    a.next
-}
-
-/// Drops `<!-- … -->`, which templates are full of: a hint isn't proof. One that never ends stays.
-fn without_comments(body: str) -> str {
-    let out = ""
-    let from: u64 = 0
-    while index(body[from..], "<!--") is .Some(at) {
-        let .Some(length) = index(body[from + at..], "-->") else { break }
-        out.push(body[from..from + at])
-        from += at + length + 3
-    }
-    out.push(body[from..])
-    out
-}
-
 /// `markdown` with each picture's address as `html` has it, which is how GitHub shows the same text. Those are signed, which is what
 /// lets the pictures of a private repository load without signing in. Unchanged when the two don't have the same pictures.
 fn with_signed(markdown: str, html: str) -> str {
-    let text = without_comments(markdown)
-    let (places, signed) = (pictures(text), signed_in(html))
+    let text = base.strip_html_comments(markdown)
+    let (places, signed) = (base.scan_markdown_images(text), signed_in(html))
     if places.len() != signed.len() { return text }
     let out = ""
     let from: u64 = 0
     for i in 0..places.len() {
-        out.push(text[from..places[i].0])
+        out.push(text[from..places[i].url_from])
         out.push(signed[i])
-        from = places[i].1
+        from = places[i].url_to
     }
     out.push(text[from..])
     out
 }
 
-/// From where to where the addresses of the pictures are, both `![…](…)` and `<img src="…">`. Fenced code blocks are skipped.
-priv fn pictures(text: str) -> Vec<(u64, u64)> {
-    let out: Vec<(u64, u64)> = []
-    let bytes = std.bytes.of_str(text)
-    let (bracket, paren, tags, nl) = (Ahead { word: "]" }, Ahead { word: ")" }, Ahead { word: ">" }, Ahead { word: "\n" })
-    // The last bracket that no address follows. All that opened before it have the same end.
-    let useless: Option<u64> = .None
-    let fence: Option<str> = .None
-    let at_line: bool = true
-    let at: u64 = 0
-    while at < bytes.len() {
-        if at_line {
-            let line_end: u64 = nl.from(text, at) ?? bytes.len()
-            let s: u64 = at
-            while s < line_end && std.text.is_ascii_space(bytes[s]) { s += 1 }
-            if s < line_end && (bytes[s] == '`' || bytes[s] == '~') {
-                if fence_of(text[s..line_end].trim()) is .Some(mark) {
-                    if fence is .Some(open) {
-                        if text[s..line_end].starts_with(open) { fence = .None }
-                    } else {
-                        fence = .Some(mark)
-                    }
-                    at = if line_end < bytes.len() { line_end + 1 } else { bytes.len() }
-                    continue
-                }
-            }
-            if fence.is_some() {
-                at = if line_end < bytes.len() { line_end + 1 } else { bytes.len() }
-                continue
-            }
-            at_line = false
-        }
-        if bytes[at] == '\n' {
-            at_line = true
-            at += 1
-            continue
-        }
-        if bytes[at] == '!' && at + 1 < bytes.len() && bytes[at + 1] == '[' { if bracket.from(text, at) is .Some(close) { if useless != .Some(close) {
-            if address_after(text, bytes, close, mut paren) is .Some((from, to)) {
-                out.push((from, to))
-                at = to
-                continue
-            }
-            useless = .Some(close)
-        } } }
-        if image_tag(text, bytes, at, mut tags) is .Some(end) {
-            if attribute(text[at..end], "src") is .Some((from, to)) { out.push((at + from, at + to)) }
-            at = end
-        } else { at += 1 }
-    }
-    out
-}
-
-/// From where to where the address is in `](…)`, which begins at `close`.
-priv fn address_after(text: str, bytes: Vec<u8>, close: u64, mut paren: Ahead) -> Option<(u64, u64)> {
-    if !text[close..].starts_with("](") { return .None }
-    let from = close + 2
-    while from < bytes.len() && std.text.is_ascii_space(bytes[from]) { from += 1 }
-    if from < bytes.len() && bytes[from] == '<' { from += 1 }
-    let _ = paren.from(text, from)?
-    let to = from
-    while to < bytes.len() && bytes[to] != ')' && bytes[to] != '>' && !std.text.is_ascii_space(bytes[to]) { to += 1 }
-    if to > from { .Some((from, to)) } else { .None }
-}
-
-/// Where the `<img …>` that begins here ends.
-priv fn image_tag(text: str, bytes: Vec<u8>, at: u64, mut tags: Ahead) -> Option<u64> {
-    if bytes.len() - at < 6 || bytes[at] != '<' || !std.text.is_ascii_space(bytes[at + 4]) || !text.is_char_boundary(at + 4) || !std.text.eq_ignore_ascii_case(text[at..at + 4], "<img") { return .None }
-    .Some(tags.from(text, at)? + 1)
-}
-
-/// From where to where the value of an attribute is. Without quotes it ends at a space.
-priv fn attribute(tag: str, name: str) -> Option<(u64, u64)> {
-    let bytes = std.bytes.of_str(tag)
-    let at: u64 = 4
-    while at < bytes.len() {
-        while at < bytes.len() && (std.text.is_ascii_space(bytes[at]) || bytes[at] == '/') { at += 1 }
-        let start = at
-        while at < bytes.len() && bytes[at] != '=' && bytes[at] != '>' && !std.text.is_ascii_space(bytes[at]) { at += 1 }
-        let is_it = std.text.eq_ignore_ascii_case(tag[start..at], name)
-        while at < bytes.len() && std.text.is_ascii_space(bytes[at]) { at += 1 }
-        if at >= bytes.len() || bytes[at] == '>' { return .None }
-        if bytes[at] != '=' { continue }
-        at += 1
-        while at < bytes.len() && std.text.is_ascii_space(bytes[at]) { at += 1 }
-        if at >= bytes.len() { return .None }
-        let quote = bytes[at]
-        let is_quoted = quote == '"' || quote == '\''
-        if is_quoted { at += 1 }
-        let from = at
-        while at < bytes.len() && (if is_quoted { bytes[at] != quote } else { bytes[at] != '>' && !std.text.is_ascii_space(bytes[at]) }) { at += 1 }
-        if is_it { return .Some((from, at)) }
-        if is_quoted { at += 1 }
-    }
-    .None
-}
-
 /// The addresses in GitHub's HTML, in order. Its emoji are pictures too, and don't count.
 priv fn signed_in(html: str) -> Vec<str> {
     let out: Vec<str> = []
-    let bytes = std.bytes.of_str(html)
-    let tags = Ahead { word: ">" }
-    let at: u64 = 0
-    while index(html[at..], "<") is .Some(next) {
-        at += next
-        let .Some(end) = image_tag(html, bytes, at, mut tags) else {
-            at += 1
-            continue
-        }
-        let tag = html[at..end].clone()
-        at = end
-        if attribute(tag, "class") is .Some((from, to)) { if tag[from..to].starts_with("emoji") { continue } }
-        // "&amp;" last, so that "&amp;lt;" stays the "&lt;" it stands for.
-        if attribute(tag, "src") is .Some((from, to)) { out.push(tag[from..to].clone().replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")) }
+    for img in base.scan_html_images(html) {
+        if base.html_attr(img.tag, "class") is .Some(cls) && cls.starts_with("emoji") { continue }
+        out.push(img.url.clone())
     }
     out
 }

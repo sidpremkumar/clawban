@@ -7,12 +7,3 @@ layer NoWorlds: outside.Worlds {
     fn spawn(spec: outside.WorldSpawn) -> outside.WorldProc fails { outside.Failed } { fail not_yet() }
     fn step(op: outside.WorldStep) -> outside.WorldOut fails { outside.Failed } { fail not_yet() }
 }
-
-/// Which sidecar programs `run` supervises beside `clawban-engine`.
-@derive(Copy, Eq) pub struct Sidecars { pub server: bool = false, pub workshop: bool = false }
-
-/// Restores persisted `wf:op:capop-*` reconciliation state from `held` before `clawban-workshop` reconnects
-/// so engine or workshop kills never lose or double-apply Capsule verdicts.
-pub fn reconcile_workshop_on_start(mut owner: engine.Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
-    owner.restore_applied_capsule_ops(held)
-}

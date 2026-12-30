@@ -35,7 +35,7 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
         r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
         if way == 0 {
             r.press("Your own answer")
-            r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+            r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } } })
         } else if way >= 3 { r.hear(.Do { it: if way == 3 { .Settings } else { .FindAgent } }) } else {
             if way == 1 { r.a.window.making.card = .Some(number(77)) }
             r.hear(.Do { it: if way == 1 { .NewTask } else { .NewBoard } })
@@ -132,7 +132,7 @@ test "a sheet that was opened or closed in the same turn counts right, and so do
     assert r.a.window.side.on == .Board(number(2)) && r.a.toasts.is_empty()
 }
 
-fn types(text: str) -> kit.FieldIn { .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }
+fn types(text: str) -> kit.FieldIn { .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: text.clone() } } }
 /// "Now: " in front of the name of a card or a column.
 priv fn typed(is_card: bool) -> Rig {
     let r = on_board()

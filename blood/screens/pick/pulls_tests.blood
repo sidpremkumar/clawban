@@ -9,11 +9,12 @@ test "the most urgent pull request comes first, each once, and every filter keep
     let all = listed([
         pull(10, .Merged), data.Pull { review: .Approved, ..pull(11, .Open) }, data.Pull { draft: true, ..pull(12, .Open) }, data.Pull { checks: .Failing, ..pull(20, .Open) }, pull(21, .Open)
         data.Pull { review: .ChangesRequested, ..pull(22, .Open) }, pull(23, .Closed), data.Pull { review: .None, checks: .None, ..pull(13, .Open) }, data.Pull { url: "https://GitHub.com/Acme/web/pull/21/files", ..pull(21, .Open) }
+        data.Pull { queued: true, ..pull(14, .Open) }
         // Checks that failed before it merged press nobody any more.
         data.Pull { checks: .Failing, ..pull(9, .Merged) }
     ])
-    assert numbers(all) == "20 21 13 22 11 12 10 9 23"
-    for (filter, kept) in [(Filter.All, numbers(all)), (.Open, "20 21 13 22 11 12"), (.NeedsReview, "21 13"), (.Failing, "20"), (.Merged, "10 9"), (.Closed, "23")] {
+    assert numbers(all) == "20 21 13 22 11 14 12 10 9 23"
+    for (filter, kept) in [(Filter.All, numbers(all)), (.Open, "20 21 13 22 11 14 12"), (.NeedsReview, "21 13"), (.Failing, "20"), (.Merged, "10 9"), (.Closed, "23")] {
         std.test.assert_eq(filter.title(), numbers(found(all, filter, "")), kept.clone())
         assert filter.count(all) == found(all, filter, "").len()
     }

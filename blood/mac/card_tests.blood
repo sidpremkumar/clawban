@@ -37,7 +37,7 @@ priv fn Rig.page_colors(r: Rig) -> Vec<kit.Srgb> { [color for (_, color) in r.a.
 priv fn Rig.board_colors(r: Rig) -> Vec<kit.Srgb> { [c.color for c in r.a.window.cards.screen.board.cols] }
 priv fn asked(kind: data.RequestKind) -> Vec<data.Request> { [data.Request { id: "k", kind, text: "The key?" }] }
 priv fn Rig.answers_page(mut r: Rig, text: str) {
-    r.does_page(.Form { ask: "k", what: if text == "" { .Send } else { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } } })
+    r.does_page(.Form { ask: "k", what: if text == "" { .Send } else { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: text.clone() } } } } })
 }
 
 test "a click opens a card in the full-pane Work-like view with inline controls, and Back returns to the board" {
@@ -305,7 +305,7 @@ test "from the first page after a start a typed answer is kept on the card, in t
         match place {
             "card" => r.answers_page("made-up words")
             "inbox" => r.fills(agent_key(), "k", "made-up words")
-            _ => r.hear(.Bridge { what: .Form { key: "${number<base.of.Board>(1).text()}-agent-${number<base.of.Card>(9).text()}", ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up words" } } } } })
+            _ => r.hear(.Bridge { what: .Form { key: "${number<base.of.Board>(1).text()}-agent-${number<base.of.Card>(9).text()}", ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up words" } } } } })
         }
         std.test.assert_eq("$place: typed", of(r, place).contains("made-up words"), true)
         for waits in [true, false] {

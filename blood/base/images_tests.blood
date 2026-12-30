@@ -1,0 +1,48 @@
+/// Tests for the shared Markdown/HTML image scanner in `base/images.blood`.
+namespace base
+
+test "scan_markdown_images finds Markdown and HTML images while skipping code, comments, and UTF-8-safe escapes" {
+    let raw = r#"
+<!-- ![commented](https://example.com/commented.png) -->
+```md
+![fenced](https://example.com/fence.png)
+<img src="https://example.com/fence-tag.png">
+```
+Inline `![code](https://example.com/code.png)` and escaped \![esc](https://example.com/esc.png) and \é.
+
+![Before](https://example.com/before(1).png "title")
+![Angled](<https://example.com/a b.png>)
+<IMG width="800" alt="After &amp; verified" src="https://example.com/after.png?a=1&amp;b=2">
+![a <img src="https://example.com/inner.png"> ] ![b](https://example.com/b.png)
+"#
+    let stripped = strip_html_comments(raw)
+    let found = scan_markdown_images(stripped)
+    assert found.len() == 5
+    assert found[0].syntax is .Markdown && found[0].url == "https://example.com/before(1).png" && found[0].alt == "Before"
+    assert stripped[found[0].url_from..found[0].url_to] == "https://example.com/before(1).png"
+    assert found[1].syntax is .Markdown && found[1].url == "https://example.com/a b.png" && found[1].alt == "Angled"
+    assert found[2].syntax is .Html && found[2].url == "https://example.com/after.png?a=1&b=2" && found[2].alt == "After & verified"
+    assert stripped[found[2].url_from..found[2].url_to] == "https://example.com/after.png?a=1&amp;b=2"
+    assert html_attr(found[2].tag, "width") == .Some("800")
+    assert found[3].syntax is .Html && found[3].url == "https://example.com/inner.png"
+    assert found[4].syntax is .Markdown && found[4].url == "https://example.com/b.png" && found[4].alt == "b"
+}
+
+test "scan_html_images extracts img tags in order with decoded entities and tag metadata" {
+    let html = r#"<p><img class="emoji" src="https://e/1.png"><a href="x"><img src="https://signed.test/2.png?jwt=a&amp;b=c" alt="Two &amp; more"></a></p>"#
+    let found = scan_html_images(html)
+    assert found.len() == 2
+    assert html_attr(found[0].tag, "class") == .Some("emoji") && found[0].url == "https://e/1.png"
+    assert found[1].url == "https://signed.test/2.png?jwt=a&b=c" && found[1].alt == "Two & more"
+    assert decode_html_entities("&amp;lt;&quot;&#39;&gt;") == "&lt;\"'>"
+}
+
+test "scan_markdown_images stays linear on adversarial repeated openings" {
+    for (part, end) in [
+        ("![", ""), ("![", "]"), ("![", "](${"a".repeat(200_000)}"), ("![", "](${" ".repeat(200_000)})"),
+        ("<img ", ""), ("<img ", ">"), ("`", ""), ("\\", "é"),
+    ] {
+        let text = "${part.repeat(200_000 / part.len())}$end"
+        assert scan_markdown_images(text).is_empty()
+    }
+}

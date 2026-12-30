@@ -104,12 +104,21 @@ priv fn draw_hit(mut v: ui.View<In>, s: Search, hit: Hit, t: kit.Theme) {
     })
 }
 
+/// The badge tint tone of a pull request chip in search results.
+fn pull_badge_tone(pull: data.Pull) -> Option<kit.Tone> {
+    match pull.state {
+        .Merged => .Some(.Purple)
+        .Open => if pull.draft { .None } else if pull.queued { .Some(.Amber) } else { .Some(.Green) }
+        .Closed => .None
+    }
+}
+
 /// The issue, and the first three pull requests.
 priv fn draw_badges(mut v: ui.View<In>, card: data.CardRow, t: kit.Theme) {
     if card.issue is .Some(issue) { kit.badge(mut v, "issue", issue, kit.BadgeLook { as_: .Mono }, t) }
     for i in 0..std.num.min(card.pulls.len(), 3) {
         let pull = card.pulls[i].clone()
-        let tint: Option<kit.Srgb> = match pull.state { .Merged => .Some(t.shade(.Purple)), .Open => .Some(t.shade(.Green)), .Closed => .None }
+        let tint: Option<kit.Srgb> = if pull_badge_tone(pull) is .Some(tone) { .Some(t.shade(tone)) } else { .None }
         kit.badge(mut v, "pull-$i", "#${pull.number}", kit.BadgeLook { as_: .Mono, tint }, t)
     }
     if card.pulls.len() > 3 { kit.badge(mut v, "rest", "+${card.pulls.len() - 3}", kit.BadgeLook { as_: .Mono }, t) }

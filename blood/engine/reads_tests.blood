@@ -672,6 +672,30 @@ test "approving or merging a PR updates cached lists and NeedsYou immediately, r
     }
 }
 
+test "adding a PR to a merge queue marks it queued without marking it merged, and drops it from NeedsYou" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let pr9: data.Pull = data.Pull { mine: false, merge_queue: true, review: .ReviewRequired, review_requested: true, ..pull_at(9) }
+        let pr10: data.Pull = data.Pull { mine: false, review: .ReviewRequired, review_requested: true, ..pull_at(10) }
+        let wants: Needed = Needed {}
+        o.list(.AllPulls, wants, data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(pr9), pull_row(pr10)] }] }, AT)
+        o.tell_waits()
+        assert o.needs_you().total == 2
+
+        let acted_at: base.Moment = AT.plus(base.Span { ms: 5_000 })
+        o.pull_acted(pr9.url, .Merge { head: "abc", method: .Squash, as_admin: false, queue: true }, acted_at)
+        assert o.needs_you().total == 1 && o.needs_you().items[0].subject_id == pr10.url
+        let cached = o.lists[0].page.repos[0].pulls[0].pull.clone()
+        assert cached.state == .Open && cached.queued && !cached.review_requested
+
+        // A PullPage showing PR #10 entered the merge queue elsewhere drops it from NeedsYou too.
+        let queued_elsewhere: data.Pull = data.Pull { queued: true, place: .Some(1), ..pr10.clone() }
+        let _ = o.relist_full(queued_elsewhere)
+        o.tell_waits()
+        assert o.needs_you().total == 0
+    }
+}
+
 test "a pull request that is typed is looked up where its number may be, whoever is to review it, and one that isn't there is no failure" {
     let seven: data.PullPage = data.PullPage { base: "main", merge: .Clean, text: "", pull: data.Pull { url: SEVEN, number: 7, title: "Dig", state: .Merged, checks: .None, review: .None } }
     let known: outside.Known = outside.Known { pulls: [seven] }

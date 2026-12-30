@@ -1,0 +1,255 @@
+/// Shared linear-time Markdown and HTML image scanner for `github` (`with_signed`) and `engine` (`pull_photos`).
+/// Skips fenced code blocks, inline backtick code spans, and ASCII backslash escapes without drifting across callers.
+namespace base
+
+@derive(Copy, Eq)
+pub enum ImageSyntax { Markdown, Html }
+
+/// One image reference found in Markdown or HTML.
+/// `url_from..url_to` is the exact byte span of the raw URL inside the scanned string.
+@derive(Eq)
+pub struct MarkdownImage {
+    pub syntax: ImageSyntax
+    pub url_from: u64
+    pub url_to: u64
+    /// Raw URL for Markdown images, or HTML-entity-decoded `src` for HTML `<img>` tags.
+    pub url: str
+    /// Alt text (or HTML `alt`/`title`, HTML-entity-decoded).
+    pub alt: str
+    /// Full `<img ...>` tag slice for HTML images (empty for Markdown images).
+    pub tag: str = ""
+}
+
+/// Where a word comes next, asked for places that only go forward. Each part of the text is searched once, and
+/// nothing after the last one, so adversarial input full of openings without an end stays O(n).
+priv struct Ahead { word: str, asked: bool = false, next: Option<u64> = .None }
+
+priv fn Ahead.from(mut a: Ahead, text: str, at: u64) -> Option<u64> {
+    if a.asked && (a.next ?? at) >= at { return a.next }
+    a.asked = true
+    a.next = if find_index(text[at..], a.word) is .Some(more) { .Some(at + more) } else { .None }
+    a.next
+}
+
+priv fn find_index(text: str, what: str) -> Option<u64> {
+    let at: Option<u64> = try text.find(what)
+    at
+}
+
+/// Drops `<!-- ... -->` comments so commented-out template hints/images are ignored. One that never ends stays.
+pub fn strip_html_comments(body: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while find_index(body[from..], "<!--") is .Some(at) {
+        let .Some(length) = find_index(body[from + at..], "-->") else { break }
+        out.push(body[from..from + at])
+        from += at + length + 3
+    }
+    out.push(body[from..])
+    out
+}
+
+/// The backticks or tildes (`>= 3`) that open or close a fenced code block on a trimmed line.
+pub fn fence_mark(line: view str) -> Option<str> {
+    let bytes = std.bytes.of_str(line.to_owned())
+    if bytes.is_empty() || (bytes[0] != '`' && bytes[0] != '~') { return .None }
+    let at: u64 = 0
+    while at < bytes.len() && bytes[at] == bytes[0] { at += 1 }
+    if at >= 3 { .Some(line[..at].clone()) } else { .None }
+}
+
+/// Scans `text` (callers strip HTML comments first when desired) for Markdown `![alt](url ...)` and HTML `<img ...>`
+/// image references, skipping fenced code blocks, inline code spans, and ASCII backslash escapes.
+pub fn scan_markdown_images(text: str) -> Vec<MarkdownImage> {
+    let out: Vec<MarkdownImage> = []
+    if !text.contains("![") && !text.contains("<") { return out }
+    let bytes = std.bytes.of_str(text)
+    let (bracket, paren, tags, nl, tick) = (
+        Ahead { word: "]" }, Ahead { word: ")" }, Ahead { word: ">" }, Ahead { word: "\n" }, Ahead { word: "`" },
+    )
+    // The last bracket that no address follows. All that opened before it share the same end.
+    let useless_bracket: Option<u64> = .None
+    let fence: Option<str> = .None
+    let at_line: bool = true
+    let at: u64 = 0
+    while at < bytes.len() {
+        if at_line {
+            let line_end: u64 = nl.from(text, at) ?? bytes.len()
+            let s: u64 = at
+            while s < line_end && std.text.is_ascii_space(bytes[s]) { s += 1 }
+            if s < line_end && (bytes[s] == '`' || bytes[s] == '~') {
+                if fence_mark(text[s..line_end].trim_view()) is .Some(mark) {
+                    if fence is .Some(open) {
+                        if text[s..line_end].starts_with(open) { fence = .None }
+                    } else {
+                        fence = .Some(mark)
+                    }
+                    at = if line_end < bytes.len() { line_end + 1 } else { bytes.len() }
+                    continue
+                }
+            }
+            if fence.is_some() {
+                at = if line_end < bytes.len() { line_end + 1 } else { bytes.len() }
+                continue
+            }
+            at_line = false
+        }
+        if bytes[at] == '\n' {
+            at_line = true
+            at += 1
+            continue
+        }
+        if bytes[at] == '\\' {
+            // Only skip the next byte when it is ASCII so multi-byte UTF-8 sequences are never split mid-character.
+            at += if at + 1 < bytes.len() && bytes[at + 1] < 128 { 2 } else { 1 }
+            continue
+        }
+        // Skip inline code spans so example Markdown/HTML inside backticks is ignored.
+        if bytes[at] == '`' {
+            let end_open: u64 = at
+            while end_open < bytes.len() && bytes[end_open] == '`' { end_open += 1 }
+            if end_open - at == 1 {
+                if tick.from(text, end_open) is .Some(close) { at = close + 1; continue }
+            }
+            at = end_open
+            continue
+        }
+        // Markdown image: ![alt](url ...)
+        if bytes[at] == '!' && at + 1 < bytes.len() && bytes[at + 1] == '[' {
+            if bracket.from(text, at + 2) is .Some(close) && useless_bracket != .Some(close) {
+                if md_dest(text, bytes, close, mut paren) is .Some((from, to, end)) {
+                    out.push(MarkdownImage {
+                        syntax: .Markdown
+                        url_from: from
+                        url_to: to
+                        url: text[from..to].clone()
+                        alt: text[at + 2..close].clone()
+                    })
+                    at = end
+                    continue
+                }
+                useless_bracket = .Some(close)
+            }
+        }
+        // HTML <img ...>
+        if html_img_end(text, bytes, at, mut tags) is .Some(end) {
+            let tag = text[at..end].clone()
+            if html_attr_span(tag, "src") is .Some((from, to)) {
+                let alt = html_attr(tag, "alt") ?? (html_attr(tag, "title") ?? "")
+                out.push(MarkdownImage {
+                    syntax: .Html
+                    url_from: at + from
+                    url_to: at + to
+                    url: decode_html_entities(tag[from..to].clone())
+                    alt: decode_html_entities(alt)
+                    tag
+                })
+            }
+            at = end
+            continue
+        }
+        at += 1
+    }
+    out
+}
+
+/// Scans rendered HTML (such as GitHub's `bodyHTML`) for `<img ... src="...">` tags, in order.
+pub fn scan_html_images(html: str) -> Vec<MarkdownImage> {
+    let out: Vec<MarkdownImage> = []
+    let bytes = std.bytes.of_str(html)
+    let tags = Ahead { word: ">" }
+    let at: u64 = 0
+    while find_index(html[at..], "<") is .Some(next) {
+        at += next
+        let .Some(end) = html_img_end(html, bytes, at, mut tags) else {
+            at += 1
+            continue
+        }
+        let tag = html[at..end].clone()
+        if html_attr_span(tag, "src") is .Some((from, to)) {
+            let alt = html_attr(tag, "alt") ?? (html_attr(tag, "title") ?? "")
+            out.push(MarkdownImage {
+                syntax: .Html
+                url_from: at + from
+                url_to: at + to
+                url: decode_html_entities(tag[from..to].clone())
+                alt: decode_html_entities(alt)
+                tag
+            })
+        }
+        at = end
+    }
+    out
+}
+
+/// Parses `](url)` or `](<url> "title")` starting at `close` (`]`), returning `(url_from, url_to, after_close_paren)`.
+priv fn md_dest(text: str, bytes: Vec<u8>, close: u64, mut paren: Ahead) -> Option<(u64, u64, u64)> {
+    if !text[close..].starts_with("](") { return .None }
+    let from: u64 = close + 2
+    let _ = paren.from(text, from)?
+    while from < bytes.len() && std.text.is_ascii_space(bytes[from]) { from += 1 }
+    if from >= bytes.len() { return .None }
+    let angled: bool = bytes[from] == '<'
+    if angled { from += 1 }
+    let to: u64 = from
+    let depth: u64 = 0
+    while to < bytes.len() {
+        let b: u8 = bytes[to]
+        if angled {
+            if b == '>' { break }
+            if b == '\n' || b == '\r' { return .None }
+            to += 1
+        } else {
+            if std.text.is_ascii_space(b) { break }
+            if b == '(' { depth += 1 }
+            else if b == ')' { if depth == 0 { break } else { depth -= 1 } }
+            to += 1
+        }
+    }
+    if to <= from { return .None }
+    let end: u64 = paren.from(text, to)? + 1
+    .Some((from, to, end))
+}
+
+/// Where the `<img ...>` that begins at `at` ends (one byte past `>`).
+priv fn html_img_end(text: str, bytes: Vec<u8>, at: u64, mut tags: Ahead) -> Option<u64> {
+    if bytes.len() - at < 6 || bytes[at] != '<' || !std.text.is_ascii_space(bytes[at + 4]) || !text.is_char_boundary(at + 4) || !std.text.eq_ignore_ascii_case(text[at..at + 4], "<img") { return .None }
+    .Some(tags.from(text, at)? + 1)
+}
+
+/// Byte span `(from, to)` of an HTML attribute's value inside an `<img ...>` tag.
+priv fn html_attr_span(tag: str, name: str) -> Option<(u64, u64)> {
+    let bytes = std.bytes.of_str(tag)
+    let at: u64 = 4
+    while at < bytes.len() {
+        while at < bytes.len() && (std.text.is_ascii_space(bytes[at]) || bytes[at] == '/') { at += 1 }
+        let start: u64 = at
+        while at < bytes.len() && bytes[at] != '=' && bytes[at] != '>' && !std.text.is_ascii_space(bytes[at]) { at += 1 }
+        let is_it: bool = std.text.eq_ignore_ascii_case(tag[start..at], name)
+        while at < bytes.len() && std.text.is_ascii_space(bytes[at]) { at += 1 }
+        if at >= bytes.len() || bytes[at] == '>' { return .None }
+        if bytes[at] != '=' { continue }
+        at += 1
+        while at < bytes.len() && std.text.is_ascii_space(bytes[at]) { at += 1 }
+        if at >= bytes.len() { return .None }
+        let quote: u8 = bytes[at]
+        let is_quoted: bool = quote == '"' || quote == '\''
+        if is_quoted { at += 1 }
+        let from: u64 = at
+        while at < bytes.len() && (if is_quoted { bytes[at] != quote } else { bytes[at] != '>' && !std.text.is_ascii_space(bytes[at]) }) { at += 1 }
+        if is_it { return .Some((from, at)) }
+        if is_quoted { at += 1 }
+    }
+    .None
+}
+
+/// Value of an HTML attribute inside an `<img ...>` tag (unquoted values end at whitespace or `>`).
+pub fn html_attr(tag: str, name: str) -> Option<str> {
+    let (from, to) = html_attr_span(tag, name)?
+    .Some(tag[from..to].clone())
+}
+
+/// Decodes common HTML entities in URLs/alt text (`&amp;` last so `&amp;lt;` becomes `&lt;`).
+pub fn decode_html_entities(s: str) -> str {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}

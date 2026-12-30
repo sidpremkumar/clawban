@@ -12,7 +12,7 @@ pub fn keys<Msg: std.Clone>(mut v: ui.View<Msg>, send: |move FindIn| -> Msg from
 
 /// The field. `label` is its name, `hint` what stands in it while it is empty, and `after` draws beside it. With `steps`
 /// the arrows go through the list and not through the field, and `more` are other keys of the screen's: see `kit.field`.
-pub fn ask<Msg: std.Clone>(
+pub fn ask<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>, label: str, hint: str, f: Finder, t: kit.Theme, send: |move FindIn| -> Msg from {}, after: |mut ui.View<Msg>| -> (),
     steps: bool = true, more: Vec<(ui.KeyIn, Msg)> = [],
 ) {
@@ -26,7 +26,7 @@ pub fn ask<Msg: std.Clone>(
 }
 
 /// The list, or what stands in its place. `row` draws the line at that place, as `line` does.
-pub fn results<Msg: std.Clone>(mut v: ui.View<Msg>, label: str, rows: Rows, what: Found, t: kit.Theme, send: |move FindIn| -> Msg from {}, row: |mut ui.View<Msg>, u64| -> ()) {
+pub fn results<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, label: str, rows: Rows, what: Found, t: kit.Theme, send: |move FindIn| -> Msg from {}, row: |mut ui.View<Msg>, u64| -> ()) {
     v.col("found", ui.Box.fill()) { mut v =>
         match what {
             .Looking { title } => kit.empty_state(mut v, "looking", .Loading, "", title, "", t) { _ => }
@@ -50,7 +50,7 @@ pub struct Line {
 }
 
 /// One line of the list, with what comes before its words and after them.
-pub fn line<Msg: std.Clone>(mut v: ui.View<Msg>, l: Line, rows: Rows, t: kit.Theme, send: |move FindIn| -> Msg from {}, before: |mut ui.View<Msg>| -> (), after: |mut ui.View<Msg>| -> ()) {
+pub fn line<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, l: Line, rows: Rows, t: kit.Theme, send: |move FindIn| -> Msg from {}, before: |mut ui.View<Msg>| -> (), after: |mut ui.View<Msg>| -> ()) {
     let key = l.key.clone()
     let chosen = !l.at_once && rows.on == key
     let high = t.scaled(if l.under == "" { 20.0 } else { 34.0 }) + 12.0
@@ -73,7 +73,7 @@ pub fn line<Msg: std.Clone>(mut v: ui.View<Msg>, l: Line, rows: Rows, t: kit.The
 }
 
 /// One line of a list in which several can be ticked.
-pub fn tick<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, words: str, f: Finder, t: kit.Theme, send: |move FindIn| -> Msg from {}, after: |mut ui.View<Msg>| -> ()) {
+pub fn tick<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, words: str, f: Finder, t: kit.Theme, send: |move FindIn| -> Msg from {}, after: |mut ui.View<Msg>| -> ()) {
     let on = f.ticked.contains(key)
     v.row(key, ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(kit.SPACE_MD, 5.0) }) { mut v =>
         kit.toggle(mut v, "tick", words, kit.ToggleLook { on }, t, send(.Tick { key: key.clone() }))

@@ -19,13 +19,13 @@ pub fn main() -> u8 {
 /// With an OTLP collector in `OTEL_EXPORTER_OTLP_ENDPOINT`, which the engine hands on, each tool call is a span there: of the caller's trace when its
 /// request has a `traceparent`. Without one, nothing is kept of them.
 priv fn traced() -> u8 needs { Needs, outside.Hashes, store.Attributes, std.sys.Dns, std.sys.TlsRoots } {
-    let config: log.otlp.Config = log.otlp.Config.from_env("clawban-mcp-server")
     let wanted = !(std.sys.Env.var("OTEL_EXPORTER_OTLP_ENDPOINT") ?? "").trim().is_empty() && (std.sys.Env.var("OTEL_TRACES_EXPORTER") ?? "otlp") != "none"
-    if !wanted || (try config.validate()).is_err() { return provide { std.Log.Null } { serve_all() } }
-    let queue: log.otlp.Queue = log.otlp.Queue.new(config.max_queue)
+    if !wanted { return provide { std.Log.Null } { serve_all() } }
+    let .Ok(config) = (try { Result<otel.http.LogSink.Config, bool>.Ok(otel.http.LogSink.Config.from_env("clawban-mcp-server")?) } catch { _ => .Err(false) }) else { return provide { std.Log.Null } { serve_all() } }
+    let .Ok(queue) = try otel.http.Queue.new() else { return provide { std.Log.Null } { serve_all() } }
     // The exporter's own client is outside it: a client inside would trace its own sends.
-    let code: u8 = provide { std.Log.Null, http.DnsLookup, http.ClientFetch(log.otlp.client_fetch_config(config.endpoint)) } {
-        log.otlp.with_worker<u8>(queue, config, || -> u8 { provide { log.otlp.Exporter(queue, config.min_level) } { serve_all() } })
+    let code: u8 = provide { std.Log.Null, tls.Disabled, http.DnsLookup, http.ClientFetch(config.client_fetch_config()) } {
+        match try otel.http.with_worker<u8>(queue, config, { => provide { otel.http.LogSink(queue, config.min_level) } { serve_all() } }) { .Ok(n) => n, .Err(_) => serve_all() }
     }
     queue.close()
     code

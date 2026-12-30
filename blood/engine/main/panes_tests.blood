@@ -114,7 +114,7 @@ priv fn listing() -> Vec<outside.Ran> {
 }
 
 test "a pane works in its card's worktree, or else in the repository of the card or the board, also that of a mission's mate until it is settled" {
-    let found: Vec<str> = ["${pane.block_id.text} $folder" for (pane, folder) in panes_on(a_house())]
+    let found: Vec<str> = ["${pane.block_id.text} $folder" for (pane, folder) in engine.order.panes_on(a_house())]
     std.test.assert_eq("folders", std.text.join(found, ", "), "block:01 /work/trees/water, block:02 /work/garden, block:03 /work/garden, block:04 /work/shed, block:05 ")
     // A card that names its own place, and a mission that is over: its mate still has to be settled through its pane.
     let house: data.Workspace = data.Workspace { cards: [a_card(1, 1, .None), a_card(2, 2, .None)], ..a_house() }
@@ -123,7 +123,7 @@ test "a pane works in its card's worktree, or else in the repository of the card
     for (phase, settled, mate) in [(data.Phase.Build, false, "block:06 /work/shed"), (.Done, false, "block:06 /work/shed"), (.Cancelled, false, "block:06 /work/shed"), (.Done, true, "")] {
         let who = data.Coordinator { rex: .Some(json.keep(a_pane(6))), runtime: .Some(.Rex), started_at: moment0(), thread_id: pane_no(6), settled: .Some(settled) }
         house.missions.insert(board_no(2).text(), [json.keep(data.Mission { goal: "Dry feet", id: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 1 } }, title: "Shed", phase, mate: .Some(json.keep(who)) })])
-        let all: Vec<str> = ["${pane.block_id.text} $folder" for (pane, folder) in panes_on(house)]
+        let all: Vec<str> = ["${pane.block_id.text} $folder" for (pane, folder) in engine.order.panes_on(house)]
         std.test.assert_eq("own places", std.text.join(all, ", "), "block:01 /work/pond, block:03 /work/garden, block:02 /work/barn${if mate == "" { "" } else { ", $mate" }}")
     }
 }
