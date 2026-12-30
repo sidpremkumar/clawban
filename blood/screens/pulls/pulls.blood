@@ -31,12 +31,17 @@ pub fn checks_of(p: data.Pull) -> (kit.Tone, str) { match p.checks { .Passing =>
 /// Of an open one that somebody has to look at, or has.
 pub fn review_of(p: data.Pull) -> Option<(str, str, kit.Tone)> {
     if !is_live(p) || p.draft { return .None }
-    match p.review { .Approved => .Some(("Approved", "checkmark", .Green)), .ChangesRequested => .Some(("Changes", "arrow.uturn.left", .Amber)), .ReviewRequired => .Some(("Review", "eye", .Amber)), .None => .None }
+    match p.review {
+        .Approved => .Some(("Approved", "checkmark", .Green))
+        .ChangesRequested => .Some(("Changes", "arrow.uturn.left", .Amber))
+        .ReviewRequired => if p.queued { .None } else { .Some(("Review", "eye", .Amber)) }
+        .None => .None
+    }
 }
 
 /// How it will merge.
 pub fn queue_of(p: data.Pull) -> str {
-    if !is_live(p) { "" } else if p.queued { if p.place is .Some(place) { "In merge queue #$place" } else { "In merge queue" } } else if p.auto_merge { "Auto-merge" } else { "" }
+    if !is_live(p) { "" } else if p.queued { data.queue_label(p.place) } else if p.auto_merge { "Auto-merge" } else { "" }
 }
 
 pub fn size_of(p: data.Pull) -> str { if p.added is .Some(added) && p.removed is .Some(removed) { "+$added −$removed" } else { "" } }
@@ -46,7 +51,7 @@ pub fn about(p: data.Pull, now: base.Moment) -> str {
     let facts: Vec<str> = [state_of(p).2.clone()]
     if is_live(p) {
         if !(p.checks is .None) { facts.push(checks_of(p).1.clone()) }
-        match p.review { .Approved => facts.push("Approved"), .ChangesRequested => facts.push("Changes requested"), .ReviewRequired => facts.push("Review required"), .None => {} }
+        match p.review { .Approved => facts.push("Approved"), .ChangesRequested => facts.push("Changes requested"), .ReviewRequired => if !p.queued { facts.push("Review required") }, .None => {} }
         if p.conflicts == .Some(true) { facts.push("Conflicts") }
         if queue_of(p) != "" { facts.push(queue_of(p)) }
     }

@@ -10,7 +10,7 @@ fn body_id(at: ui.Id) -> ui.Id { captain_id(at).child("over").child("body") }
 /// The rows over the chat: what the card is, what it wants if anything, and the chat's title.
 @derive(Copy) priv enum Part { About, Review, Title }
 
-priv fn wants_review(row: data.CardRow, now: base.Moment) -> bool { row.asks(now) == .Some(.Review) && !all_open_queued(row.pulls) }
+priv fn wants_review(row: data.CardRow, now: base.Moment) -> bool { row.asks(now) == .Some(.Review) && !data.all_open_queued(row.pulls) }
 
 priv fn Phone.parts(p: Phone) -> Vec<Part> {
     let .Some(page) = p.open else { return [] }

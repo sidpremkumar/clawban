@@ -129,6 +129,32 @@ pub fn Request.over(r: Request) -> str {
     pub threads: Map<str, u32> = Map.new(), pub updated_at: Option<base.Moment> = .None
 }
 
+/// `"In merge queue #2"` when its queue position is known, else `"In merge queue"`.
+pub fn queue_label(place: Option<u32>) -> str { if place is .Some(n) { "In merge queue #$n" } else { "In merge queue" } }
+
+/// Non-empty when this pull request is open, not a draft, and in a merge queue.
+pub fn Pull.queue_label(p: Pull) -> str { if p.state == .Open && !p.draft && p.queued { queue_label(p.place) } else { "" } }
+
+/// True when at least one pull request is open and every open one is in a merge queue (and not a draft).
+pub fn all_open_queued(pulls: [Pull]) -> bool {
+    let has_open = false
+    for p in pulls {
+        if p.state == .Open {
+            has_open = true
+            if !p.queued || p.draft { return false }
+        }
+    }
+    has_open
+}
+
+/// When every open pull request is in a merge queue, returns `"In merge queue #N"` (for one) or `"In merge queue"` (for several).
+pub fn queued_label(pulls: [Pull]) -> Option<str> {
+    if !all_open_queued(pulls) { return .None }
+    let (count, place): (u64, Option<u32>) = (0, .None)
+    for p in pulls { if p.state == .Open { count += 1; place = p.place } }
+    .Some(if count == 1 { queue_label(place) } else { "In merge queue" })
+}
+
 /// The side of a diff: `Left` has the lines that were removed, `Right` the rest.
 @derive(std.Json, Copy, Eq) pub enum DiffSide { Left, Right }
 @derive(std.Json, Copy, Eq) pub enum Reviewed { Approved, ChangesRequested, Commented, Dismissed }

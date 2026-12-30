@@ -68,9 +68,7 @@ fn checks_of(checks: data.PrChecks) -> Option<(str, str, kit.Tone)> {
 /// "#170 · checks pass · +214 −38" or "#170 · in merge queue #2 · +214 −38".
 fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
     let (dim, known) = (t.color(.TextDim), checks_of(pull.checks))
-    let queue: str = if pull.state == .Open && !pull.draft && pull.queued {
-        if pull.place is .Some(n) { "in merge queue #$n" } else { "in merge queue" }
-    } else { "" }
+    let queue: str = std.text.lower(pull.queue_label())
     let says = if queue != "" { "$queue, " } else if known is .Some(k) { "${k.0}, " } else { "" }
     let (added, removed) = (pull.added ?? 0, pull.removed ?? 0)
     v.row("pull", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>

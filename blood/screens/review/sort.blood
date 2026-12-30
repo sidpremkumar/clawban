@@ -27,8 +27,7 @@ fn attention_of(p: data.Pull) -> Attention {
     if p.conflicts == .Some(true) { return Attention { reason: "Merge conflict", action: "Review", icon: "exclamationmark.triangle", tone: .Red } }
     if p.checks == .Failing { return Attention { reason: "CI failed", action: "Check CI", icon: "xmark.circle", tone: .Red } }
     if p.queued {
-        let reason = if p.place is .Some(n) { "In merge queue #$n" } else { "In merge queue" }
-        return Attention { reason, action: "View", icon: "arrow.triangle.merge", tone: .Amber }
+        return Attention { reason: data.queue_label(p.place), action: "View", icon: "arrow.triangle.merge", tone: .Amber }
     }
     if p.review == .ChangesRequested { return Attention { reason: "Changes requested", action: "Review", icon: "arrow.uturn.left", tone: .Amber } }
     if p.review == .Approved && !p.draft {

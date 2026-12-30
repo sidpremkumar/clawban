@@ -73,19 +73,13 @@ priv fn card_words(row: data.CardRow, now: base.Moment) -> str {
     "${row.issue ?? ""} ${row.title}${if says != "" { ". $says" } else { "" }}${if detail != "" { ". $detail" } else { "" }}".trim()
 }
 
-fn all_open_queued(pulls: [data.Pull]) -> bool {
-    let has_open = false
-    for p in pulls { if p.state == .Open { has_open = true; if !p.queued || p.draft { return false } } }
-    has_open
-}
-
 priv fn headline_of(row: data.CardRow, now: base.Moment) -> str {
     match row.asks(now) {
         .Some(.Answer) => "Agent has a question for you"
-        .Some(.Review) => if all_open_queued(row.pulls) { "In merge queue" } else { "Ready for your review" }
+        .Some(.Review) => if data.all_open_queued(row.pulls) { "In merge queue" } else { "Ready for your review" }
         .Some(.Look) => "Waiting for you"
         .Some(.Failed) => "The agent failed"
-        .None => if all_open_queued(row.pulls) { "In merge queue" } else { "" }
+        .None => if data.all_open_queued(row.pulls) { "In merge queue" } else { "" }
     }
 }
 

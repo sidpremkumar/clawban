@@ -38,12 +38,7 @@ pub fn of_group(group: data.AgentGroup) -> State {
 
 fn is_open(p: data.Pull) -> bool { p.state == .Open }
 
-fn open_pull_pill(pulls: [data.Pull]) -> str {
-    let open: Vec<data.Pull> = [p.clone() for p in pulls if is_open(p)]
-    if !open.is_empty() && open.all({ p => p.queued && !p.draft }) {
-        if open.len() == 1 { screens.pulls.queue_of(open[0]) } else { "In merge queue" }
-    } else { "Pull request open" }
-}
+fn open_pull_pill(pulls: [data.Pull]) -> str { data.queued_label(pulls) ?? "Pull request open" }
 
 /// A card at `at`. `asks`: something open in `NeedsYouPage` is about it. `role` is the kind of column it is in, once its board is read.
 /// What waits on the user comes first, then what is over, then what its agent does.

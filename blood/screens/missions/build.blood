@@ -65,7 +65,9 @@ fn draw_waits(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
 priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: data.StageRow, wave: u64, t: kit.Theme) {
     let pull = s.pull_of(one)
     let (is, tone) = if one.stands == .PrOpen && pull is .Some(p) && p.queued {
-        (if p.place is .Some(n) { "In merge queue #$n" } else { "In merge queue" }, kit.Tone.Amber)
+        (data.queue_label(p.place), kit.Tone.Amber)
+    } else if one.stands == .PrOpen && one.queued {
+        (data.queue_label(one.queue_place), kit.Tone.Amber)
     } else { stand_words(one.stands) }
     v.col(one.tag, ui.Box { gap: 3.0 }) { mut v =>
         v.describe(0, "${one.tag}, $is: ${one.stage.title}")

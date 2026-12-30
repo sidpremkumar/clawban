@@ -245,4 +245,5 @@ test "an agent's mark is a merge only once all its pull requests are known to be
     for (other, tone) in [(open.clone(), kit.Tone.Green), (data.Pull { draft: true, ..open.clone() }, .TextDim), (data.Pull { queued: true, ..open.clone() }, .Amber)] {
         assert mark(data.CardRow { says: .Some("PR open"), pulls: [merged.clone(), other.clone()], ..agent(1, "Mend the pier") }, NOW).1 == tone
     }
+    assert pull_badge_tone(open.clone()) == .Some(.Green) && pull_badge_tone(data.Pull { queued: true, ..open.clone() }) == .Some(.Amber) && pull_badge_tone(data.Pull { draft: true, ..open.clone() }).is_none() && pull_badge_tone(merged) == .Some(.Purple) && pull_badge_tone(data.Pull { state: .Closed, ..open }).is_none()
 }

@@ -293,7 +293,7 @@ priv fn draw_mission_stages(mut v: ui.View<In>, row: data.MissionRow, t: kit.The
             let st = row.stages[i]
             let (st_label, st_tone): (str, kit.Tone) = match st.stands {
                 .Merged => ("Merged", .Purple)
-                .PrOpen => ("PR open", .Green)
+                .PrOpen => if st.queued { (data.queue_label(st.queue_place), .Amber) } else { ("PR open", .Green) }
                 .Working => ("Working", .Blue)
                 .NotStarted => ("Pending", .TextFaint)
             }
@@ -316,11 +316,11 @@ priv fn checks_badge_info(checks: data.PrChecks) -> (str, kit.Tone, str) {
     }
 }
 
-priv fn review_badge_info(review: data.PrReview) -> Option<(str, kit.Tone, str)> {
-    match review {
+priv fn review_badge_info(p: data.Pull) -> Option<(str, kit.Tone, str)> {
+    match p.review {
         .Approved => .Some(("Approved", .Green, "checkmark"))
         .ChangesRequested => .Some(("Changes requested", .Amber, "arrow.uturn.left"))
-        .ReviewRequired => .Some(("Review required", .Amber, "eye"))
+        .ReviewRequired => if p.queued { .None } else { .Some(("Review required", .Amber, "eye")) }
         .None => .None
     }
 }
@@ -363,13 +363,12 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: st
             v.row("pr-badges", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                 let (clabel, ctone, cicon) = checks_badge_info(p.checks)
                 kit.badge(mut v, "ci", clabel, kit.BadgeLook { as_: .Pill, icon: cicon, tint: .Some(t.shade(ctone)) }, t)
-                if review_badge_info(p.review) is .Some((rlabel, rtone, ricon)) {
+                if review_badge_info(p) is .Some((rlabel, rtone, ricon)) {
                     kit.badge(mut v, "rev", rlabel, kit.BadgeLook { as_: .Pill, icon: ricon, tint: .Some(t.shade(rtone)) }, t)
                 }
                 if p.draft { kit.badge(mut v, "draft", "Draft", kit.BadgeLook { as_: .Pill }, t) }
                 if p.queued {
-                    let qlabel = if p.place is .Some(n) { "In merge queue #$n" } else { "In merge queue" }
-                    kit.badge(mut v, "queue", qlabel, kit.BadgeLook { as_: .Pill, icon: "arrow.triangle.merge", tint: .Some(t.shade(.Amber)) }, t)
+                    kit.badge(mut v, "queue", data.queue_label(p.place), kit.BadgeLook { as_: .Pill, icon: "arrow.triangle.merge", tint: .Some(t.shade(.Amber)) }, t)
                 } else if p.auto_merge {
                     kit.badge(mut v, "queue", "Auto-merge", kit.BadgeLook { as_: .Pill, icon: "arrow.triangle.merge", tint: .Some(t.shade(.Blue)) }, t)
                 }

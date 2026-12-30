@@ -139,6 +139,12 @@ test "mission pull requests in the merge queue do not wait on the user" {
     // Single stage in the merge queue.
     let single = row_in(.Build, [], [.PrOpen]).now(page, .Rests)
     assert single.title == "A pull request is in the merge queue" && single.about == "0 of 1 stages merged. Waiting for GitHub to merge it." && single.who == .Nobody && single.is_busy
+    // Even without card rows loaded (e.g. Home when BoardsPage.agents has none), StageRow.queued keeps the mission in merge-queue state instead of falling back to "isn't ready yet".
+    let staged = row_in(.Build, [], [.PrOpen])
+    staged.stages[0].queued = true
+    staged.stages[0].queue_place = .Some(3)
+    let from_stage = staged.now_with(.None, .Unknown, [])
+    assert from_stage.title == "A pull request is in the merge queue" && from_stage.who == .Nobody && from_stage.is_busy
 }
 
 test "what is still open is counted in words, and nothing is when all is through" {
