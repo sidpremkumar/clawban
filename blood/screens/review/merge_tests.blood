@@ -203,3 +203,35 @@ test "the box before the second press says which checks failed or still run, fol
     d.press("Confirm: squash and merge")
     assert asked(mut d) == [(1, merge(.Squash, false))]
 }
+
+test "a merge-queue branch offers Add to Merge Queue without a strategy picker, and an already-queued PR disables merging" {
+    let mq = ready()
+    mq.pull.merge_queue = true
+    let d = on_page(mq)
+    assert d.says("Add to Merge Queue") && is_led(d)
+    d.press("Add to Merge Queue")
+    assert d.says("Commit a1b2c3d enters the merge queue for main.") && !d.says("Squash and merge") && !d.says("Create a merge commit")
+    d.press("Confirm: add to merge queue")
+    assert asked(mut d) == [(1, .Merge { head: HEAD, method: .Squash, as_admin: false, queue: true })]
+    assert ends(mut d, 1, .Done) && d.says("Added to the merge queue.")
+
+    // Already in the merge queue: button is disabled and shows queue position; neither normal nor admin merge acts.
+    let queued = mq.clone()
+    queued.pull.queued = true
+    queued.pull.place = .Some(2)
+    let qd = on_page(queued)
+    assert merges(queued) is .Err(why) && why.contains("Already in the merge queue (#2)")
+    assert qd.says("In Merge Queue #2") && !is_led(qd)
+    for as_admin in [false, true] { tell(mut qd, .Merge { as_admin }) }
+    assert qd.a.s.acts.merging.is_none() && asked(mut qd).is_empty()
+
+    // Admin bypass on a blocked merge-queue PR still offers Merge as Admin with a merge method and queue: false.
+    let blocked = held_back(.Blocked, true)
+    blocked.pull.merge_queue = true
+    let ad = on_page(blocked)
+    assert ad.says("Merge as Admin")
+    ad.press("Merge as Admin")
+    assert ad.says("Squash and merge")
+    ad.press("Confirm: squash and merge as admin")
+    assert asked(mut ad) == [(1, .Merge { head: HEAD, method: .Squash, as_admin: true, queue: false })]
+}

@@ -367,6 +367,12 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: st
                     kit.badge(mut v, "rev", rlabel, kit.BadgeLook { as_: .Pill, icon: ricon, tint: .Some(t.shade(rtone)) }, t)
                 }
                 if p.draft { kit.badge(mut v, "draft", "Draft", kit.BadgeLook { as_: .Pill }, t) }
+                if p.queued {
+                    let qlabel = if p.place is .Some(n) { "In merge queue #$n" } else { "In merge queue" }
+                    kit.badge(mut v, "queue", qlabel, kit.BadgeLook { as_: .Pill, icon: "arrow.triangle.merge", tint: .Some(t.shade(.Amber)) }, t)
+                } else if p.auto_merge {
+                    kit.badge(mut v, "queue", "Auto-merge", kit.BadgeLook { as_: .Pill, icon: "arrow.triangle.merge", tint: .Some(t.shade(.Blue)) }, t)
+                }
                 if p.conflicts == .Some(true) { kit.badge(mut v, "conflicts", "Conflicts", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t) }
                 if p.branch is .Some(br) && br != "" {
                     let base_name = if page is .Some(pp) && pp.base != "" { " → ${pp.base}" } else { "" }
@@ -459,8 +465,9 @@ priv fn draw_pr_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: st
                     let (disabled, tip): (bool, str) = match approve_res { .Ok(()) => (s.apart != "" || busy, "Approve this pull request on GitHub"), .Err(why) => (true, why) }
                     kit.button(mut v, "pr-approve", "Approve PR", kit.ButtonLook { kind: if !merge_leads && !disabled { .Primary } else { .Plain }, icon: "checkmark", disabled, busy, tip }, t, .ApprovePull { key: key.clone(), url: url.clone() })
                 }
-                let (m_disabled, m_tip): (bool, str) = match merge_res { .Ok(()) => (s.apart != "" || busy, "Merge this pull request now"), .Err(why) => (true, why) }
-                kit.button(mut v, "pr-merge", "Merge PR", kit.ButtonLook { kind: if merge_leads && !m_disabled { .Primary } else { .Plain }, icon: "arrow.triangle.merge", disabled: m_disabled, busy, tip: m_tip }, t, .MergePull { key: key.clone(), url: url.clone() })
+                let (m_label, ok_tip) = merge_pull_words(pp)
+                let (m_disabled, m_tip): (bool, str) = match merge_res { .Ok(()) => (s.apart != "" || busy, ok_tip), .Err(why) => (true, why) }
+                kit.button(mut v, "pr-merge", m_label, kit.ButtonLook { kind: if merge_leads && !m_disabled { .Primary } else { .Plain }, icon: "arrow.triangle.merge", tint: if pp.pull.queued { .Some(t.shade(.Amber)) } else { .None }, disabled: m_disabled, busy, tip: m_tip }, t, .MergePull { key: key.clone(), url: url.clone() })
                 if !pp.files.is_empty() {
                     kit.button(mut v, "pr-diff", "View Diff (${pp.files.len()})", kit.ButtonLook { kind: .Plain, icon: "doc.plaintext", tip: "Inspect the virtualized diff right inside Home" }, t, .PickDeskTab { tab: .Diff })
                 }

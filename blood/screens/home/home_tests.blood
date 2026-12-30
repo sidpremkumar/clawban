@@ -357,9 +357,30 @@ test "PR and card items show What to test checklist, CI status, inline PR action
     let b = triage()
     let _ = b.does(.Select { key: pr_key.clone() })
     pull_page.pull.review = .Approved
-    b.s.take(.Pull(pull_page))
+    b.s.take(.Pull(pull_page.clone()))
     let merge_outs = b.does(.MergePull { key: pr_key.clone(), url: pr_url.clone() })
-    assert sent(merge_outs) == [.Pull(.Act { pull: pr_url, act: .Merge { head: "abc1234", method: .Squash, as_admin: false } })]
+    assert sent(merge_outs) == [.Pull(.Act { pull: pr_url.clone(), act: .Merge { head: "abc1234", method: .Squash, as_admin: false } })]
+
+    // When the base branch has a merge queue enabled, Home offers "Add to Merge Queue" and sends queue: true.
+    let q = triage()
+    let _ = q.does(.Select { key: pr_key.clone() })
+    let mq_page = pull_page.clone()
+    mq_page.pull.merge_queue = true
+    q.s.take(.Pull(mq_page.clone()))
+    assert q.says().contains("Add to Merge Queue")
+    let queue_outs = q.does(.MergePull { key: pr_key.clone(), url: pr_url.clone() })
+    assert sent(queue_outs) == [.Pull(.Act { pull: pr_url.clone(), act: .Merge { head: "abc1234", method: .Squash, as_admin: false, queue: true } })]
+
+    // Once the PR is already in the merge queue, Home shows its queue badge and disables merging/approving.
+    let in_q = triage()
+    let _ = in_q.does(.Select { key: pr_key.clone() })
+    let queued_page = mq_page.clone()
+    queued_page.pull.queued = true
+    queued_page.pull.place = .Some(2)
+    in_q.s.take(.Pull(queued_page.clone()))
+    assert in_q.says().contains("In merge queue #2") && in_q.says().contains("In Merge Queue #2")
+    assert can_merge_pull(queued_page) is .Err(_) && can_approve_pull(queued_page) is .Err(_)
+    assert sent(in_q.does(.MergePull { key: pr_key, url: pr_url })).is_empty()
 }
 
 test "narrow width collapses cleanly to single-column list mode" {

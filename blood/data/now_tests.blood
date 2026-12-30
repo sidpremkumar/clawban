@@ -123,6 +123,24 @@ test "waiting pull requests use plural copy and note unready ones" {
     assert row_in(.Build, [], [.PrOpen, .PrOpen, .PrOpen]).waiting_pulls(board_with(true, 2)) == [waiting_pull(1), waiting_pull(2)]
 }
 
+test "mission pull requests in the merge queue do not wait on the user" {
+    let page = board_with(true, 2)
+    page.cards[0].pulls[0].queued = true
+    // Stage 1 is in the merge queue, stage 2 still waits on the user.
+    let one_each = row_in(.Build, [], [.PrOpen, .PrOpen])
+    let now_mixed = one_each.now(page, .Rests)
+    assert now_mixed.title == "A pull request waits for you" && now_mixed.about == "0 of 2 stages merged. 1 is in the merge queue. Look at it and merge it to go on." && now_mixed.who == .You
+    assert one_each.waiting_pulls(page) == [waiting_pull(2)]
+    // Both stages are in the merge queue: nobody waits on the user.
+    page.cards[1].pulls[0].queued = true
+    let now_all = one_each.now(page, .Rests)
+    assert now_all.title == "2 pull requests are in the merge queue" && now_all.about == "0 of 2 stages merged. Waiting for GitHub to merge them." && now_all.who == .Nobody && now_all.is_busy && now_all.next.is_none()
+    assert one_each.waiting_pulls(page).is_empty()
+    // Single stage in the merge queue.
+    let single = row_in(.Build, [], [.PrOpen]).now(page, .Rests)
+    assert single.title == "A pull request is in the merge queue" && single.about == "0 of 1 stages merged. Waiting for GitHub to merge it." && single.who == .Nobody && single.is_busy
+}
+
 test "what is still open is counted in words, and nothing is when all is through" {
     let row = row_in(.Checks, [.Cancel(CancelPreview { running: ["One"], open_prs: 2 })], [.Merged, .PrOpen])
     row.cards = 5

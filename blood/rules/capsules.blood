@@ -85,10 +85,11 @@ priv fn row_of(boards: data.Workspace, board: data.Board, i: u64, turn: Turn, fa
         row.can_chat = agent.can_chat()
         row.runtime = .Some(agent.runs_in())
         row.background = agent.is_working() && !agent.status.is_active()
-        row.to_review = agent.has_open_pull() && !agent.is_working() && !agent.needs_input()
-            && !(agent.settled ?? false) && !is_closed(board, card.column_id)
         row.finished_at = unread_finish(agent)
         for pull in agent.pull_requests { if pull_row(pull.value, known) is .Some(one) { row.pulls.push(one) } }
+        let waits_review: bool = if row.pulls.any({ p => p.state == .Open }) { row.pulls.any({ p => p.state == .Open && !p.queued }) } else { agent.has_open_pull() }
+        row.to_review = waits_review && !agent.is_working() && !agent.needs_input()
+            && !(agent.settled ?? false) && !is_closed(board, card.column_id)
         row.says = .Some(says(board, card, agent, turn))
         row.settled = agent.settled ?? false
         row.turn_dismissed = agent.turn_dismissed ?? false

@@ -426,6 +426,8 @@ test "the state of an agent with several pull requests has the colour of the one
     for (other, tone) in [(open.clone(), kit.Tone.Green), (data.Pull { draft: true, ..open.clone() }, .TextDim), (data.Pull { queued: true, ..open.clone() }, .Amber)] {
         assert state_of(done, .None, [merged.clone(), other.clone()]).1 == tone
     }
+    assert state_of(done, .None, [data.Pull { queued: true, place: .Some(2), ..open.clone() }]).0 == "In merge queue #2"
+    assert state_of(done, .None, [data.Pull { queued: true, ..open.clone() }]).0 == "In merge queue"
     // Before GitHub has said anything of them.
     assert state_of(done, .None, []).1 == .Green
 }

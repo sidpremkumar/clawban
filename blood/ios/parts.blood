@@ -65,17 +65,23 @@ fn checks_of(checks: data.PrChecks) -> Option<(str, str, kit.Tone)> {
     }
 }
 
-/// "#170 · checks pass · +214 −38".
+/// "#170 · checks pass · +214 −38" or "#170 · in merge queue #2 · +214 −38".
 fn pull_line(mut v: ui.View<In>, pull: data.Pull, t: kit.Theme) {
     let (dim, known) = (t.color(.TextDim), checks_of(pull.checks))
-    let says = if known is .Some(k) { "${k.0}, " } else { "" }
+    let queue: str = if pull.state == .Open && !pull.draft && pull.queued {
+        if pull.place is .Some(n) { "in merge queue #$n" } else { "in merge queue" }
+    } else { "" }
+    let says = if queue != "" { "$queue, " } else if known is .Some(k) { "${k.0}, " } else { "" }
     let (added, removed) = (pull.added ?? 0, pull.removed ?? 0)
     v.row("pull", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
         v.describe(0, "Pull request ${pull.number}, $says${kit.counted(added.to_u64(), "line")} added, $removed removed")
-        kit.symbol(mut v, "icon", "arrow.triangle.pull", t.icon(.Meta), dim)
+        kit.symbol(mut v, "icon", if queue != "" { "arrow.triangle.merge" } else { "arrow.triangle.pull" }, t.icon(.Meta), if queue != "" { t.color(.Amber) } else { dim })
         small(mut v, "number", "#${pull.number}", dim, ui.FACE_SEMIBOLD, t)
         small(mut v, "dot", "·", dim, ui.FACE_MEDIUM, t)
-        if known is .Some(k) {
+        if queue != "" {
+            small(mut v, "queue", queue, t.color(.Amber), ui.FACE_MEDIUM, t)
+            small(mut v, "dot-2", "·", dim, ui.FACE_MEDIUM, t)
+        } else if known is .Some(k) {
             kit.symbol(mut v, "state", k.1, t.icon(.Meta), t.color(k.2))
             small(mut v, "checks", k.0, dim, ui.FACE_MEDIUM, t)
             small(mut v, "dot-2", "·", dim, ui.FACE_MEDIUM, t)

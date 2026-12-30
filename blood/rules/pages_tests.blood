@@ -462,6 +462,22 @@ priv fn shown_in(w: data.Workspace, i: u64) -> Option<data.AgentGroup> {
     .None
 }
 
+test "a card whose open pull requests are all in the merge queue leaves To Review" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 1, "Queued PR")
+    let agent: data.Agent = opened(.Completed)
+    w.cards[i].value.agent = .Some(json.keep(agent.clone()))
+    let queued_pr: data.Pull = data.Pull { checks: .Passing, number: 7, queued: true, place: .Some(2), review: .Approved, state: .Open, title: "Queued", url: "https://github.com/acme/garden/pull/7" }
+    let seen: data.Seen = data.Seen { pulls: [queued_pr.clone()], ..now().seen }
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
+    assert !page.cards[0].to_review && page.cards[0].group(seen.at).is_none()
+    // If a second open PR on the same card is not queued, the card still belongs in To Review.
+    agent.pull_requests.push(a_pull(8, .Some(.Open)))
+    w.cards[i].value.agent = .Some(json.keep(agent))
+    let .Some(.Board(mixed)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
+    assert mixed.cards[0].to_review && mixed.cards[0].group(seen.at) == .Some(.ToReview)
+}
+
 test "the sidebar has the completed boards last, the latest first" {
     let w: data.Workspace = world()
     w.boards[0].value.completed_at = .Some(NOW)
