@@ -363,8 +363,6 @@ fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + s
         l.front = .Some(front)
         l.hear(.Front { is: front })
     }
-    let away_ms = Native.mac_away_ms()
-    if away_ms > 0 { l.hear(.MacAway { ms: away_ms }) }
     let wake_kind = Native.system_wake_kind()
     if wake_kind != 0 { l.hear(.SystemWake { woke: (wake_kind & 1) != 0, clock_changed: (wake_kind & 2) != 0 }) }
     for i in 0..l.panes.len() {

@@ -1,10 +1,6 @@
-/// Home in the window, where the app opens: it gets its pages while it shows, what the user does there goes to the engine once, and
-/// "Caught up" can be taken back in its toast.
+/// Home in the window, where the app opens: it gets its pages while it shows, and what the user does there goes to the engine once.
 namespace mac
 
-/// The toast after "Caught up", and its button.
-const CAUGHT_UP: str = "caught-up"
-const UNDO: str = "undo-caught-up"
 /// Max decoded pixels for an image shown in Home's inspector desk (crisp 2x Retina up to ~640×400pt).
 const HOME_PR_PHOTO: (u32, u32) = (1280, 800)
 
@@ -34,17 +30,6 @@ struct AtHome {
     refreshes: Vec<u64> = []
     /// Live agent chat opened inline inside Home's right panel from a clicked graph node.
     chat: Option<HomeChat> = .None
-    /// When the user last did something in the window, so that Home knows how long they were away.
-    touched: base.Moment = base.Moment { ms: 0 }
-    /// When `last_active_at` was last written into `ui-state` (debounced to 60s).
-    last_saved_touch: base.Moment = base.Moment { ms: 0 }
-    /// Highest completed Mac-wide away gap (sleep/lock/display-sleep/HID idle) awaiting Home check.
-    mac_away_ms: u64 = 0
-    /// Whether the cold-start away check has already run after persisted `last_active_at` + first Journal arrival.
-    cold_checked: bool = false
-    /// Set by voice/⌘K `FlowPlace.CatchUp` so `heed_home` doesn't close Catch-Up on tab arrival in the same turn.
-    explicit_open: bool = false
-    toast: Option<u64> = .None
     /// Cached PR images on Home currently requested from the shell, by shell picture id.
     pictures: Vec<(u64, str)> = []
 }
@@ -57,18 +42,6 @@ fn AtHome.new(at: ui.Id) -> AtHome {
     )
     graph.embedded = true
     AtHome { screen, graph }
-}
-
-/// The user looks again at a window that may have waited long.
-priv fn is_back(msg: Msg) -> bool { msg is .Front { is: true } | .Reopened | .Chat { it: .Seen { seen: true } } | .MacAway { .. } }
-
-/// Somebody's hands. What the engine, the clock or a layout brings is none, or nobody would ever be away.
-priv fn is_by_hand(msg: Msg) -> bool {
-    match msg {
-        .Home { what } => !(what is .Sure { .. })
-        .HomeGraph { .. } | .HomeChat { .. } | .Do { .. } | .Side { .. } | .Bridge { .. } | .Cards { .. } | .Card { .. } | .Panel { .. } | .Missions { .. } | .Inbox { .. } | .Pulls { .. } | .Queue { .. } | .Prefs { .. } | .Workshop { .. } | .Command { .. } | .Voice { .. } | .Took { .. } | .Clicked { .. } | .Chat { it: .Typed { .. } } | .Front { .. } | .Closed => true
-        _ => false
-    }
 }
 
 /// True while Home is showing an embedded board graph in its right panel (not an inline chat).
@@ -84,62 +57,18 @@ fn Window.home_talk(w: Window) -> Option<HomeChat> {
 /// View id where Home's inline chat mounts `talk` and `foot`.
 fn Window.home_chat_room(w: Window) -> ui.Id { w.home.screen.desk_id().child("going").child("chat").child("room") }
 
-/// Resets Home to its default Triage landing state (exiting Catch-Up, Still Going graph/chat, PR diff, and notification banner).
+/// Resets Home to its default Triage landing state (closing Still Going graph/chat, PR diff, and notification banner).
 fn Window.land_home(mut w: Window) {
     w.home.chat = .None
     w.landed = .None
-    w.home.explicit_open = false
     w.home.screen.land()
 }
 
-/// After each message, with where the window was before it. Home opens Catch-Up automatically only under the Hybrid rule
-/// (Mac sleep/lock/HID idle >= 30m, OR Clawban untouched >= 2h) and never closes it because the window came to the front.
-fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) {
+/// After each message: refreshes Home's clock, connection banner, photo lifecycle, and processes its outgoing actions.
+fn Mac.heed_home(mut a: Mac, _msg: Msg, _was: sidebar.On, mut cmds: ui.Cmds<Msg>) {
     let now = a.window.side.now
-    a.window.home.screen.zone = a.window.cards.zone
-    let app_idle = if a.window.home.touched.ms > 0 { now.since(a.window.home.touched) } else { base.Span { ms: 0 } }
-    let mac_idle = base.Span { ms: a.window.home.mac_away_ms.to_i64() }
-    let comes = !(was is .Home)
-    let cold_ready = a.window.home.screen.has_persisted_active && !a.window.home.cold_checked && a.window.home.screen.has_journal && now.ms > 0
     if a.window.side.on is .Home {
-        if std.mem.replace(mut a.window.home.explicit_open, false) {
-            a.window.home.screen.look(now)
-            a.window.home.mac_away_ms = 0
-        } else if cold_ready {
-            a.window.home.cold_checked = true
-            a.window.home.screen.look(now)
-            let _ = a.window.home.screen.enter_hybrid(mac_idle, app_idle)
-            a.window.home.mac_away_ms = 0
-        } else if comes {
-            a.window.home.screen.look(now)
-            if !a.window.home.screen.enter_hybrid(mac_idle, app_idle) {
-                a.window.home.screen.is_open = false
-                a.window.home.screen.shows_all = false
-                a.window.home.screen.relist()
-            }
-            a.window.home.mac_away_ms = 0
-        } else if is_back(msg) {
-            a.window.home.screen.look(now)
-            let _ = a.window.home.screen.enter_hybrid(mac_idle, app_idle)
-            a.window.home.mac_away_ms = 0
-        }
-        if a.window.home.screen.away_since != a.window.left.value.home.value.away_since {
-            a.window.left.value.home.value.away_since = a.window.home.screen.away_since
-            a.window.rests += 1
-        }
-    }
-    let flush_touch = msg is .Front { is: false } | .Closed | .Quit
-    if is_by_hand(msg) && now.ms > 0 {
-        a.window.home.touched = now
-        if flush_touch || now.since(a.window.home.last_saved_touch).ms >= 60_000 {
-            a.window.home.last_saved_touch = now
-            a.window.left.value.home.value.last_active_at = .Some(now)
-            a.window.rests += 1
-        }
-    } else if flush_touch && a.window.home.touched.ms > 0 && a.window.left.value.home.value.last_active_at != .Some(a.window.home.touched) {
-        a.window.home.last_saved_touch = a.window.home.touched
-        a.window.left.value.home.value.last_active_at = .Some(a.window.home.touched)
-        a.window.rests += 1
+        a.window.home.screen.look(now)
     }
     a.window.home.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
     a.window.home.screen.set_photos_active(a.open && a.window.side.on is .Home)
@@ -157,17 +86,6 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
                 a.window.home.graph.on(.SelectProject(.Some(board)), mut ui.Cmds.new<screens.graph.In>())
             }
             .TryInWorkshop(target) => a.try_from_home(target, mut cmds)
-            .Caught => {
-                let toast = kit.Toast { mood: .Success, title: "You're caught up", detail: "What comes next shows here as new.", actions: [kit.ToastAction { name: UNDO, label: "Undo" }], key: CAUGHT_UP, stays: true }
-                a.window.home.toast = .Some(a.toasts.show(move toast, mut cmds, { what => .Toasts { what } }))
-            }
-            .Sure => if std.mem.replace(mut a.window.home.toast, .None) is .Some(id) { a.toasts.dismiss(id) }
-            .Seen { at } => {
-                a.window.left.value.home.value.caught_at = .Some(at)
-                a.window.rests += 1
-            }
-            .Unseen { why } => a.show(a.unseen_toast(why), mut cmds)
-            .Changed { follows } => a.show(kit.Toast { mood: .Success, title: if follows == "" { "Changed" } else { "Changed, as follow-up work" }, detail: if follows == "" { "The agents have your words." } else { follows.clone() }, key: "changed" }, mut cmds)
             .AddProject => a.make(true, "", mut cmds)
             .Tour => a.window.tour.to = true
             .Picture { path } => {
@@ -312,7 +230,6 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
         .App { card } => w.show_app(card)
         .Page { url } | .Pull { url } => w.open_web(url)
         .Agents(board) => w.heads(.Some(.Board(board)), .Some(.Working))
-        .Proof { board, mission, title, stage, capsule_id } => w.open_mission_proof(MissionProofRef { mission_id: mission, title: title.clone(), stage: stage.clone(), ac_id: "", capsule_id: capsule_id.clone(), board_hint: .Some(board) })
     }
 }
 
@@ -355,35 +272,20 @@ priv fn Mac.try_from_home(mut a: Mac, target: screens.home.TryTarget, mut cmds: 
     }
 }
 
-/// "Undo" in the toast. After its time Home does nothing.
-fn Mac.undo_caught_up(mut a: Mac) {
-    a.window.home.toast = .None
-    a.window.home.screen.undo()
-}
-
-/// After each layout of the window, before Home's: what lies over it. An "Undo" comes from a toast that is gone by then, so where the last one was counts.
-fn Window.covers_home<Msg>(mut w: Window, scene: ui.Scene<Msg>) {
-    if scene.rect_of(ui.key("mac").child("toasts").child("stack")) is .Some(at) { w.home.screen.over = at }
+/// After each layout of the window, before Home's: whether a dialog covers it.
+fn Window.covers_home<Msg>(mut w: Window, _scene: ui.Scene<Msg>) {
     w.home.screen.is_covered = w.sheets > 0
 }
 
 /// What moves on Home goes to the native side, once.
 fn Mac.sync_home(mut a: Mac, host: Option<u64>) needs { shell.Stages } {
-    let recess = a.window.home.screen.recess.take()
     let clear = a.window.home.screen.clear_fx.take()
     let .Some(h) = host else { return }
-    if recess is .Some(it) {
-        let rows: Vec<shell.RecessAt> = []
-        for row in it.rows {
-            for part in row.shows { rows.push(shell.RecessAt { x: row.at.x, y: row.at.y, w: row.at.w, h: row.at.h, part_x: part.x, part_y: part.y, part_w: part.w, part_h: part.h, radius: if row.is_card { kit.RADIUS_LG } else { kit.RADIUS_MD } }) }
-        }
-        shell.Stages.recess(h, if it.lifts { 1 } else { 0 }, rows, nth(.CardHover))
-    }
     if clear is .Some(fx) {
-        let kind: u32 = match fx.kind { .Stop => 0, .Cleared => 1, .CaughtUp => 2 }
+        let kind: u32 = match fx.kind { .Stop => 0, .Cleared => 1 }
         let parts: Vec<shell.ClearPart> = []
         for p in fx.parts {
-            let role: u32 = match p.role { .Queue => 0, .Divider => 1, .Desk => 2, .Card => 3, .Sweep => 4 }
+            let role: u32 = match p.role { .Queue => 0, .Divider => 1, .Desk => 2, .Card => 3 }
             parts.push(shell.ClearPart { x: p.at.x, y: p.at.y, w: p.at.w, h: p.at.h, radius: p.radius, role })
         }
         shell.Stages.home_clear(h, kind, parts, fx.focus_x, fx.focus_y, nth(.Card), nth(.Column), nth(.HairlineStrong), nth(.Accent), nth(.Spark))

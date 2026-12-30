@@ -2,19 +2,10 @@
 /// engine's pages come in through `take`; which ones it wants, `reads` says.
 namespace screens.home
 
-/// Mac-wide sleep/lock/HID idle threshold (30m) that auto-opens Catch-Up Mode on return.
-pub const IDLE: base.Span = base.Span { ms: 1_800_000 }
-/// Clawban-only untouched threshold (2h) while active in other apps, paired with `IDLE` for the Hybrid trigger.
-pub const APP_IDLE: base.Span = base.Span { ms: 7_200_000 }
-/// How long "Caught up" can be taken back. The engine hears of it only then, as it never takes a mark back.
-pub const UNDO_MS: i64 = 8_000
 /// Desktop width at which Home shows the 2-pane split power inbox (queue on left, inspector desk on right).
 pub const TWO_PANES: f32 = 760.0
 /// What a line may be high; the layout finds out how high they are.
 priv const GUESS: f32 = 64.0
-/// So many groups show before "Show all".
-priv const FEW: u64 = 8
-priv const CAUGHT: str = "caught-up"
 
 /// Where something lives. The window goes there, and Back leads Home again.
 @derive(Eq) pub enum Place {
@@ -33,8 +24,6 @@ priv const CAUGHT: str = "caught-up"
     Pull { url: str }
     /// The board's own list of the agents that work on it.
     Agents(base.Id<base.of.Board>)
-    /// A Workshop Capsule proof recorded on a mission stage/AC.
-    Proof { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission>, title: str, stage: str, capsule_id: str }
 }
 
 /// Target for 1-click "Boot & Try in Workshop" directly from a Home inbox item.
@@ -64,16 +53,6 @@ pub enum Out {
     InspectGoing { board: base.Id<base.of.Board> }
     /// Boot and try this card/PR branch live in Workshop without leaving via manual setup.
     TryInWorkshop(TryTarget)
-    /// The user said that they are caught up, which "Undo" takes back until `Sure`.
-    Caught
-    /// The time for "Undo" is over, so the engine is told now.
-    Sure
-    /// The engine has it, so it lasts: the user was caught up then.
-    Seen { at: base.Moment }
-    /// It couldn't be told, so all of it is new again.
-    Unseen { why: str }
-    /// A change of something settled is with the agents. `follows`: as new work, since the old is merged.
-    Changed { follows: str }
     AddProject
     Tour
     /// Ask the window to decode a cached PR image file at preview size (`In.Picture` brings back the pixels).
@@ -95,12 +74,6 @@ pub enum In {
     Pane { what: kit.ScrollIn }
     /// Pick an item in the triage queue without leaving Home.
     Select { key: str }
-    /// Jump from Catch-Up's Needs You list directly into Triage with `key` open in the inspector desk.
-    InspectNeed { key: str }
-    /// Switch the Catch-Up time window (`Since I left`, `Last 4h`, `Today`, `Since yesterday`). Non-destructive.
-    PickWindow(CatchUpWindow)
-    /// Filter Catch-Up to one board, or `.None` for all boards.
-    PickBoard(Option<base.Id<base.of.Board>>)
     /// Open a "Still Going" board's topology graph in Home's right panel (or fall back to the board on narrow widths).
     SelectGoing { board: base.Id<base.of.Board> }
     /// Dismiss the right-panel graph/chat and return to the Needs-You desk (or calm single-column Home).
@@ -135,19 +108,13 @@ pub enum In {
     Do { key: str, act: screens.sent.Act }
     /// `ask` is the question that was on screen.
     Form { key: str, ask: str, what: kit.FormIn }
-    /// More or less of what stands behind it: a plan, the rows of a group, or the form for a change.
+    /// More or less of what stands behind it: a plan, PR description, or photo gallery.
     Turn { key: str }
-    /// All that happened, or one line of it.
-    CatchUp { open: bool }
-    All
-    CaughtUp
-    /// The time for "Undo" is over, of the press with that number.
-    Sure { n: u64 }
     AddProject
     Tour
 }
 
-@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Settled(str), Folded, Happened(str), FailingPull { card: base.Id<base.of.Card>, number: u64 }, Rest(u64), Going(base.Id<base.of.Board>), EmptyWindow }
+@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Going(base.Id<base.of.Board>) }
 
 pub struct Home {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -160,20 +127,6 @@ pub struct Home {
     pub apart: str = ""
     /// What the key is called that is held to talk, by the user's settings.
     pub key: str = "⌥"
-    /// When the user last was caught up. The window keeps it: the journal doesn't say when a row was seen.
-    pub caught_at: Option<base.Moment> = .None
-    /// Frozen anchor of the last qualifying away gap, persisted in `ui-state` for "Since I left".
-    pub away_since: Option<base.Moment> = .None
-    /// Duration of the last qualifying away gap (e.g. "Away 2h"), shown in Catch-Up's header.
-    pub away_gap: Option<base.Span> = .None
-    /// True when `last_active_at` was restored from `ui-state` so cold restart checks real away gap instead of unconditionally opening.
-    pub has_persisted_active: bool = false
-    /// Active time window in Catch-Up Mode.
-    pub window: CatchUpWindow = .SinceLeft
-    /// Optional board filter inside Catch-Up Mode (`.None` = all boards).
-    pub filter_board: Option<base.Id<base.of.Board>> = .None
-    /// Local timezone offset for `Today` / `Since yesterday` boundaries.
-    pub zone: base.Span = base.Span { ms: 0 }
     /// The key of the currently selected Needs-You item shown in the right-pane inspector desk.
     pub picked: str = ""
     /// Board currently inspected in Home's right panel from "Still Going" (shows its graph / inline agent chat).
@@ -182,7 +135,6 @@ pub struct Home {
     pub pending_focus: Option<FocusTarget> = .None
     needs: data.NeedsYouPage = data.NeedsYouPage {}
     boards: data.BoardsPage = data.BoardsPage {}
-    pub journal: data.JournalPage = data.JournalPage {}
     has_needs: bool = false
     has_boards: bool = false
     inbox: Vec<data.InboxRow> = []
@@ -210,39 +162,22 @@ pub struct Home {
     worlds: Vec<data.WorldSummary> = []
     merge_method: data.MergeMethod = .Squash
     now: base.Moment = base.Moment { ms: 0 }
-    /// Shows all that happened, not only that something did.
-    pub is_open: bool = false
-    pub shows_all: bool = false
-    pub has_journal: bool = false
-    /// "Caught up" was pressed when the journal was that long, and when. `is_sure`: it was sent to the engine.
-    mark: Option<(u64, base.Moment)> = .None
-    is_sure: bool = false
-    /// Home's number of that command, until the engine has said how it went.
-    marking: Option<u64> = .None
-    presses: u64 = 0
     /// The keys of what is turned open.
     turned: Vec<str> = []
     /// Local manual verification check ticks `(item_key, check_index)` for "What to test".
     checked: Vec<(str, u64)> = []
-    /// Changes on their way, and what happens as new work.
-    changing: Vec<(u64, str)> = []
     lines: Vec<Line> = []
     prev_needs: Vec<str> = []
-    groups: Vec<Happened> = []
-    settled: Vec<Settled> = []
     list: kit.Scroll
     pane: kit.Scroll
     was_split: bool = false
     /// True while a text field inside Home holds keyboard focus, so `j`/`k`/`↑`/`↓` never hijack typing.
     is_typing: bool = false
-    /// What is to move now. The window takes it after a layout.
-    pub recess: Option<Recess> = .None
     /// One-shot clearing dissolution / horizon sweep for `shell_home_clear`. The window takes it after a layout.
     pub clear_fx: Option<ClearFx> = .None
-    /// Monotonic ceremony counter incremented when Home clears all Needs-You items or marks Caught Up while clear.
+    /// Monotonic ceremony counter incremented when Home clears all Needs-You items.
     pub clear_seq: u64 = 0
-    /// What lies over Home beside its own lines, such as the toast, and whether a dialog does. The window sets both before `measured`.
-    pub over: ui.Rect = ui.Rect.zero()
+    /// Whether a dialog covers Home. The window sets this before `measured`.
     pub is_covered: bool = false
     /// The lines on screen since the last layout, and the part of the window that shows them.
     places: Vec<Stands> = []
@@ -250,9 +185,7 @@ pub struct Home {
     depart_cards: Vec<ClearPiece> = []
     view: Option<ui.Rect> = .None
     /// What the next layout sets in motion, and whether something may still be on its way.
-    waits: Option<Waits> = .None
     waits_clear: Option<WaitsClear> = .None
-    is_moving: bool = false
     is_clearing: bool = false
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
@@ -263,12 +196,12 @@ pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: 
 pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.generation}" }
 
 pub fn Home.is_wide(s: Home) -> bool { s.width >= TWO_PANES }
-pub fn Home.shows_going(s: Home) -> bool { !s.is_open && s.picked_going.is_some() }
+pub fn Home.shows_going(s: Home) -> bool { s.picked_going.is_some() }
 pub fn Home.shows_pr_diff(s: Home) -> bool {
     s.is_split() && !s.shows_going() && s.desk_tab is .Diff
         && s.selected_item() is .Some(item) && s.pull_page_for(item).is_some()
 }
-pub fn Home.is_split(s: Home) -> bool { s.is_wide() && !s.is_open && (!s.need_keys().is_empty() || s.picked_going.is_some()) }
+pub fn Home.is_split(s: Home) -> bool { s.is_wide() && (!s.need_keys().is_empty() || s.picked_going.is_some()) }
 /// Width of the left triage queue in 2-pane desktop mode.
 fn Home.side(s: Home) -> f32 { std.num.clamp(s.width * 0.36, 300.0, 420.0) }
 /// Width available to the right inspector desk / embedded graph & chat panel.
@@ -436,7 +369,6 @@ pub fn Home.is_focused_on(s: Home, place: data.Place) -> bool {
 }
 
 fn Home.item(s: Home, key: str) -> Option<data.ActionItem> { s.needs.items.find({ one => key_of(one) == key && one.waits(s.now) }) }
-fn Home.settled_of(s: Home, key: str) -> Option<Settled> { s.settled.find({ one => one.key == key }) }
 fn Home.card_of(s: Home, id: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find({ one => one.card.id == id }) }
 fn Home.pull_of(s: Home, url: str) -> Option<data.PullPage> {
     let want = data.pull_key(url)
@@ -626,7 +558,7 @@ fn Home.thread_for(s: Home, item: data.ActionItem) -> Option<base.TextId<base.of
 /// The pages it needs now. A board's missions are read only when something on Home is about one,
 /// and the selected item's card / pull / chat / board repo are read lazily for the inline inspector desk.
 pub fn Home.reads(s: Home) -> Vec<data.Read> {
-    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None), .Workshop]
+    let out: Vec<data.Read> = [.NeedsYou, .Inbox(.None), .Workshop]
     for board in s.with_missions() { out.push(.Missions(board)) }
     if s.selected_item() is .Some(item) {
         if s.card_id_of(item) is .Some(cid) {
@@ -671,12 +603,6 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.sent.news() }
         .Boards(boards) => { s.boards = boards.clone(); s.has_boards = true }
         .Inbox(rows) => s.inbox = rows.clone()
-        .Own(.Journal(journal)) => {
-            s.journal = journal.clone()
-            s.ends_mark()
-            // The first look at it is an entry too, unless `mac` restored a persisted `last_active_at` and runs Hybrid away detection.
-            if !std.mem.replace(mut s.has_journal, true) && !s.has_persisted_active { s.enter(IDLE) }
-        }
         .Card(card) => {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
@@ -723,11 +649,6 @@ pub fn Home.take(mut s: Home, page: data.Page) {
     if got_needs && s.pending_focus.is_some() { s.pending_focus = .None }
 }
 
-/// The mark goes once the engine has taken it and the journal here says so too.
-priv fn Home.ends_mark(mut s: Home) {
-    if s.is_sure && s.marking.is_none() && s.mark is .Some((through, _)) && s.journal.seen.through_seq >= through { s.mark = .None; s.is_sure = false }
-}
-
 /// The missions of a board, whose page doesn't say which board that is.
 pub fn Home.take_missions(mut s: Home, board: base.Id<base.of.Board>, page: data.MissionsPage) {
     s.missions.retain({ one => one.0 != board })
@@ -735,50 +656,8 @@ pub fn Home.take_missions(mut s: Home, board: base.Id<base.of.Board>, page: data
     s.relist()
 }
 
-/// The user comes to Home after `idle` without a press. Only this opens Catch-Up by itself.
-pub fn Home.enter(mut s: Home, idle: base.Span) {
-    s.is_open = idle.ms >= IDLE.ms && (s.unseen().len() > 0 || s.all_settled().len() > 0)
-    if s.is_open {
-        s.window = .SinceLeft
-        s.away_gap = .Some(idle)
-        if s.now.ms > idle.ms { s.away_since = .Some(s.now.minus(idle)) }
-    }
-    s.shows_all = false
-    s.relist()
-}
-
-/// Evaluates the Hybrid away trigger: Mac sleep/lock/HID idle >= 30m (`IDLE`), OR Clawban untouched >= 2h (`APP_IDLE`).
-pub fn Home.enter_hybrid(mut s: Home, mac_idle: base.Span, app_idle: base.Span) -> bool {
-    let qualifying = mac_idle.ms >= IDLE.ms || app_idle.ms >= APP_IDLE.ms
-    let has_news = !s.unseen().is_empty() || !s.all_settled().is_empty()
-    if qualifying && has_news {
-        let gap = base.Span { ms: std.num.max(mac_idle.ms, app_idle.ms) }
-        s.is_open = true
-        s.window = .SinceLeft
-        s.shows_all = false
-        s.away_gap = .Some(gap)
-        if s.now.ms > gap.ms { s.away_since = .Some(s.now.minus(gap)) }
-        s.relist()
-        return true
-    }
-    false
-}
-
-/// Opens Catch-Up Mode directly (e.g. from voice "catch me up" or header toggle) with an optional time window & board scope.
-pub fn Home.open_catchup(mut s: Home, window: CatchUpWindow = .SinceLeft, board: Option<base.Id<base.of.Board>> = .None) {
-    s.is_open = true
-    s.window = window
-    s.filter_board = board
-    s.shows_all = false
-    s.relist()
-}
-
-/// Resets Home to its default Triage landing state: exits Catch-Up, closes any Still Going graph, and resets PR desk to Overview.
+/// Resets Home to its default Triage landing state: closes any Still Going graph and resets PR desk to Overview.
 pub fn Home.land(mut s: Home) {
-    s.is_open = false
-    s.shows_all = false
-    s.window = .SinceLeft
-    s.filter_board = .None
     s.picked_going = .None
     s.pending_focus = .None
     s.desk_tab = .Overview
@@ -809,71 +688,11 @@ pub fn Home.bring_back(mut s: Home, unsent: str) { s.sent.read_back(unsent) }
 
 // What is on it.
 
-fn Home.unseen(s: Home) -> Vec<data.JournalRow> {
-    let through: u64 = if s.mark is .Some((seq, _)) { seq } else { 0 }
-    [row.clone() for row in s.journal.rows if !row.is_seen && !row.entry.forgotten && row.entry.seq > through]
-}
-
-/// Rows visible for the selected Catch-Up time window and board filter.
-/// `SinceLeft` shows unseen rows only; explicit windows (`Last4h`, `Today`, `Yesterday`) include seen rows so you can revisit the day.
-fn Home.window_rows(s: Home) -> Vec<data.JournalRow> {
-    let base_rows: Vec<data.JournalRow> = match s.window {
-        .SinceLeft => s.unseen()
-        .Last4h | .Today | .Yesterday => {
-            let start = s.window.start_ms(s.now, s.zone, s.since())
-            [row.clone() for row in s.journal.rows if !row.entry.forgotten && row.entry.at.ms >= start]
-        }
-    }
-    if s.filter_board is .Some(bid) { [row.clone() for row in base_rows if row.entry.board == bid] } else { base_rows }
-}
-
-/// When the user last was caught up, or else what they saw last is from. `.None`: never.
-fn Home.since(s: Home) -> Option<base.Moment> {
-    if s.mark is .Some((_, at)) { return .Some(at) }
-    let last: Option<base.Moment> = s.caught_at
-    for row in s.journal.rows { if row.is_seen && !row.entry.forgotten && row.entry.at.ms > (last ?? row.entry.at.minus(base.Span { ms: 1 })).ms { last = .Some(row.entry.at) } }
-    last
-}
-
-priv fn Home.is_merged(s: Home, card: Option<base.Id<base.of.Card>>) -> bool {
-    let .Some(id) = card else { return false }
-    s.boards.agents.any({ one => one.id == id && one.is_merged() }) || s.journal.rows.any({ row => row.entry.evidence is .Some(.Merge { card: merged, .. }) && merged == id })
-}
-
 fn Home.name_of(s: Home, board: base.Id<base.of.Board>) -> str { if s.boards.boards.find({ b => b.id == board }) is .Some(row) { row.name.clone() } else { "" } }
 
-/// What was settled without the user since then, the newest first.
-priv fn Home.all_settled(s: Home) -> Vec<Settled> {
-    let since: i64 = s.window.start_ms(s.now, s.zone, s.since())
-    let out: Vec<Settled> = []
-    for row in s.inbox {
-        if s.filter_board is .Some(bid) && row.board != bid { continue }
-        if is_settled(row.item) && (row.item.resolved_at ?? row.item.created_at).ms > since { out.push(settled_item(row, s.name_of(row.board), s.is_merged(row.item.card_id))) }
-    }
-    for (board, rows) in s.missions {
-        if s.filter_board is .Some(bid) && board != bid { continue }
-        for row in rows { for one in row.mission.default_records { if one.value.status == .Active && one.value.set_at.ms > since && !one.value.reason.starts_with(data.revised_from("")) { out.push(assumed(row, one.value, board, s.name_of(board))) } } }
-    }
-    out.sort_by({ a, b => b.at.ms.cmp(a.at.ms) })
-    out
-}
-
-/// Active running/background agents on managed cards (hands-off cards are omitted from Catch-Up).
+/// Active running/background agents on managed cards (hands-off cards are omitted).
 fn Home.going(s: Home) -> Vec<data.CardRow> {
-    [card.clone() for card in s.boards.agents if !card.hands_off && (s.filter_board.is_none() || s.filter_board == .Some(card.board)) && card.group(s.now) is .Some(group) && (group == .Running || group == .Background)]
-}
-
-/// Open PRs with failing CI on non-hands-off cards, surfaced in Catch-Up's Blocked / Failed section.
-fn Home.failing_pulls(s: Home) -> Vec<(data.CardRow, data.Pull)> {
-    let out: Vec<(data.CardRow, data.Pull)> = []
-    for card in s.boards.agents {
-        if card.hands_off { continue }
-        if s.filter_board is .Some(bid) && card.board != bid { continue }
-        for p in card.pulls {
-            if p.state == .Open && p.checks == .Failing { out.push((card.clone(), p.clone())) }
-        }
-    }
-    out
+    [card.clone() for card in s.boards.agents if !card.hands_off && card.group(s.now) is .Some(group) && (group == .Running || group == .Background)]
 }
 
 /// The boards that have agents at work, in the order of their first, and how many each has. Home names a board once: its own list
@@ -923,18 +742,8 @@ priv fn Home.pick_key(mut s: Home, key: str) {
 }
 
 pub fn Home.relist(mut s: Home) {
-    s.settled = s.all_settled()
-    // What stands above with its reason isn't said twice, and what the user decided is no news to them.
-    let own: Vec<str> = [one.key.clone() for one in s.settled]
-    for row in s.inbox { if row.item.resolved_by == .Some(.User) { own.push("settled-${row.item.id.text}") } }
-    s.groups = groups_of([row.clone() for row in s.window_rows() if !(row.entry.evidence is .Some(.Inbox(item)) && own.contains("settled-${item.text}"))])
     let lines: Vec<Line> = []
     let needs = s.need_keys()
-    let shown_needs: Vec<str> = if s.is_open && s.filter_board is .Some(bid) {
-        [key.clone() for key in needs if s.item(key) is .Some(it) && it.board_id == .Some(bid)]
-    } else {
-        needs.clone()
-    }
     // Apply a pending notification focus as soon as a matching Needs-You row appears.
     if s.has_boards && s.picked_going is .Some(bid) && !s.boards.boards.view_of().any({ b => b.id == bid }) {
         s.picked_going = .None
@@ -945,7 +754,6 @@ pub fn Home.relist(mut s: Home) {
         s.pending_focus = .None
         s.picked_going = .None
         s.picked = key.clone()
-        s.is_open = false
         if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
         focused_key = key
     } else if needs.is_empty() {
@@ -962,49 +770,13 @@ pub fn Home.relist(mut s: Home) {
     }
     s.checked.retain({ pair => needs.contains(pair.0) })
     s.was_split = s.is_split()
-    if s.is_open {
-        // Catch-Up Mode: full-width semantic digest grouped into Needs You, Blocked / Failed, Shipped, and Moving.
-        if !shown_needs.is_empty() {
-            lines.push(.Heading { title: "Needs You", count: shown_needs.len() })
-            for key in shown_needs { lines.push(.Need(key.clone())) }
-        }
-        if !s.settled.is_empty() {
-            lines.push(.Heading { title: "Clawban Decided For You", count: s.settled.len() })
-            for one in s.settled { lines.push(.Settled(one.key.clone())) }
-        }
-        let blocked: Vec<Happened> = [g.clone() for g in s.groups if bucket_of(g.sort) == .Blocked]
-        let shipped: Vec<Happened> = [g.clone() for g in s.groups if bucket_of(g.sort) == .Shipped]
-        let moving: Vec<Happened> = [g.clone() for g in s.groups if bucket_of(g.sort) == .Moving]
-        let failing = s.failing_pulls()
-        if !blocked.is_empty() || !failing.is_empty() {
-            lines.push(.Heading { title: "Blocked / Failed", count: blocked.len() + failing.len() })
-            for g in blocked { lines.push(.Happened(g.key.clone())) }
-            for pair in failing { lines.push(.FailingPull { card: pair.0.id, number: pair.1.number }) }
-        }
-        if !shipped.is_empty() {
-            lines.push(.Heading { title: "Shipped", count: shipped.len() })
-            let most = if s.shows_all { shipped.len() } else { FEW }
-            for i in 0..std.num.min(most, shipped.len()) { lines.push(.Happened(shipped[i].key.clone())) }
-            if shipped.len() > most { lines.push(.Rest(shipped.len() - most)) }
-        }
-        let going = s.going()
-        if !moving.is_empty() || !going.is_empty() {
-            lines.push(.Heading { title: "Moving", count: moving.len() + going.len() })
-            for g in moving { lines.push(.Happened(g.key.clone())) }
-            for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
-        }
-        if lines.is_empty() { lines.push(.EmptyWindow) }
-    } else {
-        // Triage Mode: fast 2-pane power inbox (or calm hero when clear) with compact Still Going footer.
-        if needs.is_empty() { if s.has_needs { lines.push(.Cleared) } } else {
-            lines.push(.Heading { title: "Needs You", count: needs.len() })
-            for key in needs { lines.push(.Need(key.clone())) }
-        }
-        if !s.settled.is_empty() || !s.groups.is_empty() { lines.push(.Folded) }
-        let going = s.going()
-        if !going.is_empty() { lines.push(.Heading { title: "Still Going", count: going.len() }) }
-        for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
+    if needs.is_empty() { if s.has_needs { lines.push(.Cleared) } } else {
+        lines.push(.Heading { title: "Needs You", count: needs.len() })
+        for key in needs { lines.push(.Need(key.clone())) }
     }
+    let going = s.going()
+    if !going.is_empty() { lines.push(.Heading { title: "Still Going", count: going.len() }) }
+    for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
     if lines != s.lines {
         // The row at the top keeps its place, and those that stay their heights.
         let sizes: Vec<f32> = [if s.lines.view_of().find_index({ was => was == line }) is .Some(i) { s.list.size(i) } else { GUESS } for line in lines]
@@ -1048,9 +820,8 @@ pub fn Home.relist(mut s: Home) {
 
 fn line_key(line: Line) -> str {
     match line {
-        .Heading { title, .. } => "heading-$title", .Need(key) => key.clone(), .Settled(key) => key.clone(), .Happened(key) => "happened-$key"
-        .FailingPull { card, number } => "failing-${card.text()}-$number"
-        .Cleared => "cleared", .Folded => "folded", .Rest(_) => "rest", .Going(board) => "going-${board.text()}", .EmptyWindow => "empty-window"
+        .Heading { title, .. } => "heading-$title", .Need(key) => key.clone()
+        .Cleared => "cleared", .Going(board) => "going-${board.text()}"
     }
 }
 fn Home.list_id(s: Home) -> ui.Id { if s.is_split() { s.at.child("body").child("queue").child("own").child("list") } else { s.at.child("own").child("list") } }
@@ -1077,9 +848,6 @@ fn Home.asked(_s: Home, item: data.ActionItem) -> Option<screens.sent.Ask> {
     }
 }
 
-/// The question that a change of something settled is.
-fn change_of(it: Settled) -> screens.sent.Ask { screens.sent.Ask { id: "change", choices: it.choices.clone(), hint: "Write what it should be…" } }
-
 fn place_of(item: data.ActionItem) -> Place {
     match item.what {
         .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) }
@@ -1103,8 +871,6 @@ priv fn Home.asks(mut s: Home, key: str, command: data.Command, ask: str = "", s
 
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
 pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bool {
-    let change = s.changing.find({ one => one.0 == n })
-    s.changing.retain({ one => one.0 != n })
     let sum_req = s.summarizing.find({ one => one.0 == n })
     s.summarizing.retain({ one => one.0 != n })
     let .Some(it) = s.sent.went(n, how) else {
@@ -1117,33 +883,13 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bo
             }
             return false
         }
-        if s.marking == .Some(n) && s.mark is .Some((_, at)) {
-            s.marking = .None
-            s.caught_at = .Some(at)
-            s.outs.push(.Seen { at })
-            // No page of what needs the user follows, which would end the wait.
-            s.sent.news(CAUGHT)
-            s.ends_mark()
-            s.relist()
-        }
-        if change is .Some((_, words)) { s.outs.push(.Changed { follows: words.clone() }) }
         return false
     }
     if sum_req.is_some() {
         s.outs.push(.Say { text: it.why })
         return true
     }
-    if it.key == CAUGHT {
-        // Nothing was marked, so all of it is new again. The window says why.
-        s.mark = .None
-        s.is_sure = false
-        s.marking = .None
-        s.is_open = true
-        s.sent.troubles.retain({ t => t.key != CAUGHT })
-        s.relist()
-        return false
-    }
-    if s.item(it.key).is_none() && s.settled_of(it.key).is_none() {
+    if s.item(it.key).is_none() {
         s.sent.troubles.retain({ t => t.key != it.key })
         return false
     }
@@ -1167,34 +913,9 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 s.order_photos()
             }
         }
-        .InspectNeed { key } => {
-            s.pending_focus = .None
-            if s.item(key).is_some() {
-                s.is_open = false
-                s.picked_going = .None
-                s.pick_key(key)
-                s.is_typing = false
-                s.relist()
-            }
-        }
-        .PickWindow(w) => {
-            if s.window != w {
-                s.window = w
-                s.shows_all = false
-                s.relist()
-            }
-        }
-        .PickBoard(board) => {
-            if s.filter_board != board {
-                s.filter_board = board
-                s.shows_all = false
-                s.relist()
-            }
-        }
         .SelectGoing { board } => {
             s.pending_focus = .None
             if s.is_wide() {
-                s.is_open = false
                 s.picked_going = .Some(board)
                 s.is_typing = false
                 s.outs.push(.InspectGoing { board })
@@ -1274,43 +995,8 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .Do { key, act } => { s.pending_focus = .None; s.does(key, act) }
         .Form { key, ask, what } => { s.pending_focus = .None; s.heard(key, ask, move what) }
         .Turn { key } => {
-            if s.is_turned(key) { s.turned.retain({ one => one != key }) } else {
-                s.turned.push(key.clone())
-                if s.settled_of(key) is .Some(it) { if it.choices.is_empty() { cmds.focus(kit.form_field(s.whole_id(key).child("change").child("ask-change"))) } }
-            }
+            if s.is_turned(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
             if key.starts_with("pr-photos-") { s.order_photos() }
-        }
-        .CatchUp { open } => {
-            s.is_open = open
-            if open { s.picked_going = .None } else { s.filter_board = .None }
-            s.relist()
-        }
-        .All => { s.shows_all = true; s.relist() }
-        .CaughtUp => {
-            if s.apart != "" || s.mark.is_some() { return }
-            s.mark = .Some((s.journal.last_seq, s.now))
-            s.is_sure = false
-            s.is_open = false
-            s.window = .SinceLeft
-            s.filter_board = .None
-            s.presses += 1
-            let n = s.presses
-            cmds.after(std.time.millis(UNDO_MS), In.Sure { n })
-            s.outs.push(.Caught)
-            s.waits = .Some(.Sinks(s.seen_ones()))
-            if s.need_keys().is_empty() { s.clear_seq += 1 }
-            s.waits_clear = .Some(.CaughtUp(s.view))
-            s.relist()
-        }
-        .Sure { n } => {
-            let .Some((through, _)) = s.mark else { return }
-            if n != s.presses || s.is_sure { return }
-            s.outs.push(.Sure)
-            let .Some(asked) = s.asks(CAUGHT, .Journal(.MarkSeen { through_seq: through })) else { s.outs.push(.Unseen { why: s.apart.clone() }); s.undo(); return }
-            s.is_sure = true
-            s.marking = .Some(asked)
-            // The loop waits after a timer, and what this one asked for goes out only then. A second one ends that wait, and does nothing.
-            cmds.after(std.time.millis(1), In.Sure { n })
         }
         .AddProject => s.outs.push(.AddProject)
         .Tour => s.outs.push(.Tour)
@@ -1343,16 +1029,6 @@ priv fn Home.focus_desk(mut s: Home, mut cmds: ui.Cmds<In>) {
     if s.is_split() {
         cmds.focus(s.desk_whole_id(key).child("buttons").child("button-0").child("press"))
     }
-}
-
-/// Takes "Caught up" back. The engine hasn't heard of it, so what was unseen still is.
-pub fn Home.undo(mut s: Home) {
-    if s.mark.is_none() || s.is_sure { return }
-    s.mark = .None
-    s.is_open = true
-    s.waits = .Some(.Lifts)
-    s.stops_clear()
-    s.relist()
 }
 
 priv fn Home.does(mut s: Home, key: str, act: screens.sent.Act) {
@@ -1411,11 +1087,6 @@ priv fn Home.summarize_pull(mut s: Home, url: str) {
 }
 
 priv fn Home.heard(mut s: Home, key: str, ask: str, move what: kit.FormIn) {
-    if s.settled_of(key) is .Some(it) {
-        if what is .Words { what: .Escape, .. } { s.turned.retain({ one => one != key }); return }
-        if s.sent.hears(key, change_of(it), move what) is .Some(said) { s.changes(it, said) }
-        return
-    }
     if s.item(key) is .Some(item) && s.asked(item) is .Some(it) && it.id == ask {
         if s.sent.hears(key, it, move what) is .Some(said) { s.answers(item, it, said) }
         return
@@ -1439,16 +1110,6 @@ priv fn Home.answers(mut s: Home, item: data.ActionItem, ask: screens.sent.Ask, 
         s.is_typing = false
         s.advance_after(key)
     }
-}
-
-/// The rules make the follow-up when the work is merged, so this only sends the new words.
-priv fn Home.changes(mut s: Home, it: Settled, said: screens.sent.Said) {
-    let replacement = words_of(said)
-    let command: data.Command = match it.of {
-        .Inbox(item) => .Inbox(.ReviseDecision { board: it.board, item_id: item.clone(), replacement })
-        .Default { mission, id } => .Mission(.ReviseDefault { mission, default_id: id.clone(), replacement })
-    }
-    if s.asks(it.key, command, "change") is .Some(n) { s.changing.push((n, if it.is_merged { it.follow_up() } else { "" })) }
 }
 
 priv fn is_field_focused<Msg>(w: ui.Scene<Msg>) -> bool {

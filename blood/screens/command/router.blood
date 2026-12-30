@@ -5,14 +5,12 @@ namespace screens.command
 @derive(Copy, Eq) pub enum Pane { Task, Chat }
 /// What of Work shows.
 @derive(Copy, Eq) pub enum Filter { All, Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
-/// Time window for opening Catch-Up Mode from the command bar or voice assistant.
-@derive(Copy, Eq) pub enum CatchUpRange { SinceLeft, Last4h, Today, Yesterday }
+/// Time window for journal recap questions from the command bar or voice assistant.
+@derive(Copy, Eq) pub enum CatchUpRange { Last4h, Today, Yesterday }
 
 /// A place in the new flow. The window goes there, and Back leads to where the user was.
 @derive(Eq) pub enum FlowPlace {
     Home
-    /// Home's Catch-Up Mode, optionally scoped to a time window and project board.
-    CatchUp { range: CatchUpRange = .SinceLeft, board: Option<base.Id<base.of.Board>> = .None }
     Work(Filter)
     Project(base.Id<base.of.Board>)
     Task(base.Id<base.of.Card>, Pane)
@@ -51,8 +49,6 @@ pub struct Known {
     pub boards: data.BoardsPage = data.BoardsPage {}
     pub needs: data.NeedsYouPage = data.NeedsYouPage {}
     pub journal: data.JournalPage = data.JournalPage {}
-    pub caught_at: Option<base.Moment> = .None
-    pub away_since: Option<base.Moment> = .None
     pub zone: base.Span = base.Span { ms: 0 }
     pub pages: Vec<data.BoardPage> = []
     pub missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
@@ -218,8 +214,7 @@ fn Known.leads_to(k: Known, item: data.ActionItem) -> Option<FlowPlace> {
 
 priv fn places() -> Vec<Target> {
     [
-        Target { title: "Home", about: "What needs you and what happened", shortcut: "⌘1", icon: "house", leads: .Place(.Home) }
-        Target { title: "Catch-Up", about: "What shipped, moved, or failed while you were away", icon: "clock.arrow.circlepath", words: "catch up recap away digest", leads: .Place(.CatchUp {}) }
+        Target { title: "Home", about: "What needs you", shortcut: "⌘1", icon: "house", leads: .Place(.Home) }
         Target { title: "Work", about: "Every task and mission", shortcut: "⌘2", icon: "list.bullet", words: "tasks missions", leads: .Place(.Work(.All)) }
         Target { title: "Reviews", about: "Pull requests", shortcut: "⌘3", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
         Target { title: "Workshop", about: "Live apps and World Graph", icon: "play.rectangle", words: "world graph live", leads: .Place(.Workshop) }
@@ -347,7 +342,6 @@ fn Known.describe_opened(k: Known, place: FlowPlace, target_title: str = "") -> 
             if waiting == 0 { "Opened Home — nothing waiting for you." }
             else { "Opened Home — ${kit.counted(waiting, "item")} ${if waiting == 1 { "needs" } else { "need" }} you." }
         }
-        .CatchUp { range, board } => k.catchup_answer(range, board).aloud()
         .Work(.All) => {
             let active = [true for row in k.cards() if row.agent is .Some(st) && st.is_active()].len()
             if active > 0 { return "Opened Work — ${kit.counted(active, "agent")} running." }

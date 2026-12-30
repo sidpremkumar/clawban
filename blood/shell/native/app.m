@@ -224,42 +224,11 @@ uint64_t shell_system(void) { return g_system; }
 
 uint64_t shell_front(void) { return NSApp.isActive; }
 
-// MARK: Mac-wide away detection (sleep, screen lock, display sleep, HID idle)
+// MARK: Display sleep wake notifications
 
 static uint64_t g_display_asked;
 
-// What is shorter is no being away, and the app hears nothing of it. Home's own rule begins at 30 minutes.
-enum { AWAY_LEAST_MS = 60 * 1000 };
-// All in milliseconds: `since` is when the Mac went to sleep, 0 while it is awake, `was` the longest sleep that nobody was told of yet, and
-// `idle` how long no key or mouse had moved at the last look. `told` is set while that same stretch without input was told of as a sleep.
-static struct { uint64_t since, was, idle; bool told; } g_away;
-
-// The Mac slept, or was locked, for so long.
-void shell_away_was(uint64_t ms) { g_away.was = MAX(g_away.was, ms); }
-
-// The loop looks around, `idle` after the last input: how long the user was away, once for each time and only from a minute on, else 0.
-uint64_t shell_away_look(uint64_t idle) {
-    uint64_t slept = g_away.was, still = 0;
-    // There was input since the last look, so the stretch before it is over.
-    if (idle < g_away.idle) {
-        if (!g_away.told) still = g_away.idle;
-        g_away.told = false;
-    }
-    g_away.idle = idle, g_away.was = 0;
-    // The first key after a sleep ends a stretch that has the sleep in it.
-    if (slept >= AWAY_LEAST_MS && idle >= AWAY_LEAST_MS) g_away.told = true;
-    uint64_t away = MAX(slept, still);
-    return away < AWAY_LEAST_MS ? 0 : away;
-}
-
-uint64_t shell_mac_away_ms(void) {
-    double idle = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
-    // When macOS has no such time, nothing changed since the last look.
-    bool is_known = idle >= 0 && idle < 86400.0 * 30;
-    return shell_away_look(is_known ? (uint64_t)(idle * 1000) : g_away.idle);
-}
-
-// The Mac, its display or the user's session goes to sleep or comes back. The loop looks around each time, also when nothing was measured:
+// The Mac, its display or the user's session goes to sleep or comes back. The loop looks around each time:
 // macOS may say that the Mac woke while the display is still off, and only the notification after it finds the window seen again.
 // Bit 1 = OS sleep/wake, bit 2 = system clock changed (`NSSystemClockDidChangeNotification`).
 static uint64_t g_system_wake;
@@ -270,11 +239,8 @@ uint64_t shell_system_wake_kind(void) {
     return kind;
 }
 
-static void sleeps_or_wakes(bool sleeps) {
-    uint64_t now = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000);
-    if (!sleeps && g_away.since && now > g_away.since) shell_away_was(now - g_away.since);
-    if (!sleeps) g_away.since = 0, g_system_wake |= 1;
-    else if (!g_away.since) g_away.since = now;
+static void sleeps_or_wakes(bool woke) {
+    if (woke) g_system_wake |= 1;
     g_display_asked = 0;
     shell_wake();
 }
@@ -428,11 +394,15 @@ void shell_start(void) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(), look_whether_led(); }];
     }
     NSNotificationCenter *ws = NSWorkspace.sharedWorkspace.notificationCenter;
-    for (NSNotificationName name in @[NSWorkspaceWillSleepNotification, NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceScreensDidSleepNotification]) {
-        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(true); }];
-    }
-    for (NSNotificationName name in @[NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceScreensDidWakeNotification]) {
+    for (NSNotificationName name in @[
+        NSWorkspaceWillSleepNotification, NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceScreensDidSleepNotification,
+    ]) {
         [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(false); }];
+    }
+    for (NSNotificationName name in @[
+        NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification, NSWorkspaceScreensDidWakeNotification,
+    ]) {
+        [ws addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; sleeps_or_wakes(true); }];
     }
     [NSNotificationCenter.defaultCenter addObserverForName:NSSystemClockDidChangeNotification
         object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_system_wake |= 2; shell_wake(); }];
