@@ -254,6 +254,17 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             }
             if ask.command is .App(.Open { at }) { return say(mut hub, id, s.opens(at), false) }
             if ask.command is .App(.Navigate { target }) { return say(mut hub, id, s.navigates(target), false) }
+            if ask.command is .Card(.CaptureNativeProof { card, before_path, after_path, motion_path }) {
+                if guest.peer.program != .Some(.App) || ask.by != .User {
+                    return say(mut hub, id, .Refused(data.Refused { why: ONLY_THE_USER }), false)
+                }
+                let at: base.Moment = s.now()
+                let reply: data.Reply = match (try s.owner.capture_native_proof(NativeProofCardReq { card, before_path: before_path.clone(), after_path: after_path.clone(), motion_path: motion_path.clone() }, ask.by, at)) {
+                    .Ok(answer) => .Did(answer)
+                    .Err(why) => .Refused(why)
+                }
+                return say(mut hub, id, reply, false)
+            }
             if ask.command is .Workflow(_) {
                 let at: base.Moment = s.now()
                 let reply: data.Reply = match (try s.owner.act_workflow(ask, guest.peer.program, false, at)) {

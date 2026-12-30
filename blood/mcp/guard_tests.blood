@@ -111,4 +111,26 @@ test "single-card scoped MCP bearer token refuses cross-board reads, cross-card 
     // Unconfined or Captain identity cannot masquerade under a single-card scoped bearer check.
     let cap_res = try may_use_card_scoped(is_by(.Captain { board: b1 }, true), true, own_req, tables.all_tools(), b1, c1)
     assert cap_res is .Err(d) && d.reason == "card_scope_role"
+
+    // Consistent `data.address_parts` parsing for /inbox, /mate, and clawban://canvas/ links.
+    let own_inbox = Request { args: json.parsed("{\"board\":\"clawban://board/${b1.text()}/inbox\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, own_inbox, tables.all_tools(), b1, c1)).is_ok()
+    let own_mate = Request { args: json.parsed("{\"board\":\"clawban://board/${b1.text()}/mate?tab=1\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, own_mate, tables.all_tools(), b1, c1)).is_ok()
+    let own_canvas = Request { args: json.parsed("{\"id\":\"clawban://canvas/${b1.text()}/plan\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, own_canvas, tables.all_tools(), b1, c1)).is_ok()
+    let own_canvas_board = Request { args: json.parsed("{\"board\":\"clawban://canvas/${b1.text()}/plan\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, own_canvas_board, tables.all_tools(), b1, c1)).is_ok()
+
+    for bad_link in [
+        "clawban://board/${b2.text()}/inbox"
+        "clawban://board/${b2.text()}/mate"
+        "clawban://canvas/${b2.text()}/attic"
+        "clawban://card/${c2.text()}"
+    ] {
+        let req_b = Request { args: json.parsed("{\"board\":\"$bad_link\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+        assert (try may_use_card_scoped(own_known, true, req_b, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_board"
+    }
+    let bad_canvas_id = Request { args: json.parsed("{\"id\":\"clawban://canvas/${b2.text()}/attic\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, bad_canvas_id, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_board"
 }

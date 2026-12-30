@@ -98,3 +98,39 @@ pub fn resolve_hooks_for(input: HookInput, home: str) -> data.EffectiveHooks nee
 pub fn check_frozen_base_hooks(frozen: data.FrozenBaseHooks, changed_paths: [str]) fails { data.Refused } {
     data.verify_frozen_base_hooks(frozen, changed_paths)?
 }
+
+/// Request to verify base-commit hooks and run a read-only/verification checker strictly under Seatbelt.
+pub struct IsolatedVerifyReq {
+    pub base_sha: str
+    pub head_sha: str
+    pub temp_out_dir: str
+    pub other_board_worktrees: Vec<str> = []
+    pub program: str
+    pub args: Vec<str> = []
+    pub timeout_ms: u64 = 60_000u64
+}
+
+/// Production caller for governed base-hook verification: resolves repo trust from `HookInput` and delegates
+/// through `outside.Repos.run_isolated_hook` (`work.Checkouts` -> `verify_candidate_against_base_hooks` + `sandboxed_read_only_run`).
+pub fn run_isolated_verification_hook(
+    input: HookInput
+    home: str
+    req: IsolatedVerifyReq
+) -> outside.Ran needs { outside.Repos } fails { outside.Failed } {
+    let trust = trust_for(input, home)
+    let .Some(raw) = input.repo else {
+        fail outside.refused("Cannot run isolated base-hook verification without a linked repository.")
+    }
+    let repo_folder = expand_home(raw, home)
+    outside.Repos.run_isolated_hook(outside.IsolatedHookRun {
+        repo_folder
+        base_sha: req.base_sha.clone()
+        head_sha: req.head_sha.clone()
+        trust
+        temp_out_dir: req.temp_out_dir.clone()
+        other_board_worktrees: req.other_board_worktrees.clone()
+        program: req.program.clone()
+        args: req.args.clone()
+        timeout_ms: req.timeout_ms
+    })?
+}

@@ -9,15 +9,10 @@ const TAIL: u64 = 12
 const MOST_SAID: u64 = 65_536
 const FACTS: str = "query($$owner:String!,$$name:String!,$$number:Int!){rateLimit{remaining resetAt} repository(owner:$$owner,name:$$name){pullRequest(number:$$number){title headRefName baseRefName}}}"
 
-/// What it printed last, also when it failed.
-fn run_command(held: Shared<std.sync.Mutex<Held>>, pull: str, command: str) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    run_command_governed(held, pull, command, false)?
-}
-
-/// Like `run_command`, failing closed when `governed == true` so custom `zsh -lc` actions never run on governed targets.
+/// Runs a user-defined PR review action in `zsh -lc`, failing closed when `governed == true` via canonical `data.check_governed_pull_act`.
 pub fn run_command_governed(held: Shared<std.sync.Mutex<Held>>, pull: str, command: str, governed: bool) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
-    if governed {
-        fail outside.refused("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests.")
+    if data.check_governed_pull_act(governed, .Run { action: command.clone() }) is .Some(why) {
+        fail outside.refused(why)
     }
     let id = named_pull(pull)?
     let text = expand(command)

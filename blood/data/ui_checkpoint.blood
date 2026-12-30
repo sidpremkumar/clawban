@@ -99,6 +99,17 @@ pub fn is_hex_64(raw: str) -> bool {
     raw.len() == 64 && std.bytes.of_str(raw).all({ b => std.text.is_ascii_hexdigit(b) })
 }
 
+/// Canonical governed PR action guard shared across engine, github, and workflows:
+/// strictly blocks `--admin` merge bypass and custom `zsh -lc` `.Run` actions on governed PRs.
+pub fn check_governed_pull_act(governed: bool, act: PullAct) -> Option<str> {
+    if !governed { return .None }
+    match act {
+        .Merge { as_admin: true, .. } => .Some("ERR_ADMIN_MERGE_BLOCKED: --admin merge bypass is strictly blocked on governed pull requests.")
+        .Run { .. } => .Some("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests.")
+        _ => .None
+    }
+}
+
 /// Deterministic short id (`cp-` + 8 lowercase hex digits) from a UUID.
 pub fn checkpoint_id(random: std.Uuid) -> str {
     let raw: [u8; 16] = [0; 16]

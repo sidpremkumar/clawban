@@ -534,6 +534,9 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
     }
     if page is .Pull(pull_page) {
         let fresh: data.PullPage = pull_page.clone()
+        let key = data.pull_key(fresh.pull.url)
+        fresh.governed = s.owner.is_governed_pull(fresh.pull.url)
+        fresh.automerge_withheld = s.owner.automerge_withheld.lookup(key)
         let _ = s.owner.patch_stale_pull(mut fresh.pull, started_at, today())
         let topics: Vec<data.Topic> = s.owner.relist_full(fresh.pull)
         if !topics.is_empty() {

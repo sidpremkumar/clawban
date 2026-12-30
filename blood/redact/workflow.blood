@@ -279,6 +279,7 @@ pub struct RawWorkflowOp {
     pub epoch: u64
     pub updated_at_ms: i64
     pub reserved: bool = false
+    pub payload_json: Option<str> = .None
 }
 
 pub struct RawWorkflowProof {
@@ -367,24 +368,25 @@ pub struct RawWorkflowProof {
     @std.Json(omit_empty: true) pub resolved_change_id: Option<str> = .None
 }
 
-@derive(std.Json, Eq) priv struct CleanOpDoc {
-    op_id: str
-    run_id: str
-    board_id: str
-    step: str
-    status: str
-    attempt: u32
-    epoch: u64
-    updated_at_ms: i64
+@derive(std.Json, Eq) pub struct CleanOpDoc {
+    pub op_id: str
+    pub run_id: str
+    pub board_id: str
+    pub step: str
+    pub status: str
+    pub attempt: u32
+    pub epoch: u64
+    pub updated_at_ms: i64
+    @std.Json(omit_empty: true) pub payload_json: Option<str> = .None
 }
 
-@derive(std.Json, Eq) priv struct CleanProofDoc {
-    proof_id: str
-    run_id: str
-    board_id: str
-    digest: str
-    status: str
-    recorded_at_ms: i64
+@derive(std.Json, Eq) pub struct CleanProofDoc {
+    pub proof_id: str
+    pub run_id: str
+    pub board_id: str
+    pub digest: str
+    pub status: str
+    pub recorded_at_ms: i64
 }
 
 @derive(std.Json, Copy, Eq) priv struct CleanMetaDoc {
@@ -553,6 +555,7 @@ pub fn clean_wf_op(raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflow
     let key = wf_scoped_key("wf:op:", raw.op_id)
     let status = clean_wf_status(raw.status)
     let terminal = is_terminal_status(status)
+    let clean_payload: Option<str> = raw.payload_json.clone().map({ move p => clean_json_payload(p, redactor, "{}") })
     let doc = CleanOpDoc {
         op_id: clean_short_token(raw.op_id, 128u64, "op", redactor)
         run_id: clean_short_token(raw.run_id, 128u64, "run", redactor)
@@ -562,6 +565,7 @@ pub fn clean_wf_op(raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflow
         attempt: raw.attempt
         epoch: raw.epoch
         updated_at_ms: raw.updated_at_ms
+        payload_json: clean_payload
     }
     CleanWorkflowRecord {
         key
