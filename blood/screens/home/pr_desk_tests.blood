@@ -234,7 +234,10 @@ test "Home PR inspector pulls PR images, decodes visible ones, opens them in Pre
 test "Home inspector loads chat transcript images for card and PR items, deduplicates with PR photos, opens in Preview, and hides failed decodes" {
     let a = pr_triage()
     // Select the agent card item ("Moor the ferry", linked to thread "flow-114", no PR yet).
+    // Card items default to Live Thread First; switch to Overview to inspect the photo gallery.
     let _ = a.does(.Select { key: "card-ferry@1" })
+    assert a.s.shows_item_thread()
+    let _ = a.does(.PickDeskTab { tab: .Overview })
     let thread_id = base.TextId<base.of.Thread> { text: "flow-114" }
     assert a.s.reads().contains(.Chat { thread: thread_id.clone(), most: 100, before: .None })
 

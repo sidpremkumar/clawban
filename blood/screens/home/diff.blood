@@ -4,8 +4,8 @@
 /// and renders only the visible slice of lines via `kit.Scroll`.
 namespace screens.home
 
-/// Which view Home's right-pane PR inspector is showing.
-@derive(Copy, Eq) pub enum DeskTab { Overview, Diff }
+/// Which view Home's right-pane inspector is showing.
+@derive(Copy, Eq) pub enum DeskTab { Overview, Thread, Diff }
 
 /// Cumulative line budget unfolded automatically on initial open; files beyond this start folded and parse lazily on unfold.
 const DIFF_AUTO_FOLD_LINES: u64 = 1_500
@@ -189,16 +189,10 @@ fn draw_pr_diff_pane(mut v: ui.View<In>, s: Home, item: data.ActionItem, page: d
 
     v.col("diff-pane", ui.Box.fill()) { mut v =>
         v.describe(0, "Diff: ${page.pull.title}")
-        // Pinned top bar: Overview | Diff switcher, compact repo/#num, and Approve / Merge / Open Review actions.
+        // Pinned top bar: tab switcher, compact repo/#num, and Approve / Merge / Open Review actions.
         v.col("bar", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(16.0, 10.0), style: v.style(ui.Style { bg: .Some(t.color(.Card)) }) }) { mut v =>
             v.row("top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                kit.segmented(
-                    mut v, "desk-tabs", "Inspector view",
-                    ["Overview", "Diff (${page.files.len()})"],
-                    1, t,
-                    { pick => In.PickDeskTab { tab: if pick.ix == 0 { .Overview } else { .Diff } } },
-                    240.0,
-                )
+                draw_desk_tabs(mut v, s, item, t)
                 v.text("repo", "$repo_label $pr_num", t.strong(mut v, .Mono, .TextDim))
                 kit.one_line(mut v, "title", page.pull.title, t.words(mut v, .Meta, .Text))
                 let approve_res = can_approve_pull(page)

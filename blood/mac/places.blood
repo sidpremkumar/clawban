@@ -4,8 +4,9 @@ namespace mac
 /// Where a link leads. The engine says which board a card or a mission is on.
 @derive(Copy, Eq) enum Goal { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Mission(base.Id<base.of.Mission>) }
 /// What of the panel it opens there. `Turn` is the agent's chat while the agent waits for the user, and else the card's page.
+/// `InboxItem` opens the board's Inbox beside the item's agent chat (or Minion/Captain chat when no card is linked).
 /// `Working`: the board's list of its agents at work.
-@derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>), Turn, Working }
+@derive(Copy, Eq) enum Part { Tab(screens.captain.Tab), Agent(base.Id<base.of.Card>), InboxItem { card: Option<base.Id<base.of.Card>>, captain: bool = false }, Turn, Working }
 
 /// The scheme of a build that isn't made to ship, so that it doesn't take the installed app's links.
 priv const DEV: str = "clawban-runelab://"
@@ -123,13 +124,15 @@ fn Window.opens(mut w: Window, number: u64, what: str, app: Option<str>) {
 }
 
 /// Where the user goes from here on, or `.None` for somewhere by hand. Whatever they were on their way to before is over.
-fn Window.heads(mut w: Window, to: Option<Goal>, part: Option<Part> = .None, mission: Option<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = .None) {
+fn Window.heads(mut w: Window, to: Option<Goal>, part: Option<Part> = .None, mission: Option<(base.Id<base.of.Board>, Option<base.Id<base.of.Mission>>)> = .None) {
     w.goal = to
     w.part = part
     w.led.has_secret = false
     w.led.went = true
     w.missions.goal = mission
     w.missions.to_bench = false
+    w.missions.unfold_chat = false
+    w.inbox.reveal = .None
     w.cards.find = .None
     w.cards.only_points = false
     w.card.next = .None
@@ -143,7 +146,8 @@ fn Window.follow(mut w: Window, url: str) -> bool {
         .Card | .AgentChat => base.Id.parse<base.of.Card>(link.id).map({ move id => Goal.Card(id) })
         .Mission => base.Id.parse<base.of.Mission>(link.id).map({ move id => Goal.Mission(id) })
     }
-    w.heads(goal, match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.Tab(.Inbox)), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None })
+    let mission: Option<(base.Id<base.of.Board>, Option<base.Id<base.of.Mission>>)> = if link.place is .Captain && goal is .Some(.Board(bid)) { .Some((bid, .None)) } else { .None }
+    w.heads(goal, match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.Tab(.Inbox)), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None }, mission)
     goal is .Some(_)
 }
 
@@ -166,7 +170,7 @@ fn Window.leads_to(mut w: Window, page: data.CardPage) {
 
 /// The board of a mission that a link leads to. Its panel opens there, and the mission in it once the board's missions are here.
 fn Window.leads_on(mut w: Window, read: data.Read, board: base.Id<base.of.Board>) {
-    if read is .Mission(id) && w.goal == .Some(.Mission(id)) { w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, id))) }
+    if read is .Mission(id) && w.goal == .Some(.Mission(id)) { w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .Some(id)))) }
 }
 /// The word about a link to what isn't there.
 fn gone_place() -> kit.Toast { kit.Toast { mood: .Info, title: "That is gone.", actions: [toast_go_home()], key: "link" } }
@@ -186,6 +190,20 @@ fn Window.arrive(mut w: Window) -> Option<kit.Toast> {
             match std.mem.replace(mut w.part, .None) {
                 .Some(.Tab(tab)) => { w.close_board_task(); w.panel.open(tab) }
                 .Some(.Agent(card)) => { w.close_board_task(); w.panel.open_agent(card) }
+                .Some(.InboxItem { card, captain }) => {
+                    w.close_board_task()
+                    w.panel.show_place(.Inbox)
+                    if card is .Some(cid) {
+                        w.panel.open_agent(cid)
+                    } else if captain {
+                        w.panel.open(.Chat)
+                    } else {
+                        w.panel.open(.Minion)
+                    }
+                    if std.mem.replace(mut w.inbox.reveal, .None) is .Some(item_id) {
+                        w.inbox.screen.reveal(item_id)
+                    }
+                }
                 .Some(.Working) => { w.close_board_task(); w.cards.screen.wants_working = true }
                 .Some(.Turn) | .None => {}
             }

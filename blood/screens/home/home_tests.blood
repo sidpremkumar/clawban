@@ -240,7 +240,7 @@ test "selecting an item renders inline actions in the right pane without leaving
     let a = triage()
     assert a.s.is_split() && a.s.picked == "mission-beds@1"
     let initial = a.says()
-    assert initial.contains("Approve plan") && initial.contains("Open full page")
+    assert initial.contains("Approve plan") && initial.contains("Open mission")
     // Selecting another item stays on Home (no Out.Show) and swaps the right-pane desk immediately.
     let outs = a.does(.Select { key: "inbox-paint@1" })
     assert outs.is_empty() && a.s.picked == "inbox-paint@1"
@@ -323,6 +323,9 @@ test "PR and card items show What to test checklist, CI status, inline PR action
     let ferry_row = a.s.boards.agents[0].clone()
     ferry_row.branch = .Some("feat/moor-ferry")
     a.s.take(.Card(data.CardPage { card: card_rec, row: ferry_row }))
+    // Card with live chat opens on Thread first (with branch & Workshop button); Overview has the What to test checklist.
+    assert a.s.shows_item_thread() && a.says().contains("feat/moor-ferry") && a.says().contains("Boot & Try in Workshop")
+    let _ = a.does(.PickDeskTab { tab: .Overview })
     let words = a.says()
     assert words.contains("What to test") && words.contains("Open Harbour dashboard and confirm bollard selector") && words.contains("feat/moor-ferry")
     // Ticking a manual verification item updates its local state.
@@ -778,8 +781,8 @@ test "a mission mate or captain prompt shows on Home, answers inline via Agent.A
     let key = key_of(mate_item)
     let told = sent(a.does(.Form { key, ask: "r-mate", what: .Pick { ix: 0 } }))
     assert told == [.Agent(.Answer { thread: base.TextId { text: "mm-1" }, request: "r-mate", picked: ["All 5 PRs"], text: .None })]
-    assert place_of(mate_item) == .Mission { board: bid, mission: mid }
-    assert place_of(cap_item) == .Seat { board: bid, seat: .Captain }
+    assert a.s.place_of(mate_item) == .Some(.Seat { board: bid, seat: .MissionMate(mid) })
+    assert a.s.place_of(cap_item) == .Some(.Seat { board: bid, seat: .Captain })
 }
 
 test "unlinked PR reviews and review-board PRs never offer Boot & Try in Workshop on Home, while PRs on a repo board or linked card do" {
@@ -855,4 +858,59 @@ test "unlinked PR reviews and review-board PRs never offer Boot & Try in Worksho
     }))
     let .Some(loaded_no_br) = a.s.selected_item() else { assert false; return }
     assert a.s.try_target(loaded_no_br).is_none() && !a.says().contains("Boot & Try in Workshop")
+}
+
+test "Home Overview renders Markdown Inbox detail, attached HTML page, full agent messages even with a form, amendment details, and 730px split" {
+    let a = triage()
+    // 960px window minus 230px sidebar leaves 730px, which stays in 2-pane split mode.
+    a.s.width = 730.0
+    assert a.s.is_split()
+
+    let bid = samples.pier()
+    let cid = samples.id<base.of.Card>(0x72)
+    let tid = base.TextId<base.of.Thread> { text: "flow-114" }
+    let html_item = data.InboxItem {
+        id: base.TextId { text: "ib-rich" }, kind: .Decision, card_id: .Some(cid), created_at: NOW
+        summary: "Pick layout", detail: "See wireframe:\n```\n[A] | [B]\n```", html: .Some("<p>Mockup preview</p>")
+        options: [json.keep(data.InboxOption { label: "Layout A" })]
+    }
+    let mid = samples.id<base.of.Mission>(0xE3)
+    let amend_item = data.ActionItem {
+        id: data.ActionId { subject: "amend:1", generation: "1" }, verb: .Approve, board_id: .Some(bid), board_name: "Harbour", subject_id: mid.text(), blocking: true
+        what: .Approve { mission: mid, title: "Sort ropes", revision: 2, amendment: .Some(1) }
+    }
+    let f = samples.flow()
+    let mrow = f.missions.missions[0].clone()
+    mrow.mission.amendments = [json.keep(data.Amendment { seq: 1, summary: "Split S2 into S2a and S2b", reason: "Cleaner rollback boundary", affected_stages: ["S2"] })]
+    a.s.take_missions(bid, data.MissionsPage { missions: [mrow] })
+    f.needs = data.NeedsYouPage.of([
+        data.ActionItem { id: data.ActionId { subject: "inbox:ib-rich", generation: "1" }, verb: .Decide, board_id: .Some(bid), board_name: "Harbour", subject_id: "ib-rich", blocking: true, what: .Inbox { item: html_item.clone() } },
+        amend_item,
+    ], NOW)
+    a.gets(f)
+    // Card-linked Inbox defaults to Thread; switching to Overview renders Markdown detail, HTML page, agent messages, and Dismiss/Discuss.
+    assert a.s.shows_item_thread()
+    let _ = a.does(.PickDeskTab { tab: .Overview })
+    a.s.take(.Chat(data.ChatPage {
+        thread: data.Thread { id: tid, runtime: .T3, status: .Waiting, title: "Moor the ferry" }
+        items: [data.ChatItem { id: "c1", by: .Agent, text: "Detailed reasoning with wireframe details." }]
+    }))
+    let words = a.says()
+    assert words.contains("See wireframe:") && words.contains("Detailed reasoning with wireframe details.") && words.contains("Dismiss") && words.contains("Discuss with captain")
+    assert a.s.pages.web().len() == 1
+
+    // Dismiss & Discuss send their Inbox commands right from Home.
+    let dis = sent(a.does(.DiscussInbox { key: "inbox:ib-rich@1" }))
+    assert dis == [.Inbox(.Discuss { board: bid, item: html_item.id.clone(), on: true })]
+
+    // Amendment item shows Amendment.summary, reason, and affected stage instead of the old mission plan.
+    let _ = a.does(.Select { key: "amend:1@1" })
+    let am_words = a.says()
+    assert am_words.contains("Split S2 into S2a and S2b") && am_words.contains("Cleaner rollback boundary") && am_words.contains("S2")
+
+    // CopyText emits Out.Copy; OpenSelected (`o`) emits Out.Show(place).
+    let copied = a.does(.CopyText { text: "[A] | [B]" })
+    assert copied.len() == 1 && copied[0] is .Copy { text } && text == "[A] | [B]"
+    let opened = a.does(.OpenSelected)
+    assert opened.len() == 1 && opened[0] is .Show(.Mission { board, mission }) && board == bid && mission == mid
 }

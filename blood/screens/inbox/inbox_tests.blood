@@ -557,3 +557,23 @@ test "an agent that a coordinator has is the user's only once that takes too lon
     r.settle()
     assert r.a.s.agents.len() == 1 && r.says().contains("Moor the ferry")
 }
+
+test "reveal switches off message board, expands an open item's full message, and opens Resolved for a settled item" {
+    let open_row = data.InboxRow {
+        board: id(1), needs_user: true
+        item: data.InboxItem { id: base.TextId { text: "ib-open" }, kind: .Decision, created_at: base.Moment { ms: NOW }, summary: "Open choice", detail: "Detailed wireframes here" }
+    }
+    let done_row = data.InboxRow {
+        board: id(1), needs_user: false
+        item: data.InboxItem { id: base.TextId { text: "ib-done" }, kind: .Decision, created_at: base.Moment { ms: NOW }, resolved_at: .Some(base.Moment { ms: NOW }), resolution: .Some("A"), summary: "Already settled", detail: "Old detail" }
+    }
+    let r = rig([open_row, done_row])
+    r.a.s.on(.Page { pick: kit.Pick { ix: 1, focus: .None } }, mut ui.Cmds.new<In>())
+    assert r.a.s.has_crew
+    r.a.s.reveal(base.TextId { text: "ib-open" })
+    r.settle()
+    assert !r.a.s.has_crew && r.says().contains("Detailed wireframes here")
+    r.a.s.reveal(base.TextId { text: "ib-done" })
+    r.settle()
+    assert r.a.s.settled && r.says().contains("Already settled")
+}

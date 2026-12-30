@@ -25,11 +25,20 @@ priv fn stage(p: f32, start: f32, end: f32) -> f32 {
 
 /// `key` is the last part of `s.at`.
 pub fn draw(mut v: ui.View<In>, key: str, s: Home, t: kit.Theme) {
-    draw_with(mut v, key, s, t, { move it => it }, { mut _v => })
+    draw_with(mut v, key, s, t, { move it => it }, { mut _v => }, { mut _v, _steering => })
 }
 
-/// Draws Home, delegating the right panel to `going_pane` when a "Still Going" board is being inspected.
-pub fn draw_with<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Home, t: kit.Theme, wrap: |move In| -> Msg from {}, going_pane: |mut ui.View<Msg>| -> ()) {
+/// Draws Home, delegating the right panel to `going_pane` when a "Still Going" board is being inspected,
+/// and to `thread_pane` when the selected Needs-You item is shown in Live-Thread-First mode (`DeskTab.Thread`).
+pub fn draw_with<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: Home,
+    t: kit.Theme,
+    wrap: |move In| -> Msg from {},
+    going_pane: |mut ui.View<Msg>| -> (),
+    thread_pane: |mut ui.View<Msg>, bool| -> (),
+) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
         v.describe(0, "Home")
         if !s.has_needs && s.apart != "" { return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "Home fills in as soon as it is back. Nothing is lost meanwhile.", t) { _ => } }
@@ -44,12 +53,13 @@ pub fn draw_with<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Home, t: kit.
         let calm = v.spring("home-calm", if is_cleared { 1.0 } else { 0.0 }, kit.CLEARED)
         let zero = v.spring("home-zero", if s.says() == "Zero fires." { 1.0 } else { 0.0 }, kit.CLEARED)
 
-        // Keyboard triage navigation (only when not typing in a text field and not inspecting the right-panel graph/chat).
-        if !s.is_typing && !s.shows_going() && !s.need_keys().is_empty() {
+        // Keyboard triage navigation (only when not typing in a text field, not steering live chat, and not inspecting the right-panel graph/chat).
+        if !s.is_typing && !s.shows_going() && !s.steering && !s.need_keys().is_empty() {
             v.key(.Down, ui.Mods {}, wrap(.Step { down: true }))
             v.key(.Up, ui.Mods {}, wrap(.Step { down: false }))
             v.key(.Char { ch: 'j' }, ui.Mods {}, wrap(.Step { down: true }))
             v.key(.Char { ch: 'k' }, ui.Mods {}, wrap(.Step { down: false }))
+            v.key(.Char { ch: 'o' }, ui.Mods {}, wrap(.OpenSelected))
         }
         if s.is_split() && !s.shows_going() { v.key(.Escape, ui.Mods {}, wrap(.FocusQueue)) }
 
@@ -63,7 +73,7 @@ pub fn draw_with<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Home, t: kit.
                         if t.touch() == 0.0 && !s.need_keys().is_empty() {
                             kit.rule(mut v, "keys-rule", t)
                             v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                                v.text("words", "j/k or ↑↓ triage · ⏎ reply · esc queue", t.words(mut v, .Micro, .TextFaint))
+                                v.text("words", "j/k triage · ⏎ reply · o open · esc queue", t.words(mut v, .Micro, .TextFaint))
                             }
                         }
                     }
@@ -72,6 +82,14 @@ pub fn draw_with<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Home, t: kit.
                 v.col("desk", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
                     if s.shows_going() {
                         going_pane(mut v)
+                    } else if s.shows_item_thread() && s.selected_item() is .Some(item) {
+                        v.col("thread", ui.Box.fill()) { mut v =>
+                            v.scope("head-own", { move it => wrap(it) }) { mut v => draw_thread_header(mut v, s, item, t) }
+                            v.col("room", ui.Box.fill()) { mut v => thread_pane(mut v, s.steering) }
+                            if !s.steering {
+                                v.scope("pin-own", { move it => wrap(it) }) { mut v => draw_pinned_bar(mut v, s, item, t) }
+                            }
+                        }
                     } else if s.shows_pr_diff() && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
                         v.scope("own", { move it => wrap(it) }) { mut v =>
                             draw_pr_diff_pane(mut v, s, item, pp, t)
@@ -340,7 +358,9 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
         .Seat { says, .. } => if s.asked(item) is .Some(ask) { ask.text.clone() } else { says.clone() ?? "" }
         .Inbox { item: one, .. } => one.detail.clone()
         .Card { row, .. } => if row.needs == .Some(.Failed) { row.failure.clone() ?? "" } else if s.asked(item) is .Some(ask) { ask.text.clone() } else { "" }
-        .Approve { mission, .. } => if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
+        .Approve { mission, amendment, .. } => if amendment.is_some() && s.amendment_of(item) is .Some(am) {
+            if !am.reason.trim().is_empty() { "${am.summary.trim()}\n\n${am.reason.trim()}" } else { am.summary.trim().clone() }
+        } else if s.mission_of(mission) is .Some(row) { row.mission.plan ?? row.mission.goal.clone() } else { "" }
         .SendBack { blocked, .. } => if blocked { data.BLOCKED_HELP } else { data.NEEDS_WORK_HELP }
         .Gate { summary, .. } => summary.clone()
         .Rerun { round, checks, .. } => {
@@ -355,7 +375,9 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
 
 /// The buttons of an item in narrow mode, the main one first, and what each does.
 priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
-    let (key, open): (str, In) = (key_of(item), .Show(place_of(item)))
+    let key: str = key_of(item)
+    let open: Option<In> = if s.place_of(item) is .Some(place) { .Some(.Show(place)) } else { .None }
+    let open_label: str = full_page_label(s, item)
     let acts: Vec<(str, In)> = [(screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }) for act in screens.sent.acts_of(item.what)]
     if item.what is .Card { row, .. } {
         let out: Vec<(str, In)> = []
@@ -367,9 +389,13 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
             out.push((lbl, .TryInWorkshop { key: key.clone() }))
         }
         if row.needs == .Some(.Answer) && s.asked(item) is .Some(ask) && ask.url is .Some(url) { out.push(("Open Page", .Show(.Page { url: url.clone() }))) }
-        out.push(("Open", open))
+        if open is .Some(does) { out.push((open_label, does)) }
         if row.stuck.is_none() { out.append_move(move acts) }
         return out
+    }
+    if item.what is .Inbox { .. } {
+        acts.push(("Dismiss", .DismissInbox { key: key.clone() }))
+        acts.push(("Discuss with captain", .DiscussInbox { key: key.clone() }))
     }
     if s.try_target(item) is .Some(target) {
         let lbl = if s.world_for(target).is_some() { "Open in Workshop" } else { "Boot & Try in Workshop" }
@@ -382,7 +408,7 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
         let sum_lbl = if s.is_summarizing(url) { "Summarizing…" } else if s.summary_of(url).is_some() { "Re-summarize" } else { "Summarize" }
         acts.push((sum_lbl, .SummarizePull { url: url.clone() }))
     }
-    acts.push(("Open", open))
+    if open is .Some(does) { acts.push((open_label, does)) }
     acts
 }
 
@@ -432,6 +458,11 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
             }
         } else if behind != "" {
             kit.long_text(mut v, "behind", behind, kit.LongLook { open: s.is_turned(key) }, t, .Turn { key: key.clone() })
+        }
+        if inbox_html_key(item) is .Some(hkey) {
+            v.scope("inbox-page", { move what: screens.page.CardIn => In.PlanPage(move what) }) { mut v =>
+                screens.page.draw_card(mut v, "card", s.pages, hkey, t)
+            }
         }
         draw_item_photos(mut v, s, item, s.inside(), t)
         if ask is .Some(it) && it.kind != .Link { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) }

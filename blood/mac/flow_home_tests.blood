@@ -150,6 +150,9 @@ test "Boot & Try in Workshop from Home launches Workshop Take Over for that card
     ferry_row.branch = .Some("feat/moor-ferry")
     let cpage = data.CardPage { card: ferry_card, row: ferry_row }
     r.brings(.Card(ferry_id), .Card(cpage.clone()))
+    // Live-Thread-First opens card questions directly on Thread with Workshop quick-boot; Overview has What to test.
+    assert r.a.window.home.screen.shows_item_thread() && r.says("Boot & Try in Workshop")
+    r.hear(.Home { what: .PickDeskTab { tab: .Overview } })
     assert r.says("What to test") && r.says("Check mooring lines in Workshop") && r.says("Boot & Try in Workshop")
 
     // Clicking Boot & Try in Workshop enters Workshop and triggers Take Over for that exact card & branch.
@@ -296,9 +299,10 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     r.hear(.HomeGraph { what: .Open("mate-${mission_id.text()}") })
     assert r.a.window.side.on is .Home && r.a.window.chats.thread == .Some(base.TextId { text: "t-h-mate" })
 
-    // Selecting a Needs-You item switches the right panel back to its inspector desk and closes the inline chat.
+    // Selecting a Needs-You item exits the Still Going graph and binds the item's own live thread (Minion here).
     r.press("Which paint for the crane?")
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none() && r.a.window.home_talk().is_none()
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none() && r.a.window.home.chat.is_none()
+    assert r.a.window.home_talk() is .Some(hc) && hc.thread == base.TextId { text: "t-h-min" }
     assert r.says("White, There today, recommended")
 
     // With zero Needs-You items ("Nothing needs you"), clicking Still Going still opens the right-panel graph, and Close dismisses it.
@@ -447,6 +451,8 @@ test "Home PR view fetches PR images, decodes and displays them, opens them in P
 test "Home inspector subscribes to a card agent's chat transcript, decodes chat images at Retina resolution, opens them in Preview, and drops textures on switch" {
     let r = homely()
     r.press("Moor the ferry")
+    assert r.a.window.home.screen.shows_item_thread()
+    r.hear(.Home { what: .PickDeskTab { tab: .Overview } })
     let thread_id = base.TextId<base.of.Thread> { text: "flow-114" }
     let chat_read = data.Read.Chat { thread: thread_id.clone(), most: 100, before: .None }
     assert r.a.window.reads.contains(chat_read)
@@ -663,4 +669,183 @@ test "Home's inline card chat shows Reset Loop & Resume when loop-paused and dis
     assert r.commands().is_empty()
     r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
     assert r.a.window.home.resetting.is_none()
+}
+
+priv fn leave_on_stale_mission(
+    mut r: Rig,
+    board_id: base.Id<base.of.Board>,
+    mission_id: base.Id<base.of.Mission>,
+    mate_tid: base.TextId<base.of.Thread>,
+    bpage: data.BoardPage,
+    mpage: data.MissionsPage,
+) {
+    r.goes(.Board(board_id))
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    r.a.window.panel.open(.Chat)
+    r.a.window.missions.screen.open(.Some(mission_id))
+    r.hear(.Minute)
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.left.mission == .Some(mission_id) && r.a.window.panel.talk() == .Some(mate_tid.clone())
+    r.goes(.Home)
+}
+
+test "opening Inbox, Captain, MissionMate, and Gate items from Home opens the right board chat instead of a stale chat" {
+    let r = homely()
+    let board_id = samples.pier()
+    let card_id = samples.id<base.of.Card>(0x73)
+    let mission_id = samples.id<base.of.Mission>(0xE5)
+    let cap_tid = base.TextId<base.of.Thread> { text: "t-route-cap" }
+    let min_tid = base.TextId<base.of.Thread> { text: "t-route-min" }
+    let mate_tid = base.TextId<base.of.Thread> { text: "t-route-mate" }
+    let card_tid = base.TextId<base.of.Thread> { text: "t-route-card" }
+
+    let mrow = data.MissionRow {
+        done: 0
+        mission: data.Mission {
+            id: mission_id, title: "Blood Cluster", goal: "Sync state", phase: .Build
+            mate: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: mate_tid.clone(), runtime: .Some(.T3) }))
+        }
+    }
+    let bpage = data.BoardPage {
+        board: data.Board {
+            id: board_id, name: "Harbour", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: cap_tid.clone(), runtime: .Some(.T3) }))
+            minion: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: min_tid.clone(), runtime: .Some(.T3) }))
+        }
+        cards: [
+            data.CardRow { id: card_id, board: board_id, column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Work card layout", agent: .Some(.Waiting), thread: .Some(card_tid.clone()), can_chat: true, runtime: .Some(.T3) },
+        ]
+    }
+    let card_inbox = data.InboxItem {
+        id: base.TextId { text: "ib-card" }, kind: .Decision, card_id: .Some(card_id), created_at: samples.FLOW_NOW
+        summary: "Pick Work card layout", detail: "Full wireframes in thread."
+        options: [json.keep(data.InboxOption { label: "Option 1" }), json.keep(data.InboxOption { label: "Option 2" })]
+    }
+    let board_inbox = data.InboxItem {
+        id: base.TextId { text: "ib-board" }, kind: .Decision, created_at: samples.FLOW_NOW
+        summary: "Board-level minion question", detail: "Needs a board-level call."
+        options: [json.keep(data.InboxOption { label: "Ship it" })]
+    }
+    let mpage = data.MissionsPage { missions: [mrow] }
+    let ib_rows: Vec<data.InboxRow> = [
+        data.InboxRow { board: board_id, card: .Some(card_id), item: card_inbox.clone(), needs_user: true },
+        data.InboxRow { board: board_id, item: board_inbox.clone(), needs_user: true },
+    ]
+    let gate = data.AttentionGate {
+        board: board_id, execution: "wf-1", kind: .TrialDecision, generation: "g1", target: "s1"
+    }
+
+    // 1. Card-linked .Inbox item -> opens board Inbox beside that card's agent chat (NOT the stale mission chat) and expands the item.
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([
+        data.ActionItem { id: data.ActionId { subject: "inbox:ib-card", generation: "1" }, verb: .Decide, board_id: .Some(board_id), board_name: "Harbour", subject_id: "ib-card", blocking: true, what: .Inbox { item: card_inbox.clone() } },
+    ], samples.FLOW_NOW))))
+    r.brings(.Inbox(.None), .Inbox(ib_rows.clone()))
+    r.press("Open agent chat")
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    r.brings(.Inbox(.Some(board_id)), .Inbox(ib_rows.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.place == .Inbox
+    assert r.a.window.panel.left.agent_card == .Some(card_id) && r.a.window.panel.talk() == .Some(card_tid.clone())
+    assert r.says("Full wireframes in thread.")
+
+    // 2. Board-level .Inbox item (no card) -> opens board Inbox beside the Minion's chat (NOT the stale mission chat).
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([
+        data.ActionItem { id: data.ActionId { subject: "inbox:ib-board", generation: "1" }, verb: .Decide, board_id: .Some(board_id), board_name: "Harbour", subject_id: "ib-board", blocking: true, what: .Inbox { item: board_inbox.clone() } },
+    ], samples.FLOW_NOW))))
+    r.press("Open in inbox")
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    r.brings(.Inbox(.Some(board_id)), .Inbox(ib_rows.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.place == .Inbox
+    assert r.a.window.panel.left.agent_card.is_none() && r.a.window.panel.tab() is .Minion && r.a.window.panel.talk() == .Some(min_tid.clone())
+
+    // 3. .Seat(.Captain) -> clears stale left.mission and opens Captain's chat (NOT the stale mission chat).
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([
+        data.ActionItem {
+            id: data.ActionId { subject: "seat:captain", generation: "1" }, verb: .Unblock, board_id: .Some(board_id), board_name: "Harbour", subject_id: board_id.text(), blocking: true
+            what: .Seat { seat: .Captain, title: "Captain", thread: cap_tid.clone(), says: .Some("Ship beta?") }
+        },
+    ], samples.FLOW_NOW))))
+    r.press("Open captain")
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.left.mission.is_none() && r.a.window.panel.talk() == .Some(cap_tid.clone())
+
+    // 4. .Seat(.MissionMate) -> opens mission workbench with the mate's chat unfolded.
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([
+        data.ActionItem {
+            id: data.ActionId { subject: "seat:mate", generation: "1" }, verb: .Unblock, board_id: .Some(board_id), board_name: "Harbour", subject_id: mission_id.text(), blocking: true
+            what: .Seat { seat: .MissionMate(mission_id), title: "Blood Cluster", thread: mate_tid.clone(), says: .Some("Need a decision") }
+        },
+    ], samples.FLOW_NOW))))
+    r.press("Open mission")
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.left.mission == .Some(mission_id) && !r.a.window.missions.screen.hides_chat()
+
+    // 5. .Gate -> opens board Inbox beside Captain's chat (clears stale mission chat).
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([
+        data.ActionItem {
+            id: data.ActionId { subject: "gate:1", generation: "g1" }, verb: .Decide, board_id: .Some(board_id), board_name: "Harbour", subject_id: "g1", blocking: true
+            what: .Gate { gate, title: "Confirm deploy", summary: "Ready to ship?" }
+        },
+    ], samples.FLOW_NOW))))
+    r.press("Open inbox")
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.place == .Inbox
+    assert r.a.window.panel.left.mission.is_none() && r.a.window.panel.talk() == .Some(cap_tid.clone())
+}
+
+test "Home opens Live Thread First for card-linked Inbox decisions with pinned answer bar, Collapse, Steer in chat, and Dismiss" {
+    let r = homely()
+    let board_id = samples.pier()
+    let card_id = samples.id<base.of.Card>(0x73)
+    let card_tid = base.TextId<base.of.Thread> { text: "flow-115" }
+    let item = data.InboxItem {
+        id: base.TextId { text: "ib-wire" }, kind: .Decision, card_id: .Some(card_id), created_at: samples.FLOW_NOW
+        summary: "Pick Work card layout", detail: "Three wireframes in thread."
+        options: [json.keep(data.InboxOption { label: "Header chips", detail: .Some("Compact") }), json.keep(data.InboxOption { label: "PR rail" })]
+        pick: .Some(0)
+    }
+    let needs = data.NeedsYouPage.of([
+        data.ActionItem { id: data.ActionId { subject: "inbox:ib-wire", generation: "1" }, verb: .Decide, board_id: .Some(board_id), board_name: "Harbour", subject_id: "ib-wire", blocking: true, what: .Inbox { item: item.clone() } },
+    ], samples.FLOW_NOW)
+    r.brings(.NeedsYou, .Own(.NeedsYou(needs)))
+    r.brings(.Inbox(.None), .Inbox([data.InboxRow { board: board_id, card: .Some(card_id), item: item.clone(), needs_user: true }]))
+
+    // Opens straight into Live Thread First bound to the card's live agent thread.
+    assert r.a.window.home.screen.shows_item_thread()
+    assert r.a.window.home_talk() is .Some(hc) && hc.thread == card_tid && hc.card == .Some(card_id)
+    assert r.a.window.chats.thread == .Some(card_tid.clone())
+
+    // Deliver live chat messages containing ASCII wireframes -> visible right on Home without leaving Home!
+    r.brings(.Chat { thread: card_tid.clone(), most: 100, before: .None }, .Chat(data.ChatPage {
+        thread: data.Thread { id: card_tid.clone(), runtime: .T3, status: .Waiting, title: "Rotate the lamps" }
+        items: [data.ChatItem { id: "m1", by: .Agent, text: "Here are the layouts:\n```\n+--------+--------+\n| Thread | Action |\n+--------+--------+\n```" }]
+    }))
+    assert r.says("Here are the layouts:") && r.says("Header chips, Compact, recommended") && r.says("Steer in chat") && r.says("Dismiss") && r.says("Discuss with captain")
+
+    // Collapse & Expand the pinned decision bar.
+    r.press("Collapse action bar")
+    assert r.a.window.home.screen.pin_collapsed && r.says("Expand") && !r.says("Header chips, Compact, recommended")
+    r.press("Expand")
+    assert !r.a.window.home.screen.pin_collapsed && r.says("Header chips, Compact, recommended")
+
+    // Steer in chat mounts the live chat composer; Escape returns to the pinned decision bar.
+    r.press("Steer in chat")
+    assert r.a.window.home.screen.steering && r.says("Back to decision")
+    r.hear(.Chat { it: .Typed { slot: 1, heard: .Escape } })
+    assert !r.a.window.home.screen.steering && r.says("Header chips, Compact, recommended")
+
+    // Picking an option in the pinned bar answers the Inbox item right from Home.
+    let _ = r.commands()
+    r.press("Header chips, Compact, recommended")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Inbox(.Answer { board: board_id, item: item.id, answer: "Header chips", on_own: false })
 }

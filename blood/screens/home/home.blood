@@ -3,7 +3,7 @@
 namespace screens.home
 
 /// Desktop width at which Home shows the 2-pane split power inbox (queue on left, inspector desk on right).
-pub const TWO_PANES: f32 = 760.0
+pub const TWO_PANES: f32 = 700.0
 /// What a line may be high; the layout finds out how high they are.
 priv const GUESS: f32 = 64.0
 
@@ -20,7 +20,9 @@ priv const GUESS: f32 = 64.0
     BoardMission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
     /// A board's captain, minion or mission mate chat.
     Seat { board: base.Id<base.of.Board>, seat: data.Seat }
-    Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+    Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, card: Option<base.Id<base.of.Card>> = .None }
+    /// An attention gate on a board: opens the board's Inbox beside the captain's chat.
+    Gate { board: base.Id<base.of.Board> }
     /// The app the card's agent runs in.
     App { card: base.Id<base.of.Card> }
     /// A page that an agent asks the user to open, always an `http` or `https` address.
@@ -28,6 +30,19 @@ priv const GUESS: f32 = 64.0
     Pull { url: str }
     /// The board's own list of the agents that work on it.
     Agents(base.Id<base.of.Board>)
+}
+
+/// Live agent or coordinator chat thread bound to the selected Needs-You item on Home.
+@derive(Eq) pub struct ThreadTarget {
+    pub board: base.Id<base.of.Board>
+    pub thread: base.TextId<base.of.Thread>
+    pub title: str
+    pub who: str
+    pub place: str
+    pub runtime: data.Runtime = .T3
+    pub card: Option<base.Id<base.of.Card>> = .None
+    pub mission: Option<base.Id<base.of.Mission>> = .None
+    pub seat: Option<data.Seat> = .None
 }
 
 /// Target for 1-click "Boot & Try in Workshop" directly from a Home inbox item.
@@ -67,6 +82,8 @@ pub enum Out {
     OpenPhoto { path: str }
     /// Request a fresh NeedsYou page after a stale-generation / head-moved refusal.
     Refresh
+    /// Copy text (e.g. a code block from a Markdown preview) to the clipboard.
+    Copy { text: str }
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
 }
@@ -100,8 +117,21 @@ pub enum In {
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     /// Open a cached PR image in macOS Preview.
     OpenPullPhoto { path: str }
-    /// Switch between Overview and virtualized Diff inside the right-pane PR inspector.
+    /// Switch between Thread, Overview, and virtualized Diff inside the right-pane inspector.
     PickDeskTab { tab: DeskTab }
+    /// Toggle between the pinned decision bar and live chat composer inside `DeskTab.Thread`.
+    ToggleSteer
+    /// Collapse or expand the pinned decision bar inside `DeskTab.Thread`.
+    TogglePinCollapse
+    /// Dismiss or send an Inbox item to the captain right from Home.
+    DismissInbox { key: str }
+    DiscussInbox { key: str }
+    /// Copy text from a rendered Markdown code block.
+    CopyText { text: str }
+    /// Horizontal wheel scroll inside a rendered Markdown code block on Home's desk.
+    SlideDoc { cache_key: str, x: f32, y: f32, by: f32 }
+    /// Keyboard jump (`o`) to open the currently selected item at its exact place on the board / app.
+    OpenSelected
     /// Virtualized inline diff controls (scroll, filter, fold/unfold, file jump).
     DiffList { what: kit.ScrollIn }
     DiffFilter { what: kit.FieldIn }
@@ -169,6 +199,7 @@ pub struct Home {
     pulls: Vec<data.PullPage> = []
     pull_photos: Vec<data.PullPhotosPage> = []
     chat_photos: Vec<(base.TextId<base.of.Thread>, Vec<data.ChatPicture>)> = []
+    chat_messages: Vec<(base.TextId<base.of.Thread>, Vec<str>)> = []
     failed_chat_photos: Vec<str> = []
     thumbs: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
     photos_active: bool = true
@@ -178,14 +209,22 @@ pub struct Home {
     summarizing: Vec<(u64, str, str)> = []
     /// In-flight RerunFailed requests `(cmd_n, sent_key)`.
     rerunning: Vec<(u64, str)> = []
-    /// Cached Markdown layouts for expanded PR descriptions and AI summaries.
+    /// Cached Markdown layouts for expanded PR descriptions, AI summaries, Inbox details, and agent messages.
     laid_docs: Vec<LaidDoc> = []
     sizes: kit.text.Sizes = kit.text.Sizes {}
-    /// Active tab in the right-pane PR inspector (`Overview` or virtualized `Diff`).
+    /// Active tab in the right-pane inspector (`Thread`, `Overview`, or virtualized `Diff`).
     pub desk_tab: DeskTab = .Overview
+    /// True while the user explicitly switched to the live chat composer on `DeskTab.Thread` instead of the pinned decision bar.
+    pub steering: bool = false
+    /// True when the pinned decision bar on `DeskTab.Thread` is collapsed to one line.
+    pub pin_collapsed: bool = false
+    /// True once the user explicitly picked a tab on the current item (stops async thread arrival from overriding their tab).
+    picked_tab_manual: bool = false
     diff: PullDiff
     board_repos: Vec<(base.Id<base.of.Board>, bool)> = []
     board_repo_paths: Vec<(base.Id<base.of.Board>, str)> = []
+    /// Cached board coordinator threads `(board_id, minion, captain)` for board-level Inbox & mission items.
+    board_seats: Vec<(base.Id<base.of.Board>, Option<(base.TextId<base.of.Thread>, data.Runtime)>, Option<(base.TextId<base.of.Thread>, data.Runtime)>)> = []
     worlds: Vec<data.WorldSummary> = []
     merge_method: data.MergeMethod = .Squash
     now: base.Moment = base.Moment { ms: 0 }
@@ -226,13 +265,17 @@ pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.gene
 
 pub fn Home.is_wide(s: Home) -> bool { s.width >= TWO_PANES }
 pub fn Home.shows_going(s: Home) -> bool { s.picked_going.is_some() }
+pub fn Home.shows_item_thread(s: Home) -> bool {
+    s.is_split() && !s.shows_going() && s.desk_tab is .Thread
+        && s.selected_item() is .Some(item) && s.has_live_thread(item)
+}
 pub fn Home.shows_pr_diff(s: Home) -> bool {
     s.is_split() && !s.shows_going() && s.desk_tab is .Diff
         && s.selected_item() is .Some(item) && s.pull_page_for(item).is_some()
 }
 pub fn Home.is_split(s: Home) -> bool { s.is_wide() && (!s.need_keys().is_empty() || s.picked_going.is_some()) }
 /// Width of the left triage queue in 2-pane desktop mode.
-fn Home.side(s: Home) -> f32 { std.num.clamp(s.width * 0.36, 300.0, 420.0) }
+fn Home.side(s: Home) -> f32 { std.num.clamp(s.width * 0.34, 260.0, 400.0) }
 /// Width available to the right inspector desk / embedded graph & chat panel.
 pub fn Home.desk_room(s: Home) -> f32 { std.num.max(s.width - s.side() - 1.0, 1.0) }
 /// View id of the right-hand panel container in 2-pane desktop mode.
@@ -582,26 +625,174 @@ pub fn Home.world_for(s: Home, target: TryTarget) -> Option<data.WorldSummary> {
     .None
 }
 
-/// Linked agent thread for an action item, if its chat can be read (matching `Work.thread`).
-fn Home.thread_for(s: Home, item: data.ActionItem) -> Option<base.TextId<base.of.Thread>> {
-    if item.what is .Card { row, .. } {
-        return if row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
+/// Cached local repository path for `board`, if known from a loaded `BoardPage`.
+pub fn Home.board_repo_path_of(s: Home, board: base.Id<base.of.Board>) -> Option<str> {
+    if s.board_repo_paths.find({ one => one.0 == board }) is .Some(pair) && !pair.1.is_empty() { .Some(pair.1.clone()) } else { .None }
+}
+
+/// Non-redundant Inbox item detail text (omitted when identical to the summary).
+fn inbox_detail_of(item: data.InboxItem) -> str {
+    let detail = item.detail.trim().clone()
+    if detail == item.summary || detail == data.without_tag(item.summary) { "" } else { detail }
+}
+
+/// Extracts the agent's latest prose messages since the user's last message (up to 5) from a `ChatPage`.
+priv fn Home.take_chat_messages(mut s: Home, page: data.ChatPage) {
+    let last_user: Option<u64> = .None
+    for i in 0..page.items.len() {
+        if page.items[i].body is .Words && page.items[i].by is .User { last_user = .Some(i) }
     }
-    if item.what is .Seat { thread, runtime, .. } {
-        return if runtime == .T3 && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
+    let start: u64 = if last_user is .Some(at) { at + 1 } else { 0 }
+    let msgs: Vec<str> = []
+    for i in start..page.items.len() {
+        let it = page.items[i]
+        if !(it.body is .Words) { continue }
+        if it.by is .User | .Instructions { continue }
+        let trimmed = it.text.trim().clone()
+        if !trimmed.is_empty() { msgs.push(trimmed) }
     }
-    if s.card_id_of(item) is .Some(cid) {
-        if s.card_of(cid) is .Some(cp) {
-            if cp.card.agent is .Some(agent) && agent.value.can_chat() { return .Some(agent.value.thread_id.clone()) }
-            return if cp.row.can_chat && cp.row.thread is .Some(thread) && !thread.text.is_empty() { .Some(thread.clone()) } else { .None }
+    if msgs.len() > 5 { msgs = msgs[msgs.len() - 5..].to_vec() }
+    if s.chat_messages.find({ one => data.same_thread(one.0, page.thread.id) }) is .Some(had) && had.1 == msgs { return }
+    s.chat_messages.retain({ one => !data.same_thread(one.0, page.thread.id) })
+    s.chat_messages.push((page.thread.id.clone(), msgs))
+    while s.chat_messages.len() > 32 { let _ = s.chat_messages.try_remove(0) }
+}
+
+/// Recent rendered agent message(s) for `item` (from loaded `ChatPage`, falling back to `CardPage.agent.last_message`).
+fn Home.agent_messages_for(s: Home, item: data.ActionItem) -> Vec<str> {
+    if s.thread_for(item) is .Some(tid) && s.chat_messages.find({ pair => data.same_thread(pair.0, tid) }) is .Some(pair) && !pair.1.is_empty() {
+        return pair.1.clone()
+    }
+    if s.card_id_of(item) is .Some(cid) && s.card_of(cid) is .Some(cp) && cp.card.agent is .Some(agent) && agent.value.last_message is .Some(msg) {
+        let trimmed = msg.trim().clone()
+        if !trimmed.is_empty() { return [trimmed] }
+    }
+    []
+}
+
+/// Pending mission amendment for `.Approve { amendment: .Some(seq), .. }`, if loaded.
+fn Home.amendment_of(s: Home, item: data.ActionItem) -> Option<data.Amendment> {
+    let .Approve { mission, amendment: .Some(seq), .. } = item.what else { return .None }
+    let mrow = s.mission_of(mission)?
+    if mrow.mission.amendments.find({ a => a.value.seq == seq }) is .Some(found) { .Some(found.value.clone()) } else { .None }
+}
+
+priv fn Home.card_thread_target(s: Home, cid: base.Id<base.of.Card>) -> Option<ThreadTarget> {
+    if s.card_of(cid) is .Some(cp) {
+        if cp.card.agent is .Some(agent) && agent.value.can_chat() && !agent.value.thread_id.text.is_empty() {
+            return .Some(ThreadTarget {
+                board: cp.card.board_id, thread: agent.value.thread_id.clone(), title: cp.card.title.clone()
+                who: "The agent", place: "card ${cid.text()}", runtime: agent.value.runtime ?? .T3, card: .Some(cid)
+            })
         }
-        if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() { return .Some(thread.clone()) }
+        if cp.row.can_chat && cp.row.thread is .Some(thread) && !thread.text.is_empty() {
+            return .Some(ThreadTarget {
+                board: cp.card.board_id, thread: thread.clone(), title: cp.row.title.clone()
+                who: "The agent", place: "card ${cid.text()}", runtime: cp.row.runtime ?? .T3, card: .Some(cid)
+            })
+        }
+    }
+    if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() {
+        return .Some(ThreadTarget {
+            board: row.board, thread: thread.clone(), title: row.title.clone()
+            who: "The agent", place: "card ${cid.text()}", runtime: row.runtime ?? .T3, card: .Some(cid)
+        })
     }
     .None
 }
 
+priv fn Home.board_seat_target(s: Home, board: base.Id<base.of.Board>, prefer_minion: bool) -> Option<ThreadTarget> {
+    let (_, minion, captain) = s.board_seats.find({ one => one.0 == board })?
+    if prefer_minion && minion is .Some((thread, runtime)) && !thread.text.is_empty() {
+        return .Some(ThreadTarget { board, thread, title: "Minion", who: "The minion", place: "minion ${board.text()}", runtime, seat: .Some(.Minion) })
+    }
+    if captain is .Some((thread, runtime)) && !thread.text.is_empty() {
+        return .Some(ThreadTarget { board, thread, title: "Captain", who: "The captain", place: "captain ${board.text()}", runtime, seat: .Some(.Captain) })
+    }
+    .None
+}
+
+/// Resolves the live chat thread bound to an action item (card agent, minion/captain seat, or mission mate).
+pub fn Home.thread_target(s: Home, item: data.ActionItem) -> Option<ThreadTarget> {
+    match item.what {
+        .Card { row, .. } => {
+            if row.can_chat && row.thread is .Some(thread) && !thread.text.is_empty() {
+                return .Some(ThreadTarget {
+                    board: row.board, thread: thread.clone(), title: row.title.clone()
+                    who: "The agent", place: "card ${row.id.text()}", runtime: row.runtime ?? .T3, card: .Some(row.id)
+                })
+            }
+            .None
+        }
+        .Seat { seat, title, thread, runtime, .. } => {
+            if thread.text.is_empty() { return .None }
+            let board = item.board_id?
+            let (who, place, mission): (str, str, Option<base.Id<base.of.Mission>>) = match seat {
+                .Captain => ("The captain", "captain ${board.text()}", .None)
+                .Minion => ("The minion", "minion ${board.text()}", .None)
+                .MissionMate(mid) => ("The mission's mate", "mission ${mid.text()}", .Some(mid))
+            }
+            .Some(ThreadTarget { board, thread: thread.clone(), title: title.clone(), who, place, runtime, mission, seat: .Some(seat) })
+        }
+        .Inbox { .. } => {
+            if s.card_id_of(item) is .Some(cid) && s.card_thread_target(cid) is .Some(tt) { return .Some(tt) }
+            let board = item.board_id?
+            s.board_seat_target(board, true)
+        }
+        .Question { mission, title, .. } | .Approve { mission, title, .. } | .Continue { mission, title, .. } | .SendBack { mission, title, .. } | .Rerun { mission, title, .. } => {
+            let board = item.board_id?
+            if s.mission_of(mission) is .Some(mrow) && mrow.mission.mate is .Some(mate) && !mate.value.thread_id.text.is_empty() {
+                return .Some(ThreadTarget {
+                    board, thread: mate.value.thread_id.clone(), title: title.clone()
+                    who: "The mission's mate", place: "mission ${mission.text()}", runtime: mate.value.runs_in()
+                    mission: .Some(mission), seat: .Some(.MissionMate(mission))
+                })
+            }
+            s.board_seat_target(board, false)
+        }
+        .Review { .. } => {
+            let cid = s.card_id_of(item)?
+            s.card_thread_target(cid)
+        }
+        .Gate { .. } => .None
+    }
+}
+
+/// Live chat thread bound to the currently selected Needs-You item, if any.
+pub fn Home.selected_thread_target(s: Home) -> Option<ThreadTarget> {
+    let item = s.selected_item()?
+    s.thread_target(item)
+}
+
+/// Whether `item` has a live chat thread that can be opened inline on Home.
+pub fn Home.has_live_thread(s: Home, item: data.ActionItem) -> bool { s.thread_target(item).is_some() }
+
+/// Default inspector tab for `item`: Live Thread First for questions/decisions/agent items with a live chat,
+/// Overview for full plan approvals (visual canvas), PR reviews, gates, and items without a chat thread.
+pub fn Home.default_tab_for(s: Home, item: data.ActionItem) -> DeskTab {
+    if !s.has_live_thread(item) { return .Overview }
+    match item.what {
+        .Approve { amendment: .None, .. } | .SendBack { .. } | .Review { .. } | .Gate { .. } => .Overview
+        _ => .Thread
+    }
+}
+
+/// Promotes the active desk tab to `.Thread` once a thread loads for the selected item, unless the user explicitly picked a tab.
+priv fn Home.maybe_promote_thread(mut s: Home) {
+    if s.picked_tab_manual || !(s.desk_tab is .Overview) { return }
+    if s.selected_item() is .Some(item) && s.default_tab_for(item) is .Thread {
+        s.desk_tab = .Thread
+        s.sync_plan_pages()
+    }
+}
+
+/// Linked agent or coordinator thread for an action item, if its chat can be read.
+fn Home.thread_for(s: Home, item: data.ActionItem) -> Option<base.TextId<base.of.Thread>> {
+    if s.thread_target(item) is .Some(tt) { .Some(tt.thread) } else { .None }
+}
+
 /// The pages it needs now. A board's missions are read only when something on Home is about one,
-/// and the selected item's card / pull / chat / board repo are read lazily for the inline inspector desk.
+/// and the selected item's card / pull / chat / board repo & seats are read lazily for the inline inspector desk.
 pub fn Home.reads(s: Home) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.NeedsYou, .Inbox(.None), .Workshop]
     for board in s.with_missions() { out.push(.Missions(board)) }
@@ -610,7 +801,7 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
             if !out.contains(.Card(cid)) { out.push(.Card(cid)) }
             let board: Option<base.Id<base.of.Board>> = if item.board_id.is_some() { item.board_id } else if s.boards.agents.find({ c => c.id == cid }) is .Some(c) { .Some(c.board) } else { .None }
             if board is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
-        } else if item.what is .Review { .. } && item.board_id is .Some(bid) && !out.contains(.Board(bid)) {
+        } else if item.board_id is .Some(bid) && (item.what is .Review { .. } | .Inbox { .. } | .Question { .. } | .Continue { .. } | .Approve { amendment: .Some(_), .. } | .Rerun { .. }) && !out.contains(.Board(bid)) {
             out.push(.Board(bid))
         }
         if s.pull_url_for(item) is .Some(url) {
@@ -676,6 +867,7 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
             s.sent.news("reset-card-")
+            s.maybe_promote_thread()
             s.order_photos()
             return
         }
@@ -695,6 +887,7 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         }
         .Chat(chat_page) => {
             s.take_chat_photos(chat_page)
+            s.take_chat_messages(chat_page)
             return
         }
         .Board(bp) => {
@@ -704,6 +897,11 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             s.board_repos.push((bp.board.id, has))
             s.board_repo_paths.retain({ one => one.0 != bp.board.id })
             if has { s.board_repo_paths.push((bp.board.id, rp)) }
+            let min_seat: Option<(base.TextId<base.of.Thread>, data.Runtime)> = if bp.board.minion is .Some(m) && !m.value.thread_id.text.is_empty() { .Some((m.value.thread_id.clone(), m.value.runs_in())) } else { .None }
+            let cap_seat: Option<(base.TextId<base.of.Thread>, data.Runtime)> = if bp.board.captain is .Some(c) && !c.value.thread_id.text.is_empty() { .Some((c.value.thread_id.clone(), c.value.runs_in())) } else { .None }
+            s.board_seats.retain({ one => one.0 != bp.board.id })
+            s.board_seats.push((bp.board.id, min_seat, cap_seat))
+            s.maybe_promote_thread()
             return
         }
         .Canvas(cp) => {
@@ -729,17 +927,22 @@ pub fn Home.take_missions(mut s: Home, board: base.Id<base.of.Board>, page: data
     s.missions.retain({ one => one.0 != board })
     s.missions.push((board, page.missions.clone()))
     s.relist()
+    s.maybe_promote_thread()
 }
 
-/// Resets Home to its default Triage landing state: closes any Still Going graph and resets PR desk to Overview.
+/// Resets Home to its default Triage landing state: closes any Still Going graph and resets inspector tab/steering.
 pub fn Home.land(mut s: Home) {
     s.picked_going = .None
     s.pending_focus = .None
-    s.desk_tab = .Overview
+    s.steering = false
+    s.pin_collapsed = false
+    s.picked_tab_manual = false
     s.is_typing = false
     s.list.to(0.0)
     s.relist()
+    s.desk_tab = if s.selected_item() is .Some(item) { s.default_tab_for(item) } else { .Overview }
     s.order_photos()
+    s.sync_plan_pages()
 }
 
 pub fn Home.look(mut s: Home, now: base.Moment) {
@@ -896,7 +1099,10 @@ priv fn Home.advance_after(mut s: Home, key: str) {
 priv fn Home.pick_key(mut s: Home, key: str) {
     if key == s.picked { return }
     s.picked = key.clone()
-    s.desk_tab = .Overview
+    s.steering = false
+    s.pin_collapsed = false
+    s.picked_tab_manual = false
+    s.desk_tab = if s.selected_item() is .Some(item) { s.default_tab_for(item) } else { .Overview }
     s.pane = kit.Scroll.new([GUESS])
     if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
     s.order_photos()
@@ -916,13 +1122,25 @@ pub fn Home.relist(mut s: Home) {
         s.pending_focus = .None
         s.picked_going = .None
         s.picked = key.clone()
-        if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
+        if s.picked != old_picked {
+            s.steering = false
+            s.pin_collapsed = false
+            s.picked_tab_manual = false
+            s.desk_tab = if s.selected_item() is .Some(item) { s.default_tab_for(item) } else { .Overview }
+            s.pane = kit.Scroll.new([GUESS])
+        }
         focused_key = key
     } else if needs.is_empty() {
         s.picked = ""
     } else if s.picked == "" || !needs.contains(s.picked) {
         s.picked = next_surviving(s.prev_needs, needs, old_picked)
-        if s.picked != old_picked { s.pane = kit.Scroll.new([GUESS]) }
+        if s.picked != old_picked {
+            s.steering = false
+            s.pin_collapsed = false
+            s.picked_tab_manual = false
+            s.desk_tab = if s.selected_item() is .Some(item) { s.default_tab_for(item) } else { .Overview }
+            s.pane = kit.Scroll.new([GUESS])
+        }
     }
     let cleared_needs = s.has_needs && !s.prev_needs.is_empty() && needs.is_empty()
     s.prev_needs = needs.clone()
@@ -978,12 +1196,15 @@ pub fn Home.relist(mut s: Home) {
     s.pulls.retain({ pp => active_pulls.contains(data.pull_key(pp.pull.url)) })
     s.pull_photos.retain({ pp => active_pulls.contains(data.pull_key(pp.url)) })
     s.chat_photos.retain({ pair => active_threads.any({ tid => data.same_thread(tid, pair.0) }) })
+    s.chat_messages.retain({ pair => active_threads.any({ tid => data.same_thread(tid, pair.0) }) })
     s.failed_chat_photos.retain({ path => s.chat_photos.any({ pair => pair.1.any({ pic => pic.path == path }) }) })
     s.summaries.retain({ one => active_pulls.contains(one.pull_key) })
     if s.selected_item() is .Some(item) {
-        if s.pull_page_for(item).is_none() { s.desk_tab = .Overview }
+        if s.desk_tab is .Diff && s.pull_page_for(item).is_none() { s.desk_tab = s.default_tab_for(item) }
+        if s.desk_tab is .Thread && !s.has_live_thread(item) { s.desk_tab = .Overview; s.steering = false }
     } else {
         s.desk_tab = .Overview
+        s.steering = false
     }
     s.order_photos()
     s.sync_plan_pages()
@@ -1007,6 +1228,7 @@ fn Home.whole_id(s: Home, key: str) -> ui.Id { s.line_id(key).child("middle").ch
 fn Home.cleared_mark_id(s: Home) -> ui.Id { s.whole_id("cleared").child("mark-wrap").child("mark") }
 fn Home.row_press_id(s: Home, key: str) -> ui.Id { s.whole_id(key).child("row").child("press") }
 fn Home.desk_whole_id(s: Home, key: str) -> ui.Id { s.pane_id().child("rows").child("strip").child(key).child("desk-whole") }
+fn Home.pin_id(s: Home) -> ui.Id { s.desk_id().child("thread").child("pin-own").child("pin") }
 
 /// What answers the item here, if it asks something that can be answered here.
 fn Home.asked(_s: Home, item: data.ActionItem) -> Option<screens.sent.Ask> {
@@ -1022,14 +1244,22 @@ fn Home.asked(_s: Home, item: data.ActionItem) -> Option<screens.sent.Ask> {
     }
 }
 
-fn place_of(item: data.ActionItem) -> Place {
+/// Card id to open beside the board's Inbox for an Inbox item, skipping cards known to have no chat.
+fn Home.inbox_chat_card(s: Home, item: data.ActionItem) -> Option<base.Id<base.of.Card>> {
+    let cid = s.card_id_of(item)?
+    if s.card_of(cid) is .Some(cp) && !cp.row.can_chat && !(cp.card.agent is .Some(a) && a.value.can_chat()) { return .None }
+    .Some(cid)
+}
+
+/// Exact destination on the board/app for `item`, or `.None` when the item has no navigable target.
+pub fn Home.place_of(s: Home, item: data.ActionItem) -> Option<Place> {
     match item.what {
-        .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) }
-        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
-        .Seat { seat, .. } => if item.board_id is .Some(board) { match seat { .MissionMate(mission) => .Mission { board, mission }, _ => .Seat { board, seat } } } else { .Page { url: "" } }
-        .Review { url, .. } => .Pull { url: url.clone() }
-        .Gate { gate, .. } => .Board(gate.board)
+        .Card { row, .. } => .Some(if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) })
+        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Some(.Inbox { board, item: one.id.clone(), card: s.inbox_chat_card(item) }) } else { .None }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => if item.board_id is .Some(board) { .Some(.Mission { board, mission }) } else { .None }
+        .Seat { seat, .. } => if item.board_id is .Some(board) { .Some(.Seat { board, seat }) } else { .None }
+        .Review { url, .. } => if base.is_web(url) { .Some(.Pull { url: url.clone() }) } else { .None }
+        .Gate { gate, .. } => .Some(.Gate { board: gate.board })
     }
 }
 
@@ -1122,11 +1352,18 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .FocusDesk => s.focus_desk(mut cmds)
         .FocusQueue => {
             s.is_typing = false
+            s.steering = false
             if s.is_split() && s.picked != "" { cmds.focus(s.row_press_id(s.picked)) }
         }
         .Show(place) => {
             let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
             if opens { s.outs.push(.Show(place.clone())) }
+        }
+        .OpenSelected => {
+            if s.selected_item() is .Some(item) && s.place_of(item) is .Some(place) {
+                let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
+                if opens { s.outs.push(.Show(place)) }
+            }
         }
         .TryInWorkshop { key } => {
             if s.item(key) is .Some(item) && s.try_target(item) is .Some(target) {
@@ -1146,10 +1383,36 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .OpenPullPhoto { path } => s.opens_pull_photo(path)
         .PickDeskTab { tab } => {
             s.desk_tab = tab
+            s.picked_tab_manual = true
+            if !(tab is .Thread) { s.steering = false }
             if tab is .Diff && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) {
                 s.diff.sync(pp)
             }
+            s.sync_plan_pages()
+            s.order_photos()
         }
+        .ToggleSteer => {
+            s.steering = !s.steering
+            if s.steering { s.pin_collapsed = false }
+        }
+        .TogglePinCollapse => {
+            s.pin_collapsed = !s.pin_collapsed
+            if s.pin_collapsed { s.steering = false }
+        }
+        .DismissInbox { key } => {
+            s.pending_focus = .None
+            if s.item(key) is .Some(item) && item.what is .Inbox { item: one, .. } && item.board_id is .Some(board) {
+                if s.asks(key, .Inbox(.Dismiss { board, item: one.id.clone(), on_own: false })).is_some() { s.advance_after(key) }
+            }
+        }
+        .DiscussInbox { key } => {
+            s.pending_focus = .None
+            if s.item(key) is .Some(item) && item.what is .Inbox { item: one, .. } && item.board_id is .Some(board) {
+                if s.asks(key, .Inbox(.Discuss { board, item: one.id.clone(), on: true })).is_some() { s.advance_after(key) }
+            }
+        }
+        .CopyText { text } => if !text.is_empty() { s.outs.push(.Copy { text }) }
+        .SlideDoc { cache_key, x, y, by } => s.slide_doc(cache_key, x, y, by)
         .DiffList { what } => s.diff.list.on(what, mut cmds, { what => In.DiffList { what } })
         .DiffFilter { what } => {
             if what is .Change { change } {
@@ -1189,8 +1452,8 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                         && s.mission_of(mid) is .Some(mrow) && s.plan_canvas_key(mrow) == .Some(card_in.key.clone())
                 })
                 let target: Option<data.ActionItem> = if found.is_some() { found } else { s.selected_item() }
-                if target is .Some(item) && is_plan_approval(item) {
-                    s.outs.push(.Show(place_of(item)))
+                if target is .Some(item) && is_plan_approval(item) && s.place_of(item) is .Some(place) {
+                    s.outs.push(.Show(place))
                 }
             } else {
                 s.plan_pages.on(mut s.pages, card_in)
@@ -1221,16 +1484,22 @@ priv fn Home.step(mut s: Home, down: bool, mut cmds: ui.Cmds<In>) {
 priv fn Home.focus_desk(mut s: Home, mut cmds: ui.Cmds<In>) {
     let .Some(item) = s.selected_item() else { return }
     let key = key_of(item)
+    if s.shows_item_thread() {
+        s.pin_collapsed = false
+        s.steering = false
+    }
     if s.asked(item) is .Some(ask) && ask.kind != .Link {
-        let form = (if s.is_split() { s.desk_whole_id(key).child("answer-well") } else { s.whole_id(key) }).child("ask-${ask.id}")
+        let form = (if s.shows_item_thread() { s.pin_id() } else if s.is_split() { s.desk_whole_id(key).child("answer-well") } else { s.whole_id(key) }).child("ask-${ask.id}")
         if ask.choices.is_empty() {
             cmds.focus(kit.form_field(form))
         } else {
-            cmds.focus(form.child("choices").child("choice-0").child("press"))
+            cmds.focus(form.child("option-0").child("press"))
         }
         return
     }
-    if s.is_split() {
+    if s.shows_item_thread() {
+        cmds.focus(s.pin_id().child("buttons").child("button-0").child("press"))
+    } else if s.is_split() {
         cmds.focus(s.desk_whole_id(key).child("buttons").child("button-0").child("press"))
     }
 }
@@ -1328,7 +1597,12 @@ priv fn is_field_focused<Msg>(w: ui.Scene<Msg>) -> bool {
 pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     let list = s.list_id().child("rows").child("strip")
     let desk = s.pane_id().child("rows").child("strip")
-    s.sent.drop_unseen(w, { key, ask => [list.child(key).child("middle").child("whole").child("ask-$ask"), desk.child(key).child("desk-whole").child("answer-well").child("ask-$ask")] })
+    let pin = s.pin_id()
+    s.sent.drop_unseen(w, { key, ask => [
+        list.child(key).child("middle").child("whole").child("ask-$ask"),
+        desk.child(key).child("desk-whole").child("answer-well").child("ask-$ask"),
+        pin.child("ask-$ask"),
+    ] })
     if !kit.is_there(w, s.at) {
         s.places = []
         s.is_typing = false
@@ -1352,7 +1626,7 @@ pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     for i in 0..s.lines.len() { if kept.is_none() && kit.has_focus_in(w, s.line_id(line_key(s.lines[i]))) { kept = .Some(i) } }
     s.list.kept = kept
     let again = s.list.measured(w, s.list_id())
-    if split && !s.shows_going() {
+    if split && !s.shows_going() && !s.shows_item_thread() {
         if s.shows_pr_diff() {
             if s.diff.list.measured(w, s.diff_list_id()) { again = true }
         } else if s.pane.measured(w, s.pane_id()) {

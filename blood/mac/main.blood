@@ -435,7 +435,7 @@ impl shell.App<Win, Msg> for Mac {
                     a.window.is_seen = seen
                     if seen { cmds.after(LAID, .Led) }
                 }
-                if a.window.chats.is_left_by(it) { if a.window.harbour_talk().is_some() { a.ask_bridge(mut cmds) { mut s, mut asked => s.to_list(mut asked) } } else if a.window.home_talk().is_some() { a.window.home.chat = .None } else if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
+                if a.window.chats.is_left_by(it) { if a.window.harbour_talk().is_some() { a.ask_bridge(mut cmds) { mut s, mut asked => s.to_list(mut asked) } } else if a.window.home.chat.is_some() { a.window.home.chat = .None } else if a.window.home.screen.shows_item_thread() && a.window.home.screen.steering { a.window.home.screen.steering = false } else if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 kit.hand_on(mut cmds, { move it => Msg.Chat { it: move it } }) { mut asked => a.window.chats.screen.update(it.clone(), mut asked) }
                 a.window.heed_chat(a.window.chats.screen.take())
                 if a.window.chats.models.wants_focus {
