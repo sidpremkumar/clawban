@@ -98,6 +98,7 @@ fn Mac.import_from(mut a: Mac, from: screens.imports.From, column: Option<base.I
     let on: Option<data.BoardPage> = if a.window.page is .Some((page, _)) { .Some(page.clone()) } else { .None }
     // Only Rex's panes have a board of their own to go to.
     let why = if on.is_some() { "" } else if a.window.side.on is .Board(_) { "The board is still opening." } else if from == .Rex { "" } else { "Open a board first." }
+    if why == "Open a board first." { return a.show(a.open_board_first_toast(), mut cmds) }
     if why != "" { return a.show(kit.Toast { mood: .Info, title: why, key: "later" }, mut cmds) }
     let one = screens.imports.Import.new(finds_at().child("import").child("sheet"), from, on, column, a.window.cards.runtime == .Rex, a.window.side.now)
     a.window.finds.close()
