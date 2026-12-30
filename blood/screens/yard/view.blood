@@ -79,7 +79,8 @@ priv fn draw_line(mut v: ui.View<In>, s: Yard, page: data.BoardPage, line: Line,
             let reviewing = row.in_review()
             let phase = if reviewing { "Review" } else { row.mission.phase_label() }
             let asks = !row.mission.questions.is_empty() || s.steps.any({ one => one is .Answer { mission, .. } && mission == row.mission.id })
-            let badge = if asks { "asks" } else if reviewing { "reviewing" } else if row.may_approve() { "approve" } else if s.steps.any({ one => one is .SendBack { mission, .. } && mission == row.mission.id }) { "blocked" } else if waits > 0 { "$waits waiting" } else { "" }
+            let send_back = s.steps.find({ one => one is .SendBack { mission, .. } && mission == row.mission.id })
+            let badge = if asks { "asks" } else if reviewing { "reviewing" } else if row.may_approve() { "approve" } else if send_back is .Some(.SendBack { blocked, .. }) { if blocked { "blocked" } else { "needs work" } } else if waits > 0 { "$waits waiting" } else { "" }
             let under = if row.cards > 0 { "$phase · ${row.done}/${row.cards}" } else { phase }
             draw_chat(mut v, s, .Mission(row.mission.id), Face { title: row.mission.title.clone(), under, dot: if reviewing { .Accent } else if badge == "" { .Green } else { t.asking_tone() }, badge, busy: reviewing }, t)
         }

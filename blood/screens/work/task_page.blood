@@ -82,7 +82,7 @@ fn Work.asked(s: Work) -> Option<(data.ActionItem, screens.sent.Ask)> {
         .Card { row, requests } => screens.sent.ask_of(if s.card is .Some(page) { page.requests } else { requests }, row.thread)?
         .Question { question, .. } => screens.sent.Ask { id: question.id.text(), choices: [kit.choice_of(raw) for raw in question.options], text: question.question.clone() }
         .Seat { .. } => screens.sent.question_ask(item.what)?
-        .Inbox(one) => screens.sent.Ask {
+        .Inbox { item: one, .. } => screens.sent.Ask {
             id: one.id.text.clone(), text: data.without_tag(one.summary)
             choices: [kit.Choice { text: one.options[i].value.label.clone(), title: one.options[i].value.label.clone(), detail: one.options[i].value.detail.clone() ?? "", recommended: if one.pick is .Some(at) { at.to_u64() == i } else { false } } for i in 0..one.options.len()]
         }
@@ -102,7 +102,7 @@ fn Work.heard(mut s: Work, key: str, ask: str, move what: kit.FormIn) {
         .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: it.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
         .Question { mission, question, .. } => .Mission(.Answer { mission, question: question.id, answer: words })
         .Seat { .. } => if screens.sent.answer_of(item.what, said, it.id) is .Some(answer) { answer } else { return }
-        .Inbox(one) => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words, on_own: false }) } else { return }
+        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words, on_own: false }) } else { return }
         _ => return
     }
     let _ = s.asks(key, command, it.id)
@@ -129,11 +129,16 @@ fn Work.all_talk(s: Work) -> Vec<TalkLine> {
 
 // Drawing.
 
-fn Work.talk_wide(s: Work) -> f32 { if s.is_split() { std.num.max(std.num.min(s.width * 0.42, 520.0), 320.0) } else { s.width } }
+fn Work.talk_wide(s: Work) -> f32 {
+    if !s.is_split() { return s.width }
+    let min_talk: f32 = if s.width < 800.0 { 280.0 } else { 320.0 }
+    std.num.max(std.num.min(s.width * 0.42, 520.0), min_talk)
+}
 fn Work.detail_wide(s: Work) -> f32 { if s.is_split() { s.width - s.talk_wide() - 1.0 } else { s.width } }
 
 fn draw_page(mut v: ui.View<In>, s: Work, t: kit.Theme) {
-    v.key(.Escape, ui.Mods {}, In.Back)
+    if s.details_on != .Some(true) { v.key(.Escape, ui.Mods {}, In.Back) }
+    if s.open_stuck().is_some() { v.key(.Enter, ui.Mods { cmd: true, shift: true }, In.Do { act: .ResetLoop }) }
     draw_page_top(mut v, s, t)
     if s.open_card().is_none() && s.open_mission().is_none() { return kit.empty_state(mut v, "coming", .Loading, "", "Opening it", "", t) { _ => } }
     v.row("halves", ui.Box { h: .Fill, style: v.style(kit.coming(ui.Style {}, kit.COMING, 4.0)) }) { mut v =>
@@ -148,14 +153,23 @@ priv fn draw_page_top(mut v: ui.View<In>, s: Work, t: kit.Theme) {
         (row.mission.title.clone(), .Some(of_mission(row, s.asks_of(subject).is_some())), .Some(.Mission { board, mission }))
     } else if s.open_card() is .Some(row) { (card_title(row), .Some(s.card_stands(row)), .Some(if row.can_chat { .Chat(row.id) } else { .Card(row.id) })) } else { ("", .None, .None) }
     v.row("top", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets { left: INSIDE, right: INSIDE, top: 12.0, bottom: 10.0 } }) { mut v =>
-        kit.icon_button(mut v, "back", "Back to Work", "chevron.left", kit.ButtonLook { kind: .Bare }, t, .Back)
+        kit.icon_button(mut v, "back", s.back_label, "chevron.left", kit.ButtonLook { kind: .Bare, tip: s.back_label.clone() }, t, .Back)
         v.row("words", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             if stands is .Some(it) { kit.dot(mut v, "dot", 7.0, t.color(it.state.tone(t))) }
             kit.one_line(mut v, "title", title, t.strong(mut v, .Title, .Text))
             if stands is .Some(it) { v.text("state", it.state.label(), t.words(mut v, .Meta, .TextDim)); if it.pill != "" && s.width >= 620.0 { draw_pill(mut v, it, t) } }
         }
         if !s.is_split() { kit.segmented(mut v, "half", "Which half shows", ["Chat", "Details"], if s.is_talk { 0 } else { 1 }, t, { pick => In.Half { pick } }) }
-        if place is .Some(there) { kit.icon_button(mut v, "full", match there { .Card(_) => "Open the card", .Mission { .. } => "Open the mission", _ => "Open full chat" }, "arrow.up.forward.square", kit.ButtonLook { kind: .Bare }, t, .Show(there.clone())) }
+        if s.open is .Some(.Card(_)) && s.details_on is .Some(open) {
+            kit.button(mut v, "card-details", "Card details", kit.ButtonLook { kind: .Bare, icon: "slider.horizontal.3", on: .Some(open), tip: if open { "Hide card details" } else { "Edit title, column, notes, labels, photos, or agent" } }, t, .ToggleDetails)
+        }
+        if place is .Some(there) {
+            let full_label = if s.open_label != "" { s.open_label.clone() } else { match there { .Card(_) => "Open the card", .Mission { .. } => "Open the mission", _ => "Open full chat" } }
+            kit.icon_button(mut v, "full", full_label.clone(), "arrow.up.forward.square", kit.ButtonLook { kind: .Bare, tip: full_label }, t, .Show(there.clone()))
+        }
+        if s.can_close {
+            kit.icon_button(mut v, "close", "Close right panel", "xmark", kit.ButtonLook { kind: .Bare, tip: "Close panel" }, t, .Close)
+        }
     }
     kit.rule(mut v, "under", t)
 }
@@ -163,6 +177,7 @@ priv fn draw_page_top(mut v: ui.View<In>, s: Work, t: kit.Theme) {
 priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     v.col("talk", ui.Box { w: kit.pt(s.talk_wide()), h: .Fill }) { mut v =>
         v.describe(0, "Chat")
+        if s.open_stuck() is .Some((card_id, guard)) { draw_stuck_strip(mut v, s, card_id, guard, t) }
         kit.scroll(mut v, "list", "What was said and done", s.talk, kit.ScrollLook {}, t, { what => In.Talk { what } }) { mut v, i =>
             let line = s.talk_lines[i].clone()
             kit.held(mut v, talk_key(line), s.talk, i, ui.Insets { left: INSIDE, right: INSIDE, top: if i == 0 { INSIDE } else { 0.0 }, bottom: 10.0 }) { mut v => draw_talk_line(mut v, s, line, t) }
@@ -170,6 +185,14 @@ priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
         if s.open_card() is .Some(row) { draw_steering(mut v, s, row, t) }
         draw_composer(mut v, s, t)
     }
+}
+
+/// Strip over the card's chat when its CI/steer loop circuit breaker is tripped.
+priv fn draw_stuck_strip(mut v: ui.View<In>, s: Work, card_id: base.Id<base.of.Card>, guard: data.LoopGuard, t: kit.Theme) {
+    let key = "reset-${card_id.text()}"
+    let busy = s.sent.is_busy(key)
+    let trouble = if s.sent.trouble_of(key) is .Some(it) { it.line() } else { "" }
+    screens.sent.draw_loop_strip(mut v, guard, screens.sent.LoopStripLook { pad: INSIDE, busy, disabled: s.apart != "" || busy, trouble }, t, .Do { act: .ResetLoop })
 }
 
 /// Only the words are new: it is the card's `hands_off`, and off unless the user turns it on.

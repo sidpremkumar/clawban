@@ -149,6 +149,27 @@ test "an agent or a coordinator whose chat says something else of waiting reques
     }
 }
 
+test "what the user answered a mission's mate or the minion goes to the board's captain, and no approval or secret does" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        // Whose question it is, its kind, what was said, and whether the captain hears it.
+        let cases: Vec<(str, data.RequestKind, str, bool)> = [
+            ("minion", .Question, "Clay", true), ("minion", .Approval, "Approve", false), ("minion", .Secret, "s3cr3t", false), ("minion", .Question, "", false), ("captain", .Question, "Clay", false), ("t", .Question, "Clay", false)
+        ]
+        for (thread, kind, said, hears) in cases {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            // What the case before left in the folder.
+            o.boards.value.outbox = []
+            o.boards.value.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: text_id("minion") }))
+            o.found = [crew.Found { thread: text_id(thread), status: .Some(.Waiting), needs_user: true, requests: [a_request("a-1", kind)] }]
+            assert o.grant(.Answering { thread: text_id(thread), request: "a-1", went: false }, AT) is .Done && letters(o).is_empty()
+            assert o.grant(.Answering { thread: text_id(thread), request: "a-1", went: true, said: said.clone() }, AT) is .Done
+            std.test.assert_eq("$thread $said", letters(o).len(), if hears { 1 } else { 0 })
+            if hears { assert letters(o)[0].seat == .Captain && texts(o)[0].starts_with("[Clawban] The user answered a question of the board's minion: \"Dig a-1?\" -> \"Clay\".") }
+        }
+    }
+}
+
 /// Answers that request of `t` as it is done outside, and gives why it failed, "" when it didn't.
 priv fn answers(owner: Shared<std.sync.Mutex<Owner>>, state: Shared<std.sync.Mutex<outside.Known>>, request: str, by_user: bool) -> str needs { Rules, Saves, files.Notes } fails { data.Gone } {
     provide { Its(owner), ItsChairs(owner, .Nothing), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), Passed(state), Shows(state), Offline, NoPocket, NobodyWaits, Notes(state) } {
@@ -274,7 +295,7 @@ test "an agent that begins to wait and what it asks may come together" {
 }
 
 test "over the socket only the app gets what agents ask, and the MCP server doesn't" {
-    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, TestHashes, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -293,7 +314,7 @@ test "over the socket only the app gets what agents ask, and the MCP server does
 }
 
 test "over the socket only the app gets what coordinator seats ask on Bridge and NeedsYou, and non-App peers don't" {
-    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers, TestHashes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

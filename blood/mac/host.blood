@@ -68,6 +68,10 @@ layer Beside(socket: str, build: str, program: str, env: Vec<str>, own: Shared<s
         told.is_some()
     }
 
+    fn wake(woke: bool, clock_changed: bool) {
+        let _told: Option<()> = try engine.tell_engine(socket, build, .Wake { woke, clock_changed }, ANSWER_MS)
+    }
+
     fn listen(name: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         let news: data.News = provide { engine.Beside(socket, build, engine.Patience { asks_again: false }) } { data.Engine.news(name, after, wait_ms)? }
         let now = now_ms()

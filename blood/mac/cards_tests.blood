@@ -93,6 +93,32 @@ test "a board isn't stuck when its page can't be read again" {
     assert r.says("Paint the boat")
 }
 
+test "the Done column is on show, and putting it out of sight holds on every board and after a restart" {
+    let with_done: fn(u64) -> data.BoardPage = { n =>
+        let p = board_page(n, true)
+        p.board.columns = [lane(70, "To Do", .Todo), lane(72, "Done", .Done)]
+        p
+    }
+    let lanes: fn(Rig) -> Vec<str> = { r => [c.title.clone() for c in r.a.window.cards.screen.board.cols] }
+    let r = rig()
+    r.page(boards(2))
+    r.shows(with_done(1))
+    assert lanes(r) == ["To Do", "Done"] && r.a.window.left.value.boards.value.done_hidden is .None
+    let rests = r.a.window.rests
+    r.hear(.Cards { what: .Option(.ShowDone { is: false }) })
+    assert lanes(r) == ["To Do"] && r.a.window.rests > rests && !r.a.window.work.screen.columns.site.shows_done
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(with_done(2))
+    assert lanes(r) == ["To Do"]
+    let next = rig()
+    next.a.window.restore(r.a.window.left)
+    next.page(boards(2))
+    next.shows(with_done(1))
+    assert lanes(next) == ["To Do"]
+    next.hear(.Cards { what: .Option(.ShowDone { is: true }) })
+    assert lanes(next) == ["To Do", "Done"] && next.a.window.left.value.boards.value.done_hidden is .None
+}
+
 test "a title that wasn't sent comes back in its field, unless its board is gone" {
     let r = on_board()
     r.titles("Oil the winch")
@@ -143,7 +169,7 @@ test "only a mission's cards show with its filter, also while the panel is close
     r.hear(.Bridge { what: .Show(.Card(number(9))) })
     let card = data.Card { board_id: number(1), column_id: number(70), created_at: base.Moment { ms: 0 }, id: number(9), sort_order: json.Order {}, title: "Rotate the lamps", updated_at: base.Moment { ms: 0 } }
     r.came(.Page { it: data.Held { read: .Card(number(9)), revision: 91, page: .Card(data.CardPage { card, row: plain_row(9, "Rotate the lamps") }) } })
-    assert r.lane_of(9) == "To Do" && left_of(r, 1).filter_mission is .None && r.says("Card: Rotate the lamps")
+    assert r.lane_of(9) == "To Do" && left_of(r, 1).filter_mission is .None && r.a.window.work.board_task == .Some(.Card(number(9))) && r.says("Rotate the lamps")
 }
 priv fn at_missions_of(p: data.BoardPage) -> Rig {
     let r = rig()
@@ -407,4 +433,27 @@ test "Command+F focuses and selects the board's filter, closes open lists, and s
     assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("")
     r.hear(.Do { it: .Home })
     assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("")
+}
+
+test "the toolbar mission dropdown filters the board independently of the Captain panel, including No Mission" {
+    let r = on_board()
+    let m1 = samples.missions().missions[0].mission.id
+    let p = harbour()
+    p.cards[1].mission = .Some(m1)
+    r.shows(p)
+    r.missions(1, samples.missions())
+    // Captain panel is closed.
+    assert !r.a.window.panel.left.open && r.lane_of(21) == "To Do" && r.lane_of(9) == "To Do"
+    // Filter to mission m1 from the board toolbar dropdown: Captain panel stays closed!
+    r.hear(.Cards { what: .Mission(.Only { id: m1.text() }) })
+    assert !r.a.window.panel.left.open && r.a.window.panel.left.filter_mission == .Some(m1) && !r.a.window.panel.left.filter_no_mission
+    assert r.lane_of(21) == "To Do" && r.lane_of(9) == ""
+    // Filter to No Mission from the toolbar dropdown: only standalone card 9 shows, Captain panel stays closed.
+    r.hear(.Cards { what: .Mission(.None) })
+    assert !r.a.window.panel.left.open && r.a.window.panel.left.filter_mission.is_none() && r.a.window.panel.left.filter_no_mission
+    assert r.lane_of(21) == "" && r.lane_of(9) == "To Do" && r.says("Only No mission")
+    // Clear back to All Missions.
+    r.hear(.Cards { what: .Mission(.All) })
+    assert !r.a.window.panel.left.filter_no_mission && r.a.window.panel.left.filter_mission.is_none()
+    assert r.lane_of(21) == "To Do" && r.lane_of(9) == "To Do"
 }

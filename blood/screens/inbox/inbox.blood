@@ -20,6 +20,8 @@ pub enum Out {
     Copy { text: str }
     /// What to do to the box a message is written in.
     Box { slot: u32, order: kit.composer.Order }
+    /// Refresh Inbox / NeedsYou after a stale-generation refusal.
+    Refresh
 }
 
 pub enum In {
@@ -45,7 +47,7 @@ pub enum In {
     Page { pick: kit.Pick }
     Crew { what: CrewIn }
     Copied { turn: u64 }
-    /// What settles one of `needs`.
+    /// What settles one of `needs`, or resets a loop-paused card tied to an Inbox row.
     Act { key: str, act: screens.sent.Act }
 }
 
@@ -213,7 +215,7 @@ priv fn Inbox.board_needs(s: Inbox) -> Vec<data.ActionItem> {
 }
 
 /// Whether the inbox has no other line for it.
-fn is_more(what: data.Waits) -> bool { match what { .Inbox(_) => false, .Card { row, .. } => row.needs != .Some(.Answer), _ => true } }
+fn is_more(what: data.Waits) -> bool { match what { .Inbox { .. } => false, .Card { row, .. } => row.needs != .Some(.Answer), _ => true } }
 
 fn is_held(row: data.InboxRow) -> bool { row.item.discussed_at.is_some() && row.item.resolved_at.is_none() }
 priv fn since(card: data.CardRow) -> i64 { if card.waiting_since is .Some(at) { at.ms } else { std.i64.MAX } }
@@ -339,6 +341,7 @@ pub fn Inbox.went(mut s: Inbox, n: u64, how: data.How) -> bool {
     s.crew_went()
     let .Some(it) = went else { return false }
     if !s.has(it.key) { return false }
+    if it.stale { s.outs.push(.Refresh) }
     s.outs.push(.Say { text: it.why })
     true
 }
@@ -371,7 +374,10 @@ pub fn Inbox.on(mut s: Inbox, move input: In, mut cmds: ui.Cmds<In>) {
             if pick.focus is .Some(at) { cmds.focus(at) }
         }
         .Crew { what } => s.on_crew(what, mut cmds)
-        .Act { key, act } => if s.need(key) is .Some(item) && screens.sent.command_of(act, item.what) is .Some(command) { s.asks_for(key, command) }
+        .Act { key, act } => {
+            if s.need(key) is .Some(item) && screens.sent.command_of(act, item.what) is .Some(command) { s.asks_for(key, command) }
+            else if act == .ResetLoop && s.item(key) is .Some(row) && row.stuck.is_some() && row.card is .Some(card) { s.asks_for(key, .Agent(.ResetLoop { card })) }
+        }
     }
 }
 

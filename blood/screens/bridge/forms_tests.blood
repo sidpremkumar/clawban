@@ -345,6 +345,40 @@ test "a typed answer waits while nobody knows yet what its agent asks, for that 
     }
 }
 
+test "a mission plan approval in Bridge shows the shared synthesized plan graph and upgrades to a published canvas" {
+    let f = samples.flow()
+    let board = samples.beds_board()
+    let mrow = f.missions.missions[0]
+    let approve_row = data.BridgeRow {
+        board, board_name: "Garden", blocking: true
+        what: .Approve { mission: mrow.mission.id, title: mrow.mission.title.clone(), revision: 1, amendment: .None }
+    }
+    let r = rig([approve_row], 1000.0)
+    assert r.a.s.reads().contains(.Missions(board))
+    r.takes(.Missions(f.missions.clone()))
+    assert r.says().contains("Plan graph")
+    let pages = r.a.s.pages.web()
+    assert pages.len() == 1 && r.a.s.pages.web_html(pages[0].slot).contains("clawban.diagram") && r.a.s.pages.web_html(pages[0].slot).contains("Lay the hoses")
+
+    // Pressing Open on the plan canvas emits Show(.Mission).
+    let pkey = data.plan_graph_key(mrow)
+    r.a.s.on(.Drawn(screens.page.CardIn { key: pkey, what: .Open }), mut ui.Cmds.new<In>())
+    assert r.a.s.outs.any({ out => out is .Show(.Mission { board: b, mission: m }) && b == board && m == mrow.mission.id })
+
+    // When a published canvas is attached and arrives, Bridge displays it and falls back on error.
+    let cid = base.TextId<base.of.Canvas> { text: "beds-bridge" }
+    f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
+    r.takes(.Missions(f.missions.clone()))
+    assert r.a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 }) && r.a.s.reads().contains(.Board(board))
+    r.takes(.Canvas(data.CanvasPage { canvas: data.Canvas { id: cid.clone(), title: "Bridge blueprint", updated_at: base.Moment { ms: NOW }, version: 1 }, html: "<p>Bridge Canvas</p>" }))
+    let pub = r.a.s.pages.web()
+    assert pub.len() == 1 && r.a.s.pages.web_html(pub[0].slot).contains("<p>Bridge Canvas</p>")
+    assert r.a.s.canvas_failed(cid, "missing")
+    assert !r.a.s.canvas_failed(cid, "missing")
+    let fb = r.a.s.pages.web()
+    assert fb.len() == 1 && r.a.s.pages.web_html(fb[0].slot).contains("clawban.diagram")
+}
+
 test "a mission mate's prompt on the Bridge answers inline via Agent.Answer and opens its mission" {
     let req: data.Request = data.Request { id: "r-mate", kind: .Question, text: "Which PRs should I approve?", choices: [data.InboxOption { label: "All 5" }, data.InboxOption { label: "Only DDL" }] }
     let r = rig([waits(1, true, 3, .Seat {

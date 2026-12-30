@@ -1,0 +1,307 @@
+/// Pure durable trial-letter scheduling, fencing, reconciliation, and bounded-concurrency selection (`caps: []`).
+/// Reuses `engine/outbox.blood` (`data.Letter`) as sole owner of bodies/IDs while tracking workflow state/receipts.
+namespace workflows
+
+/// Global workflow concurrency cap (`<= 2` jobs across all boards).
+pub const MAX_WORKFLOW_JOBS: u64 = 2u64
+/// Maximum workflow jobs dispatched per board per turn (`1/board/turn`).
+pub const MAX_BOARD_JOBS_PER_TURN: u64 = 1u64
+/// Maximum delivery attempts before a letter is marked given up (matches `engine.MOST_TRIES`).
+pub const LETTER_MAX_TRIES: u32 = 5u32
+/// Backoff after `NotNow` (agent busy / unreachable — 60s monotonic, does not consume a retry).
+pub const LETTER_NOT_NOW_MS: i64 = 60_000i64
+/// Base retry backoff after transient failure (30s, doubling up to 300s, matching `engine.wait_after`).
+pub const LETTER_RETRY_BASE_MS: i64 = 30_000i64
+pub const LETTER_RETRY_CAP_MS: i64 = 300_000i64
+
+/// Lifecycle status of a trial durable letter tracked alongside `data.Letter`.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
+pub enum LetterStatus {
+    Pending
+    InFlight
+    NeedsReconcile
+    Retrying
+    Arrived
+    GivenUp
+    DroppedStale
+}
+
+pub fn LetterStatus.is_terminal(s: LetterStatus) -> bool {
+    s is .Arrived | .GivenUp | .DroppedStale
+}
+
+/// Pure durable scheduling & fencing state for one trial letter (`data.Letter.id` owns the body).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct LetterState {
+    pub letter_id: str
+    pub board_id: base.Id<base.of.Board>
+    /// Actual seat/thread lane key (`thread_key` or `board:seat`) enforcing FIFO + 1 in-flight slot per seat.
+    pub seat_key: str
+    pub epoch: u64
+    pub status: LetterStatus = .Pending
+    /// `MAY_BE_THERE` fence: true once a dispatch was persisted before sending (or failed ambiguously).
+    pub is_out: bool = false
+    /// Saved `is_out` value prior to the current in-flight attempt so `NotNow` restores exact fencing.
+    pub was_out_before_send: bool = false
+    pub tries: u32 = 0u32
+    pub due: Deadline
+    pub since_utc_ms: i64
+    @std.Json(omit_empty: true) pub receipt_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub given_up_why: Option<str> = .None
+}
+
+/// Outcome of a remote send attempt returned by the worker to `Owner`.
+@derive(std.Json, Eq, Show)
+pub enum LetterOutcome {
+    Arrived { receipt_id: str }
+    /// Agent could not accept a message right now and definitely received nothing.
+    NotNow
+    /// Ambiguous or transient failure; message may have reached the agent (`is_out` stays true).
+    Failed { why: str }
+    DryRun
+}
+
+/// Result of reconciling an ambiguous `is_out` letter after crash/restart before retrying.
+@derive(std.Json, Eq, Show)
+pub enum ReconcileResult {
+    /// Receiver confirmed delivery prior to crash; emit receipt and skip duplicate send.
+    AlreadyDelivered { receipt_id: str }
+    /// Receiver has no proof of delivery; safe to retry with `MAY_BE_THERE` fence.
+    NotConfirmed
+}
+
+/// Effect emitted by a pure letter state transition.
+@derive(Eq, Show)
+pub enum LetterEffect {
+    None
+    DispatchSend { letter_id: str, may_be_there: bool }
+    RunReconcile { letter_id: str, seat_key: str }
+    ConfirmDelivered { letter_id: str, receipt_id: str }
+    ScheduleRetry { letter_id: str, due: Deadline }
+    MarkGivenUp { letter_id: str, why: str }
+    FenceStale { letter_id: str, reason: str }
+}
+
+/// Monotonic retry backoff matching `engine.wait_after`: 30s, 60s, 120s, 240s, capped at 300s.
+pub fn letter_retry_delay_ms(tries: u32) -> i64 {
+    let seconds: i64 = 30i64
+    let steps: u32 = std.num.min<u32>(tries, 5u32)
+    if steps > 1u32 {
+        for _ in 1u32..steps { seconds *= 2i64 }
+    }
+    let ms: i64 = seconds * 1_000i64
+    if ms > LETTER_RETRY_CAP_MS { LETTER_RETRY_CAP_MS } else { ms }
+}
+
+/// Constructs initial durable scheduling state for a trial letter backed by `data.Letter`.
+pub fn enqueue_letter(
+    letter_id: str
+    board_id: base.Id<base.of.Board>
+    seat_key: str
+    epoch: u64
+    reading: ClockReading
+    delay_ms: i64 = 0i64
+) -> LetterState {
+    LetterState {
+        letter_id: letter_id.clone()
+        board_id
+        seat_key: seat_key.clone()
+        epoch
+        status: .Pending
+        is_out: false
+        was_out_before_send: false
+        tries: 0u32
+        due: sleep_aware_after(reading, delay_ms)
+        since_utc_ms: reading.utc_ms
+    }
+}
+
+/// Pure transition: dispatches a due letter (persisting `is_out = true` before remote I/O).
+/// If the letter requires post-crash reconciliation (`NeedsReconcile`), emits `RunReconcile` instead of blind retry.
+pub fn begin_letter_step(state: LetterState, active_epoch: u64, reading: ClockReading) -> (LetterState, LetterEffect) {
+    if state.status.is_terminal() {
+        return (state.clone(), .None)
+    }
+    if state.epoch != active_epoch {
+        let next = LetterState { status: .DroppedStale, ..state.clone() }
+        return (next, .FenceStale { letter_id: state.letter_id.clone(), reason: "epoch rotated (${state.epoch} != $active_epoch)" })
+    }
+    if state.status == .InFlight {
+        return (state.clone(), .None)
+    }
+    if !is_deadline_due(state.due, reading) {
+        return (state.clone(), .None)
+    }
+    if state.status == .NeedsReconcile {
+        let next = LetterState { status: .InFlight, ..state.clone() }
+        return (next, .RunReconcile { letter_id: state.letter_id.clone(), seat_key: state.seat_key.clone() })
+    }
+    let may_be_there: bool = state.is_out
+    let next = LetterState {
+        status: .InFlight
+        was_out_before_send: state.is_out
+        is_out: true
+        ..state.clone()
+    }
+    (next, .DispatchSend { letter_id: state.letter_id.clone(), may_be_there })
+}
+
+/// Pure transition: applies the outcome of a remote send to `state`.
+pub fn apply_letter_outcome(state: LetterState, outcome: LetterOutcome, reading: ClockReading) -> (LetterState, LetterEffect) {
+    if state.status.is_terminal() {
+        return (state.clone(), .None)
+    }
+    match outcome {
+        .Arrived { receipt_id } => {
+            let next = LetterState { status: .Arrived, receipt_id: .Some(receipt_id.clone()), ..state.clone() }
+            (next, .ConfirmDelivered { letter_id: state.letter_id.clone(), receipt_id: receipt_id.clone() })
+        }
+        .DryRun => {
+            let next = LetterState { status: .Arrived, receipt_id: .Some("dry-run"), ..state.clone() }
+            (next, .None)
+        }
+        .NotNow => {
+            let due = sleep_aware_after(reading, LETTER_NOT_NOW_MS)
+            let next = LetterState {
+                status: .Retrying
+                is_out: state.was_out_before_send
+                due
+                ..state.clone()
+            }
+            (next, .ScheduleRetry { letter_id: state.letter_id.clone(), due })
+        }
+        .Failed { why } => {
+            let tries: u32 = state.tries + 1u32
+            if tries >= LETTER_MAX_TRIES {
+                let reason = "it was tried $LETTER_MAX_TRIES times. $why"
+                let next = LetterState {
+                    status: .GivenUp
+                    tries
+                    is_out: true
+                    given_up_why: .Some(reason.clone())
+                    ..state.clone()
+                }
+                return (next, .MarkGivenUp { letter_id: state.letter_id.clone(), why: reason })
+            }
+            let due = sleep_aware_after(reading, letter_retry_delay_ms(tries))
+            let next = LetterState {
+                status: .Retrying
+                tries
+                is_out: true
+                due
+                ..state.clone()
+            }
+            (next, .ScheduleRetry { letter_id: state.letter_id.clone(), due })
+        }
+    }
+}
+
+/// Pure transition: recovers a persisted letter after engine crash/restart.
+/// Any letter that was `InFlight` (or persisted with `is_out == true`) enters `NeedsReconcile`
+/// so explicit reconciliation runs before any retry.
+pub fn recover_letter_after_restart(state: LetterState, reading: ClockReading) -> LetterState {
+    if state.status.is_terminal() { return state.clone() }
+    if state.status == .InFlight || state.is_out {
+        return LetterState {
+            status: .NeedsReconcile
+            is_out: true
+            due: sleep_aware_after(reading, 0i64)
+            ..state.clone()
+        }
+    }
+    state.clone()
+}
+
+/// Pure transition: applies explicit post-restart reconciliation before retry.
+pub fn apply_letter_reconcile(state: LetterState, res: ReconcileResult, reading: ClockReading) -> (LetterState, LetterEffect) {
+    if state.status.is_terminal() { return (state.clone(), .None) }
+    match res {
+        .AlreadyDelivered { receipt_id } => {
+            let next = LetterState { status: .Arrived, receipt_id: .Some(receipt_id.clone()), ..state.clone() }
+            (next, .ConfirmDelivered { letter_id: state.letter_id.clone(), receipt_id: receipt_id.clone() })
+        }
+        .NotConfirmed => {
+            let due = sleep_aware_after(reading, 0i64)
+            let next = LetterState {
+                status: .Retrying
+                is_out: true
+                due
+                ..state.clone()
+            }
+            (next, .ScheduleRetry { letter_id: state.letter_id.clone(), due })
+        }
+    }
+}
+
+/// Pure transition: reconciles all pending letter deadlines after an OS sleep/wake event.
+pub fn wake_letter(state: LetterState, slept_ms: i64) -> LetterState {
+    if state.status.is_terminal() || state.status == .InFlight { return state.clone() }
+    LetterState { due: reconcile_after_wake(state.due, slept_ms), ..state.clone() }
+}
+
+/// Selection outcome enforcing global cap (`<= 2`), `1/board/turn`, per-seat FIFO (1 in-flight slot per seat),
+/// and fair round-robin rotation across boards.
+@derive(Eq, Show)
+pub struct DispatchPlan {
+    pub letter_ids: Vec<str> = []
+    pub next_cursor: u64 = 0u64
+}
+
+/// Selects the next batch of letter IDs to dispatch this turn.
+/// - Seat B stays completely unblocked even when Seat A holds an `InFlight`, `NeedsReconcile`, or backoff head letter.
+/// - Strictly caps global in-flight jobs at `max_global` (`<= 2`) and at most `1/board/turn`.
+/// - Rotates fairly across boards using `board_cursor`.
+pub fn select_dispatchable_letters(
+    queue: Vec<LetterState>
+    busy_seats: Vec<str>
+    in_flight_global: u64
+    board_cursor: u64
+    reading: ClockReading
+    max_global: u64 = MAX_WORKFLOW_JOBS
+) -> DispatchPlan {
+    if in_flight_global >= max_global || queue.is_empty() {
+        return DispatchPlan { letter_ids: [], next_cursor: board_cursor }
+    }
+    let budget: u64 = max_global - in_flight_global
+    // 1. Find the FIFO head non-terminal letter per seat_key.
+    //    Any later letter for the same seat MUST wait behind its head.
+    let head_by_seat: Vec<(str, u64)> = []
+    for i in 0u64..queue.len() {
+        let st: view LetterState = queue[i]
+        if st.status.is_terminal() { continue }
+        if !head_by_seat.any({ pair => pair.0 == st.seat_key }) {
+            head_by_seat.push((st.seat_key.clone(), i))
+        }
+    }
+    // 2. Collect unique boards among eligible (due, not InFlight, seat not busy) head letters.
+    let eligible: Vec<u64> = []
+    let boards: Vec<base.Id<base.of.Board>> = []
+    for (_, idx) in head_by_seat {
+        let st: view LetterState = queue[idx]
+        if st.status == .InFlight || busy_seats.contains(st.seat_key) { continue }
+        if !is_deadline_due(st.due, reading) { continue }
+        eligible.push(idx)
+        if !boards.contains(st.board_id) { boards.push(st.board_id) }
+    }
+    if boards.is_empty() {
+        return DispatchPlan { letter_ids: [], next_cursor: board_cursor }
+    }
+    let n_boards: u64 = boards.len()
+    let start: u64 = board_cursor % n_boards
+    let picked: Vec<str> = []
+    let picked_boards: Vec<base.Id<base.of.Board>> = []
+    for offset in 0u64..n_boards {
+        if picked.len() >= budget { break }
+        let board = boards[(start + offset) % n_boards]
+        if picked_boards.contains(board) { continue }
+        for idx in eligible {
+            if queue[idx].board_id == board {
+                picked.push(queue[idx].letter_id.clone())
+                picked_boards.push(board)
+                break
+            }
+        }
+    }
+    let next_cursor: u64 = if picked.is_empty() { board_cursor } else { (start + 1u64) % n_boards }
+    DispatchPlan { letter_ids: picked, next_cursor }
+}

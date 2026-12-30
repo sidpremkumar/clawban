@@ -164,15 +164,19 @@ test "a card's page stands beside the board, and the yard is there again once it
         r.a.window.panel.outs.push(.ShowCard(number(9)))
         r.hear(.Minute)
         r.hear(.Minute)
-        assert r.says("Card panel") && r.has_board() && !r.a.window.has_yard() && !r.says("Captain panel") && r.a.window.chats.thread is .None
-        match way { "its button" => r.press("Close panel"), "the yard's" => r.turns(), _ => r.hear(.Captain) }
-        std.test.assert_eq(way, r.is_yard(1) && !r.has_board() && r.a.window.card.on.is_none() && r.chat_is("captain-1"), true)
+        assert r.a.window.shows_board_task() && !r.a.window.has_yard() && !r.says("Captain panel") && r.a.window.chats.thread is .None
+        match way { "its button" => r.press("Back to board"), "the yard's" => r.turns(), _ => r.hear(.Captain) }
+        std.test.assert_eq(way, r.is_yard(1) && !r.has_board() && !r.a.window.shows_board_task() && r.a.window.card.on.is_none() && r.chat_is("captain-1"), true)
     }
-    // Back goes to the board, where the user was before the yard, and the page doesn't stay.
-    r.a.window.panel.outs.push(.ShowCard(number(9)))
-    r.hear(.Minute)
-    r.hear(.Side { what: .Give(.Back) })
-    assert r.has_board() && !r.a.window.panel.in_yard() && r.a.window.card.on.is_none()
+    // On a fresh yard visit, Back from an open card returns to the yard, and the next Back returns to the board.
+    let fresh = in_yard()
+    fresh.a.window.panel.outs.push(.ShowCard(number(9)))
+    fresh.hear(.Minute)
+    fresh.hear(.Minute)
+    fresh.hear(.Side { what: .Give(.Back) })
+    assert fresh.is_yard(1) && !fresh.a.window.shows_board_task()
+    fresh.hear(.Side { what: .Give(.Back) })
+    assert fresh.has_board() && !fresh.a.window.panel.in_yard() && fresh.a.window.card.on.is_none()
 }
 
 test "the menu offers the yard only on a board with a captain" {

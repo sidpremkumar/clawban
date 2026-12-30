@@ -156,7 +156,7 @@ fn Rig.opened(mut r: Rig) -> Vec<str> {
 test "the page of an item is in the window only while the Bridge shows, and its links open like every other" {
     let r = at_bridge()
     let item = data.InboxItem { created_at: base.Moment { ms: 0 }, detail: "", html: .Some("<p>Topo</p>"), id: base.TextId { text: "ib-1" }, kind: .Decision, summary: "Which map?" }
-    r.page(waiting_page([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox(item) }]))
+    r.page(waiting_page([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox { item } }]))
     let pages = shell.App.pages(r.a, Win.Main)
     assert pages.len() == 1 && pages[0].slot == BRIDGE_SLOT && shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT).ends_with("<p>Topo</p>") && shell.App.pages(r.a, Win.Quick).is_empty()
     // It has the colours of the theme that is picked.
@@ -183,4 +183,66 @@ test "the page of an item is in the window only while the Bridge shows, and its 
     // The page is gone from the window, so what it still says counts no more.
     r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
     assert r.opened().is_empty()
+}
+
+priv fn Rig.tells(mut r: Rig) -> Vec<(u32, str, str)> {
+    let out: Vec<(u32, str, str)> = []
+    for one in shell.App.asks(mut r.a) { if one is .Tell { slot, name, json: said, .. } { out.push((slot, name.clone(), said.clone())) } }
+    out
+}
+
+test "published mission canvases in Bridge and Work get live board status and Grafana query answers via heed_page_outs" {
+    let cid = base.TextId<base.of.Canvas> { text: "plan-live" }
+    let q = data.CanvasQuery { datasource: "prom", expr: .Some("up") }
+    let queries: Map<str, json.Kept<data.CanvasQuery>> = Map.new()
+    queries.insert("tide", json.keep(q.clone()))
+    let cp = data.CanvasPage {
+        canvas: data.Canvas { id: cid.clone(), title: "Live plan", updated_at: samples.FLOW_NOW, version: 1, queries }
+        html: "<p>Live</p>"
+    }
+
+    // 1. Bridge: receives __clawbanBoard on Loaded and answers a Grafana query via Fresh.
+    let r = at_bridge()
+    let f = samples.flow()
+    let board = samples.beds_board()
+    f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
+    let mrow = f.missions.missions[0].clone()
+    let bp = data.BoardPage {
+        board: data.Board { id: board, name: "Garden", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }, columns: [json.keep(data.Column { id: samples.id(0xC1), name: "Todo", role: .Todo })] }
+        cards: []
+    }
+    r.page(waiting_page([data.BridgeRow { blocking: true, board, board_name: "Garden", what: .Approve { mission: mrow.mission.id, title: mrow.mission.title.clone(), revision: 1, amendment: .None } }]))
+    r.brings(.Missions(board), .Missions(f.missions.clone()))
+    r.brings(.Board(board), .Board(bp.clone()))
+    r.brings(.Canvas { canvas: cid.clone(), minutes: 0 }, .Canvas(cp.clone()))
+    let pages = shell.App.pages(r.a, Win.Main)
+    assert pages.len() == 1
+    let bslot = pages[0].slot
+    let _ = r.tells()
+    r.hear(.Page { slot: bslot, it: .Loaded { height: 320.0 } })
+    assert r.tells().any({ one => one.0 == bslot && one.1 == "__clawbanBoard" })
+    r.hear(.Page { slot: bslot, it: .Said { text: "{\"type\":\"query\",\"id\":1,\"name\":\"tide\",\"range\":\"1h\"}" } })
+    let asked = r.questions()
+    assert asked.len() == 1 && asked[0].1 == .Query { query: q.clone(), minutes: 60 }
+    r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: .Query { query: q.clone(), minutes: 60 }, page: .Query(data.Series {}), revision: 1 }) })
+    assert r.tells().any({ one => one.0 == bslot && one.1 == "__clawbanReply" })
+
+    // 2. The Work-like view over a board: published canvas on a mission's Plan tab gets __clawbanBoard and Grafana query answers too.
+    r.a.window.open_subject_on_board(board, .Mission { board, mission: mrow.mission.id })
+    r.brings(.Boards, .Boards(f.boards.clone()))
+    r.brings(.Board(board), .Board(bp))
+    r.brings(.Missions(board), .Missions(f.missions.clone()))
+    r.hear(.Work { what: .Open(.Mission { board, mission: mrow.mission.id }) })
+    r.brings(.Canvas { canvas: cid, minutes: 0 }, .Canvas(cp))
+    let wpages = shell.App.pages(r.a, Win.Main)
+    assert wpages.len() == 1 && wpages[0].slot >= WORK_PAGES && wpages[0].slot < DRAWN_SLOT
+    let wslot = wpages[0].slot
+    let _ = r.tells()
+    r.hear(.Page { slot: wslot, it: .Loaded { height: 320.0 } })
+    assert r.tells().any({ one => one.0 == wslot && one.1 == "__clawbanBoard" })
+    r.hear(.Page { slot: wslot, it: .Said { text: "{\"type\":\"query\",\"id\":2,\"name\":\"tide\",\"range\":\"1h\"}" } })
+    let wasked = r.questions()
+    assert wasked.len() == 1 && wasked[0].1 == .Query { query: q.clone(), minutes: 60 }
+    r.came(.Fresh { n: wasked[0].0, it: .Err(data.Refused { why: "Grafana off" }) })
+    assert r.tells().any({ one => one.0 == wslot && one.1 == "__clawbanReply" && one.2.contains("Grafana off") })
 }

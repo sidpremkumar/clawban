@@ -467,3 +467,20 @@ test "a page of 2,000 cards is read once" {
     r.news()
     assert r.a.s.known is .Some(k) && k.agents.is_empty()
 }
+
+test "a stuck card's agent chat offers Reset Loop & Resume in its strip and options menu" {
+    let p = crewed()
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: 0 }), summary: .Some("CI failed 3x") }
+    p.cards[0].stuck = .Some(guard)
+    let cid = p.cards[0].id
+    let r = rig(move p)
+    r.a.s.open_agent(cid)
+    r.settle()
+    assert r.says().contains("Loop paused") && r.says().contains("Reset Loop & Resume")
+    let before = r.a.s.menu(.Options, { move what => what }).lines()
+    assert before.contains("\te\t\tReset Loop & Resume")
+    r.click(r.own(["stuck", "reset", "press"]))
+    assert r.outs().contains("do 1")
+    let busy_menu = r.a.s.menu(.Options, { move what => what }).lines()
+    assert busy_menu.contains("\t\t\tReset Loop & Resume")
+}

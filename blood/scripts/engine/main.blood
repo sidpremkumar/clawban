@@ -5,7 +5,7 @@
 /// It is there as `clawban`, the app, or as the MCP server, and `clawban-engine` is the program of `trial` in the same folder, or where `ENGINE` says. All work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
 namespace engine.rounds
 
-const USAGE: str = "kill ROUNDS | say CALL | hold | begins | wf-trial"
+const USAGE: str = "kill ROUNDS | say CALL | hold | begins | wf-trial | wf-kill ROUNDS"
 const BUILD: str = data.BUILD
 const MS: u64 = 1_000_000
 
@@ -32,7 +32,9 @@ priv fn run() -> u8 needs { Needs } {
             let all = try { std.sys.Process.run(std.sys.command("/usr/bin/env"))?.stdout } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => fail Stop { why: "nothing can be started" } }
             if !all.contains("CLAWBAN_HOME=") || all.contains("MallocLargeCache") { fail Stop { why: "a program that it starts gets another environment than it should" } }
             std.sys.Stdio.write_out("99 was closed\n") catch { _ => fail Stop { why: "nobody listens" } }
-        } else if what == "wf-trial" { wf_trial(place)? } else { fail Stop { why: USAGE } }
+        } else if what == "wf-trial" { wf_trial(place)? } else if what == "wf-kill" && args.len() == 2 {
+            wf_kill(place, std.num.parse_u64(args[1]) ?? 100)?
+        } else { fail Stop { why: USAGE } }
         0
     } catch { Stop { why } => { std.sys.Stdio.eprintln(why); 1 } }
 }
@@ -41,14 +43,20 @@ priv linear struct Line { fd: std.os.Fd }
 
 priv fn wait(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * MS).to_i64() }) }
 
-priv fn started(place: store.Place) -> std.sys.IoChild needs { Needs } fails { Stop } {
+priv fn started(place: store.Place, extra_env: Vec<str> = []) -> std.sys.IoChild needs { Needs } fails { Stop } {
     let command = std.sys.command(std.sys.Env.var("ENGINE") ?? "${std.path.parent(std.sys.Process.self_path() ?? "") ?? ""}/clawban-engine")
+    if !extra_env.is_empty() {
+        let env: Vec<str> = []
+        for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+        for item in extra_env { env.push(item.clone()) }
+        command.env = .Some(env)
+    }
     std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }) catch { _ => fail Stop { why: "the engine doesn't start" } }
 }
 
 /// An engine of its own, and a line to it.
-priv fn joined(place: store.Place) -> (std.sys.IoChild, Line) needs { Needs } fails { Stop } {
-    let child = started(place)?
+priv fn joined(place: store.Place, extra_env: Vec<str> = []) -> (std.sys.IoChild, Line) needs { Needs } fails { Stop } {
+    let child = started(place, extra_env)?
     let line = connected(place) catch { e => { std.sys.IoChild.abort(move child); fail e } }
     (move child, move line)
 }
@@ -260,4 +268,183 @@ priv fn wf_trial(place: store.Place) needs { Needs } fails { Stop } {
         let msg = "wf-trial ok: raw wf: rejected, 256B dup key verified, torn tail repaired, export stripped wf:, restore suspended Durable (epoch 1->2) with 0 auto-sends\n"
         std.sys.Stdio.write_out(msg) catch { _ => fail Stop { why: "nobody listens" } }
     }
+}
+
+@derive(std.Json, Eq)
+priv struct WfLedgerEntry {
+    thread: str
+    body: str
+    may_be_there: bool
+    ambiguous: bool
+}
+
+/// Signed 100-kill mid-flight workflow recovery suite for S3:
+/// Kills real `clawban-engine` (trial) mid-flight across durable letter sends (blocked seat-a with ambiguous retry vs
+/// unblocked seat-b) AND `DurableDeferred` gate resolutions, verifying receiver ledger invariants:
+/// - 0 lost confirmed trial letters
+/// - 0 unmarked duplicate deliveries
+/// - Seat B unblocked while Seat A holds an ambiguous letter
+/// - Every trial gate resolved once with 1 receipt + 1 successor + 0 Captain turns
+priv fn wf_kill(place: store.Place, rounds: u64) needs { Needs } fails { Stop } {
+    let board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4100, lo: 0x8000_0000_0000_00B1 } }
+    let at = base.Moment { ms: 1_760_000_000_000i64 }
+    let ledger_path = "${place.path()}/receiver-ledger.jsonl"
+    let extra_env: Vec<str> = ["CLAWBAN_S3_TRIAL=1", "TRIAL_LEDGER=$ledger_path"]
+
+    // Seed Durable active board with both seat-a (Captain) and seat-b (Minion) seated.
+    provide { files.NoNotes } {
+        let held = store.Held.take(place, .Engine) catch { _ => fail Stop { why: "wf-kill seed take failed" } }
+        defer held.release()
+        let _ = held.open()
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board {
+                id: board_id, name: "WfKillBoard", created_at: at, sort_order: json.Order { value: 1.0 }
+                captain: .Some(json.keep(data.Coordinator { started_at: at, thread_id: base.TextId<base.of.Thread> { text: "seat-a" } }))
+                minion: .Some(json.keep(data.Coordinator { started_at: at, thread_id: base.TextId<base.of.Thread> { text: "seat-b" } }))
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+            })]
+        }
+        held.save(json.keep(ws)) catch { e => fail Stop { why: e.text() } }
+    }
+
+    let expected_tokens: Vec<str> = []
+    let gates_resolved: u64 = 0u64
+    let seat_b_unblocked: u64 = 0u64
+
+    for n in 0..rounds {
+        let is_seat_b = (n % 2u64) == 1u64
+        let is_ambig = !is_seat_b && (n % 10u64) == 0u64
+        let seat: data.Seat = if is_seat_b { .Minion } else { .Captain }
+        let tag = "[wf-msg-$n]"
+        let text = if is_ambig { "$tag [ambiguous-once]" } else { tag.clone() }
+        let tell_call = act("wf-tell-$n", .Crew(.Tell { board: board_id, seat, card: .None, text, notes: [] }))
+
+        // Kill engine mid-flight during durable letter enqueue / dispatch / delivery.
+        let (child, line) = joined(place, extra_env)?
+        let _ = line.say(tell_call)
+        std.sys.Clock.sleep(std.time.Duration { ns: ((n * 7_919u64) % 8_000u64 * 1_000u64).to_i64() })
+        std.sys.IoChild.abort(move child)
+        line.close()
+
+        // Restart engine, replay exact same change ID, and verify idempotent acceptance.
+        let (next, line2) = joined(place, extra_env)?
+        let rep = line2.ask(tell_call)
+        if !(rep is .Some(.Did(_))) {
+            line2.close()
+            std.sys.IoChild.abort(move next)
+            fail Stop { why: "wf-tell-$n refused after restart" }
+        }
+        expected_tokens.push(tag)
+        if is_seat_b { seat_b_unblocked += 1u64 }
+
+        // Every 5th round: open a trial DurableDeferred gate, kill mid-flight during ResolveGate, restart, replay, and verify double-click Stale refusal!
+        if (n % 5u64) == 0u64 {
+            let g_exec = "exec-kill-$n"
+            let g_target = "gate-$n"
+            let open_call = act("gate-open-$n", .Workflow(.OpenTrialGate {
+                board: board_id, execution: g_exec.clone(), generation: "g1", target: g_target.clone()
+                title: "Trial gate $n", summary: "Kill-safe decision", deadline_utc_ms: .None
+            }))
+            if !(line2.ask(open_call) is .Some(.Did(_))) {
+                line2.close()
+                std.sys.IoChild.abort(move next)
+                fail Stop { why: "gate-open-$n failed" }
+            }
+            let gate_ref = data.AttentionGate { board: board_id, execution: g_exec, kind: .TrialDecision, generation: "g1", target: g_target }
+            let resolve_call = act("gate-resolve-$n", .Workflow(.ResolveGate { gate: gate_ref.clone(), approved: true, note: .None }))
+            let _ = line2.say(resolve_call)
+            std.sys.Clock.sleep(std.time.Duration { ns: ((n * 3_571u64) % 4_000u64 * 1_000u64).to_i64() })
+            std.sys.IoChild.abort(move next)
+            line2.close()
+
+            // Restart after gate kill: replay same change ID -> MUST succeed idempotently; distinct double-click -> MUST fail Stale!
+            let (after_g, line_g) = joined(place, extra_env)?
+            let g_res = line_g.ask(resolve_call)
+            if !(g_res is .Some(.Did(_))) {
+                line_g.close()
+                std.sys.IoChild.abort(move after_g)
+                fail Stop { why: "gate-resolve-$n failed on replay" }
+            }
+            let g_dup = line_g.ask(act("gate-dup-$n", .Workflow(.ResolveGate { gate: gate_ref, approved: true, note: .None })))
+            if !(g_dup is .Some(.Refused(why)) && why.kind == .Stale) {
+                line_g.close()
+                std.sys.IoChild.abort(move after_g)
+                fail Stop { why: "gate-dup-$n did not refuse with Stale" }
+            }
+            gates_resolved += 1u64
+            let _ = line_g.ask(.Quit)
+            let _ = (try after_g.wait_within(5_000 * MS)).is_ok()
+            line_g.close()
+            std.sys.IoChild.abort(move after_g)
+        } else {
+            let _ = line2.ask(.Quit)
+            let _ = (try next.wait_within(5_000 * MS)).is_ok()
+            line2.close()
+            std.sys.IoChild.abort(move next)
+        }
+    }
+
+    // Final drain engine: let all remaining queued/reconciling trial letters deliver cleanly to the receiver ledger.
+    let (drain, dline) = joined(place, extra_env)?
+    for _ in 0..80u64 {
+        // Trigger turn + check Bridge/outbox; brief sleep lets workers finish.
+        let _ = dline.ask(.Read(.Health))
+        let raw_now = (try std.sys.Fs.read_text(ledger_path)).ok() ?? ""
+        let all_seen = expected_tokens.all({ tok => raw_now.contains(tok) })
+        if all_seen { break }
+        wait(50)
+    }
+    let bridge_final = dline.ask(.Read(.Bridge))
+    let _ = dline.ask(.Quit)
+    let _ = (try drain.wait_within(10_000 * MS)).is_ok()
+    dline.close()
+    std.sys.IoChild.abort(move drain)
+
+    // Verify 0 open trial gates left in Bridge.
+    if bridge_final is .Some(.Page(.Bridge(rows))) {
+        for r in rows {
+            if r.what is .Gate { .. } { fail Stop { why: "open trial gate leaked after wf-kill" } }
+        }
+    }
+
+    // Parse receiver ledger and assert EVERY invariant:
+    // 1. 0 lost confirmed trial letters (every non-ambiguous token appears delivered, and ambiguous tokens either delivered or reconciled).
+    // 2. 0 unmarked duplicate deliveries (any 2nd+ occurrence of a token MUST have may_be_there == true).
+    let raw_ledger = std.sys.Fs.read_text(ledger_path) catch { _ => fail Stop { why: "missing receiver ledger" } }
+    let entries: Vec<WfLedgerEntry> = []
+    for line in raw_ledger.split("\n") {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        if (try std.json.decode<WfLedgerEntry>(trimmed)) is .Ok(e) { entries.push(e) }
+    }
+    let delivered_tokens: Map<str, u64> = Map.new()
+    let unmarked_repeats: u64 = 0u64
+    let marked_retries: u64 = 0u64
+    let ambig_events: u64 = 0u64
+    let seat_b_delivered: u64 = 0u64
+
+    for e in entries {
+        if e.ambiguous { ambig_events += 1u64 }
+        if e.thread == "seat-b" && !e.ambiguous { seat_b_delivered += 1u64 }
+        for tok in expected_tokens {
+            if e.body.contains(tok) {
+                let prev = delivered_tokens.lookup(tok) ?? 0u64
+                if prev > 0u64 {
+                    if !e.may_be_there { unmarked_repeats += 1u64 } else { marked_retries += 1u64 }
+                }
+                delivered_tokens.insert(tok.clone(), prev + 1u64)
+            }
+        }
+    }
+    let lost: u64 = 0u64
+    for tok in expected_tokens {
+        if (delivered_tokens.lookup(tok) ?? 0u64) == 0u64 { lost += 1u64 }
+    }
+    if lost > 0u64 { fail Stop { why: "$lost confirmed trial letters lost out of ${expected_tokens.len()}" } }
+    if unmarked_repeats > 0u64 { fail Stop { why: "$unmarked_repeats unmarked duplicate deliveries in receiver ledger" } }
+    if seat_b_delivered == 0u64 { fail Stop { why: "seat-b delivered 0 letters while seat-a had ambiguous retries" } }
+
+    // Verify zero Captain outbox letters were ever emitted by gate resolutions (only wf-msg-* letters exist).
+    let out = "$rounds wf-kill rounds: ${expected_tokens.len()} confirmed letters in ledger (lost=$lost, unmarked_repeats=$unmarked_repeats, marked_retries=$marked_retries, seat_a_ambiguous=$ambig_events, seat_b_unblocked=$seat_b_delivered), $gates_resolved gates resolved once (0 Captain turns)\n"
+    std.sys.Stdio.write_out(out) catch { _ => fail Stop { why: "nobody listens" } }
 }

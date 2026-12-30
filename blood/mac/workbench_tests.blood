@@ -61,10 +61,10 @@ test "the canvas goes with the chat it stands beside, and is back with it" {
         r.has_page("reef")
         assert r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}"
     }
-    // Somebody deleted it: the chat has the room again.
+    // Somebody deleted the published canvas: Workbench falls back to the synthesized plan graph while stages exist.
     if ropes is .Some(id) { r.hear(.Yard { what: .Show { chat: .Mission(id), mention: false } }) }
     r.has_canvases(["quay"])
-    assert r.canvas_at() is .None && r.web() == "" && r.says("Mission chat")
+    assert r.canvas_at().is_some() && shell.App.page_html(r.a, Win.Main, CANVAS_SLOT + 1).contains("clawban.diagram") && r.says("Mission chat")
     r.has_canvases(["quay", "reef"])
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
@@ -86,10 +86,10 @@ test "a card's page, the yard and the canvas beside it don't lie over each other
     for by_button in [true, false] {
         r.a.window.panel.outs.push(.ShowCard(number(9)))
         r.hear(.Minute)
-        assert r.says("Card panel") && !r.a.window.has_yard() && r.canvas_at() is .None && !r.has_list() && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
-        if by_button { r.press("Close panel") } else if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
+        assert r.a.window.shows_board_task() && !r.a.window.has_yard() && r.canvas_at() is .None && !r.has_list() && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
+        if by_button { r.press("Back to board") } else if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
         r.has_page("reef")
-        assert !r.says("Card panel") && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}" && !r.a.window.reads.contains(canvas_read("quay"))
+        assert !r.a.window.shows_board_task() && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}" && !r.a.window.reads.contains(canvas_read("quay"))
     }
 }
 
@@ -160,7 +160,10 @@ test "a mission without a canvas has the workbench too, with its plan, and a can
     r.has_canvases(["quay"])
     let ropes = r.a.window.panel.left.mission
     if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
-    assert r.a.window.has_yard() && r.says("Blueprint: Sort the ropes") && r.says("No visual blueprint canvas yet") && r.says("Hemp or steel?") && r.canvas_at().is_none() && r.web() == "" && r.column() >= 330.0
+    // A staged mission without a published canvas renders the shared synthesized clawban.diagram graph in Workbench.
+    assert r.a.window.has_yard() && r.says("Blueprint: Sort the ropes") && !r.says("No visual blueprint canvas yet") && r.says("Hemp or steel?") && r.canvas_at().is_some() && r.column() >= 330.0
+    let fallback_html = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT + 1)
+    assert fallback_html.contains("clawban.diagram") && fallback_html.contains("Count the ropes") && fallback_html.contains("Splice the long ones")
     // The chat is folded while it asks, and what is put into its box shows it.
     assert r.a.window.missions.screen.hides_chat()
     let _ = r.commands()
@@ -172,6 +175,18 @@ test "a mission without a canvas has the workbench too, with its plan, and a can
     assert r.canvas_at().is_some() && r.says("Blueprint: Sort the ropes") && !r.says("No visual blueprint canvas yet") && r.web() == "reef ${CANVAS_SLOT + 1}"
     if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Mention(id)) }) }
     assert !r.a.window.missions.screen.hides_chat() && r.draft().contains("Sort the ropes")
+
+    // A mission with no stages yet and no published canvas still shows the empty blueprint prompt.
+    let empty = crewed()
+    empty.has_canvases(["quay"])
+    let page = samples.missions()
+    page.missions[1].stages = []
+    page.missions[1].mission.canvas_id = .None
+    let mid = page.missions[1].mission.id
+    empty.missions(1, page)
+    empty.hear(.Missions { what: .Tab { mission: .Some(mid) } })
+    empty.hear(.Missions { what: .Wish(.Workbench(mid)) })
+    assert empty.a.window.has_yard() && empty.says("No visual blueprint canvas yet") && empty.canvas_at().is_none()
 }
 
 test "on the workbench nothing is answered or approved without the user's own press: not by a held key, while typing, under a sheet, in the back or in a closed window" {

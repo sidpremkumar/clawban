@@ -10,9 +10,11 @@ const MOST_ITEMS: u64 = 6
 
 const HINT: str = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback. An agent's question to the user waits in their Inbox: don't ask it again, and never answer it yourself. Move the plan forward yourself; ask the user (clawban_notify_user + your built-in question tool) only when you're unsure."
 const ASKER_HAS_IT: str = " The captain sent this agent that message and has been given its answer to pass to the user: don't put it in the Inbox; update the board and canvas if it changes anything"
+const KNOWN_ELSEWHERE: str = "Whoever runs this has it and acts on it. Take it as said to you too: don't ask the user the same again, and there is nothing to pass on"
 const YOUR_MOVE: str = "Its agent isn't watching the PR, so nothing will act on this unless you do: "
 
-/// Says what happened on the card at `i` to whoever is to hear it, and its answer to whoever waits for that. A line with
+/// Says what happened on the card at `i` to whoever is to hear it, and its answer to whoever waits for that. What the user answered goes
+/// to the captain too, whoever has the card, or it would ask them the same again. A line with
 /// the user's own words also says what the Inbox still asks about the card, and those items wait a while before they notify.
 priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, now: data.Now, mut out: data.Outcome) fails { data.Refused } {
     if what.is_empty() { return }
@@ -44,7 +46,12 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
         if one is .PullChanged { pull, .. } && data.pull_parts(pull) is .Some((_, number)) && agent.watches_pull(number) { continue }
         if one == .Asks { lines.push((talks, card_line(card, said_of(agent, one, fence)))); continue }
         let text: str = said_of(agent, one, fence)
-        if one is .Answered { .. } | .UserWrote { .. } { text.push(open_asks(mut boards.boards[b].value, card.id, now.seen.at, fence)) }
+        if one is .Answered { .. } | .UserWrote { .. } {
+            let asks: str = open_asks(mut boards.boards[b].value, card.id, now.seen.at, fence)
+            text.push(asks)
+            // What they write to an agent is an answer when the Inbox asks about its card.
+            if hears != .Captain && boards.boards[b].value.captain.is_some() && (one is .Answered { .. } || !asks.is_empty()) { lines.push((.Captain, card_line(card, answered_there(one)))) }
+        }
         if asker is .Some(who) && who != hears {
             if one == .Finished { text.push(ASKER_HAS_IT) }
             if reply_of(agent, one, fence) is .Some(reply) { lines.push((who, card_line(card, reply))) }
@@ -52,7 +59,7 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
         lines.push((hears, card_line(card, text)))
         if news_of(one) is .Some(news) { about.push(news.clone()) }
     }
-    for seat in [hears, talks, asker ?? hears] {
+    for seat in [hears, talks, asker ?? hears, .Captain] {
         let mine: Vec<str> = [line.clone() for (to, line) in lines if to == seat]
         lines = lines.filter { one => one.0 != seat }
         if !mine.is_empty() { out.next.push(.Crew(.Tell { board, seat, card: .Some(card.id), text: message_of(mine), notes: [], about: if seat == hears { std.mem.replace(mut about, []) } else { [] } })) }
@@ -121,6 +128,16 @@ priv fn said_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> s
         .PullChanged { pull, title, change } => change_words(pull, pull_words(pull, title, fence), change)
         .UserWrote { text, via } => "the user messaged the agent directly (in ${via_name(via)}, not through you) — \"${base.noted(text, WORDS)}\". Take it as their direction for this card: update the card, plan and canvas so you aren't working against it, and don't repeat it to the agent"
     }
+}
+
+/// For the captain, when somebody else has the card.
+priv fn answered_there(what: data.Happening) -> str {
+    let said: str = match what {
+        .Answered { text: .Some(words) } => "the user answered this agent's question — \"${base.noted(words, WORDS)}\""
+        .UserWrote { text, .. } => "the user wrote to this agent, which may answer what the Inbox asks about its card — \"${base.noted(text, WORDS)}\""
+        _ => "the user answered this agent's question. What they said is in its thread (`clawban_read_agent`)"
+    }
+    "$said. $KNOWN_ELSEWHERE"
 }
 
 /// Whoever opens a pull request writes its title.

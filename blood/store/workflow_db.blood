@@ -214,7 +214,7 @@ priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: s
     if (try std.json.decode<StoredTerminalProbe>(json_text)) is .Ok(probe) {
         let is_term: bool = (probe.processed ?? false)
             || match probe.status {
-                .Some(s) => s == "completed" || s == "failed" || s == "canceled" || s == "resolved"
+                .Some(s) => redact.is_terminal_status(s)
                 .None => false
             }
         if is_term {

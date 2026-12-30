@@ -1,0 +1,171 @@
+/// Plan approval canvas + concise summary for Home: shows the mission's published canvas (or a
+/// live interactive stage-dependency graph synthesized via `data.plan_graph_html` when no canvas
+/// was published yet) alongside a crisp summary instead of dumping every stage brief and AC inline.
+namespace screens.home
+
+/// Max width of the right-pane inspector when displaying a visual plan canvas with graphs.
+const PLAN_DESK_MAX: f32 = 860.0
+const PLAN_SUMMARY_CHARS: u64 = 240
+const PLAN_SUMMARY_LINES: u64 = 3
+
+/// Whether `item` is a mission plan approval (or blocked plan send-back) that gets the canvas + summary view.
+pub fn is_plan_approval(item: data.ActionItem) -> bool { item.what.plan_mission_id().is_some() }
+
+/// Key used in `s.pages` for a mission's visual plan canvas (published canvas or synthesized stage graph).
+pub fn Home.plan_canvas_key(s: Home, row: data.MissionRow) -> Option<str> { s.plan_pages.key(row) }
+
+/// Published canvas id that Home should read from the engine for `row`, if any.
+pub fn Home.wanted_plan_canvas(s: Home, row: data.MissionRow) -> Option<base.TextId<base.of.Canvas>> { s.plan_pages.wanted_canvas(row) }
+
+/// Board id of the currently visible plan approval on Home, if any, for live `clawban.board` canvas updates.
+pub fn Home.selected_plan_board(s: Home) -> Option<base.Id<base.of.Board>> {
+    if s.shows_going() { return .None }
+    if s.is_split() {
+        if s.selected_item() is .Some(item) && item.what.plan_mission_id().is_some() { return item.board_id }
+        return .None
+    }
+    for key in s.need_keys() {
+        if s.item(key) is .Some(item) && item.what.plan_mission_id().is_some() && item.board_id.is_some() { return item.board_id }
+    }
+    .None
+}
+
+/// Synchronizes `s.pages` (`screens.page.Cards`) with the currently visible plan approval canvas(es).
+pub fn Home.sync_plan_pages(mut s: Home) {
+    let rows: Vec<data.MissionRow> = []
+    if !s.shows_going() {
+        let items: Vec<data.ActionItem> = []
+        if s.is_split() {
+            if s.selected_item() is .Some(item) && item.what.plan_mission_id().is_some() { items.push(item) }
+        } else {
+            for key in s.need_keys() {
+                if s.item(key) is .Some(item) && item.what.plan_mission_id().is_some() { items.push(item) }
+            }
+        }
+        for item in items {
+            let .Some(mid) = item.what.plan_mission_id() else { continue }
+            if s.mission_of(mid) is .Some(mrow) { rows.push(mrow) }
+        }
+    }
+    s.plan_pages.sync(mut s.pages, rows)
+}
+
+/// Records a loaded `CanvasPage` and refreshes any waiting plan canvas frame on Home.
+pub fn Home.take_canvas(mut s: Home, page: data.CanvasPage) {
+    s.plan_pages.take(mut s.pages, page)
+    s.sync_plan_pages()
+}
+
+/// Records a failed canvas read so Home falls back to the synthesized stage graph (or shows the error when empty).
+pub fn Home.canvas_failed(mut s: Home, canvas: base.TextId<base.of.Canvas>, why: str) {
+    if s.plan_pages.canvas_failed(canvas, why) { s.sync_plan_pages() }
+}
+
+priv fn plan_verdict_badge(row: data.MissionRow, t: kit.Theme) -> Option<(str, kit.Tone, Option<kit.Tone>)> {
+    if row.in_review() { return .Some(("Reviewing", .Accent, .Some(.Accent))) }
+    let .Some(verdict) = row.verdict else { return .None }
+    let tone: kit.Tone = match verdict { .Pass => .Green, .NeedsWork => .Amber, .Blocked => .Red }
+    .Some((verdict.label(), tone, .None))
+}
+
+/// Renders the visual plan approval desk: concise summary + interactive canvas/graph + collapsed details.
+fn draw_plan_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, key: str, row: data.MissionRow, t: kit.Theme) {
+    let m: view data.Mission = row.mission
+    let waves = data.plan_wave_count(row)
+    let is_blocked = item.what is .SendBack { .. } || row.verdict == .Some(.Blocked) || m.is_blocked()
+    let summary_text = (m.plan ?? m.goal.clone()).trim().clone()
+    let summary_key = "plan-summary-$key"
+    let details_key = "plan-details-$key"
+
+    // 1. Concise Summary card: stats pills + short summary (+ blocked reason if blocked).
+    desk_well(mut v, "plan-summary", "Plan summary", t) { mut v =>
+        v.row("stats", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            if !row.stages.is_empty() {
+                let st_label = if waves > 1 {
+                    "${kit.counted(row.stages.len(), "stage")} · ${kit.counted(waves, "wave")}"
+                } else {
+                    kit.counted(row.stages.len(), "stage")
+                }
+                kit.badge(mut v, "stages", st_label, kit.BadgeLook { as_: .Mono }, t)
+            }
+            if plan_verdict_badge(row, t) is .Some((vlabel, vtone, vbusy)) {
+                kit.badge(mut v, "verdict", vlabel, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(vtone)), busy: vbusy }, t)
+            }
+            if !m.agent_defaults.is_empty() {
+                kit.badge(mut v, "assumed", "${m.agent_defaults.len()} assumed", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
+            }
+            if m.plan_revision is .Some(rev) {
+                v.space()
+                v.text("rev", "rev $rev", t.words(mut v, .Mono, .TextFaint))
+            }
+        }
+        if is_blocked {
+            let reason = if m.review is .Some(rev) && !rev.value.summary.trim().is_empty() {
+                "${data.BLOCKED_HELP} ${rev.value.summary.trim()}"
+            } else {
+                data.BLOCKED_HELP.clone()
+            }
+            v.text("blocked", reason, t.words(mut v, .Body, .RedText))
+        }
+        if summary_text != "" {
+            kit.long_text(mut v, "summary", summary_text, kit.LongLook { open: s.is_turned(summary_key), tone: .Text, chars: PLAN_SUMMARY_CHARS, lines: PLAN_SUMMARY_LINES, more: "Show full summary" }, t, .Turn { key: summary_key.clone() })
+        }
+    }
+
+    // 2. Interactive Canvas / Stage Dependency Graph centerpiece.
+    if s.plan_canvas_key(row) is .Some(pkey) {
+        v.scope("plan-canvas", { move what: screens.page.CardIn => In.PlanPage(move what) }) { mut v =>
+            screens.page.draw_card(mut v, "card", s.pages, pkey, t)
+        }
+    }
+
+    // 3. Collapsed Details fold (stages list, acceptance criteria, review findings — opt-in, never in your face).
+    let active_ac: Vec<data.Acceptance> = [ac.value.clone() for ac in m.acceptance if ac.value.status != .Superseded]
+    let review_notes: Vec<str> = if m.review is .Some(rev) { rev.value.findings.clone() } else { [] }
+    if !row.stages.is_empty() || !active_ac.is_empty() || !review_notes.is_empty() {
+        let parts: Vec<str> = []
+        if !row.stages.is_empty() { parts.push(kit.counted(row.stages.len(), "stage")) }
+        if !active_ac.is_empty() { parts.push(kit.counted(active_ac.len(), "criterion")) }
+        if !review_notes.is_empty() { parts.push(kit.counted(review_notes.len(), "finding")) }
+        let label = "Details · ${std.text.join(parts, " · ")}"
+        let open = s.is_turned(details_key)
+        desk_well(mut v, "plan-details", "Plan details", t) { mut v =>
+            kit.fold(mut v, "fold", label, open, t, .Turn { key: details_key.clone() }) { _ => () }
+            if open {
+                if !row.stages.is_empty() {
+                    v.col("stages", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        for i in 0..row.stages.len() {
+                            let st = row.stages[i]
+                            v.row("stage-$i", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                                if waves > 1 { kit.badge(mut v, "w", "W${st.wave}", kit.BadgeLook { as_: .Mono }, t) }
+                                kit.badge(mut v, "tag", st.tag, kit.BadgeLook { as_: .Mono }, t)
+                                kit.one_line(mut v, "title", st.stage.title, t.words(mut v, .Meta, .Text))
+                                if st.stage.size is .Some(sz) { kit.badge(mut v, "sz", sz.label(), kit.BadgeLook { as_: .Mono }, t) }
+                            }
+                        }
+                    }
+                }
+                if !active_ac.is_empty() {
+                    v.col("criteria", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                        v.text("label", "ACCEPTANCE CRITERIA (${active_ac.len()})", t.words(mut v, .Micro, .TextFaint))
+                        for i in 0..active_ac.len() {
+                            let ac = active_ac[i]
+                            v.row("ac-$i", ui.Box { w: .Fill, align: .Start, gap: 6.0 }) { mut v =>
+                                kit.badge(mut v, "id", ac.id, kit.BadgeLook { as_: .Mono }, t)
+                                v.text("text", ac.text, t.words(mut v, .Meta, .TextDim))
+                            }
+                        }
+                    }
+                }
+                if !review_notes.is_empty() {
+                    v.col("findings", ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                        v.text("label", "REVIEW FINDINGS", t.words(mut v, .Micro, .TextFaint))
+                        for i in 0..review_notes.len() {
+                            v.text("f-$i", "•  ${review_notes[i]}", t.words(mut v, .Meta, .TextDim))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

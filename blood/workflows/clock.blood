@@ -1,0 +1,118 @@
+/// Pure monotonic-vs-UTC clock algebra and sleep/wake deadline reconciliation (`caps: []`).
+/// Never reads a system clock; callers pass explicit `ClockReading { mono_ms, utc_ms }`.
+namespace workflows
+
+/// Threshold beyond which wall-clock divergence vs monotonic progress indicates a wall jump or sleep gap.
+pub const CLOCK_JUMP_THRESHOLD_MS: i64 = 5_000i64
+
+/// Paired monotonic uptime (pauses during macOS sleep) and UTC wall time (from `base.Moment`).
+@derive(std.Json, Copy, Eq, Show)
+pub struct ClockReading {
+    pub mono_ms: i64
+    pub utc_ms: i64
+}
+
+/// Whether a deadline tracks monotonic uptime, UTC wall time, or sleep-aware hybrid duration.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Deadline {
+    /// Retry backoff / lease timeout: immune to NTP wall jumps and clock rollbacks.
+    Monotonic { due_mono_ms: i64 }
+    /// User-facing UTC wall deadline: fires once `reading.utc_ms >= due_utc_ms`.
+    WallUtc { due_utc_ms: i64 }
+    /// Sleep-aware timeout: immune to wall rollbacks and spurious NTP jumps,
+    /// advances on explicit OS sleep/wake via `reconcile_after_wake`.
+    SleepAware { due_mono_ms: i64, due_utc_ms: i64 }
+}
+
+/// Classification of the shift between two consecutive `ClockReading` samples.
+@derive(Copy, Eq, Show)
+pub enum ClockShift {
+    Normal { elapsed_mono_ms: i64 }
+    /// Wall clock jumped forward WITHOUT an OS sleep/wake event (e.g. NTP step or manual set).
+    WallJumpForward { delta_ms: i64 }
+    /// Wall clock rolled backward (e.g. NTP correction or manual set).
+    WallRollback { delta_ms: i64 }
+    /// Genuine OS sleep/wake event where wall time advanced `slept_ms` while monotonic paused.
+    OsSleepWake { slept_ms: i64 }
+}
+
+/// Classifies the shift between `prev` and `next`, using the OS sleep/wake signal (`os_woke`).
+pub fn classify_clock_shift(prev: ClockReading, next: ClockReading, os_woke: bool) -> ClockShift {
+    let mono_delta: i64 = if next.mono_ms > prev.mono_ms { next.mono_ms - prev.mono_ms } else { 0i64 }
+    let utc_delta: i64 = next.utc_ms - prev.utc_ms
+    if utc_delta < -CLOCK_JUMP_THRESHOLD_MS {
+        return .WallRollback { delta_ms: -utc_delta }
+    }
+    let drift: i64 = utc_delta - mono_delta
+    if os_woke && drift > CLOCK_JUMP_THRESHOLD_MS {
+        return .OsSleepWake { slept_ms: drift }
+    }
+    if drift > CLOCK_JUMP_THRESHOLD_MS {
+        return .WallJumpForward { delta_ms: drift }
+    }
+    .Normal { elapsed_mono_ms: mono_delta }
+}
+
+/// Creates a monotonic deadline `delay_ms` after `reading.mono_ms`.
+pub fn monotonic_after(reading: ClockReading, delay_ms: i64) -> Deadline {
+    let d: i64 = if delay_ms < 0i64 { 0i64 } else { delay_ms }
+    .Monotonic { due_mono_ms: reading.mono_ms + d }
+}
+
+/// Creates a UTC wall-clock deadline `delay_ms` after `reading.utc_ms`.
+pub fn wall_after(reading: ClockReading, delay_ms: i64) -> Deadline {
+    let d: i64 = if delay_ms < 0i64 { 0i64 } else { delay_ms }
+    .WallUtc { due_utc_ms: reading.utc_ms + d }
+}
+
+/// Creates a sleep-aware deadline that tracks monotonic time while awake and reconciles on OS sleep/wake.
+pub fn sleep_aware_after(reading: ClockReading, delay_ms: i64) -> Deadline {
+    let d: i64 = if delay_ms < 0i64 { 0i64 } else { delay_ms }
+    .SleepAware { due_mono_ms: reading.mono_ms + d, due_utc_ms: reading.utc_ms + d }
+}
+
+/// Evaluates whether `deadline` is due at `reading`.
+/// Monotonic and SleepAware deadlines NEVER fire early on a spurious wall-clock jump or stall on a rollback.
+pub fn is_deadline_due(deadline: Deadline, reading: ClockReading) -> bool {
+    match deadline {
+        .Monotonic { due_mono_ms } => reading.mono_ms >= due_mono_ms
+        .WallUtc { due_utc_ms } => reading.utc_ms >= due_utc_ms
+        .SleepAware { due_mono_ms, .. } => reading.mono_ms >= due_mono_ms
+    }
+}
+
+/// Adjusts `deadline` when macOS delivers a genuine OS sleep/wake notification with `slept_ms > 0`.
+/// Monotonic-only deadlines stay strictly monotonic; SleepAware deadlines advance by `slept_ms` so overnight
+/// retries/timeouts fire promptly on wake without spurious idle writes during sleep.
+pub fn reconcile_after_wake(deadline: Deadline, slept_ms: i64) -> Deadline {
+    if slept_ms <= 0i64 { return deadline }
+    match deadline {
+        .Monotonic { due_mono_ms } => .Monotonic { due_mono_ms }
+        .WallUtc { due_utc_ms } => .WallUtc { due_utc_ms }
+        .SleepAware { due_mono_ms, due_utc_ms } => .SleepAware { due_mono_ms: due_mono_ms - slept_ms, due_utc_ms }
+    }
+}
+
+/// Computes remaining milliseconds until `deadline` at `reading` (`0` when already due).
+pub fn remaining_ms(deadline: Deadline, reading: ClockReading) -> u64 {
+    let diff: i64 = match deadline {
+        .Monotonic { due_mono_ms } => due_mono_ms - reading.mono_ms
+        .WallUtc { due_utc_ms } => due_utc_ms - reading.utc_ms
+        .SleepAware { due_mono_ms, .. } => due_mono_ms - reading.mono_ms
+    }
+    if diff <= 0i64 { 0u64 } else { diff.to_u64() }
+}
+
+/// Computes the earliest poll wait across all pending deadlines.
+/// Returns `.None` when nothing is due so `Hub.next` performs an indefinite poll wait (0 idle wakes / 0 idle writes).
+pub fn next_poll_wait_ms(deadlines: Vec<Deadline>, reading: ClockReading) -> Option<u64> {
+    let best: Option<u64> = .None
+    for d in deadlines {
+        let rem: u64 = remaining_ms(d, reading)
+        best = match best {
+            .None => .Some(rem)
+            .Some(prev) => .Some(std.num.min<u64>(prev, rem))
+        }
+    }
+    best
+}

@@ -14,21 +14,21 @@ priv const GUESS: f32 = 44.0
 @derive(Copy, Eq) pub enum Subject { Card(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
 @derive(Copy, Eq) pub enum Mode { List, Columns, Known }
 @derive(Copy, Eq) pub enum Tab { Result, Plan, Changes }
-/// A button of a mission's plan or a card's result.
-@derive(Copy, Eq) pub enum Act { Plan, Approve, ApproveAnyway, KeepPlanning, TakeChange, LeaveChange, Continue, Rerun, FinishAnyway, MarkDone, Reopen, Accept }
+/// A button of a mission's plan or a card's result / chat.
+@derive(Copy, Eq) pub enum Act { Plan, Approve, ApproveAnyway, KeepPlanning, TakeChange, LeaveChange, Continue, Rerun, FinishAnyway, MarkDone, Reopen, Accept, ResetLoop }
 /// What to do with words that were typed for a run that another one replaced.
 @derive(Copy, Eq) pub enum Stray { Send, Edit, Discard }
 
 /// Where the window goes.
 @derive(Eq) pub enum Place { Card(base.Id<base.of.Card>), Chat(base.Id<base.of.Card>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }, Captain(base.Id<base.of.Board>), Page { url: str } }
 
-pub enum Out { Do { n: u64, command: data.Command }, Show(Place), Say { text: str }, Try(TrialAct) }
+pub enum Out { Do { n: u64, command: data.Command }, Show(Place), Say { text: str }, Try(TrialAct), Back, Close, ToggleDetails(base.Id<base.of.Card>) }
 
 pub enum In {
     List { what: kit.ScrollIn }, Talk { what: kit.ScrollIn }, Detail { what: kit.ScrollIn }
     Layer { what: kit.LayerIn }, Filter { what: kit.MenuIn }
     Mode { pick: kit.Pick }, Tab { pick: kit.Pick }, Half { pick: kit.Pick }
-    Open(Subject), Back, Show(Place)
+    Open(Subject), Back, Close, ToggleDetails, Show(Place)
     Turn { key: str }
     HandsOff
     Words { what: kit.FieldIn }, Say, Stray { ask: str, how: Stray }
@@ -37,6 +37,7 @@ pub enum In {
     Do { act: Act, seen: Option<u32> = .None }
     Try { act: TrialAct }
     Board { what: screens.board.In }
+    PlanPage(screens.page.CardIn)
 }
 
 struct Read { board: base.Id<base.of.Board>, page: data.BoardPage, revision: u64 }
@@ -55,8 +56,20 @@ pub struct Work {
     pub open: Option<Subject> = .None
     /// The running app of the open task, as the window has it.
     pub trial: Trial = Trial {}
+    /// Width at which Chat and Details stand side by side.
+    pub split_at: f32 = SPLIT
+    /// Accessible label and tooltip for the Back button on an open task page.
+    pub back_label: str = "Back to Work"
+    /// Optional label override for the open-in-full button on an open task page.
+    pub open_label: str = ""
+    /// When `.Some(open)`, shows a "Card details" toggle button in the task header and lets Card details take Escape first.
+    pub details_on: Option<bool> = .None
+    /// When true, shows a Close panel (`×`) button at the right end of the task header (used in Home's right panel).
+    pub can_close: bool = false
     /// The columns of `shown_board`, with the same screen as on the board itself, so that a drag there and here is the same.
     pub columns: screens.board.Screen
+    /// Plan canvas / synthesized plan-graph WebViews shown on the open mission's Plan tab.
+    pub pages: screens.page.Cards
     window: f32 = 1280.0
     tab: Tab = .Result
     /// In a narrow window, whether the talk shows and not what stands beside it.
@@ -68,6 +81,7 @@ pub struct Work {
     inbox: Vec<data.InboxRow> = []
     reads_of: Vec<Read> = []
     missions: Vec<Missions> = []
+    plan_pages: screens.page.PlanPages = screens.page.PlanPages {}
     card: Option<data.CardPage> = .None
     hooks: Option<data.EffectiveHooks> = .None
     chat: Option<data.ChatPage> = .None
@@ -90,9 +104,9 @@ pub struct Work {
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
-pub fn Work.new(at: ui.Id, over: ui.Id, site: screens.board.Site) -> Work {
+pub fn Work.new(at: ui.Id, over: ui.Id, site: screens.board.Site, page_slot: u32 = 1_250_000) -> Work {
     let columns = screens.board.Screen.new(at.child("columns").child("all"), at.child("bar").child("all"), over, site)
-    Work { at, columns, list: kit.Scroll.new([]), talk: kit.Scroll.new([]), detail: kit.Scroll.new([]) }
+    Work { at, columns, pages: screens.page.Cards.new(page_slot), list: kit.Scroll.new([]), talk: kit.Scroll.new([]), detail: kit.Scroll.new([]) }
 }
 
 // What it reads.
@@ -111,22 +125,49 @@ pub fn Work.shown_board(s: Work) -> Option<base.Id<base.of.Board>> { if s.projec
 /// Where in `reads_of` the page of the board is that Columns shows.
 fn Work.shown_at(s: Work) -> Option<u64> { s.read_at(s.shown_board()?) }
 
-/// The pages it needs now.
-pub fn Work.reads(s: Work) -> Vec<data.Read> {
+priv fn push_read(mut out: Vec<data.Read>, read: data.Read) {
+    if !out.contains(read) { out.push(read.clone()) }
+}
+
+/// The pages needed for the currently open task or mission alone (without subscribing to every board).
+pub fn Work.page_reads(s: Work) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
-    for board in s.listed() { out.append_move([data.Read.Board(board), .Missions(board)]) }
-    if s.open is .Some(.Card(id)) {
-        out.push(.Card(id))
-        if s.row_of(id) is .Some(row) { out.push(.Hooks { board: row.board, card: .Some(id) }) }
-    }
-    if s.open is .Some(.Mission { board, .. }) && !out.contains(.Missions(board)) { out.append_move([data.Read.Board(board), .Missions(board)]) }
-    if s.thread() is .Some(thread) { out.push(.Chat { thread, most: MOST_TALK, before: .None }) }
-    if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { out.push(.Pull(url.clone())) } }
+    s.append_open_reads(mut out)
     out
 }
 
+/// The pages it needs now.
+pub fn Work.reads(s: Work) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [.NeedsYou, .Journal, .Inbox(.None)]
+    for board in s.listed() {
+        push_read(mut out, .Board(board))
+        push_read(mut out, .Missions(board))
+    }
+    s.append_open_reads(mut out)
+    out
+}
+
+priv fn Work.append_open_reads(s: Work, mut out: Vec<data.Read>) {
+    if s.open is .Some(.Card(id)) {
+        push_read(mut out, .Card(id))
+        let board_opt: Option<base.Id<base.of.Board>> = if s.row_of(id) is .Some(row) { .Some(row.board) } else { s.project }
+        if board_opt is .Some(board) {
+            push_read(mut out, .Board(board))
+            push_read(mut out, .Missions(board))
+            push_read(mut out, .Hooks { board, card: .Some(id) })
+        }
+    }
+    if s.open is .Some(.Mission { board, .. }) {
+        push_read(mut out, .Board(board))
+        push_read(mut out, .Missions(board))
+        if s.tab == .Plan && s.open_mission() is .Some(row) && s.plan_pages.wanted_canvas(row) is .Some(cid) { push_read(mut out, .Canvas { canvas: cid, minutes: 0 }) }
+    }
+    if s.thread() is .Some(thread) { push_read(mut out, .Chat { thread, most: MOST_TALK, before: .None }) }
+    if s.open.is_some() && s.tab != .Plan { for url in s.pull_urls() { push_read(mut out, .Pull(url.clone())) } }
+}
+
 /// The thread of the open card's agent, if its chat can be read.
-fn Work.thread(s: Work) -> Option<base.TextId<base.of.Thread>> {
+pub fn Work.thread(s: Work) -> Option<base.TextId<base.of.Thread>> {
     let .Some(.Card(id)) = s.open else { return .None }
     let row = s.row_of(id)?
     if row.can_chat { row.thread.clone() } else { .None }
@@ -143,6 +184,7 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
         .Boards(boards) => {
             s.boards = boards.clone()
             s.has_boards = true
+            s.sent.news("reset-")
             if s.project is .Some(id) && !boards.boards.view_of().any({ b => b.id == id }) { s.project = .None }
         }
         .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.sent.news() }
@@ -151,6 +193,7 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
         .Board(it) => {
             s.reads_of.retain({ one => one.board != it.board.id })
             s.reads_of.push(Read { board: it.board.id, page: it.clone(), revision })
+            s.sent.news("reset-")
         }
         .Missions(it) => {
             let .Missions(board) = read else { return }
@@ -173,13 +216,23 @@ pub fn Work.take(mut s: Work, read: data.Read, page: data.Page, revision: u64) {
             s.unread.retain({ one => one.0 != it.pull.url })
             s.pulls.push(it.clone())
         }
+        .Canvas(cp) => {
+            s.plan_pages.take(mut s.pages, cp)
+            s.sync_plan_pages()
+            return
+        }
         _ => return
     }
     s.relist()
 }
 
-/// A pull request couldn't be read.
+/// A pull request or mission canvas couldn't be read.
 pub fn Work.misses(mut s: Work, read: data.Read, why: str) {
+    if read is .Canvas { canvas, .. } {
+        let _ = s.plan_pages.canvas_failed(canvas, why)
+        s.repart()
+        return
+    }
     let .Pull(url) = read else { return }
     s.unread.retain({ one => one.0 != url })
     s.unread.push((url.clone(), why.clone()))
@@ -195,7 +248,7 @@ pub fn Work.look(mut s: Work, now: base.Moment) {
 
 /// The width of the window, and the room Work has in it.
 pub fn Work.sized(mut s: Work, window: f32, room: f32) { s.window = window; s.width = room }
-fn Work.is_split(s: Work) -> bool { s.window >= SPLIT }
+fn Work.is_split(s: Work) -> bool { s.window >= s.split_at }
 /// The words of the draft of another task aren't among them: each keeps its own.
 pub fn Work.unsent(s: Work) -> str { s.sent.written() }
 pub fn Work.bring_back(mut s: Work, unsent: str) { s.sent.read_back(unsent) }
@@ -217,7 +270,20 @@ fn Work.mission_of(s: Work, id: base.Id<base.of.Mission>) -> Option<data.Mission
     .None
 }
 fn Work.open_mission(s: Work) -> Option<data.MissionRow> { if s.open is .Some(.Mission { mission, .. }) { s.mission_of(mission) } else { .None } }
+/// The `BoardPage` of the open mission's board, if loaded, for live `clawban.board` canvas updates.
+pub fn Work.open_board(s: Work) -> Option<data.BoardPage> {
+    let .Some(.Mission { board, .. }) = s.open else { return .None }
+    if s.read_at(board) is .Some(i) { .Some(s.reads_of[i].page.clone()) } else { .None }
+}
 fn Work.open_card(s: Work) -> Option<data.CardRow> { if s.open is .Some(.Card(id)) { s.row_of(id) } else { .None } }
+
+/// The open card's id and loop-guard state if its CI / steer circuit breaker is tripped.
+fn Work.open_stuck(s: Work) -> Option<(base.Id<base.of.Card>, data.LoopGuard)> {
+    let row = s.open_card()?
+    if row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
+    if s.card is .Some(page) && page.card.id == row.id && page.stuck() is .Some(guard) { return .Some((row.id, guard)) }
+    .None
+}
 
 fn Work.role_of(s: Work, row: data.CardRow) -> Option<data.ColumnRole> {
     let i = s.read_at(row.board)?
@@ -229,7 +295,7 @@ fn Work.role_of(s: Work, row: data.CardRow) -> Option<data.ColumnRole> {
 priv fn about(item: data.ActionItem) -> (Option<base.Id<base.of.Card>>, Option<base.Id<base.of.Mission>>) {
     match item.what {
         .Card { row, .. } => (.Some(row.id), .None)
-        .Inbox(one) => (one.card_id, .None)
+        .Inbox { item: one, .. } => (one.card_id, .None)
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => (.None, .Some(mission))
         .Seat { seat: .MissionMate(mission), .. } => (.None, .Some(mission))
         _ => (.None, .None)
@@ -286,6 +352,7 @@ pub fn Work.land(mut s: Work) {
     s.project = .None
     s.layers = kit.Layers.new()
     s.list.to(0.0)
+    s.sync_plan_pages()
     s.relist()
 }
 
@@ -299,7 +366,7 @@ fn In.relists(input: In) -> bool {
         .Form { what, .. } => !(what is .Words { .. })
         // `opens` does it, and a tab has parts of its own only.
         .Open(_) | .Tab { .. } => false
-        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Show(_) | .Words { .. } | .Say | .Try { .. } | .Board { .. } => false
+        .Filter { .. } | .Layer { .. } | .List { .. } | .Talk { .. } | .Detail { .. } | .Half { .. } | .Close | .ToggleDetails | .Show(_) | .Words { .. } | .Say | .Try { .. } | .Board { .. } | .PlanPage(_) => false
     }
 }
 
@@ -331,7 +398,9 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Half { pick } => { if pick.focus is .Some(id) { cmds.focus(id) }; s.is_talk = pick.ix == 0 }
         .Open(subject) => s.opens(subject)
-        .Back => s.open = .None
+        .Back => { s.open = .None; s.sync_plan_pages(); s.outs.push(.Back) }
+        .Close => { s.open = .None; s.sync_plan_pages(); s.outs.push(.Close) }
+        .ToggleDetails => if s.open is .Some(.Card(id)) { s.outs.push(.ToggleDetails(id)) }
         .Show(place) => if !(place is .Page { url }) || (place is .Page { url } && base.is_web(url)) { s.outs.push(.Show(place.clone())) }
         .Turn { key } => if s.turned.contains(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
         .HandsOff => if s.open_card() is .Some(row) {
@@ -345,6 +414,13 @@ pub fn Work.on(mut s: Work, move input: In, mut cmds: ui.Cmds<In>) {
         .Do { act, seen } => s.does(act, seen)
         .Try { act } => s.outs.push(.Try(act))
         .Board { what } => kit.hand_on(mut cmds, { move what => In.Board { what: move what } }) { mut asked => s.columns.on(what.clone(), mut asked) }
+        .PlanPage(card_in) => {
+            if card_in.what is .Open {
+                if s.open is .Some(.Mission { board, mission }) { s.outs.push(.Show(.Mission { board, mission })) }
+            } else {
+                s.plan_pages.on(mut s.pages, card_in)
+            }
+        }
     }
     if relists { s.relist() }
 }
@@ -382,7 +458,11 @@ fn seen_by(row: data.MissionRow, act: Act) -> Option<u32> {
 }
 
 priv fn Work.does(mut s: Work, act: Act, seen: Option<u32>) {
-    if s.open_card() is .Some(row) { if act == .Accept { let _ = s.asks("do-${row.id.text()}", .Card(.DismissTurn { card: row.id, dismissed: true })) }; return }
+    if s.open_card() is .Some(row) {
+        if act == .Accept { let _ = s.asks("do-${row.id.text()}", .Card(.DismissTurn { card: row.id, dismissed: true })) }
+        else if act == .ResetLoop { let _ = s.asks("reset-${row.id.text()}", .Agent(.ResetLoop { card: row.id })) }
+        return
+    }
     let .Some(row) = s.open_mission() else { return }
     let (mission, plan_revision) = (row.mission.id, seen)
     let command: data.Command = match act {
@@ -396,7 +476,7 @@ priv fn Work.does(mut s: Work, act: Act, seen: Option<u32>) {
         .FinishAnyway => .Mission(.FinishAnyway { mission })
         .MarkDone => .Mission(.MarkDone { mission })
         .Reopen => .Mission(.Reopen { mission })
-        .Accept => return
+        .Accept | .ResetLoop => return
     }
     let _ = s.asks(act_key(row), command)
 }
@@ -448,11 +528,19 @@ fn Work.relist(mut s: Work) {
 
 /// The parts of the open page's tab.
 priv fn Work.repart(mut s: Work) {
-    if s.open.is_none() { return }
+    if s.open.is_none() { s.sync_plan_pages(); return }
     let parts = s.all_parts()
     if parts != s.parts {
         let sizes: Vec<f32> = [if s.parts.view_of().find_index({ was => was == part }) is .Some(i) { s.detail.size(i) } else { 2.0 * GUESS } for part in parts]
         s.detail.refill(sizes, std.num.min(s.detail.first(), parts.len().saturating_sub(1)))
         s.parts = parts
     }
+    s.sync_plan_pages()
+}
+
+fn Work.plan_canvas_key(s: Work, row: data.MissionRow) -> Option<str> { s.plan_pages.key(row) }
+
+priv fn Work.sync_plan_pages(mut s: Work) {
+    let rows: Vec<data.MissionRow> = if s.open is .Some(.Mission { .. }) && s.tab == .Plan && s.open_mission() is .Some(row) { [row] } else { [] }
+    s.plan_pages.sync(mut s.pages, rows)
 }

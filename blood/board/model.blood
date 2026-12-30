@@ -87,6 +87,8 @@ pub struct Card {
     pub settled: Option<bool> = .None
     /// Its thread is being settled, or brought back.
     pub settling: bool = false
+    /// Its loop circuit breaker is being reset.
+    pub resetting: bool = false
     /// Its agent runs in Rex, and else in T3 Code.
     pub in_rex: bool = false
     /// Its agent's chat can be opened here.
@@ -120,6 +122,10 @@ pub struct Card {
 fn Card.offers_start(c: Card) -> bool { c.agent is .None { can_start: true } && c.with.is_none() && !c.in_review }
 
 pub fn Card.app(c: Card) -> str { if c.in_rex { "Rex" } else { "T3" } }
+
+/// A column of the board that a card can move to, including those not drawn on the board (such as Done while it is hidden).
+@derive(Eq, Show)
+pub struct MoveColumn { pub id: str, pub title: str, pub done: bool = false }
 
 pub struct Column {
     pub id: str

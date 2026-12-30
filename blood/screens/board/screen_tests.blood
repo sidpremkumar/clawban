@@ -82,7 +82,7 @@ priv fn move_of(outs: Vec<Out>) -> (u64, Option<base.Id<base.of.Card>>) {
 test "a card dropped while the filter is on goes before the next one on show, or last" {
     let r = rig(few())
     r.filters("paint")
-    assert shown(r) == ["Paint the pier, Paint the boat", "", ""]
+    assert shown(r) == ["Paint the pier, Paint the boat", "", "", ""]
     assert move_of(r.picks(23, .Top)).1 == .Some(id(21))
     assert move_of(r.picks(23, .Bottom)).1 == .None
     let (n, before) = move_of(r.picks(21, .MoveTo { column: id<base.of.Column>(12).text() }))
@@ -191,8 +191,9 @@ test "a card out of sight is shown: the filter ends, the mission's too, and Done
     p.cards[0].mission = .Some(id(5))
     let r = rig(p)
     r.s.site.mission = .Some(data.MissionRow { done: 0, cards: 1, mission: data.Mission { goal: "", id: id(5), title: "Repaint" } })
+    let _ = r.does(.Option(.ShowDone { is: false }))
     r.filters("pier")
-    assert shown(r)[0] == "Paint the pier"
+    assert shown(r) == ["Paint the pier", "", ""]
     r.s.show_card(id(25), mut ui.Cmds.new<In>())
     assert shown(r) == ["Paint the pier, Rope for the pier, Paint the boat", "Mend the net", "", "Oil the winch"]
     assert r.s.outs == [Out.Go(.AllMissions), Out.Go(.Card(id(25)))] && r.s.board.selected == id<base.of.Card>(25).text()
@@ -289,7 +290,8 @@ test "the board's menu and the menu for new things do what they say" {
     p.board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: ago(1), id: base.TextId { text: "c1" }, title: "Tides" })]
     let r = rig(p)
     let page = p.board.linked_canvases[0].value.address()
-    assert r.does(.Option(.ShowDone { is: true })).is_empty() && shown(r).len() == 4
+    assert shown(r).len() == 4 && r.does(.Option(.ShowDone { is: false })) == [Out.ShowDone { is: false }] && shown(r).len() == 3
+    assert r.does(.Option(.ShowDone { is: true })) == [Out.ShowDone { is: true }] && shown(r).len() == 4
     assert r.does(.Option(.Sync)) == [Out.Do { n: 1, command: .Board(.Sync { board: id(1) }) }]
     assert r.s.next.syncing && r.does(.Option(.Sync)).is_empty()
     r.ends(1, .Done)
@@ -426,6 +428,22 @@ test "what a card's menu asks for goes to the engine once, and what needs a shee
     assert r.picks(22, .Press { what: .Answer }) == [Out.Go(.App(two))]
 }
 
+test "a stuck Kanban card's context menu sends ResetLoop once and disables Reset Loop & Resume while in flight" {
+    let p = few()
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(ago(1)), summary: .Some("CI failed 3x") }
+    p.cards[1] = data.CardRow { agent: .Some(.Failed), needs: .Some(.Failed), stuck: .Some(guard), ..row(22, 11, "Fix flaky CI") }
+    let r = rig(p)
+    let slot = board.Slot { col: 0, ix: 1 }
+    assert r.s.menu<In>(.Card(slot), { move what => what }).lines().contains("\te\t\tReset Loop & Resume")
+    let outs = r.picks(22, .Press { what: .ResetLoop })
+    assert outs.len() == 1 && outs[0] is .Do { command, .. } && command == .Agent(.ResetLoop { card: id(22) })
+    // Disabled in the menu and ignored on repeat press until the engine responds.
+    assert r.s.menu<In>(.Card(slot), { move what => what }).lines().contains("\t\t\tReset Loop & Resume")
+    assert r.picks(22, .Press { what: .ResetLoop }).is_empty()
+    // Non-stuck card ignores ResetLoop.
+    assert r.picks(21, .Press { what: .ResetLoop }).is_empty()
+}
+
 test "the line of a card that is with another one opens that card" {
     let p = few()
     p.cards[0] = with_agent(21, 11, "Paint the pier", .Running)
@@ -508,7 +526,62 @@ test "the button in a card's corner opens the menu of the columns, which moves t
     let r = rig(few())
     let outs = r.does(.Board(.Moves { at: board.Slot { col: 0, ix: 0 } }))
     assert outs.len() == 1 && outs[0] is .Menu { of: .Move(at), .. } && at == board.Slot { col: 0, ix: 0 }
-    assert r.s.menu<In>(.Move(board.Slot { col: 0, ix: 0 }), { move what => what }).lines().contains("Doing")
+    let move_lines = r.s.menu<In>(.Move(board.Slot { col: 0, ix: 0 }), { move what => what }).lines()
+    assert move_lines.contains("Doing") && move_lines.contains("Done")
+    let card_lines = r.s.menu<In>(.Card(board.Slot { col: 0, ix: 0 }), { move what => what }).lines()
+    assert card_lines.contains("Mark as Done") && card_lines.contains("Done")
+}
+
+test "a card can be marked done while the Done column is hidden, and comes back if the move is refused" {
+    let r = rig(few())
+    let _ = r.does(.Option(.ShowDone { is: false }))
+    assert !r.s.site.shows_done && shown(r).len() == 3
+    let done_col = id<base.of.Column>(14)
+    let outs = r.picks(21, .MoveTo { column: done_col.text() })
+    assert outs == [Out.Do { n: 1, command: .Card(.Move { card: id(21), column: done_col, before: .None }) }]
+    assert !r.s.site.shows_done && shown(r)[0] == "Rope for the pier, Paint the boat"
+    // A refused move restores the card cleanly.
+    r.ends(1, no())
+    assert shown(r)[0] == "Paint the pier, Rope for the pier, Paint the boat"
+    // Also works when the Done column is explicitly hidden in Board Settings.
+    r.p.board.columns[3].value.hidden = true
+    r.news()
+    assert r.s.menu<In>(.Card(board.Slot { col: 0, ix: 0 }), { move what => what }).lines().contains("Mark as Done")
+    let outs = r.picks(21, .MoveTo { column: done_col.text() })
+    assert outs == [Out.Do { n: 2, command: .Card(.Move { card: id(21), column: done_col, before: .None }) }]
+    r.ends(2, .Done)
+    let .Some(fresh) = r.wants() else { assert false; return }
+    r.p.cards[0].column = done_col
+    r.fresh(fresh)
+    assert !r.s.site.shows_done && shown(r)[0] == "Rope for the pier, Paint the boat"
+    // When Done is shown, a card already in Done does not offer Mark as Done.
+    r.p.board.columns[3].value.hidden = false
+    r.news()
+    let _ = r.does(.Option(.ShowDone { is: true }))
+    assert shown(r).len() == 4 && !r.s.menu<In>(.Card(board.Slot { col: 3, ix: 0 }), { move what => what }).lines().contains("Mark as Done")
+    // With two Done columns, around.done_column resolves via board.column_for(.Done): unhidden beats hidden.
+    r.p.board.columns.insert(3, json.keep(data.Column { hidden: true, ..lane(15, "Archived Done", .Done) })) catch { std.NotFound { .. } => assert false }
+    r.news()
+    assert r.s.board.around.done_column == .Some(done_col.text())
+}
+
+test "a card moved to a hidden Done column keeps its parting stamp across Fresh even when shows_done is on" {
+    let r = rig(few())
+    if kit.built_in_theme("blood") is .Some(s) { r.s.site.theme = kit.Theme.of(s.palette(.Dark), .Mac, kit.Zoom.actual(), false, true) }
+    let done_col = id<base.of.Column>(14)
+    r.p.board.columns[3].value.hidden = true
+    r.s.site.shows_done = true
+    r.news()
+    assert r.s.board.moments && shown(r).len() == 3
+    let outs = r.picks(21, .MoveTo { column: done_col.text() })
+    assert outs == [Out.Do { n: 1, command: .Card(.Move { card: id(21), column: done_col, before: .None }) }]
+    // Still in its column for the stamp while the Fresh page arrives with the card now in the hidden Done column.
+    assert shown(r)[0].contains("Paint the pier")
+    r.ends(1, .Done)
+    let .Some(fresh) = r.wants() else { assert false; return }
+    r.p.cards[0].column = done_col
+    r.fresh(fresh)
+    assert shown(r)[0].contains("Paint the pier")
 }
 
 test "Home's way to a board's agents opens its list of those at work once the board is on show, and only once" {
@@ -526,4 +599,32 @@ test "Home's way to a board's agents opens its list of those at work once the bo
     r.s.wants_working = true
     r.news()
     assert !r.s.list.is_open() && !r.s.wants_working
+}
+
+test "the toolbar mission dropdown filters cards by mission, by No Mission, or back to All, and show_card clears No Mission" {
+    let m1 = id<base.of.Mission>(51)
+    let p = page([
+        data.CardRow { mission: .Some(m1), ..row(21, 11, "Mission card") }
+        row(22, 11, "Standalone card")
+    ])
+    let r = rig(p)
+    r.s.missions = [data.MissionRow { done: 0, cards: 1, mission: data.Mission { id: m1, title: "Repaint", goal: "Paint", phase: .Build } }]
+    r.news()
+    assert r.s.bar.missions.len() == 1 && r.s.bar.unassigned_cards == 1 && r.s.board.cols[0].cards.len() == 2
+    // Pick mission from toolbar menu.
+    assert r.does(.Mission(.Only { id: m1.text() })) == [Out.Go(.FilterMission(m1))]
+    assert r.s.board.cols[0].cards.len() == 1 && r.s.board.cols[0].cards[0].id == id<base.of.Card>(21).text()
+    assert r.s.next.mission is .Some(shown) && shown.title == "Repaint" && shown.hidden == 1
+    // Pick No Mission from toolbar menu.
+    assert r.does(.Mission(.None)) == [Out.Go(.FilterNoMission)]
+    assert r.s.board.cols[0].cards.len() == 1 && r.s.board.cols[0].cards[0].id == id<base.of.Card>(22).text()
+    assert r.s.next.mission is .Some(shown) && shown.title == "No mission" && shown.cards == 1 && shown.hidden == 1
+    // Revealing a mission card clears the No Mission filter.
+    let cmds = ui.Cmds.new<In>()
+    r.s.show_card(id(21), mut cmds)
+    assert !r.s.site.no_mission && r.s.site.mission.is_none() && r.s.board.cols[0].cards.len() == 2
+    // Picking All explicitly emits AllMissions.
+    let _ = r.does(.Mission(.None))
+    assert r.does(.Mission(.All)) == [Out.Go(.AllMissions)]
+    assert !r.s.site.no_mission && r.s.next.mission.is_none() && r.s.board.cols[0].cards.len() == 2
 }

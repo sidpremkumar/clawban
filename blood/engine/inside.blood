@@ -206,7 +206,11 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
                 .Granted(.Done)
             }
             .Went { id, how } => {
-                let next: Vec<Errand> = s.owner.sent(id, how, s.now())
+                let next: Vec<Errand> = if s.owner.wf.in_flight.contains(id) {
+                    s.owner.workflow_letter_done_by_id(id, how, clock_reading())
+                } else {
+                    s.owner.sent(id, how, s.now())
+                }
                 if !next.is_empty() { Outside.after(next) }
                 .Granted(.Done)
             }

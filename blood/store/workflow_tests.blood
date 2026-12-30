@@ -385,3 +385,42 @@ test "BloodDbMessageStorage surfaces StorageError and Held.save propagates Recon
         assert Shared.with_mutex(shared) { h => h.db.is_frozen }
     } }
 }
+
+test "resolved wf:gate rows (approved, rejected, timed_out) are indexed into terminal_rows and pruned by plan_prune" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let redactor = keys.Redactor.new()
+        let old_ts = WF_NOW_MS - WF_PRUNE_AGE_MS - 5_000i64
+        let idx = WorkflowIndex.new()
+        let batch = redact.CleanWorkflowBatch.of([
+            redact.clean_wf_gate(redact.RawWorkflowGate {
+                gate_id: "g-approved", run_id: "r1", board_id: "b1", kind: "trial_decision", status: "approved"
+                created_at_ms: old_ts - 1_000i64, resolved_at_ms: .Some(old_ts)
+            }, redactor)
+            redact.clean_wf_gate(redact.RawWorkflowGate {
+                gate_id: "g-rejected", run_id: "r1", board_id: "b1", kind: "trial_decision", status: "rejected"
+                created_at_ms: old_ts - 1_000i64, resolved_at_ms: .Some(old_ts + 100i64)
+            }, redactor)
+            redact.clean_wf_gate(redact.RawWorkflowGate {
+                gate_id: "g-timed-out", run_id: "r1", board_id: "b1", kind: "trial_decision", status: "timed_out"
+                created_at_ms: old_ts - 1_000i64, resolved_at_ms: .Some(old_ts + 200i64)
+            }, redactor)
+            redact.clean_wf_gate(redact.RawWorkflowGate {
+                gate_id: "g-open", run_id: "r1", board_id: "b1", kind: "trial_decision", status: "open"
+                created_at_ms: old_ts - 1_000i64
+            }, redactor)
+        ])
+        idx.apply_committed(batch)
+        // All 3 resolved gate statuses must be indexed into terminal_rows; open gate must NOT.
+        assert idx.terminal_rows.contains_str("wf:gate:g-approved")
+        assert idx.terminal_rows.contains_str("wf:gate:g-rejected")
+        assert idx.terminal_rows.contains_str("wf:gate:g-timed-out")
+        assert !idx.terminal_rows.contains_str("wf:gate:g-open")
+
+        let plan = idx.plan_prune(WF_NOW_MS)
+        assert plan.len() == 3u64 && plan.is_all_deletes()
+        assert plan.records().any({ r => r.key() == "wf:gate:g-approved" })
+        assert plan.records().any({ r => r.key() == "wf:gate:g-rejected" })
+        assert plan.records().any({ r => r.key() == "wf:gate:g-timed-out" })
+        assert !plan.records().any({ r => r.key() == "wf:gate:g-open" })
+    } }
+}

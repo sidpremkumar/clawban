@@ -30,7 +30,7 @@ priv fn told(mut w: data.Workspace, command: data.InboxCommand, by: data.Caller)
     std.text.join(lines, "\n")
 }
 
-test "an item is settled in the words of whoever did it, and the minion hears what it waits for" {
+test "an item is settled in the words of whoever did it, the minion hears what it waits for, and the captain what the user said elsewhere" {
     let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
     let item: base.TextId<base.of.InboxItem> = item_id("ib-1")
     let captain: data.Caller = .Captain { board }
@@ -63,7 +63,12 @@ test "an item is settled in the words of whoever did it, and the minion hears wh
     ]
     for (kind, command, by, resolution, words, sender, alone) in cases {
         let w: data.Workspace = crewed([an_item("ib-1", kind)])
-        assert told(mut w, command, by)? == words
+        let heard: Vec<str> = told(mut w, command, by)?.split("\ncaptain: ")
+        assert heard[0] == words
+        // One that said it itself knows it, and what an agent decided isn't the user's word.
+        let is_new: bool = !words.is_empty() && (by == .User || by == mate)
+        assert heard.len() == if is_new { 2 } else { 1 }
+        if is_new { assert heard[1].starts_with("[Clawban] The user settled an Inbox item: \"Pick\" -> ") && heard[1].contains("don't ask the user the same again") }
         let got: view data.InboxItem = w.boards[0].value.inbox[0].value
         assert got.resolution == .Some(resolution.clone()) && got.resolved_at == .Some(now().seen.at)
         assert got.resolved_by == sender && got.resolved_on_own == alone
@@ -73,6 +78,10 @@ test "an item is settled in the words of whoever did it, and the minion hears wh
     let w: data.Workspace = crewed([an_item("ib-1", .Decision)])
     w.boards[0].value.minion = .None
     assert told(mut w, .Answer { board, item, answer: "yes", on_own: false }, .User)? == ""
+    // And one without a captain: the minion alone hears it.
+    let w: data.Workspace = crewed([an_item("ib-1", .Decision)])
+    w.boards[0].value.captain = .None
+    assert told(mut w, .Answer { board, item: item_id("ib-1"), answer: "yes", on_own: false }, .User)? == "minion: [User] Re: Pick — yes"
 }
 
 test "a refused inbox command says why and changes nothing" {
@@ -207,7 +216,7 @@ test "a message about an item says which card it is about" {
         for command in commands {
             let w: data.Workspace = crewed([item.clone()])
             let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, .Inbox(command.clone()), .User, now())? }
-            assert came.next.len() == 1 && came.next[0] is .Crew(.Tell { card: about, .. }) && about == card
+            assert came.next.len() == (if command is .Discuss { .. } { 1u64 } else { 2 }) && came.next.all({ next => next is .Crew(.Tell { card: about, .. }) && about == card })
         }
     }
 }
@@ -224,13 +233,13 @@ test "the user decides anew: the minion hears it, and merged work gets a card fo
     let landed: data.Workspace = w.clone()
     // Its card still runs.
     let next: Vec<data.Command> = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, .Inbox(anew.clone()), .User, now())?.next.clone() }
-    assert next.len() == 1 && next[0] is .Crew(.Tell { text, .. }) && text.contains("Lead pipes") && text.contains("Copper")
+    assert next.len() == 2 && next[1] is .Crew(.Tell { seat: .Captain, text: also, .. }) && also.contains("Lead pipes") && next[0] is .Crew(.Tell { text, .. }) && text.contains("Lead pipes") && text.contains("Copper")
     let it: view data.InboxItem = w.boards[0].value.inbox[0].value
     assert it.resolution == .Some("Lead pipes") && it.resolved_by == .Some(.User) && it.resolved_at.is_some()
     // Its work is merged.
     landed.cards[0].value.column_id = col(GARDEN, 3)
     let after: Vec<data.Command> = provide { Rules } { data.BoardRules.apply(mut landed, data.Settings {}, .Inbox(anew.clone()), .User, now())?.next.clone() }
-    assert after.len() == 2 && after[0] is .Card(.Add { cards, .. }) && cards[0].title == "Follow-up: Pick" && cards[0].edits[0] is .Notes(notes) && notes.contains("Now: Lead pipes") && notes.contains("Before: Copper")
+    assert after.len() == 3 && after[0] is .Card(.Add { cards, .. }) && cards[0].title == "Follow-up: Pick" && cards[0].edits[0] is .Notes(notes) && notes.contains("Now: Lead pipes") && notes.contains("Before: Copper")
     assert after[1] is .Crew(.Tell { text: said, .. }) && said.contains("merged and stays")
     assert landed.cards.len() == 1 && landed.boards[0].value.inbox[0].value.resolution == .Some("Lead pipes")
 }

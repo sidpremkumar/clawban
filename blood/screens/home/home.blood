@@ -14,6 +14,10 @@ priv const GUESS: f32 = 64.0
     /// The chat of the card's agent.
     Chat(base.Id<base.of.Card>)
     Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    /// Opens the mission's workbench in Shipping Yard.
+    MissionBench { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    /// Opens the board filtered down to this mission's cards.
+    BoardMission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
     /// A board's captain, minion or mission mate chat.
     Seat { board: base.Id<base.of.Board>, seat: data.Seat }
     Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
@@ -61,6 +65,8 @@ pub enum Out {
     DropPicture { path: str }
     /// Open a cached PR image in macOS Preview.
     OpenPhoto { path: str }
+    /// Request a fresh NeedsYou page after a stale-generation / head-moved refusal.
+    Refresh
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
 }
@@ -85,10 +91,11 @@ pub enum In {
     Show(Place)
     /// 1-click Boot & Try in Workshop for the item with this key.
     TryInWorkshop { key: str }
-    /// Inline PR Approve / Merge / Summarize right from the Home inspector desk.
+    /// Inline PR Approve / Merge / Summarize / Rerun Failed CI right from the Home inspector desk.
     ApprovePull { key: str, url: str }
     MergePull { key: str, url: str }
     SummarizePull { url: str }
+    RerunFailed { key: str, pull: str, check: str }
     /// Decoded PR image pixels from the shell (`image == .None` when it couldn't decode).
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     /// Open a cached PR image in macOS Preview.
@@ -103,6 +110,8 @@ pub enum In {
     DiffJumpFile { file: u64 }
     /// Toggle a manual verification check in the "What to test" checklist.
     ToggleCheck { key: str, ix: u64 }
+    /// Interaction inside the embedded plan approval canvas card (Taller/Shrink, Open, Try Again, Refresh).
+    PlanPage(screens.page.CardIn)
     Do { key: str, act: screens.sent.Act }
     /// `ask` is the question that was on screen.
     Form { key: str, ask: str, what: kit.FormIn }
@@ -112,7 +121,21 @@ pub enum In {
     Tour
 }
 
-@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Going(base.Id<base.of.Board>) }
+@derive(Eq) enum Line { Heading { title: str, count: u64 }, Need(str), Cleared, Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }, Going(base.Id<base.of.Board>) }
+
+/// A live open mission surfaced on Home with its current phase, progress, and live status.
+@derive(Eq) pub struct HomeMission {
+    pub board: base.Id<base.of.Board>
+    pub board_name: str
+    pub id: base.Id<base.of.Mission>
+    pub title: str
+    pub phase: data.Phase
+    pub phase_label: str
+    pub status: str
+    pub progress: str
+    pub needs_user: bool = false
+    pub is_busy: bool = false
+}
 
 pub struct Home {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -137,6 +160,10 @@ pub struct Home {
     has_boards: bool = false
     inbox: Vec<data.InboxRow> = []
     missions: Vec<(base.Id<base.of.Board>, Vec<data.MissionRow>)> = []
+    /// Loaded mission canvases and failed canvas reads for Home's inline plan approval view.
+    plan_pages: screens.page.PlanPages = screens.page.PlanPages {}
+    /// Embedded plan approval canvas cards (published mission canvas or synthesized stage graph).
+    pub pages: screens.page.Cards
     /// Loaded CardPages, PullPages, PR photos, chat transcript photos, board-repo flags/paths, and active Workshop worlds for the inline desk.
     cards: Vec<data.CardPage> = []
     pulls: Vec<data.PullPage> = []
@@ -149,6 +176,8 @@ pub struct Home {
     summaries: Vec<PullSummary> = []
     /// In-flight SummarizePull requests `(cmd_n, pull_key, head_sha)`.
     summarizing: Vec<(u64, str, str)> = []
+    /// In-flight RerunFailed requests `(cmd_n, sent_key)`.
+    rerunning: Vec<(u64, str)> = []
     /// Cached Markdown layouts for expanded PR descriptions and AI summaries.
     laid_docs: Vec<LaidDoc> = []
     sizes: kit.text.Sizes = kit.text.Sizes {}
@@ -188,7 +217,9 @@ pub struct Home {
     sent: screens.sent.Sent = screens.sent.Sent.new()
 }
 
-pub fn Home.new(at: ui.Id) -> Home { Home { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), diff: PullDiff.new() } }
+pub fn Home.new(at: ui.Id, page_slot: u32 = 1_200_000) -> Home {
+    Home { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), diff: PullDiff.new(), pages: screens.page.Cards.new(page_slot) }
+}
 
 /// Tells an item from all others, as long as it waits.
 pub fn key_of(item: data.ActionItem) -> str { "${item.id.subject}@${item.id.generation}" }
@@ -245,7 +276,7 @@ priv fn text_matches(haystack: str, needle: str) -> bool {
 priv fn matches_target_text(item: data.ActionItem, target: FocusTarget) -> bool {
     let candidates: Vec<str> = [title_of(item)]
     match item.what {
-        .Inbox(one) => {
+        .Inbox { item: one, .. } => {
             let clean = data.without_tag(one.summary)
             if !clean.is_empty() && !candidates.contains(clean) { candidates.push(clean) }
         }
@@ -271,7 +302,7 @@ priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
     let waiting: Vec<data.ActionItem> = [item.clone() for item in s.needs.items if item.waits(s.now)]
     if waiting.is_empty() { return .None }
     if !target.item.is_empty() {
-        if waiting.find({ one => one.what is .Inbox(it) && it.id.text == target.item }) is .Some(found) { return .Some(key_of(found)) }
+        if waiting.find({ one => one.what is .Inbox { item: it, .. } && it.id.text == target.item }) is .Some(found) { return .Some(key_of(found)) }
     }
     match target.at {
         .Some(.Card(cid)) => {
@@ -286,7 +317,7 @@ priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
         }
         .Some(.Inbox(bid)) => {
             let on_board: Vec<data.ActionItem> = [one.clone() for one in waiting if one.board_id == .Some(bid)]
-            let inboxes: Vec<data.ActionItem> = [one.clone() for one in on_board if one.what is .Inbox(_)]
+            let inboxes: Vec<data.ActionItem> = [one.clone() for one in on_board if one.what is .Inbox { .. }]
             if inboxes.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
             if !inboxes.is_empty() { return .Some(key_of(inboxes[0])) }
             if on_board.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
@@ -409,7 +440,7 @@ fn Home.board_repo_known(s: Home, board: base.Id<base.of.Board>) -> Option<bool>
 fn Home.card_id_of(s: Home, item: data.ActionItem) -> Option<base.Id<base.of.Card>> {
     match item.what {
         .Card { row, .. } => .Some(row.id)
-        .Inbox(one) => {
+        .Inbox { item: one, .. } => {
             if one.card_id.is_some() { return one.card_id }
             if s.inbox.find({ r => r.item.id == one.id }) is .Some(r) { r.card } else { .None }
         }
@@ -419,6 +450,15 @@ fn Home.card_id_of(s: Home, item: data.ActionItem) -> Option<base.Id<base.of.Car
         }
         _ => .None
     }
+}
+
+/// Active loop-guard state if `item`'s card is currently loop-paused or stuck.
+fn Home.stuck_for(s: Home, item: data.ActionItem) -> Option<data.LoopGuard> {
+    if screens.sent.stuck_of(item.what) is .Some((_, guard)) { return .Some(guard) }
+    let cid = s.card_id_of(item)?
+    if s.card_of(cid) is .Some(cp) && cp.stuck() is .Some(guard) { return .Some(guard) }
+    if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.stuck is .Some(guard) { return .Some(guard.clone()) }
+    .None
 }
 
 /// Primary pull request associated with an action item (from card row or loaded PullPage).
@@ -435,7 +475,14 @@ fn Home.pull_for(s: Home, item: data.ActionItem) -> Option<data.Pull> {
             if s.card_of(row.id) is .Some(cp) && !cp.row.pulls.is_empty() { return .Some(cp.row.pulls[0].clone()) }
             .None
         }
-        _ => if s.card_id_of(item) is .Some(cid) && s.card_of(cid) is .Some(cp) && !cp.row.pulls.is_empty() { .Some(cp.row.pulls[0].clone()) } else { .None }
+        _ => if s.card_id_of(item) is .Some(cid) {
+            if s.card_of(cid) is .Some(cp) && !cp.row.pulls.is_empty() { return .Some(cp.row.pulls[0].clone()) }
+            if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && !row.pulls.is_empty() {
+                if row.pulls.find({ p => p.state is .Open }) is .Some(p) { return .Some(p.clone()) }
+                return .Some(row.pulls[0].clone())
+            }
+            .None
+        } else { .None }
     }
 }
 
@@ -477,7 +524,7 @@ pub fn Home.try_target(s: Home, item: data.ActionItem) -> Option<TryTarget> {
             let pull_url = if s.pull_for(item) is .Some(p) { p.url.clone() } else { "" }
             .Some(TryTarget { card: .Some(row.id), board: .Some(row.board), branch, pull_url, title })
         }
-        .Inbox(_) => {
+        .Inbox { .. } => {
             let cid = s.card_id_of(item)?
             let cp = s.card_of(cid)
             let board = item.board_id
@@ -574,6 +621,24 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
             let chat_read = data.Read.Chat { thread: thread.clone(), most: 100, before: .None }
             if !out.contains(chat_read) { out.push(chat_read) }
         }
+        if item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+            if s.wanted_plan_canvas(mrow) is .Some(cid) {
+                if item.board_id is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
+                let cread = data.Read.Canvas { canvas: cid, minutes: 0 }
+                if !out.contains(cread) { out.push(cread) }
+            }
+        }
+    }
+    if !s.is_split() {
+        for key in s.need_keys() {
+            if s.item(key) is .Some(item) && item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
+                if s.wanted_plan_canvas(mrow) is .Some(cid) {
+                    if item.board_id is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
+                    let cread = data.Read.Canvas { canvas: cid, minutes: 0 }
+                    if !out.contains(cread) { out.push(cread) }
+                }
+            }
+        }
     }
     out
 }
@@ -592,6 +657,7 @@ priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
         }
     }
     for card in s.boards.agents { if card.mission.is_some() && !out.contains(card.board) { out.push(card.board) } }
+    for b in s.boards.boards { if !b.completed && !b.missions.is_empty() && !out.contains(b.id) { out.push(b.id) } }
     out
 }
 
@@ -599,11 +665,17 @@ pub fn Home.take(mut s: Home, page: data.Page) {
     let got_needs = false
     match page {
         .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.sent.news() }
-        .Boards(boards) => { s.boards = boards.clone(); s.has_boards = true }
+        .Boards(boards) => {
+            s.boards = boards.clone()
+            s.has_boards = true
+            s.sent.news("reset-card-")
+            s.missions.retain({ pair => boards.boards.any({ b => !b.completed && b.id == pair.0 }) })
+        }
         .Inbox(rows) => s.inbox = rows.clone()
         .Card(card) => {
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
+            s.sent.news("reset-card-")
             s.order_photos()
             return
         }
@@ -611,6 +683,7 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             let want = data.pull_key(pull.pull.url)
             s.pulls.retain({ one => data.pull_key(one.pull.url) != want })
             s.pulls.push(pull.clone())
+            s.sent.news("rerun-")
             if s.desk_tab is .Diff && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) && data.pull_key(pp.pull.url) == want {
                 s.diff.sync(pp)
             }
@@ -631,6 +704,10 @@ pub fn Home.take(mut s: Home, page: data.Page) {
             s.board_repos.push((bp.board.id, has))
             s.board_repo_paths.retain({ one => one.0 != bp.board.id })
             if has { s.board_repo_paths.push((bp.board.id, rp)) }
+            return
+        }
+        .Canvas(cp) => {
+            s.take_canvas(cp)
             return
         }
         .Own(.Workshop(ws)) => {
@@ -703,6 +780,92 @@ fn Home.going_by_board(s: Home) -> Vec<(base.Id<base.of.Board>, u64)> {
     out
 }
 
+priv fn mission_progress(stages: u64, merged: u64, cards: u64, done: u64) -> str {
+    if stages > 0 { "$merged/$stages stages" }
+    else if cards > 0 { "$done/$cards cards" }
+    else { "" }
+}
+
+priv fn home_mission_from_row(board: base.Id<base.of.Board>, board_name: str, row: data.MissionRow, summary: Option<data.BoardMission>, cards: [data.CardRow]) -> HomeMission {
+    let m: view data.Mission = row.mission
+    let all = row.stages.len()
+    let merged = row.stages.count({ one => one.stands == .Merged })
+    let working = row.stages.count({ one => one.stands == .Working })
+    let summary_working = summary is .Some(bm) && bm.working
+    let summary_needs = summary is .Some(bm) && bm.needs_user
+    let lead: data.Lead = if summary_working { .Works } else if m.is_blocked() && summary_needs { .Rests } else { .Unknown }
+    let now = row.now_with(.None, lead, cards)
+    HomeMission {
+        board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: row.phase_label()
+        status: now.title, progress: mission_progress(all, merged, row.cards.to_u64(), row.done.to_u64())
+        needs_user: now.who == .You || summary_needs, is_busy: now.is_busy || working > 0 || summary_working
+    }
+}
+
+priv fn Home.board_agents(s: Home, board: base.Id<base.of.Board>) -> Vec<data.CardRow> {
+    [c.clone() for c in s.boards.agents if c.board == board]
+}
+
+priv fn home_mission_from_summary(board: base.Id<base.of.Board>, board_name: str, m: data.BoardMission) -> HomeMission {
+    let status: str = match m.phase {
+        .Proposed => "Proposed"
+        .Planning => if m.needs_user { "Waiting on your decision" } else if m.working { "Planning…" } else { "Planning" }
+        .Approve => if m.needs_user { "The plan is ready for you" } else { "The minion reviews the plan" }
+        .Build => if m.stages > 0 { "${m.merged} of ${m.stages} stages merged" } else if m.cards > 0 { "${m.done} of ${m.cards} cards done" } else { "It is being built" }
+        .Checks => if m.needs_user { "Closing checks need attention" } else { "Running closing checks…" }
+        .Done => "Done"
+        .Cancelled => "Cancelled"
+    }
+    HomeMission {
+        board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: m.phase.label()
+        status, progress: mission_progress(m.stages.to_u64(), m.merged.to_u64(), m.cards.to_u64(), m.done.to_u64())
+        needs_user: m.needs_user, is_busy: m.working
+    }
+}
+
+/// All open missions across active boards, waiting-on-you first.
+pub fn Home.active_missions(s: Home) -> Vec<HomeMission> {
+    let out: Vec<HomeMission> = []
+    let seen: Vec<base.Id<base.of.Mission>> = []
+    for b in s.boards.boards {
+        if b.completed { continue }
+        if s.missions.find({ pair => pair.0 == b.id }) is .Some((_, rows)) {
+            let cards = s.board_agents(b.id)
+            for row in rows {
+                if !row.mission.phase.is_open() { continue }
+                let summary = b.missions.find({ bm => bm.id == row.mission.id })
+                let hm = home_mission_from_row(b.id, b.name, row, summary, cards)
+                seen.push(hm.id)
+                out.push(hm)
+            }
+        } else {
+            for bm in b.missions {
+                if !bm.phase.is_open() || seen.contains(bm.id) { continue }
+                seen.push(bm.id)
+                out.push(home_mission_from_summary(b.id, b.name, bm))
+            }
+        }
+    }
+    // Also include missions from loaded `s.missions` before the first `BoardsPage` arrives.
+    if !s.has_boards {
+        for (bid, rows) in s.missions {
+            let bname = s.name_of(bid)
+            let cards = s.board_agents(bid)
+            for row in rows {
+                if !row.mission.phase.is_open() || seen.contains(row.mission.id) { continue }
+                seen.push(row.mission.id)
+                out.push(home_mission_from_row(bid, bname, row, .None, cards))
+            }
+        }
+    }
+    // Waiting on you first, then actively working, preserving board order within each bucket.
+    let ranked: Vec<HomeMission> = []
+    for m in out { if m.needs_user { ranked.push(m.clone()) } }
+    for m in out { if !m.needs_user && m.is_busy { ranked.push(m.clone()) } }
+    for m in out { if !m.needs_user && !m.is_busy { ranked.push(m.clone()) } }
+    ranked
+}
+
 /// Finds the nearest surviving item after `key` in `was` (falling back to before, then first in `now_keys`).
 priv fn next_surviving(was: Vec<str>, now_keys: Vec<str>, key: str) -> str {
     if now_keys.is_empty() { return "" }
@@ -737,6 +900,7 @@ priv fn Home.pick_key(mut s: Home, key: str) {
     s.pane = kit.Scroll.new([GUESS])
     if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
     s.order_photos()
+    s.sync_plan_pages()
 }
 
 pub fn Home.relist(mut s: Home) {
@@ -772,6 +936,11 @@ pub fn Home.relist(mut s: Home) {
         lines.push(.Heading { title: "Needs You", count: needs.len() })
         for key in needs { lines.push(.Need(key.clone())) }
     }
+    let active_m = s.active_missions()
+    if !active_m.is_empty() {
+        lines.push(.Heading { title: "Missions in Progress", count: active_m.len() })
+        for m in active_m { lines.push(.Mission { board: m.board, mission: m.id }) }
+    }
     let going = s.going()
     if !going.is_empty() { lines.push(.Heading { title: "Still Going", count: going.len() }) }
     for (board, _) in s.going_by_board() { lines.push(.Going(board)) }
@@ -789,6 +958,7 @@ pub fn Home.relist(mut s: Home) {
     let active_cards: Vec<base.Id<base.of.Card>> = []
     let active_pulls: Vec<str> = []
     let active_threads: Vec<base.TextId<base.of.Thread>> = []
+    let active_canvases: Vec<base.TextId<base.of.Canvas>> = []
     for item in s.needs.items {
         if !item.waits(s.now) { continue }
         if s.card_id_of(item) is .Some(cid) && !active_cards.contains(cid) { active_cards.push(cid) }
@@ -799,7 +969,11 @@ pub fn Home.relist(mut s: Home) {
             if !active_pulls.contains(pk) { active_pulls.push(pk) }
         }
         if s.thread_for(item) is .Some(tid) && !active_threads.any({ seen => data.same_thread(seen, tid) }) { active_threads.push(tid) }
+        if item.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) && mrow.mission.canvas_id is .Some(cid) && !active_canvases.contains(cid) {
+            active_canvases.push(cid.clone())
+        }
     }
+    s.plan_pages.retain(active_canvases)
     s.cards.retain({ cp => active_cards.contains(cp.card.id) })
     s.pulls.retain({ pp => active_pulls.contains(data.pull_key(pp.pull.url)) })
     s.pull_photos.retain({ pp => active_pulls.contains(data.pull_key(pp.url)) })
@@ -812,6 +986,7 @@ pub fn Home.relist(mut s: Home) {
         s.desk_tab = .Overview
     }
     s.order_photos()
+    s.sync_plan_pages()
 }
 
 // Where things are.
@@ -819,6 +994,7 @@ pub fn Home.relist(mut s: Home) {
 fn line_key(line: Line) -> str {
     match line {
         .Heading { title, .. } => "heading-$title", .Need(key) => key.clone()
+        .Mission { mission, .. } => "mission-${mission.text()}"
         .Cleared => "cleared", .Going(board) => "going-${board.text()}"
     }
 }
@@ -836,7 +1012,7 @@ fn Home.desk_whole_id(s: Home, key: str) -> ui.Id { s.pane_id().child("rows").ch
 fn Home.asked(_s: Home, item: data.ActionItem) -> Option<screens.sent.Ask> {
     match item.what {
         .Question { .. } | .Seat { .. } => screens.sent.question_ask(item.what)
-        .Inbox(one) => {
+        .Inbox { item: one, .. } => {
             let pick: Option<u64> = if one.pick is .Some(at) { .Some(at.to_u64()) } else { .None }
             let choices: Vec<kit.Choice> = [kit.Choice { text: one.options[i].value.label.clone(), title: one.options[i].value.label.clone(), detail: one.options[i].value.detail.clone() ?? "", recommended: pick == .Some(i) } for i in 0..one.options.len()]
             .Some(screens.sent.Ask { id: one.id.text.clone(), choices, hint: "Or reply in your own words…" })
@@ -849,10 +1025,11 @@ fn Home.asked(_s: Home, item: data.ActionItem) -> Option<screens.sent.Ask> {
 fn place_of(item: data.ActionItem) -> Place {
     match item.what {
         .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) }
-        .Inbox(one) => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
+        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
         .Seat { seat, .. } => if item.board_id is .Some(board) { match seat { .MissionMate(mission) => .Mission { board, mission }, _ => .Seat { board, seat } } } else { .Page { url: "" } }
         .Review { url, .. } => .Pull { url: url.clone() }
+        .Gate { gate, .. } => .Board(gate.board)
     }
 }
 
@@ -870,7 +1047,14 @@ priv fn Home.asks(mut s: Home, key: str, command: data.Command, ask: str = "", s
 pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bool {
     let sum_req = s.summarizing.find({ one => one.0 == n })
     s.summarizing.retain({ one => one.0 != n })
+    let rerun_req = s.rerunning.find({ one => one.0 == n })
+    s.rerunning.retain({ one => one.0 != n })
     let .Some(it) = s.sent.went(n, how) else {
+        if rerun_req is .Some((_, rkey)) {
+            s.sent.news(rkey)
+            s.outs.push(.Say { text: "The failed jobs run again." })
+            return false
+        }
         if sum_req is .Some((_, pk, req_head)) {
             s.sent.news("summary-$pk")
             if !notes.is_empty() && !notes[0].trim().is_empty() {
@@ -882,7 +1066,7 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bo
         }
         return false
     }
-    if sum_req.is_some() {
+    if sum_req.is_some() || rerun_req.is_some() || it.key.starts_with("reset-card-") {
         s.outs.push(.Say { text: it.why })
         return true
     }
@@ -892,6 +1076,7 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bo
     }
     // If an optimistic auto-advance moved away from an item whose command failed, bring it back so the user sees why.
     if s.item(it.key).is_some() { s.picked_going = .None; s.pick_key(it.key) }
+    if it.stale { s.outs.push(.Refresh) }
     s.outs.push(.Say { text: it.why })
     true
 }
@@ -907,6 +1092,7 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 s.pick_key(key)
                 s.is_typing = false
                 s.order_photos()
+                s.sync_plan_pages()
             }
         }
         .SelectGoing { board } => {
@@ -924,12 +1110,14 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
             s.picked_going = .None
             s.is_typing = false
             s.order_photos()
+            s.sync_plan_pages()
         }
         .Step { down } => {
             s.pending_focus = .None
             s.picked_going = .None
             s.step(down, mut cmds)
             s.order_photos()
+            s.sync_plan_pages()
         }
         .FocusDesk => s.focus_desk(mut cmds)
         .FocusQueue => {
@@ -948,6 +1136,12 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .ApprovePull { key, url } => { s.pending_focus = .None; s.approve_pull(key, url) }
         .MergePull { key, url } => { s.pending_focus = .None; s.merge_pull(key, url) }
         .SummarizePull { url } => { s.pending_focus = .None; s.summarize_pull(url) }
+        .RerunFailed { key, pull, check } => {
+            s.pending_focus = .None
+            if s.asks(key, .Pull(.Act { pull: pull.clone(), act: .RerunFailed { check: check.clone() } })) is .Some(n) {
+                s.rerunning.push((n, key))
+            }
+        }
         .Picture { path, image, w, h } => s.pictured(path, image, w, h)
         .OpenPullPhoto { path } => s.opens_pull_photo(path)
         .PickDeskTab { tab } => {
@@ -987,6 +1181,20 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
         .ToggleCheck { key, ix } => {
             if s.is_checked(key, ix) { s.checked.retain({ one => !(one.0 == key && one.1 == ix) }) }
             else { s.checked.push((key.clone(), ix)) }
+        }
+        .PlanPage(card_in) => {
+            if card_in.what is .Open {
+                let found = s.needs.items.find({ item =>
+                    item.what.plan_mission_id() is .Some(mid)
+                        && s.mission_of(mid) is .Some(mrow) && s.plan_canvas_key(mrow) == .Some(card_in.key.clone())
+                })
+                let target: Option<data.ActionItem> = if found.is_some() { found } else { s.selected_item() }
+                if target is .Some(item) && is_plan_approval(item) {
+                    s.outs.push(.Show(place_of(item)))
+                }
+            } else {
+                s.plan_pages.on(mut s.pages, card_in)
+            }
         }
         .Do { key, act } => { s.pending_focus = .None; s.does(key, act) }
         .Form { key, ask, what } => { s.pending_focus = .None; s.heard(key, ask, move what) }
@@ -1030,7 +1238,7 @@ priv fn Home.focus_desk(mut s: Home, mut cmds: ui.Cmds<In>) {
 priv fn Home.does(mut s: Home, key: str, act: screens.sent.Act) {
     let .Some(item) = s.item(key) else { return }
     let .Some(command) = screens.sent.command_of(act, item.what) else { return }
-    if s.asks(key, command).is_some() { s.advance_after(key) }
+    if s.asks(key, command).is_some() && !(item.what is .Gate { .. }) { s.advance_after(key) }
 }
 
 /// Whether `page` can be merged cleanly without admin bypass.
@@ -1097,7 +1305,7 @@ priv fn words_of(said: screens.sent.Said) -> str { if said.picked.is_empty() { s
 priv fn Home.answers(mut s: Home, item: data.ActionItem, ask: screens.sent.Ask, said: screens.sent.Said) {
     let command: data.Command = match item.what {
         .Question { .. } | .Seat { .. } => if screens.sent.answer_of(item.what, said, ask.id) is .Some(answer) { answer } else { return }
-        .Inbox(one) => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words_of(said), on_own: false }) } else { return }
+        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words_of(said), on_own: false }) } else { return }
         .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
         _ => return
     }
@@ -1131,6 +1339,7 @@ pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     if split != s.was_split {
         s.was_split = split
         s.list.kept = .None
+        s.sync_plan_pages()
         return true
     }
     let typing = kit.has_focus_in(w, s.at) && is_field_focused(w)
