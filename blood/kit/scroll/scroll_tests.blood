@@ -443,14 +443,19 @@ test "a list that listens for presses on its rows hears nothing of a click besid
     }
 }
 
-test "measured tracks the viewport's cross-axis size for both directions and flags a resize" {
+test "measured tracks the viewport's cross-axis size and only requests a relayout when tracks_cross is enabled" {
     let fresh = Scroll.new([40.0f32])
     assert fresh.cross() == 0.0
     let (a, w) = opened(5)
     assert a.down.cross() == 300.0 && a.aside.cross() == HIGH
-    // Resizing the window updates `aside.cross()` (height) and returns true once from `measured`.
+    // By default (`tracks_cross == false`), resizing updates `aside.cross()` without forcing an extra draw frame.
     w.input_with(mut a, .Resize { width: 600.0, height: 520.0 }, view, { _, move _m, move cmds => cmds })
     let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, view)
-    assert a.aside.measured(w, across_id()) && a.aside.cross() == 520.0
+    assert !a.aside.measured(w, across_id()) && a.aside.cross() == 520.0
+    // When `tracks_cross` is opted in, a cross-axis resize flags one relayout and then settles.
+    a.aside.tracks_cross = true
+    w.input_with(mut a, .Resize { width: 600.0, height: 600.0 }, view, { _, move _m, move cmds => cmds })
+    let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, view)
+    assert a.aside.measured(w, across_id()) && a.aside.cross() == 600.0
     assert !a.aside.measured(w, across_id())
 }

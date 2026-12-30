@@ -35,7 +35,11 @@ struct PullDiff {
     list: kit.Scroll
 }
 
-fn PullDiff.new() -> PullDiff { PullDiff { list: kit.Scroll.new([]) } }
+fn PullDiff.new() -> PullDiff {
+    let list = kit.Scroll.new([])
+    list.tracks_cross = true
+    PullDiff { list }
+}
 
 /// Parses a unified diff patch via Blood's `diff.patch_rows` (`kit.code.parse_patch`).
 pub fn parse_diff_patch(patch: str) -> Vec<kit.code.DiffLine> { kit.code.parse_patch(patch) }

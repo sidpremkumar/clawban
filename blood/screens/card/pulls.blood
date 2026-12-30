@@ -22,7 +22,11 @@ struct Pulls {
     /// How wide the layout made it.
     room: f32 = 300.0
 }
-fn Pulls.new() -> Pulls { Pulls { list: kit.Scroll.new([]) } }
+fn Pulls.new() -> Pulls {
+    let list = kit.Scroll.new([])
+    list.tracks_cross = true
+    Pulls { list }
+}
 
 /// The page has these now. A filter that nothing passes any more goes, and few need no search.
 fn Pulls.take(mut p: Pulls, pulls: Vec<data.Pull>) {
@@ -41,7 +45,9 @@ priv fn Pulls.guesses(p: Pulls) -> Vec<f32> { [ROW for _ in 0..p.found.len()] }
 /// Another filter or search begins at the top.
 priv fn Pulls.find(mut p: Pulls) {
     p.found = screens.pick.found(p.all, p.filter, p.query.value)
-    p.list = kit.Scroll.new(p.guesses())
+    let list = kit.Scroll.new(p.guesses())
+    list.tracks_cross = true
+    p.list = list
 }
 
 priv fn Pulls.is_narrowed(p: Pulls) -> bool { p.filter != .All || p.query.value.trim() != "" }

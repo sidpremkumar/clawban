@@ -71,6 +71,9 @@ pub struct Scroll {
     going: Option<u64> = .None
     /// How much of the view shows what comes after the control that Tab went to. More of it where long texts lie between two controls.
     pub peek: f32 = PEEK
+    /// When true, `measured` requests a relayout if the cross-axis viewport size (`cross()`) changes by more than 1 pt.
+    /// Leave false unless row layout or sibling controls read `cross()`, so panel-edge drags stay single-frame.
+    pub tracks_cross: bool = false
     priv list: ui.VList
     /// How far past an end it was pulled: below zero at the start.
     priv pulled: f32 = 0.0
