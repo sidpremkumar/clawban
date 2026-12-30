@@ -883,77 +883,32 @@ priv fn mission_progress(stages: u64, merged: u64, cards: u64, done: u64) -> str
     else { "" }
 }
 
-priv fn home_mission_from_row(board: base.Id<base.of.Board>, board_name: str, row: data.MissionRow, summary: Option<data.BoardMission>) -> HomeMission {
+priv fn home_mission_from_row(board: base.Id<base.of.Board>, board_name: str, row: data.MissionRow, summary: Option<data.BoardMission>, cards: [data.CardRow]) -> HomeMission {
     let m: view data.Mission = row.mission
     let all = row.stages.len()
     let merged = row.stages.count({ one => one.stands == .Merged })
     let working = row.stages.count({ one => one.stands == .Working })
-    let pr_open = row.stages.count({ one => one.stands == .PrOpen })
     let summary_working = summary is .Some(bm) && bm.working
     let summary_needs = summary is .Some(bm) && bm.needs_user
-    let (status, needs_user, is_busy): (str, bool, bool) = if m.phase.is_started() && !m.questions.is_empty() {
-        let n = m.questions.len()
-        (if n == 1 { "1 decision waits for you" } else { "$n decisions wait for you" }, true, false)
-    } else if m.phase is .Build | .Checks && m.waiting_change().is_some() {
-        ("Plan change awaits approval", true, false)
-    } else {
-        match m.phase {
-            .Proposed => ("Proposed — ready to plan", true, false)
-            .Planning => if summary_working { ("Planning…", false, true) } else { ("Planning", summary_needs, false) }
-            .Approve => {
-                if row.verdict == .Some(.Blocked) { ("Plan blocked by review", true, false) }
-                else if row.may_approve() { ("Plan ready to approve", true, false) }
-                else if row.in_review() { ("Reviewing plan…", false, true) }
-                else if row.verdict == .Some(.NeedsWork) { ("Review asks for changes", true, false) }
-                else { ("Awaiting approval", true, false) }
-            }
-            .Build => {
-                let cont_msg = ""
-                for one in row.next {
-                    if one is .Continue { wave, stages, .. } {
-                        let what = if stages.len() == 1 { stages[0].clone() } else { "Wave $wave" }
-                        cont_msg = "$what ready to continue"
-                        break
-                    }
-                }
-                if cont_msg != "" {
-                    (cont_msg, true, false)
-                } else if all > 0 && merged == all {
-                    ("All stages merged — closing checks next", false, true)
-                } else if working > 0 {
-                    ("${kit.counted(working, "agent")} building · $merged of $all merged", false, true)
-                } else if pr_open > 0 {
-                    ("${kit.counted(pr_open, "PR")} open · $merged of $all merged", true, false)
-                } else if all > 0 {
-                    ("$merged of $all stages merged", summary_needs, summary_working)
-                } else if row.cards > 0 {
-                    ("${row.done} of ${row.cards} cards done", summary_needs, summary_working)
-                } else {
-                    ("Building", summary_needs, summary_working)
-                }
-            }
-            .Checks => {
-                if m.checks.any({ one => one.value.state == .Failed }) { ("Closing check failed", true, false) }
-                else if m.checks.len() >= 2 && m.checks.all({ one => one.value.state == .Passed }) { ("Closing checks passed — ready to finish", true, false) }
-                else { ("Running closing checks…", false, true) }
-            }
-            .Done => ("Done", false, false)
-            .Cancelled => ("Cancelled", false, false)
-        }
-    }
+    let lead: data.Lead = if summary_working { .Works } else if m.is_blocked() && summary_needs { .Rests } else { .Unknown }
+    let now = row.now_with(.None, lead, cards)
     HomeMission {
-        board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: m.phase_label()
-        status, progress: mission_progress(all, merged, row.cards.to_u64(), row.done.to_u64())
-        needs_user: needs_user || summary_needs, is_busy: is_busy || working > 0 || summary_working
+        board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: row.phase_label()
+        status: now.title, progress: mission_progress(all, merged, row.cards.to_u64(), row.done.to_u64())
+        needs_user: now.who == .You || summary_needs, is_busy: now.is_busy || working > 0 || summary_working
     }
+}
+
+priv fn Home.board_agents(s: Home, board: base.Id<base.of.Board>) -> Vec<data.CardRow> {
+    [c.clone() for c in s.boards.agents if c.board == board]
 }
 
 priv fn home_mission_from_summary(board: base.Id<base.of.Board>, board_name: str, m: data.BoardMission) -> HomeMission {
     let status: str = match m.phase {
-        .Proposed => "Proposed — ready to plan"
+        .Proposed => "Proposed"
         .Planning => if m.needs_user { "Waiting on your decision" } else if m.working { "Planning…" } else { "Planning" }
-        .Approve => if m.needs_user { "Plan ready to approve" } else { "Reviewing plan…" }
-        .Build => if m.stages > 0 { "${m.merged} of ${m.stages} stages merged" } else if m.cards > 0 { "${m.done} of ${m.cards} cards done" } else { "Building" }
+        .Approve => if m.needs_user { "The plan is ready for you" } else { "The minion reviews the plan" }
+        .Build => if m.stages > 0 { "${m.merged} of ${m.stages} stages merged" } else if m.cards > 0 { "${m.done} of ${m.cards} cards done" } else { "It is being built" }
         .Checks => if m.needs_user { "Closing checks need attention" } else { "Running closing checks…" }
         .Done => "Done"
         .Cancelled => "Cancelled"
@@ -973,10 +928,11 @@ pub fn Home.active_missions(s: Home) -> Vec<HomeMission> {
         if b.completed { continue }
         if s.is_open && s.filter_board is .Some(bid) && b.id != bid { continue }
         if s.missions.find({ pair => pair.0 == b.id }) is .Some((_, rows)) {
+            let cards = s.board_agents(b.id)
             for row in rows {
                 if !row.mission.phase.is_open() { continue }
                 let summary = b.missions.find({ bm => bm.id == row.mission.id })
-                let hm = home_mission_from_row(b.id, b.name, row, summary)
+                let hm = home_mission_from_row(b.id, b.name, row, summary, cards)
                 seen.push(hm.id)
                 out.push(hm)
             }
@@ -993,10 +949,11 @@ pub fn Home.active_missions(s: Home) -> Vec<HomeMission> {
         for (bid, rows) in s.missions {
             if s.is_open && s.filter_board is .Some(fb) && bid != fb { continue }
             let bname = s.name_of(bid)
+            let cards = s.board_agents(bid)
             for row in rows {
                 if !row.mission.phase.is_open() || seen.contains(row.mission.id) { continue }
                 seen.push(row.mission.id)
-                out.push(home_mission_from_row(bid, bname, row, .None))
+                out.push(home_mission_from_row(bid, bname, row, .None, cards))
             }
         }
     }

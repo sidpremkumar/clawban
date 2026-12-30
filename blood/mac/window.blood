@@ -601,13 +601,7 @@ fn Window.heed(mut w: Window) {
 /// Resets the chosen route to its default landing state, whether navigating from elsewhere or re-clicking the current route.
 fn Window.land_on(mut w: Window, on: sidebar.On) {
     w.heads(.None)
-    w.tryit.full = false
-    if w.diagnosing.is_open() { w.diagnosing.open.clear() }
-    if !(on is .Workshop) && w.workshop.return_ctx.retracted {
-        w.side.hidden = !w.workshop.return_ctx.restore_sidebar
-        w.workshop.return_ctx.retracted = false
-        w.workshop.taking_over = .None
-    }
+    w.leave_special_views(on is .Workshop)
     match on {
         .Home => w.land_home()
         .Work => w.work.screen.land()
@@ -649,10 +643,11 @@ priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
     }
 }
 
-priv fn Window.leave_special_views(mut w: Window) {
+/// Exits fullscreen Try-It, closes Diagnostics, and restores the sidebar when leaving Workshop (`!keep_workshop`).
+fn Window.leave_special_views(mut w: Window, keep_workshop: bool = false) {
     w.tryit.full = false
     if w.diagnosing.is_open() { w.diagnosing.open.clear() }
-    if w.workshop.return_ctx.retracted {
+    if !keep_workshop && w.workshop.return_ctx.retracted {
         w.side.hidden = !w.workshop.return_ctx.restore_sidebar
         w.workshop.return_ctx.retracted = false
         w.workshop.taking_over = .None

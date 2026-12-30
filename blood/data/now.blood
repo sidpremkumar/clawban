@@ -64,8 +64,23 @@ pub fn Mission.lead_in(m: Mission, seats: Vec<SeatRow>, has_captain: bool) -> Le
 /// The first change to its plan that the user hasn't decided on.
 pub fn Mission.waiting_change(m: Mission) -> Option<Amendment> { if m.amendments.find({ one => one.value.status == .Pending }) is .Some(one) { .Some(one.value.clone()) } else { .None } }
 
+/// The phase as the user sees it for a live mission row: a plan waiting on the minion's review is in Review, not Approve.
+pub fn MissionRow.phase_label(row: MissionRow) -> str {
+    if row.in_review() { "Review" } else { row.mission.phase_label() }
+}
+
 /// `page` is the mission's board, and `lead` what `lead_of` says or somebody knows better.
 pub fn MissionRow.now(row: MissionRow, page: BoardPage, lead: Lead) -> MissionNow {
+    row.now_in(page.cards, page.board.minion.is_some(), lead)
+}
+
+/// Like `MissionRow.now`, when a caller may not have the full `BoardPage` loaded (such as Home).
+/// `cards` provides known card rows (for open PR draft/check status) when `page` is `.None`.
+pub fn MissionRow.now_with(row: MissionRow, page: Option<BoardPage>, lead: Lead, cards: [CardRow] = []) -> MissionNow {
+    if page is .Some(bp) { row.now_in(bp.cards, bp.board.minion.is_some(), lead) } else { row.now_in(cards, false, lead) }
+}
+
+priv fn MissionRow.now_in(row: MissionRow, cards: [CardRow], has_minion: bool, lead: Lead) -> MissionNow {
     let m: view Mission = row.mission
     let who = if m.has_mate() || lead is .Starting { "The mate" } else { "The board's captain" }
     if m.phase.is_started() {
@@ -78,9 +93,9 @@ pub fn MissionRow.now(row: MissionRow, page: BoardPage, lead: Lead) -> MissionNo
     match m.phase {
         .Proposed => MissionNow { title: "Proposed", about: "Nothing starts until you say so.", who: .You, next: .Some(.Plan) }
         .Planning => planning(who, lead)
-        .Approve => row.approving(page, who, lead)
-        .Build => row.building(page, who, lead)
-        .Checks => row.checking(page)
+        .Approve => row.approving(who, lead)
+        .Build => row.building(cards, has_minion, who, lead)
+        .Checks => row.checking(has_minion)
         .Done => MissionNow { title: "Done", about: "Nothing more happens here. If something is left to do, take it back.", who: .Nobody }
         .Cancelled => MissionNow { title: "Cancelled", about: "Nothing more happens here.", who: .Nobody }
     }
@@ -105,7 +120,7 @@ pub fn MissionRow.in_review(row: MissionRow) -> bool {
     row.mission.phase == .Approve && row.next.contains(.ApproveAnyway) && !row.may_approve() && (row.verdict ?? .Pass) == .Pass
 }
 
-priv fn MissionRow.approving(row: MissionRow, page: BoardPage, who: str, lead: Lead) -> MissionNow {
+priv fn MissionRow.approving(row: MissionRow, who: str, lead: Lead) -> MissionNow {
     let m: view Mission = row.mission
     let may = row.may_approve()
     if row.verdict is .Some(verdict) && verdict != .Pass {
@@ -132,15 +147,15 @@ priv fn MissionRow.approving(row: MissionRow, page: BoardPage, who: str, lead: L
 }
 
 /// The open pull requests of its stages that are ready for the user to look at and merge, in stage order.
-pub fn MissionRow.waiting_pulls(row: MissionRow, page: BoardPage) -> Vec<WaitingPull> { row.open_pulls(page).1 }
+pub fn MissionRow.waiting_pulls(row: MissionRow, page: BoardPage) -> Vec<WaitingPull> { row.open_pulls(page.cards).1 }
 
 /// The open-PR stages that aren't ready yet, and every open pull request that nothing holds up.
-priv fn MissionRow.open_pulls(row: MissionRow, page: BoardPage) -> (u64, Vec<WaitingPull>) {
+priv fn MissionRow.open_pulls(row: MissionRow, cards: [CardRow]) -> (u64, Vec<WaitingPull>) {
     let (unready, ready): (u64, Vec<WaitingPull>) = (0, [])
     for one in row.stages {
         if one.stands != .PrOpen { continue }
         let found = false
-        for card in page.cards { if one.stage.card_id == .Some(card.id) { for pull in card.pulls {
+        for card in cards { if one.stage.card_id == .Some(card.id) { for pull in card.pulls {
             if pull.state == .Open && !pull.draft && !(pull.checks is .Failing | .Pending) {
                 found = true
                 let key = pull_key(pull.url)
@@ -166,7 +181,7 @@ priv fn MissionRow.open_pulls(row: MissionRow, page: BoardPage) -> (u64, Vec<Wai
     (unready, ready)
 }
 
-priv fn MissionRow.building(row: MissionRow, page: BoardPage, who: str, lead: Lead) -> MissionNow {
+priv fn MissionRow.building(row: MissionRow, cards: [CardRow], has_minion: bool, who: str, lead: Lead) -> MissionNow {
     for one in row.next { if one is .Continue { wave, stages, .. } {
         let what = if stages.len() == 1 { stages[0].clone() } else { "Wave $wave" }
         return MissionNow { title: "$what waits for your go", about: "The work before it is there to look at.", who: .You, next: .Some(.Continue) }
@@ -174,8 +189,8 @@ priv fn MissionRow.building(row: MissionRow, page: BoardPage, who: str, lead: Le
     let all = row.stages.len()
     let merged = row.stages.filter({ one => one.stands == .Merged }).len()
     let working = row.stages.filter({ one => one.stands == .Working }).len()
-    if all > 0 && merged == all { return MissionNow { title: "Everything is merged", about: "The closing checks come next, by themselves.", who: if page.board.minion.is_some() { .Minion } else { .Mate }, is_busy: true } }
-    let (unready, ready) = row.open_pulls(page)
+    if all > 0 && merged == all { return MissionNow { title: "Everything is merged", about: "The closing checks come next, by themselves.", who: if has_minion { .Minion } else { .Mate }, is_busy: true } }
+    let (unready, ready) = row.open_pulls(cards)
     let waiting = ready.len()
     let so_far = "$merged of $all stages merged."
     let next: Option<NextStep> = if waiting > 0 { .Some(.Look { pulls: ready.clone() }) } else { .None }
@@ -208,13 +223,12 @@ priv fn MissionRow.building(row: MissionRow, page: BoardPage, who: str, lead: Le
     MissionNow { title: "The next stage is starting", about: "$so_far $who puts an agent on it. You don't have to do anything.", who: .Mate, is_busy: true }
 }
 
-priv fn MissionRow.checking(row: MissionRow, page: BoardPage) -> MissionNow {
+priv fn MissionRow.checking(row: MissionRow, is_minions: bool) -> MissionNow {
     let checks: view Vec<json.Kept<Check>> = row.mission.checks
     if checks.any({ one => one.value.state == .Failed }) { return MissionNow {
         title: "A closing check found something", about: "The fixes are proposed as new cards. Once they are merged, run the checks again.", who: .You, next: if row.next.contains(.Rerun) { .Some(.Rerun) } else { .None }
     } }
     if checks.len() >= 2 && checks.all({ one => one.value.state == .Passed }) { return MissionNow { title: "The closing checks passed", about: "Mark the mission as done when you are.", who: .You, next: .Some(.MarkDone) } }
-    let is_minions = page.board.minion.is_some()
     let by = if is_minions { "The minion" } else { "The mate" }
     MissionNow {
         title: if row.mission.check_requested_at.is_none() { "The closing checks are starting" } else { "$by runs the closing checks" }, who: if is_minions { .Minion } else { .Mate }, is_busy: true

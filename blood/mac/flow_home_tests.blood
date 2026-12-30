@@ -659,7 +659,7 @@ test "Home Missions in Progress and nested sidebar missions jump straight to wor
         ]
     }
     r.brings(.Missions(board_id), .Missions(mpage.clone()))
-    assert r.says("Missions in Progress") && r.says("Lighthouse sweep") && r.says("1 agent building · 1 of 2 merged")
+    assert r.says("Missions in Progress") && r.says("Lighthouse sweep") && r.says("An agent is building")
 
     // Clicking the mission row on Home opens its Shipping Yard workbench and highlights it in the sidebar.
     r.hear(.Home { what: .Show(.MissionBench { board: board_id, mission: mission_id }) })
@@ -679,4 +679,15 @@ test "Home Missions in Progress and nested sidebar missions jump straight to wor
     // Clicking the nested mission directly in the sidebar opens its workbench in Shipping Yard.
     r.hear(.Side { what: .Give(.Mission { board: board_id, mission: mission_id }) })
     assert r.a.window.side.on == .Board(board_id) && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
+
+    // Work's mission jump shares `open_mission_bench` too (closing Try-It / restoring Workshop sidebar and opening workbench).
+    r.goes(.Work)
+    r.a.window.tryit.full = true
+    r.a.window.workshop.return_ctx.retracted = true
+    r.a.window.workshop.return_ctx.restore_sidebar = true
+    r.a.window.side.hidden = true
+    r.hear(.Work { what: .Show(.Mission { board: board_id, mission: mission_id }) })
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && !r.a.window.tryit.full && !r.a.window.side.hidden && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
 }

@@ -75,10 +75,7 @@ priv fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
         // The workbench is a mission's home.
-        .Mission { board, mission } => {
-            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
-            w.missions.to_bench = true
-        }
+        .Mission { board, mission } => w.open_mission_bench(board, mission)
         .Captain(board) => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
         .Page { url } => w.open_web(url)
     }

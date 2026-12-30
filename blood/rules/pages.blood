@@ -120,18 +120,6 @@ priv fn is_done_column(board: data.Board, column: base.Id<base.of.Column>) -> bo
     board.columns[i].value.role == .Done
 }
 
-priv fn card_is_merged(card: data.Card, known: Map<str, data.Pull>) -> bool {
-    let .Some(agent) = card.agent else { return false }
-    for pull in agent.value.pull_requests {
-        if known.lookup(data.pull_key(pull.value.url)) is .Some(live) {
-            if live.state == .Merged { return true }
-        } else if pull.value.state == .Some(.Merged) {
-            return true
-        }
-    }
-    false
-}
-
 /// Open missions on `board`, in board order, with progress and active/waiting flags for the sidebar and Home.
 priv fn board_missions(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Turn)>, known: Map<str, data.Pull>, seen: data.Seen) -> Vec<data.BoardMission> {
     let .Some(list) = boards.missions.lookup(board.id.text()) else { return [] }
@@ -155,7 +143,7 @@ priv fn board_missions(boards: data.Workspace, board: data.Board, turns: Vec<(u6
             let .Some(cid) = stage.value.card_id else { continue }
             for (i, _) in turns {
                 let card: view data.Card = boards.cards[i].value
-                if card.id == cid && (is_done_column(board, card.column_id) || card_is_merged(card, known)) {
+                if card.id == cid && (is_done_column(board, card.column_id) || (card.agent is .Some(agent) && agent.value.is_all_merged_with(known))) {
                     merged += 1
                     break
                 }
