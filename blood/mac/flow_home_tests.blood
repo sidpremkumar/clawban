@@ -849,3 +849,85 @@ test "Home opens Live Thread First for card-linked Inbox decisions with pinned a
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 == .Inbox(.Answer { board: board_id, item: item.id, answer: "Header chips", on_own: false })
 }
+
+test "sibling board-routing paths (goes_to, follow, go_direct, memory source, column inbox, and Home clawban:// links) clear stale chats and reveal items" {
+    let r = homely()
+    let board_id = samples.pier()
+    let card_id = samples.id<base.of.Card>(0x73)
+    let mission_id = samples.id<base.of.Mission>(0xE5)
+    let cap_tid = base.TextId<base.of.Thread> { text: "t-sib-cap" }
+    let min_tid = base.TextId<base.of.Thread> { text: "t-sib-min" }
+    let mate_tid = base.TextId<base.of.Thread> { text: "t-sib-mate" }
+    let mrow = data.MissionRow {
+        done: 0
+        mission: data.Mission {
+            id: mission_id, title: "Blood Cluster", goal: "Sync", phase: .Build
+            mate: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: mate_tid.clone(), runtime: .Some(.T3) }))
+        }
+    }
+    let bpage = data.BoardPage {
+        board: data.Board {
+            id: board_id, name: "Harbour", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: cap_tid.clone(), runtime: .Some(.T3) }))
+            minion: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: min_tid.clone(), runtime: .Some(.T3) }))
+        }
+        cards: [data.CardRow { id: card_id, board: board_id, column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Work card", agent: .Some(.Waiting), thread: .Some(base.TextId { text: "t-sib-card" }), can_chat: true, runtime: .Some(.T3) }]
+    }
+    let mpage = data.MissionsPage { missions: [mrow] }
+    let ib_item = data.InboxItem { id: base.TextId { text: "ib-sib" }, kind: .Decision, created_at: samples.FLOW_NOW, summary: "Sibling choice", detail: "Expanded detail text" }
+    let ib_rows: Vec<data.InboxRow> = [data.InboxRow { board: board_id, item: ib_item.clone(), needs_user: true }]
+
+    // 1. Window.goes_to(.Seat(.MissionMate)) opens workbench AND unfolds the mate's chat (PRRT_kwDOWHFSrc7KoXNa).
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.a.window.goes_to(.Seat { board: board_id, seat: .MissionMate(mission_id) })
+    r.hear(.Minute)
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id) && !r.a.window.missions.screen.hides_chat()
+
+    // 2. Window.goes_to(.Gate) opens board Inbox beside Captain and clears stale mission (PRRT_kwDOWHFSrc7KoXNe).
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.a.window.goes_to(.Gate { board: board_id })
+    r.hear(.Minute)
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.place == .Inbox && r.a.window.panel.left.mission.is_none() && r.a.window.panel.talk() == .Some(cap_tid.clone())
+
+    // 3. Window.follow("clawban://board/<id>/inbox") clears stale mission chat (PRRT_kwDOWHFSrc7KoXNn).
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.hear(.Link { url: "clawban://board/${board_id.text()}/inbox" })
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.place == .Inbox && r.a.window.panel.left.mission.is_none() && r.a.window.panel.talk() == .Some(cap_tid.clone())
+
+    // 4. Window.go_direct on .Inbox clears stale mission and reveals to.item, and on .Thread clears stale mission (PRRT_kwDOWHFSrc7KoXNn).
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.a.window.go_direct(Opens { at: .Some(.Inbox(board_id)), board: .Some(board_id), item: "ib-sib" })
+    r.hear(.Minute)
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    r.brings(.Inbox(.Some(board_id)), .Inbox(ib_rows.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.place == .Inbox && r.a.window.panel.left.mission.is_none() && r.a.window.panel.talk() == .Some(min_tid.clone())
+    assert r.says("Expanded detail text")
+
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.a.window.go_direct(Opens { at: .Some(.Thread(cap_tid.clone())), board: .Some(board_id) })
+    r.hear(.Minute)
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.left.mission.is_none() && r.a.window.panel.talk() == .Some(cap_tid.clone())
+
+    // 5. Window.heed_column(.Go(.Inbox)) clears stale mission chat (PRRT_kwDOWHFSrc7KoXNn).
+    leave_on_stale_mission(mut r, board_id, mission_id, mate_tid, bpage, mpage)
+    r.a.window.work.screen.project = .Some(board_id)
+    r.a.window.heed_column(.Go(.Inbox))
+    r.hear(.Minute)
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.panel.place == .Inbox && r.a.window.panel.left.mission.is_none() && r.a.window.panel.talk() == .Some(cap_tid.clone())
+
+    // 6. Home Overview clawban:// link navigates in-app via Window.follow (PRRT_kwDOWHFSrc7KoXNs).
+    r.goes(.Home)
+    r.hear(.Home { what: .Show(.Link { url: "clawban://card/${card_id.text()}" }) })
+    assert r.a.window.goal == .Some(.Card(card_id))
+}

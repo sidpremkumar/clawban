@@ -153,7 +153,7 @@ pub fn Home.prepare(mut s: Home, t: kit.Theme, measure: |str, ui.Font| -> f32) {
             }
         }
         if item.what is .Inbox { item: one, .. } {
-            let detail = inbox_detail_of(one)
+            let detail = one.extra_detail()
             if !detail.is_empty() {
                 want.push(("inbox-detail-$key", detail, wide))
             }
@@ -183,30 +183,24 @@ fn Home.slide_doc(mut s: Home, cache_key: str, x: f32, y: f32, by: f32) {
     }
 }
 
-priv fn link_at(links: [str], link: u32) -> str {
-    if link > 0 && link.to_u64() <= links.len() { links[link.to_u64() - 1].clone() } else { "" }
-}
-
-priv fn code_at(l: kit.text.Laid, pane: u32) -> str {
-    if pane > 0 && pane.to_u64() <= l.panes.len() {
-        if l.panes[pane.to_u64() - 1].code is .Some(r) { return l.text[r.from..r.to].clone() }
-    }
-    ""
+/// Resolves a Markdown link in Home Overview to either an external web page or an in-app `clawban://` link.
+priv fn doc_link_place(url: str) -> Option<Place> {
+    if base.is_web(url) { .Some(.Page { url: url.clone() }) }
+    else if kit.text.AppLink.parse(url) is .Some(_) { .Some(.Link { url: url.clone() }) }
+    else { .None }
 }
 
 priv fn hears_doc_input(cache_key: str, l: kit.text.Laid, e: ui.InputEvent) -> ui.Reply<In> {
-    match e.kind {
-        .Down { button: .Left, .. } => {
-            let link = l.link_under(e.x, e.y)
-            if link > 0 {
-                let url = link_at(l.links, link)
-                if base.is_web(url) { return .Send(.Show(.Page { url })) }
-            }
-            .Pass
-        }
-        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(.SlideDoc { cache_key: cache_key.clone(), x: e.x, y: e.y, by: dx }) } else { .Pass }
-        _ => .Pass
+    if kit.text.slide_wheel(e) is .Some(dx) {
+        return .Send(.SlideDoc { cache_key: cache_key.clone(), x: e.x, y: e.y, by: dx })
     }
+    if e.kind is .Down { button: .Left, .. } {
+        let link = l.link_under(e.x, e.y)
+        if l.link_at(link) is .Some(url) && doc_link_place(url) is .Some(place) {
+            return .Send(.Show(place))
+        }
+    }
+    .Pass
 }
 
 /// Draws a rendered Markdown document using the cached `LaidDoc` when prepared, or lays it out on the fly.
@@ -218,20 +212,13 @@ fn draw_markdown_doc(mut v: ui.View<In>, s: Home, key: str, cache_key: str, text
     } else {
         kit.text.lay_message(kit.text.parse_blocks(text), room, zoom, kit.text.LinkIndex {}, { words, font => v.measure_text(words, font) })
     }
-    let links: Vec<str> = laid.links.clone()
     v.col(key, ui.Box { w: .Fill }) { mut v =>
         laid.draw(
             kit.text.Paint { bands: [], top: 0.0, bottom: laid.h + 1.0 },
             t, room, mut v,
             { act => match act {
-                .Open { link } => {
-                    let url = link_at(links, link)
-                    if base.is_web(url) { In.Show(.Page { url }) } else { In.FocusQueue }
-                }
-                .CopyCode { pane } => {
-                    let code = code_at(laid, pane)
-                    if code != "" { In.CopyText { text: code } } else { In.FocusQueue }
-                }
+                .Open { link } => if laid.link_at(link) is .Some(url) && doc_link_place(url) is .Some(place) { In.Show(place) } else { In.FocusQueue }
+                .CopyCode { pane } => if laid.code_at(pane) is .Some(code) && code != "" { In.CopyText { text: code } } else { In.FocusQueue }
             } },
             { move e => hears_doc_input(cache_key, laid, e) },
         )

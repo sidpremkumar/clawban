@@ -174,12 +174,14 @@ fn Window.goes_to(mut w: Window, place: screens.sent.Place) {
             w.heads(.Some(.Board(board)), .Some(.InboxItem { card }), .Some((board, .None)))
             w.inbox.reveal = .Some(item.clone())
         }
+        .Gate { board } => w.heads(.Some(.Board(board)), .Some(.InboxItem { card: .None, captain: true }), .Some((board, .None)))
         .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .Some(mission))))
         .Seat { board, seat } => match seat {
             .Captain => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .None)))
             .Minion => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
             .MissionMate(mission) => {
                 w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .Some(mission))))
+                w.missions.to_bench = true
                 w.missions.unfold_chat = true
             }
         }

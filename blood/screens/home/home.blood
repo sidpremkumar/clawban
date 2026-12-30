@@ -28,6 +28,8 @@ priv const GUESS: f32 = 64.0
     /// A page that an agent asks the user to open, always an `http` or `https` address.
     Page { url: str }
     Pull { url: str }
+    /// A `clawban://` in-app link inside Markdown details or agent messages.
+    Link { url: str }
     /// The board's own list of the agents that work on it.
     Agents(base.Id<base.of.Board>)
 }
@@ -628,12 +630,6 @@ pub fn Home.world_for(s: Home, target: TryTarget) -> Option<data.WorldSummary> {
 /// Cached local repository path for `board`, if known from a loaded `BoardPage`.
 pub fn Home.board_repo_path_of(s: Home, board: base.Id<base.of.Board>) -> Option<str> {
     if s.board_repo_paths.find({ one => one.0 == board }) is .Some(pair) && !pair.1.is_empty() { .Some(pair.1.clone()) } else { .None }
-}
-
-/// Non-redundant Inbox item detail text (omitted when identical to the summary).
-fn inbox_detail_of(item: data.InboxItem) -> str {
-    let detail = item.detail.trim().clone()
-    if detail == item.summary || detail == data.without_tag(item.summary) { "" } else { detail }
 }
 
 /// Extracts the agent's latest prose messages since the user's last message (up to 5) from a `ChatPage`.
@@ -1356,12 +1352,12 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
             if s.is_split() && s.picked != "" { cmds.focus(s.row_press_id(s.picked)) }
         }
         .Show(place) => {
-            let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
+            let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), .Link { url } => kit.text.AppLink.parse(url).is_some(), _ => true }
             if opens { s.outs.push(.Show(place.clone())) }
         }
         .OpenSelected => {
             if s.selected_item() is .Some(item) && s.place_of(item) is .Some(place) {
-                let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
+                let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), .Link { url } => kit.text.AppLink.parse(url).is_some(), _ => true }
                 if opens { s.outs.push(.Show(place)) }
             }
         }

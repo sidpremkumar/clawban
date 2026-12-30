@@ -82,7 +82,8 @@ test "a memory from an answer leads to the board's Inbox, and the pages Work had
     assert r.a.window.reads.contains(of)
     r.a.window.orders.clear()
     r.press("Your answer to “Which bell rings at dawn?”")
-    assert r.a.window.side.on == .Board(samples.pier())
+    assert r.a.window.side.on == .Board(samples.pier()) && r.a.window.panel.place == .Inbox
+    assert r.a.window.panel.left.agent_card.is_none() && r.a.window.missions.goal == .Some((samples.pier(), .None))
     let shown: Vec<bool> = [reads.contains(of) for one in std.mem.replace(mut r.a.window.orders, []) if one is .Show(reads)]
     std.test.assert_eq("the board leaves the list and is back in it", shown, [false, true])
 }

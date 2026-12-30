@@ -283,6 +283,7 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
         }
         .App { card } => w.show_app(card)
         .Page { url } | .Pull { url } => w.open_web(url)
+        .Link { url } => { let _ = w.follow(url) }
         .Agents(board) => w.heads(.Some(.Board(board)), .Some(.Working))
     }
 }

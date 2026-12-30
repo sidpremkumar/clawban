@@ -908,9 +908,13 @@ test "Home Overview renders Markdown Inbox detail, attached HTML page, full agen
     let am_words = a.says()
     assert am_words.contains("Split S2 into S2a and S2b") && am_words.contains("Cleaner rollback boundary") && am_words.contains("S2")
 
-    // CopyText emits Out.Copy; OpenSelected (`o`) emits Out.Show(place).
+    // CopyText emits Out.Copy; OpenSelected (`o`) emits Out.Show(place); in-app clawban:// links pass validation while bogus ones drop.
     let copied = a.does(.CopyText { text: "[A] | [B]" })
     assert copied.len() == 1 && copied[0] is .Copy { text } && text == "[A] | [B]"
     let opened = a.does(.OpenSelected)
     assert opened.len() == 1 && opened[0] is .Show(.Mission { board, mission }) && board == bid && mission == mid
+    let card_link = "clawban://card/${cid.text()}"
+    let linked = a.does(.Show(.Link { url: card_link.clone() }))
+    assert linked.len() == 1 && linked[0] is .Show(.Link { url }) && url == card_link
+    assert a.does(.Show(.Link { url: "clawban://invalid/nope" })).is_empty()
 }

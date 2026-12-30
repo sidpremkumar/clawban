@@ -146,8 +146,8 @@ fn Window.follow(mut w: Window, url: str) -> bool {
         .Card | .AgentChat => base.Id.parse<base.of.Card>(link.id).map({ move id => Goal.Card(id) })
         .Mission => base.Id.parse<base.of.Mission>(link.id).map({ move id => Goal.Mission(id) })
     }
-    let mission: Option<(base.Id<base.of.Board>, Option<base.Id<base.of.Mission>>)> = if link.place is .Captain && goal is .Some(.Board(bid)) { .Some((bid, .None)) } else { .None }
-    w.heads(goal, match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.Tab(.Inbox)), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None }, mission)
+    let mission: Option<(base.Id<base.of.Board>, Option<base.Id<base.of.Mission>>)> = if (link.place is .Captain | .Inbox) && goal is .Some(.Board(bid)) { .Some((bid, .None)) } else { .None }
+    w.heads(goal, match link.place { .Captain => .Some(.Tab(.Chat)), .Inbox => .Some(.InboxItem { card: .None, captain: true }), .AgentChat => if goal is .Some(.Card(id)) { .Some(.Agent(id)) } else { .None }, _ => .None }, mission)
     goal is .Some(_)
 }
 

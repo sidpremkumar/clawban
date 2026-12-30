@@ -226,6 +226,24 @@ pub fn Laid.link_words(l: Laid, link: u32) -> str {
     out
 }
 
+/// The address of `link` (counted from 1), or none when out of range.
+pub fn Laid.link_at(l: Laid, link: u32) -> Option<str> {
+    if link > 0 && link.to_u64() <= l.links.len() { .Some(l.links[link.to_u64() - 1].clone()) } else { .None }
+}
+
+/// The code inside `pane` (counted from 1), or none when it isn't a code block.
+pub fn Laid.code_at(l: Laid, pane: u32) -> Option<str> {
+    if pane > 0 && pane.to_u64() <= l.panes.len() {
+        if l.panes[pane.to_u64() - 1].code is .Some(r) { return .Some(l.text[r.from..r.to].clone()) }
+    }
+    .None
+}
+
+/// Horizontal scroll delta when a wheel event moves sideways more than vertically.
+pub fn slide_wheel(e: ui.InputEvent) -> Option<f32> {
+    if e.kind is .Wheel { dx, dy, .. } && dx.abs() > dy.abs() { .Some(dx) } else { .None }
+}
+
 /// The link under a point, counted from 1; 0 is none.
 pub fn Laid.link_under(l: Laid, x: f32, y: f32) -> u32 { if l.link_box(x, y) is .Some((link, _)) { link } else { 0 } }
 

@@ -27,8 +27,20 @@ fn Window.go_direct(mut w: Window, to: Opens) {
         Opens { at: .Some(.Mission(id)), .. } => .Some(.Mission(id))
         _ => .None
     }
-    let part: Option<Part> = match to.at { .Some(.Inbox(_)) => .Some(.Tab(.Inbox)), .Some(.Thread(_) | .Mission(_)) => .Some(.Tab(.Chat)), .Some(.Card(_)) => .Some(.Turn), _ => .None }
-    w.heads(goal, part, if to.at is .Some(.Mission(id)) && to.board is .Some(on) { .Some((on, .Some(id))) } else { .None })
+    let part: Option<Part> = match to.at {
+        .Some(.Inbox(_)) => .Some(.InboxItem { card: .None, captain: false })
+        .Some(.Thread(_) | .Mission(_)) => .Some(.Tab(.Chat))
+        .Some(.Card(_)) => .Some(.Turn)
+        _ => .None
+    }
+    let mission: Option<(base.Id<base.of.Board>, Option<base.Id<base.of.Mission>>)> = match to.at {
+        .Some(.Mission(id)) => if to.board is .Some(on) { .Some((on, .Some(id))) } else { .None }
+        .Some(.Inbox(bid)) => .Some((bid, .None))
+        .Some(.Thread(_)) => if to.board is .Some(on) { .Some((on, .None)) } else { .None }
+        _ => .None
+    }
+    w.heads(goal, part, mission)
+    if to.at is .Some(.Inbox(_)) && !to.item.is_empty() { w.inbox.reveal = .Some(base.TextId { text: to.item.clone() }) }
 }
 
 /// The user clicked on a macOS notification. Routes to Home (`⌘1`) with the matching item focused in Home's Power Inbox

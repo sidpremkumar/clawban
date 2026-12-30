@@ -142,6 +142,12 @@ pub struct InboxOption { @std.Json(omit_empty: true) pub detail: Option<str> = .
     @std.Json(omit_empty: true) pub withdrawn_unheard_at: Option<base.Moment> = .None
 }
 
+/// Non-redundant detail text beside `summary` (empty when blank or identical to `summary`).
+pub fn InboxItem.extra_detail(item: InboxItem) -> str {
+    let detail: str = item.detail.trim().clone()
+    if detail == item.summary || detail == without_tag(item.summary) { "" } else { detail }
+}
+
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct CanvasQuery {
     pub datasource: str
     @std.Json(omit_empty: true) pub expr: Option<str> = .None
