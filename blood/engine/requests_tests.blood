@@ -158,6 +158,8 @@ test "what the user answered a mission's mate or the minion goes to the board's 
         for (thread, kind, said, hears) in cases {
             let o: Owner = opened("one")?
             seat_somebody(mut o)
+            // What the case before left in the folder.
+            o.boards.value.outbox = []
             o.boards.value.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: text_id("minion") }))
             o.found = [crew.Found { thread: text_id(thread), status: .Some(.Waiting), needs_user: true, requests: [a_request("a-1", kind)] }]
             assert o.grant(.Answering { thread: text_id(thread), request: "a-1", went: false }, AT) is .Done && letters(o).is_empty()
