@@ -141,9 +141,10 @@ layer ReviewGitHub(state: Shared<std.sync.Mutex<ReviewRounds>>): outside.GitHub 
     fn find(_folder: str, _branches: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { [] }
     fn repo(_folder: str) -> str fails { outside.Failed } { "" }
     fn open(_pull: str) -> data.PullPage fails { outside.Failed } { fail outside.failed(.NotFound, "none") }
-    fn act(_pull: str, _what: data.PullAct) fails { outside.Failed } {}
-    fn run(_pull: str, _command: str) -> str fails { outside.Failed } { "" }
+    fn act(_pull: str, _what: data.PullAct, _governed: bool) fails { outside.Failed } {}
+    fn run(_pull: str, _command: str, _governed: bool) -> str fails { outside.Failed } { "" }
     fn picture(_pull: str, _picture: outside.Picture, _in_text: bool) -> str fails { outside.Failed } { "" }
+    fn raw_url(_url: str) -> Option<str> fails { outside.Failed } { .None }
     fn names(_what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
     fn protection(_pull: str, base_branch: str) -> data.BranchProtectionStatus fails { outside.Failed } {
         data.BranchProtectionStatus { branch: base_branch.clone(), classic_status: 404u16, ruleset_status: 404u16 }
@@ -260,16 +261,19 @@ test "D2 auto-merge persists merge intent, reconciles lost replies, trips kill-s
             assert d_off is .AutoMergeWithheld { code: "ERR_OPT_IN_DISABLED", .. } && i_off.is_none()
             assert o.open_gate_rows().len() == 1
 
-            // 2. Governed PR blocks --admin merge and custom zsh -lc .Run in Owner!
+            // 2. Governed PR blocks --admin merge and custom zsh -lc .Run in Owner, and stamps Errand.is_governed on allowed PR acts!
             let admin_ref = o.act_all([data.Ask { change: "adm", by: .User, command: .Pull(.Act { pull: pr_url.clone(), act: .Merge { head: head_sha.clone(), method: .Squash, as_admin: true } }) }], AT)
             assert admin_ref.answers[0] is .Err(why) && why.why.contains("ERR_ADMIN_MERGE_BLOCKED")
-            let zsh_ref = o.act_all([data.Ask { change: "sh", by: .User, command: .Pull(.Act { pull: pr_url, act: .Run { action: "custom" } }) }], AT)
+            let zsh_ref = o.act_all([data.Ask { change: "sh", by: .User, command: .Pull(.Act { pull: pr_url.clone(), act: .Run { action: "custom" } }) }], AT)
             assert zsh_ref.answers[0] is .Err(why) && why.why.contains("ERR_CUSTOM_SHELL_BLOCKED")
+            let comment_ok = o.act_all([data.Ask { change: "cmt", by: .User, command: .Pull(.Act { pull: pr_url, act: .Comment { text: data.PublicDraft.new("LGTM") } }) }], AT)
+            assert comment_ok.answers[0].is_ok() && comment_ok.after.len() == 1 && comment_ok.after[0].is_governed
 
-            // 3. Opt-in repo with HTTP 403 fails closed to AutoMergeWithheld!
+            // 3. Opt-in repo with HTTP 403 fails closed to AutoMergeWithheld (and populates withheld map for PullPage reads)!
             o.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true })
             let (d_403, i_403) = o.prepare_d2_automerge(b1, pr_low, ok_ver, forbidden_prot, AT)
             assert d_403 is .AutoMergeWithheld { code: "ERR_PROTECTION_FORBIDDEN_403", .. } && i_403.is_none()
+            assert o.automerge_withheld.lookup(data.pull_key("https://github.com/acme/lab/pull/42")).is_some()
 
             // 4. Opt-in repo with Ruleset strict:true persists merge intent BEFORE gh pr merge and reconciles lost reply!
             let (d_ok, i_ok) = o.prepare_d2_automerge(b1, pr_low, ok_ver, strict_prot, AT)

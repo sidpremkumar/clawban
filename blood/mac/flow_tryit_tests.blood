@@ -59,7 +59,7 @@ test "the app of a task gets the whole window and gives it back on one stage tha
         r.a.window.open_subject_on_board(samples.pier(), .Card(samples.id(0x72)))
         r.hear(.Minute)
         let Some((item, asked)) = r.a.window.work.screen.asked() else { assert false; return }
-        r.hear(.Work { what: .Form { key: "ask-${item.id.subject}@${item.id.generation}", ask: asked.id.clone(), what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Take the left one, and" } } } } })
+        r.hear(.Work { what: .Form { key: "ask-${item.id.subject}@${item.id.generation}", ask: asked.id.clone(), what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Take the left one, and" } } } } })
         assert r.says("Take the left one, and")
         assert r.a.window.reads.contains(.Workshop)
         r.worlds(2, [ferry(HERE, at)])

@@ -9,9 +9,11 @@ fn body_id(at: ui.Id) -> ui.Id { captain_id(at).child("over").child("body") }
 /// What stands over the messages: what the card is, what it wants if anything, and the chat's title.
 @derive(Copy) priv enum Part { About, Review, Title }
 
+fn wants_review(row: data.CardRow, now: base.Moment) -> bool { row.asks(now) == .Some(.Review) && !data.all_open_queued(row.pulls) }
+
 priv fn Phone.parts(p: Phone) -> Vec<Part> {
     let .Some(page) = p.open else { return [] }
-    if page.requests.is_empty() && page.row.asks(p.now) == .Some(.Review) { [.About, .Review, .Title] } else { [.About, .Title] }
+    if page.requests.is_empty() && wants_review(page.row, p.now) { [.About, .Review, .Title] } else { [.About, .Title] }
 }
 
 /// Gives the list as many rows as there are parts now.
@@ -54,7 +56,7 @@ fn draw_card(mut v: ui.View<In>, p: Phone, page: data.CardPage, cramped: bool) {
                 v.space()
                 // Both stay while the rest scrolls: which card it is, and what it waits for.
                 if page.row.issue is .Some(issue) { kit.button(mut v, "top", issue, kit.ButtonLook { kind: .Bare }, p.low, .Top) }
-                if page.row.asks(p.now) == .Some(.Review) {
+                if wants_review(page.row, p.now) {
                     v.space()
                     kit.button(mut v, "approve", "Approve", kit.ButtonLook { icon: "checkmark", kind: .Primary, tint: .Some(t.shade(.Green)) }, p.low, .Approve)
                 }

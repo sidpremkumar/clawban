@@ -188,6 +188,21 @@ test "a draft goes out on the second Return, once, and the bar says what was don
     assert !a.says().contains("Done:")
 }
 
+test "merge command supports merge queues and refuses PRs already in the merge queue" {
+    let a = seated()
+    let mq = data.Pull { merge_queue: true, ..pull(84, "harbour", "Oil the winch", .Some("abc1234def")) }
+    a.s.look(.None, [], [mq.clone()], NOW)
+    let _ = a.does(.Open { text: "merge PR 84" })
+    assert a.enter().sent.is_empty() && a.says().contains("Queue #84") && a.says().contains("merge queue")
+    let did = a.enter()
+    assert did.sent.len() == 1 && did.sent[0].1 == .Pull(.Act { pull: PULL_84, act: .Merge { head: "abc1234def", method: .Squash, as_admin: false, queue: true } })
+
+    let b = seated()
+    b.s.look(.None, [], [data.Pull { queued: true, ..mq }], NOW)
+    let _ = b.does(.Open { text: "merge PR 84" })
+    assert b.enter().sent.is_empty() && b.says().contains("already in the merge queue")
+}
+
 test "a draft that the user read doesn't change, and other words or Esc drop it" {
     let a = seated()
     let _ = a.does(.Open { text: "merge PR 84" })
@@ -201,7 +216,7 @@ test "a draft that the user read doesn't change, and other words or Esc drop it"
     let _ = b.does(.Words { what: .Escape })
     assert b.s.is_open() && b.s.held.is_none()
     let _ = b.enter()
-    let _ = b.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "x" } } })
+    let _ = b.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "x" } } })
     assert b.s.held.is_none()
 }
 
@@ -445,7 +460,7 @@ test "how a command ended is said of that command, and the draft that is held by
     let first = a.enter().sent[0].0
     // The first is on its way when the second is typed and held.
     a.s.words.set("")
-    let _ = a.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "delete hang the bell" } } })
+    let _ = a.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "delete hang the bell" } } })
     assert a.enter().sent.is_empty() && a.enter().sent.is_empty() && a.does(.Confirm).sent.is_empty()
     assert a.s.went(first, .Done)
     let says = a.says()
@@ -536,7 +551,7 @@ test "a message whose answer never came is there again, and says that it may hav
     let _ = a.does(.Open {})
     assert a.says().contains("It may have been done all the same.")
     // Other words, and they were surely not sent.
-    let _ = a.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "!" } } })
+    let _ = a.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "!" } } })
     assert !a.says().contains("may have been done") && !a.s.unsent().contains("may_be_sent")
 }
 
@@ -902,7 +917,7 @@ test "creating a card from the bar closes it once done across typed and voice fl
     let _ = edited.does(.Open { text: "make a new card Fix login timeout on Garden" })
     let inflight = edited.does(.Confirm).sent
     edited.s.words.set("")
-    let _ = edited.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "open reviews" } } })
+    let _ = edited.does(.Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "open reviews" } } })
     assert edited.s.went(inflight[0].0, .Done)
     assert edited.s.is_open() && edited.s.text() == "open reviews"
 }

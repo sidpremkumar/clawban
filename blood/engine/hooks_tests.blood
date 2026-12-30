@@ -122,5 +122,15 @@ test "card agent startup injects active lifecycle hooks into the prompt and omit
         let eff_untrusted = resolve_hooks_for(input_untrusted, "/Users/dev")
         let plain = crew.with_hooks(base_launch, eff_untrusted)
         assert plain.prompt == base_launch.prompt && !plain.prompt.contains("## Lifecycle hooks")
+
+        // Production caller `run_isolated_verification_hook` routes through `outside.Repos.run_isolated_hook`.
+        let iso = run_isolated_verification_hook(input, "/Users/dev", IsolatedVerifyReq {
+            base_sha: "1".repeat(40)
+            head_sha: "2".repeat(40)
+            temp_out_dir: "/tmp/s4-out"
+            program: "/usr/bin/python3"
+            args: ["scripts/check.py"]
+        })?
+        assert iso.status == 0 && iso.output == "isolated-ok"
     }
 }

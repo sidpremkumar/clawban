@@ -11,3 +11,17 @@ test "a move on a board of the user's own finds the issue's state by the column'
     for (column, role, want) in cases { assert (if state_for(states, role, column) is .Some(found) { found.id } else { "" }) == want }
     assert state_for(states[0..3].to_vec(), .Review, "") is .Some(found) && found.id == "s-prog"
 }
+
+test "shared merge queue label and all-open-queued helpers cover single, multiple, draft, and mixed PRs" {
+    let open = Pull { checks: .Passing, number: 1, review: .None, state: .Open, title: "One", url: "https://github.com/o/r/pull/1" }
+    let q2 = Pull { number: 2, queued: true, place: .Some(2), ..open.clone() }
+    let q_no_pos = Pull { number: 3, queued: true, ..open.clone() }
+    let merged = Pull { number: 4, state: .Merged, ..open.clone() }
+    let draft_q = Pull { number: 5, draft: true, queued: true, ..open.clone() }
+    assert queue_label(.Some(2)) == "In merge queue #2" && queue_label(.None) == "In merge queue"
+    assert q2.queue_label() == "In merge queue #2" && q_no_pos.queue_label() == "In merge queue" && open.queue_label() == "" && draft_q.queue_label() == "" && merged.queue_label() == ""
+    assert !all_open_queued([]) && !all_open_queued([merged.clone()]) && !all_open_queued([open.clone()]) && !all_open_queued([q2.clone(), open.clone()]) && !all_open_queued([draft_q])
+    assert all_open_queued([q2.clone()]) && all_open_queued([merged.clone(), q2.clone()]) && all_open_queued([q2.clone(), q_no_pos.clone()])
+    assert queued_label([q2.clone()]) == .Some("In merge queue #2") && queued_label([merged, q_no_pos.clone()]) == .Some("In merge queue")
+    assert queued_label([q2.clone(), q_no_pos]) == .Some("In merge queue") && queued_label([q2, open]).is_none()
+}

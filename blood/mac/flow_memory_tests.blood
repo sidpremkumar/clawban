@@ -4,7 +4,7 @@ namespace mac
 /// Typed where the keyboard is: in the Clawban bar, in the memory being edited, or in the search.
 fn Rig.types_memory(mut r: Rig, words: str) {
     if r.says("Esc closes") { return r.types_bar(words) }
-    r.hear(.Memory { what: if r.a.window.memory.screen.edited() is .Some((_, before)) { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection { anchor: before.len(), caret: before.len() }, text: words.clone() } } } } else { .Search { what: types(words) } } })
+    r.hear(.Memory { what: if r.a.window.memory.screen.edited() is .Some((_, before)) { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: before.len(), caret: before.len() }, text: words.clone() } } } } else { .Search { what: types(words) } } })
 }
 fn Rig.enters_memory(mut r: Rig) { if r.a.window.memory.screen.edited().is_some() { r.hear(.Memory { what: .Words { what: .Submit } }) } else { r.enters_bar() } }
 

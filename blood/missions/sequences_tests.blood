@@ -25,7 +25,7 @@ priv struct Books { w: World, merged: Vec<u64> = [], running: Vec<u64> = [], bug
 
 priv fn Books.waits_for(b: Books, stage: u64) -> Vec<u64> {
     let stages: Vec<json.Kept<data.Stage>> = b.w.m().stages.clone()
-    let .Some(deps) = stages[stage].value.deps else { return Vec.from_fn(stage, { i => i }) }
+    let .Some(deps) = stages[stage].value.deps.clone() else { return Vec.from_fn(stage, { i => i }) }
     deps.map { id => stages.find_index({ s => s.value.id == id }) ?? 99 }
 }
 

@@ -14,6 +14,8 @@ fn Owner.deckhand_chair(o: Owner, card: base.Id<base.of.Card>, hand: base.Id<bas
     let .Some(r) = there.value.run_of(hand, arrived) else { return .NotNeeded }
     if there.value.deckhand_runs[r].value.state != .Starting { return .NotNeeded }
     let launch: outside.Launch = crew.deckhand_launch(o.boards.value, o.settings.value, card, hand, base.Fence.new(new_ids(1)?[0]))?
+    let is_durable_board: bool = o.boards.value.boards.any({ b => b.value.id == there.value.board_id && b.value.is_durable() })
+    let launch: outside.Launch = crew.with_isolation(launch, if is_durable_board { .AutonomousWriter } else { .Interactive }, false)
     if launch.works_in is .Rex { .. } { o.needs_rex()? }
     .Free { launch, was: .None, handoff: .None, has_minion: false }
 }

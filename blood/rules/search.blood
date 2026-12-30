@@ -194,8 +194,8 @@ priv fn review_rows(config: data.ReviewConfig, pulls: Vec<data.Pull>) -> Vec<dat
         // The user's own only when they want them, or pinned one.
         if pull.mine && config.shows_own != .Some(true) && !config.pinned.any({ one => same(one.value.repo, repo) && one.value.number == pull.number }) { continue }
         if config.hidden_repos.any({ one => same(one, repo) }) || config.hidden.any({ one => same(one.value.repo, repo) && one.value.number == pull.number }) { continue }
-        // What the user reviewed already comes last.
-        let rank: u8 = (if pull.reviewed { 4u8 } else { 0 }) + (if pull.draft { 3u8 } else { match pull.review { .ChangesRequested => 1, .Approved => 2, _ => 0 } })
+        // What the user reviewed already comes last; merge-queued PRs come after active open PRs and before drafts.
+        let rank: u8 = (if pull.reviewed { 5u8 } else { 0 }) + (if pull.draft { 4u8 } else if pull.queued { 3u8 } else { match pull.review { .ChangesRequested => 1, .Approved => 2, _ => 0 } })
         let at: i64 = if pull.updated_at is .Some(at) { at.ms } else { 0 }
         rows.push((config.repo_order.find_index({ one => same(one, repo) }) ?? config.repo_order.len(), std.text.lower(repo), rank, -at, data.PullRow { group: repo, pull: pull.clone() }))
     }

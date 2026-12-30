@@ -89,7 +89,13 @@ priv fn card_words(row: data.CardRow, now: base.Moment) -> str {
 }
 
 priv fn headline_of(row: data.CardRow, now: base.Moment) -> str {
-    match row.asks(now) { .Some(.Answer) => "Agent has a question for you", .Some(.Review) => "Ready for your review", .Some(.Look) => "Waiting for you", .Some(.Failed) => "The agent failed", .None => "" }
+    match row.asks(now) {
+        .Some(.Answer) => "Agent has a question for you"
+        .Some(.Review) => if data.all_open_queued(row.pulls) { "In merge queue" } else { "Ready for your review" }
+        .Some(.Look) => "Waiting for you"
+        .Some(.Failed) => "The agent failed"
+        .None => if data.all_open_queued(row.pulls) { "In merge queue" } else { "" }
+    }
 }
 
 fn runs_in(row: data.CardRow) -> str { if row.runtime == .Some(.Rex) { "Rex" } else { "T3 Code" } }

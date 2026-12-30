@@ -216,13 +216,9 @@ pub fn trip_kill_switch_on_revert(
 }
 
 /// Fails closed on governed PRs for `--admin` merge and custom `zsh -lc` `.Run` actions.
+/// Blocks `--admin` merge and custom `zsh -lc` `.Run` actions on governed PRs (delegates to canonical `data.check_governed_pull_act`).
 pub fn check_governed_pull_act(governed: bool, act: data.PullAct) -> Option<str> {
-    if !governed { return .None }
-    match act {
-        .Merge { as_admin: true, .. } => .Some("ERR_ADMIN_MERGE_BLOCKED: --admin merge bypass is strictly blocked on governed pull requests.")
-        .Run { .. } => .Some("ERR_CUSTOM_SHELL_BLOCKED: custom zsh -lc review actions are strictly blocked on governed pull requests.")
-        _ => .None
-    }
+    data.check_governed_pull_act(governed, act)
 }
 
 // ============================================================================

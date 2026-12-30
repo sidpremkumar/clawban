@@ -210,6 +210,7 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     o.wf.trial_enabled = !is_quiet && trial_wf == .Throwaway && is_throwaway_home(place.path())
     if o.wf.trial_enabled {
         o.restore_gates_from_held(held)
+        o.restore_s4_state_from_held(held)
         o.sync_trial_letters(workflows.ClockReading { mono_ms: 0i64, utc_ms: o.seen.at.ms }, true)
     }
     o

@@ -42,7 +42,7 @@ test "clicking Reviews or pressing ⌘2 lands on the PR list, resets search/filt
 
     // With no draft: re-clicking Reviews closes the PR page and resets filter/search.
     r.hear(.Pulls { what: .List { what: .Filter { ix: 3, focus: .None } } })
-    r.hear(.Pulls { what: .List { what: .Search { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "gate" } } } } })
+    r.hear(.Pulls { what: .List { what: .Search { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "gate" } } } } })
     r.hear(.Side { what: .Go(.Pulls) })
     assert r.a.window.side.on is .Pulls && r.a.window.pulls.page.is_empty() && r.a.window.pulls.parked.is_empty() && r.a.window.pulls.asking.is_none()
 
@@ -128,7 +128,7 @@ test "clicking a Board lands on its cards even when already on that board with a
     assert !r.a.window.has_yard() && r.a.window.has_cards()
 
     // 5. Filter cards + mission filter -> re-click Board 1 -> clears both filters.
-    r.hear(.Cards { what: .Tools(.Filter { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "lamps" } } }) })
+    r.hear(.Cards { what: .Tools(.Filter { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "lamps" } } }) })
     r.a.window.panel.left.filter_mission = .Some(number(99))
     r.hear(.Side { what: .Go(.Board(number(1))) })
     assert r.a.window.cards.screen.bar.filter.value == "" && r.a.window.panel.left.filter_mission.is_none()

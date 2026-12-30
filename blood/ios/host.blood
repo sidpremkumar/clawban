@@ -179,7 +179,7 @@ pub fn Host.lands(h: Host, speed: f32) -> f32 { if h.phone.lands(speed) is .Some
 /// All that hear a wheel there, the one in front first.
 priv fn listeners(w: ui.Scene<ios.In>, x: f32, y: f32) -> Vec<u64> {
     let (out, from): (Vec<u64>, u64) = ([], w.pointer_routes_len())
-    while w.pick_input_below(x, y, from) is .Some((one, _, next)) {
+    while w.pick_input_below(x, y, from, ui.InputMask.all()) is .Some((one, _, next)) {
         out.push(one.target.owner.key)
         from = next
     }

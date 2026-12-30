@@ -440,10 +440,17 @@ test "needs your attention matches NeedsYouPage reviews 1:1 in count and members
     assert r.says("Needs you 3") && r.says("Needs your attention (3)")
     r.tab(.NeedsYou)
     std.test.assert_eq("badge matches rows", r.numbers(), "36 95 90")
-    // Already-reviewed and unrequested open PRs do not appear in fallback attention either.
-    let reviewed = rig([row(data.Pull { reviewed: true, review_requested: false, ..a_pull(12, "Already seen") }), row(data.Pull { review_requested: false, ..a_pull(14, "Not requested") }), row(a_pull(13, "Fresh ask"))], [])
-    std.test.assert_eq("reviewed excluded", reviewed.a.s.attention_count(), 1u64)
+    // Already-reviewed, unrequested, and merge-queued open PRs do not appear in fallback attention either.
+    let reviewed = rig([
+        row(data.Pull { reviewed: true, review_requested: false, ..a_pull(12, "Already seen") })
+        row(data.Pull { review_requested: false, ..a_pull(14, "Not requested") })
+        row(data.Pull { queued: true, place: .Some(2), ..a_pull(15, "Already queued") })
+        row(a_pull(13, "Fresh ask"))
+    ], [])
+    std.test.assert_eq("reviewed and queued excluded", reviewed.a.s.attention_count(), 1u64)
     std.test.assert_eq("fresh only", reviewed.a.s.attention_urls(), [address(13)])
+    assert attention_of(data.Pull { queued: true, place: .Some(2), ..a_pull(15, "Already queued") }).reason == "In merge queue #2"
+    assert attention_of(data.Pull { review: .Approved, merge_queue: true, ..a_pull(16, "Queue ready") }).reason == "Ready for merge queue"
 }
 
 test "each attention PR renders its concrete reason label and primary action at the top of Reviews" {

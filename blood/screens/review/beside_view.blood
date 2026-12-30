@@ -4,7 +4,7 @@ namespace screens.review
 const PRIVATE: str = "Private · only you & Clawban"
 
 /// `key` is the last part of `s.at`. `talk` draws the thread's messages and its box, in a view of its own.
-pub fn draw_beside<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Beside, t: kit.Theme, send: |move BesideIn| -> Msg from {}, talk: |mut ui.View<Msg>| -> ()) {
+pub fn draw_beside<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, key: str, s: Beside, t: kit.Theme, send: |move BesideIn| -> Msg from {}, talk: |mut ui.View<Msg>| -> ()) {
     v.row(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         kit.edge(mut v, "edge", "Chat", s.edge, s.wide(), t.color(.Hairline)) { what => send(.Edge { what }) }
         v.col("pane", ui.Box.fill()) { mut v =>
@@ -30,7 +30,7 @@ pub fn draw_beside<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Beside, t: 
 }
 
 /// With a buddy's chat open, the pull request on show can go into the box. The user sends it.
-priv fn draw_bring<Msg: std.Clone>(mut v: ui.View<Msg>, b: data.ReviewBuddy, p: data.Pull, t: kit.Theme, send: |move BesideIn| -> Msg from {}) {
+priv fn draw_bring<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, b: data.ReviewBuddy, p: data.Pull, t: kit.Theme, send: |move BesideIn| -> Msg from {}) {
     let name: str = data.pull_name(p.url) ?? ""
     v.row("bring", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
         kit.one_line(mut v, "open", "Open: ${name.split("/")[name.split("/").len() - 1]}", t.words(mut v, .Mono, .TextDim))
@@ -40,7 +40,7 @@ priv fn draw_bring<Msg: std.Clone>(mut v: ui.View<Msg>, b: data.ReviewBuddy, p: 
     kit.rule(mut v, "under-bring", t)
 }
 
-priv fn draw_lost<Msg: std.Clone>(mut v: ui.View<Msg>, s: Beside, t: kit.Theme, send: |move BesideIn| -> Msg from {}) {
+priv fn draw_lost<Msg: std.Clone + std.Storable>(mut v: ui.View<Msg>, s: Beside, t: kit.Theme, send: |move BesideIn| -> Msg from {}) {
     let row = s.again_row()
     let is_busy = s.sent.is_busy(row)
     v.col("lost", ui.Box { gap: 6.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>

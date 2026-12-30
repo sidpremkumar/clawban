@@ -9,9 +9,10 @@ pub layer Gh(held: Shared<std.sync.Mutex<Held>>): outside.GitHub needs { outside
     fn search_chunk(query: str, limit: u64, after: Option<str>) -> outside.FoundPulls fails { outside.Failed } { read_search_chunk(held, query, limit, after)? }
     fn repo(folder: str) -> str fails { outside.Failed } { repo_in(folder)?.text() }
     fn open(pull: str) -> data.PullPage fails { outside.Failed } { read_page(held, pull)? }
-    fn act(pull: str, what: data.PullAct) fails { outside.Failed } { act_on(held, pull, what)? }
-    fn run(pull: str, command: str) -> str fails { outside.Failed } { run_command(held, pull, command)? }
+    fn act(pull: str, what: data.PullAct, governed: bool) fails { outside.Failed } { act_on_governed(held, pull, what, governed)? }
+    fn run(pull: str, command: str, governed: bool) -> str fails { outside.Failed } { run_command_governed(held, pull, command, governed)? }
     fn picture(pull: str, picture: outside.Picture, in_text: bool) -> str fails { outside.Failed } { post(held, pull, picture, in_text)? }
+    fn raw_url(url: str) -> Option<str> fails { outside.Failed } { raw_url_for(held, url)? }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { read_names(held, what)? }
     fn protection(pull: str, base_branch: str) -> data.BranchProtectionStatus fails { outside.Failed } { read_protection(held, pull, base_branch)? }
 }

@@ -10,6 +10,7 @@ Workspace {
         "data",
         "engine",
         "engine/main",
+        "engine/order",
         "files",
         "github",
         "graph",
@@ -93,11 +94,10 @@ Workspace {
         "workshop",
         "workshop/main",
     ]
-    // What the engine's OTLP exporter (`log.otlp` over `http`) passes on to the packages it is made of.
+    // What the engine's OTLP exporter (`otel.http` over `http`) passes on to the packages it is made of.
     grants: [
-        Grant { via: ["log.otlp", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["otel.http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
-    toolchain: "0.0.24"
+    toolchain: "0.0.28"
 }

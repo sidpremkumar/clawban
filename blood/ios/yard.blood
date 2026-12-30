@@ -48,7 +48,7 @@ fn Phone.waiting_cards(p: Phone) -> Vec<data.CardRow> {
     let (first, then): (Vec<data.CardRow>, Vec<data.CardRow>) = ([], [])
     for card in board.cards {
         if card.mission != .Some(id) || !card.can_chat { continue }
-        match card.asks(p.now) { .Some(.Answer) | .Some(.Failed) => first.push(card.clone()), .Some(_) => then.push(card.clone()), .None => {} }
+        match card.asks(p.now) { .Some(.Answer) | .Some(.Failed) => first.push(card.clone()), .Some(.Review) => if wants_review(card, p.now) { then.push(card.clone()) }, .Some(.Look) => then.push(card.clone()), .None => {} }
     }
     first.append_move(then)
     first
