@@ -94,6 +94,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
     let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(act, row.what))
     let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
     let above = short && !screens.sent.acts_of(row.what).contains(.ResetLoop) && go == "" && page == "" && ask is .Some(it) && it.kind != .Link
+    let top: f32 = if above { 0.0 } else { 14.0 }
     draw_form(mut v, t, { mut v =>
         if above { v.col("first", ui.Box { w: .Fill }) { mut v =>
             let widths = [v.measure_text(origin, t.font(.Meta)), kit.button_width(mut v, open, t)]
@@ -155,5 +156,5 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
                 else { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: page.clone(), room }, t, .Show(.Page { url: page.clone() })) }
             }, .Whole)
         }
-    }, if above { 0.0 } else { 14.0 })
+    }, top)
 }
