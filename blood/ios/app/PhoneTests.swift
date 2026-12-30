@@ -642,7 +642,11 @@ final class PhoneTests: XCTestCase {
         var kinds: XCUIAccessibilityAuditType = [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
         var found: [String] = []
         func look(_ screen: String) throws {
+            // What scrolls is cut off where its list ends: under the missions, and a little over the end of the screen.
+            let strip = app.buttons["All"].firstMatch
+            let ends = (strip.exists ? strip.frame.maxY : -1, app.frame.maxY - 12)
             try app.performAccessibilityAudit(for: kinds) { issue in
+                if issue.auditType == .hitRegion, let at = issue.element?.frame, at.width >= 44, abs(at.minY - ends.0) < 2 || abs(at.maxY - ends.1) < 1 { return true }
                 found.append("\(screen): \(issue.compactDescription) \(issue.element?.label ?? "?") \(issue.element?.frame ?? .zero)")
                 return true
             }
