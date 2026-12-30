@@ -33,10 +33,8 @@ priv fn Mac.ask_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.bo
 fn Mac.on_work(mut a: Mac, what: screens.work.In, mut cmds: ui.Cmds<Msg>) { a.ask_work(mut cmds) { mut w, mut asked => w.work.screen.on(what.clone(), mut asked) } }
 
 /// After each message: Work learns the time and how things look, its columns their newest page, and what it wants is done.
-fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+fn Mac.heed_work(mut a: Mac, _msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = a.window.side.now
-    // Whoever works here isn't away, which Home asks.
-    if msg is .Work { .. } { a.window.home.touched = now }
     a.window.work.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
     a.window.work.screen.look(now)
     if a.window.side.on is .Work {

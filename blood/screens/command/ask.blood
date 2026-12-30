@@ -15,7 +15,7 @@ pub struct Answer {
     pub is_loading: bool = false
     /// What is said aloud, when that is more than the first fact.
     pub says: str = ""
-    /// Optional place to open automatically when asked by voice (e.g. "catch me up" -> Home Catch-Up).
+    /// Optional place to open automatically when asked by voice.
     pub open_place: Option<FlowPlace> = .None
 }
 
@@ -197,44 +197,33 @@ priv fn catchup_range_of(words: Vec<str>) -> CatchUpRange {
     if all.contains(" yesterday ") { return .Yesterday }
     if all.contains(" today ") || all.contains(" daily ") { return .Today }
     if all.contains(" 4h ") || all.contains(" 4 hours ") || all.contains(" four hours ") || all.contains(" last 4 ") { return .Last4h }
-    .SinceLeft
+    .Last4h
 }
 
-priv fn catchup_window_start(range: CatchUpRange, now: base.Moment, zone: base.Span, since: Option<base.Moment>) -> i64 {
+priv fn catchup_window_start(range: CatchUpRange, now: base.Moment, zone: base.Span) -> i64 {
     let day_ms: i64 = 86_400_000
     let today_start: i64 = now.day_in(zone) * day_ms - zone.ms
     match range {
-        .SinceLeft => if since is .Some(at) { at.ms } else { 0 }
         .Last4h => now.ms - 4 * 3_600_000
         .Today => today_start
         .Yesterday => today_start - day_ms
     }
 }
 
-priv fn catchup_prefix(range: CatchUpRange, k: Known) -> str {
+priv fn catchup_prefix(range: CatchUpRange) -> str {
     match range {
         .Last4h => "In the last 4 hours"
         .Today => "Today"
         .Yesterday => "Since yesterday"
-        .SinceLeft => {
-            if k.away_since is .Some(at) {
-                let gone = k.now.since(at)
-                if gone.ms >= 60_000 { "While you were away (${gone.compact()})" } else { "Since you left" }
-            } else { "While you were away" }
-        }
     }
 }
 
-/// Deterministic, zero-LLM Catch-Up summary from `JournalPage`, `NeedsYouPage`, and active non-hands-off cards.
+/// Deterministic, zero-LLM summary from `JournalPage`, `NeedsYouPage`, and active non-hands-off cards.
 fn Known.catchup_answer(k: Known, range: CatchUpRange, named: Option<base.Id<base.of.Board>>) -> Answer {
-    let place: FlowPlace = .CatchUp { range, board: named }
-    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" }, open_place: .Some(place.clone()) }
-    let since = if k.caught_at.is_some() { k.caught_at } else { k.away_since }
-    let start = catchup_window_start(range, k.now, k.zone, since)
-    let rows: Vec<data.JournalRow> = match range {
-        .SinceLeft => [r.clone() for r in k.journal.rows if !r.is_seen && !r.entry.forgotten && (named.is_none() || named == .Some(r.entry.board))]
-        .Last4h | .Today | .Yesterday => [r.clone() for r in k.journal.rows if !r.entry.forgotten && r.entry.at.ms >= start && (named.is_none() || named == .Some(r.entry.board))]
-    }
+    let place: FlowPlace = if named is .Some(b) { .Project(b) } else { .Home }
+    let out = Answer { project: if named is .Some(b) { k.name_of(b) } else { "" } }
+    let start = catchup_window_start(range, k.now, k.zone)
+    let rows: Vec<data.JournalRow> = [r.clone() for r in k.journal.rows if !r.entry.forgotten && r.entry.at.ms >= start && (named.is_none() || named == .Some(r.entry.board))]
     let (merged, proved, failed, decided): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let (first_ship, first_fail): (str, str) = ("", "")
     for r in rows {
@@ -273,7 +262,7 @@ fn Known.catchup_answer(k: Known, range: CatchUpRange, named: Option<base.Id<bas
     if !waiting.is_empty() { parts.push("${kit.counted(waiting.len(), "item")} ${if waiting.len() == 1 { "needs" } else { "need" }} you") }
     if !running.is_empty() { parts.push("${kit.counted(running.len(), "agent")} running") }
     let scope_in = if out.project == "" { "" } else { " on ${out.project}" }
-    let prefix = catchup_prefix(range, k)
+    let prefix = catchup_prefix(range)
     if parts.is_empty() {
         out.says = "$prefix$scope_in: all quiet — nothing shipped, failed, or waiting."
     } else {

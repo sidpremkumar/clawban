@@ -219,13 +219,13 @@ test "the scene of Home answers what is pressed, and its menu has each of its st
     assert settle(mut a, mut scene, mut sh) && a.s.home.s.waiting() == 4
     shell.App.update(mut a.s, Msg.Home { what: .Do { key: "mission-beds@1", act: .Approve } }, mut cmds)
     assert a.s.home.s.waiting() == 3
-    let words: [str; 6] = ["1 merged, 1 proven, 1 agent failed, 2 decided for you", "Keep planning", "Your captain decided this on its own", "Add your first project", "Not connected.", "Nothing needs you"]
+    let words: [str; 5] = ["4 things need you", "Keep planning", "Add your first project", "Not connected.", "Nothing needs you"]
     for i in 0..HOME_STATES.len() {
         shell.App.update(mut a.s, Msg.HomeIs { state: HOME_STATES[i].0 }, mut cmds)
         assert settle(mut a, mut scene, mut sh)
         assert std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n").contains(words[i])
     }
-    assert shell.App.menus(a.s).lines().contains("Three Hours Away")
+    assert shell.App.menus(a.s).lines().contains("Needs You")
 }
 
 test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {

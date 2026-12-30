@@ -19,7 +19,7 @@ pub fn Home.wanted_plan_canvas(s: Home, row: data.MissionRow) -> Option<base.Tex
 
 /// Board id of the currently visible plan approval on Home, if any, for live `clawban.board` canvas updates.
 pub fn Home.selected_plan_board(s: Home) -> Option<base.Id<base.of.Board>> {
-    if s.is_open || s.shows_going() { return .None }
+    if s.shows_going() { return .None }
     if s.is_split() {
         if s.selected_item() is .Some(item) && item.what.plan_mission_id().is_some() { return item.board_id }
         return .None
@@ -33,7 +33,7 @@ pub fn Home.selected_plan_board(s: Home) -> Option<base.Id<base.of.Board>> {
 /// Synchronizes `s.pages` (`screens.page.Cards`) with the currently visible plan approval canvas(es).
 pub fn Home.sync_plan_pages(mut s: Home) {
     let rows: Vec<data.MissionRow> = []
-    if !s.is_open && !s.shows_going() {
+    if !s.shows_going() {
         let items: Vec<data.ActionItem> = []
         if s.is_split() {
             if s.selected_item() is .Some(item) && item.what.plan_mission_id().is_some() { items.push(item) }
