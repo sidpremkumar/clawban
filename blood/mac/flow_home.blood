@@ -259,7 +259,11 @@ priv fn Mac.try_from_home(mut a: Mac, target: screens.home.TryTarget, mut cmds: 
         }
         return
     }
-    a.show(kit.Toast { mood: .Warning, title: "No local repository linked", detail: "Link this pull request to a project board with a repository to boot it in Workshop." }, mut cmds)
+    if target.board is .Some(bid) {
+        a.show(kit.Toast { mood: .Warning, title: "No local repository linked", detail: "Configure a repository on this board to boot it in Workshop.", actions: [toast_board_settings(bid)] }, mut cmds)
+    } else {
+        a.show(kit.Toast { mood: .Warning, title: "No local repository linked", detail: "Open a local repository in Workshop to test this branch.", actions: [toast_open_workshop_repo()] }, mut cmds)
+    }
 }
 
 /// After each layout of the window, before Home's: whether a dialog covers it.

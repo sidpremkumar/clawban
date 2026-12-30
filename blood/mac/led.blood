@@ -97,9 +97,13 @@ priv fn Mac.waits_for_press(mut a: Mac, at: Shown, mut cmds: ui.Cmds<Msg>) {
 fn Mac.on_toast(mut a: Mac, what: kit.ToastIn, mut cmds: ui.Cmds<Msg>) {
     let did = a.toasts.on(what, mut cmds, { what => .Toasts { what } })
     if did is .Some(.Copy { text }) { a.asks.push(.Copy { text: text.clone() }) }
-    if did is .Some(.Act { name }) && name == GO && std.mem.replace(mut a.window.led.to, .None) is .Some(at) {
-        a.window.board_prefs.give_way()
-        a.leave_prefs(mut cmds)
-        a.shows_led(at, mut cmds)
+    if did is .Some(.Act { name }) {
+        if name == GO && std.mem.replace(mut a.window.led.to, .None) is .Some(at) {
+            a.window.board_prefs.give_way()
+            a.leave_prefs(mut cmds)
+            a.shows_led(at, mut cmds)
+        } else {
+            a.act_toast(name, mut cmds)
+        }
     }
 }

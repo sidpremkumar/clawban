@@ -1,0 +1,196 @@
+/// Actionable toast recovery flows and Home PR Workshop gating in the Mac window.
+namespace mac
+
+test "Home unlinked PR review never shows Boot & Try in Workshop, and try_from_home fallbacks offer 1-click recovery" {
+    let r = home_rig()
+    r.size = ui.Size { w: 1280.0, h: 2400.0 }
+    r.w = ui.Scene.open<Msg>(8192, 1280.0, 2400.0)
+    r.w.prefer(.Instant)
+    r.came(.Joined)
+    r.hear(.Now { at: samples.FLOW_NOW, zone: base.Span.minutes(0) })
+    let f = samples.flow()
+    r.brings(.Boards, .Boards(f.boards.clone()))
+    r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone())))
+    r.brings(.Inbox(.None), .Inbox(f.inbox.clone()))
+    r.brings(.Missions(samples.beds_board()), .Missions(f.missions.clone()))
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    r.press("Ask before deleting a trip")
+    r.brings(.Pull(pr_url.clone()), .Pull(data.PullPage {
+        base: "main", changed: 1, merge: .Clean
+        pull: data.Pull { number: 38, url: pr_url.clone(), title: "Ask before deleting a trip", state: .Open, checks: .Passing, review: .ReviewRequired, branch: .Some("feat/confirm-delete"), head: .Some("deadbeef") }
+    }))
+    assert !r.says("Boot & Try in Workshop") && !r.says("Test this live in Workshop")
+
+    // Defense-in-depth: if try_from_home ever fires with a board lacking a repo, toast offers Board Settings and opens it.
+    let bid = samples.pier()
+    r.a.window.home.screen.outs.push(.TryInWorkshop(screens.home.TryTarget { board: .Some(bid), branch: "feat/confirm-delete", pull_url: pr_url.clone(), title: "Ask before deleting a trip" }))
+    r.hear(.Minute)
+    assert r.says("No local repository linked") && r.says("Board Settings")
+    r.press("Board Settings")
+    assert r.a.window.board_prefs.to == .Some(bid) || r.a.window.board_prefs.is_open()
+    r.a.window.board_prefs.to = .None
+
+    // Without any board, fallback toast offers Open Repository and opens Workshop's repository picker.
+    r.a.window.home.screen.outs.push(.TryInWorkshop(screens.home.TryTarget { branch: "feat/confirm-delete", pull_url: pr_url, title: "Ask before deleting a trip" }))
+    r.hear(.Minute)
+    assert r.says("No local repository linked") && r.says("Open Repository")
+    r.press("Open Repository")
+    assert r.a.window.side.on is .Workshop && r.a.window.workshop.screen.transient is .Address
+}
+
+test "Workshop Take Over warnings offer Board Settings and Open Card recovery actions" {
+    let r = rig()
+    let b_id = number<base.of.Board>(1)
+    let c_no_repo = number<base.of.Card>(40)
+    let c_no_branch = number<base.of.Card>(41)
+    let col_id = number<base.of.Column>(11)
+    r.page(boards(1))
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+
+    // 1. Card on board with no repository configured -> toast offers Board Settings -> opens Board Settings for that board.
+    let row_no_repo = data.CardRow { id: c_no_repo, board: b_id, column: col_id, order: json.Order {}, title: "No Repo Task" }
+    let plain_board = data.BoardPage {
+        board: data.Board { id: b_id, name: "Harbour", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, columns: [json.keep(data.Column { id: col_id, name: "To Do", role: .Todo })] }
+        cards: [row_no_repo.clone()]
+    }
+    r.came(.Page { it: data.Held { read: .Board(b_id), revision: 2, page: .Board(plain_board.clone()) } })
+    r.hear(.Cards { what: .Board(.Picked { id: c_no_repo.text(), what: .Press { what: .TakeOver } }) })
+    r.came(.Page { it: data.Held { read: .Card(c_no_repo), revision: 3, page: .Card(data.CardPage { card: data.Card { id: c_no_repo, board_id: b_id, column_id: col_id, title: "No Repo Task", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 } }, row: row_no_repo }) } })
+    assert r.says("No repository configured") && r.says("Board Settings")
+    r.press("Board Settings")
+    assert r.a.window.board_prefs.to == .Some(b_id) && r.a.window.reads.contains(.Board(b_id))
+    r.brings(.Board(b_id), .Board(plain_board))
+    assert r.a.window.board_prefs.is_open()
+    r.press("Cancel")
+
+    // 2. Card with repo configured but no branch -> toast offers Open Card -> navigates straight to that card.
+    let row_no_br = data.CardRow { id: c_no_branch, board: b_id, column: col_id, order: json.Order {}, title: "Unstarted Idea" }
+    let repo_board = data.BoardPage {
+        board: data.Board {
+            id: b_id, name: "Harbour", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, columns: [json.keep(data.Column { id: col_id, name: "To Do", role: .Todo })]
+            t3: .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p1" }, project_title: "Harbour", workspace_root: "/repo/t3-harbour", base_branch: "main" }))
+        }
+        cards: [row_no_br.clone()]
+    }
+    r.hear(.Do { it: .Back })
+    r.came(.Page { it: data.Held { read: .Board(b_id), revision: 4, page: .Board(repo_board) } })
+    r.hear(.Cards { what: .Board(.Picked { id: c_no_branch.text(), what: .Press { what: .TakeOver } }) })
+    r.came(.Page { it: data.Held { read: .Card(c_no_branch), revision: 5, page: .Card(data.CardPage { card: data.Card { id: c_no_branch, board_id: b_id, column_id: col_id, title: "Unstarted Idea", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 } }, row: row_no_br }) } })
+    assert r.says("Card has no branch yet") && r.says("Open Card")
+    r.press("Open Card")
+    assert r.a.window.goal == .Some(.Card(c_no_branch))
+}
+
+test "Open a board first adapts its action to 0, 1, or multiple boards, and Rex missing opens Settings" {
+    // 0 boards -> offers New Project -> opens new board sheet.
+    let empty = rig()
+    empty.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    empty.hear(.Do { it: .BoardSettings })
+    assert empty.says("Open a board first.") && empty.says("New Project")
+    empty.press("New Project")
+    assert empty.a.window.making.shows_form()
+
+    // 1 board -> offers Open Board 1 -> navigates straight to Board 1.
+    let one = home_rig()
+    one.came(.Joined)
+    one.brings(.Boards, boards(1))
+    one.hear(.Do { it: .BoardSettings })
+    assert one.says("Open a board first.") && one.says("Open Board 1")
+    one.press("Open Board 1")
+    assert one.a.window.side.on == .Board(number(1))
+
+    // 2 boards -> offers Pick a board -> opens ⌘K bar.
+    let two = home_rig()
+    two.came(.Joined)
+    two.brings(.Boards, boards(2))
+    two.hear(.Do { it: .BoardSettings })
+    assert two.says("Open a board first.") && two.says("Pick a board")
+    two.press("Pick a board")
+    assert two.a.window.command.bar.is_open()
+
+    // Rex missing -> offers Rex Settings -> opens Settings at the rex section.
+    let rex = rig()
+    rex.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    rex.hear(.RexCame { is: false })
+    assert rex.says("Rex.app isn't on this Mac.") && rex.says("Rex Settings")
+    rex.press("Rex Settings")
+    assert rex.a.window.prefs.is_open() && rex.a.window.prefs.open[0].lit == .Some("rex") && rex.says("Rex Runtime")
+}
+
+test "jump_context requires a workspace plus a branch or PR for Take Over, excluding unstarted and no-repo cards" {
+    let r = rig()
+    let b_repo = number<base.of.Board>(1)
+    let b_plain = number<base.of.Board>(2)
+    let col = number<base.of.Column>(11)
+    let c_unstarted = number<base.of.Card>(61)
+    let c_branch = number<base.of.Card>(62)
+    let c_no_repo_pr = number<base.of.Card>(63)
+    let c_agent = number<base.of.Card>(64)
+    r.page(boards(2))
+    r.came(.Page { it: data.Held { read: .Board(b_plain), revision: 2, page: .Board(data.BoardPage {
+        board: data.Board { id: b_plain, name: "Notes", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, columns: [json.keep(data.Column { id: col, name: "To Do", role: .Todo })] }
+        cards: [data.CardRow {
+            id: c_no_repo_pr, board: b_plain, column: col, order: json.Order {}, title: "No Repo PR"
+            agent: .Some(.Completed), branch: .Some("feat/no-repo")
+            pulls: [data.Pull { number: 701, title: "PR 701", url: "https://github.com/org/repo/pull/701", state: .Open, checks: .Passing, review: .None, branch: .Some("feat/no-repo") }]
+        }]
+    }) } })
+    r.came(.Page { it: data.Held { read: .Board(b_repo), revision: 3, page: .Board(data.BoardPage {
+        board: data.Board {
+            id: b_repo, name: "Harbour", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }, columns: [json.keep(data.Column { id: col, name: "To Do", role: .Todo })]
+            t3: .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p1" }, project_title: "Harbour", workspace_root: "/repo/harbour", base_branch: "main" }))
+        }
+        cards: [
+            data.CardRow { id: c_unstarted, board: b_repo, column: col, order: json.Order {}, title: "Unstarted Idea" }
+            data.CardRow { id: c_branch, board: b_repo, column: col, order: json.Order {}, title: "Ready Branch", branch: .Some("feat/ready") }
+            data.CardRow { id: c_agent, board: b_repo, column: col, order: json.Order {}, title: "Running Agent", agent: .Some(.Running) }
+        ]
+    }) } })
+    let ctx = r.a.window.jump_context()
+    assert ctx.cards.find({ c => c.card_id == c_unstarted }) is .Some(u) && !u.can_take_over
+    assert ctx.cards.find({ c => c.card_id == c_no_repo_pr }) is .Some(n) && !n.can_take_over
+    assert ctx.cards.find({ c => c.card_id == c_branch }) is .Some(ok) && ok.can_take_over
+    assert ctx.cards.find({ c => c.card_id == c_agent }) is .Some(ag) && ag.can_take_over
+    assert !screens.workshop.match_jump_items("701", ctx).any({ hit => hit.action is .TakeOverCard { .. } })
+}
+
+test "sync_workshop pending_wt_probe surfaces actionable toasts for empty HEAD and unready Compare" {
+    let host: u64 = 191
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "wt-probe-toast")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let empty_wt = dir.join("empty-wt")?
+        std.sys.Fs.make_dir_all(empty_wt)?
+        let live_wt = dir.join("live-wt")?
+        std.sys.Fs.make_dir_all(std.path.join(live_wt, ".git"))?
+        std.sys.write_text(std.path.join(live_wt, ".git/HEAD"), "ref: refs/heads/feat/probe-br\n")?
+
+        let r = rig()
+        let c_id = number<base.of.Card>(71)
+        r.page(boards(1))
+        r.hear(.Side { what: .Go(.Workshop) })
+
+        // 1. Empty worktree HEAD -> queues Card has no branch yet toast with Open Card recovery button.
+        r.a.window.workshop.pending_wt_probe = .Some(PendingWorktreeProbe { id: world_of(c_id), card_id: c_id, repo: "/repo/harbour", worktree: empty_wt, title: "Probe Card", compare_base: false })
+        assert r.a.sync_workshop(.Some(host))
+        r.hear(.WorkshopTick)
+        assert r.says("Card has no branch yet") && r.says("Open Card")
+        r.press("Open Card")
+        assert r.a.window.goal == .Some(.Card(c_id))
+
+        // 2. Valid worktree HEAD with compare_base: true and live feature world (no live base) -> queues Compare isn't ready yet toast with Open Repository button.
+        r.hear(.Side { what: .Go(.Workshop) })
+        let feat_world = data.WorldSummary { id: world_of(c_id), repo: "/repo/harbour", worktree: live_wt.clone(), branch: "feat/probe-br", state: .Live, url: "http://127.0.0.1:44110", commit: "abc1234" }
+        r.a.window.workshop.screen.worlds = [feat_world]
+        r.a.window.workshop.pending_base_branch = "main"
+        r.a.window.workshop.pending_wt_probe = .Some(PendingWorktreeProbe { id: world_of(c_id), card_id: c_id, repo: "/repo/harbour", worktree: live_wt, title: "Probe Card", compare_base: true })
+        assert r.a.sync_workshop(.Some(host))
+        r.hear(.WorkshopTick)
+        assert r.says("Compare isn't ready yet") && r.says("Open Repository")
+        r.press("Open Repository")
+        assert r.a.window.side.on is .Workshop && r.a.window.workshop.screen.transient is .Address
+        shell.Stages.close_all()
+    }
+}
