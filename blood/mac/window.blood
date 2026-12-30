@@ -501,6 +501,9 @@ fn Window.restore(mut w: Window, left: json.Kept<Left>) {
     let folded = left.value.collapsed.value
     w.side.width = sidebar.within((left.value.panels.value.sidebar ?? sidebar.WIDTH.to_f64()).to_f32())
     w.bridge.by_board = left.value.bridge.value.group_by_board
+    let shows_done = left.value.boards.value.done_hidden != .Some(true)
+    w.cards.screen.shows_done(shows_done)
+    w.work.screen.columns.shows_done(shows_done)
     w.card.width = (left.value.panels.value.card ?? screens.captain.WIDTH.to_f64()).to_f32()
     w.pulls.beside.width = (left.value.panels.value.review_chat ?? screens.review.CHAT_WIDE.to_f64()).to_f32()
     w.side.folded = sidebar.Folded { completed: folded.completed_boards, suggested: folded.suggested_captains }

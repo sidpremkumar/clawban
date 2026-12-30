@@ -207,10 +207,19 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) {
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
         .Labels { pull } => w.cards.labels.push((w.asks_anew(.Sources(.PullLabels { pull: pull.clone() })), pull.clone()))
+        .ShowDone { is } => w.shows_done(is)
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
         .Go(goes) => w.goes(goes)
     }
+}
+
+/// The board and Work's columns show the same. A look at one closed card doesn't come here, so it changes nothing for the next start.
+fn Window.shows_done(mut w: Window, is: bool) {
+    w.cards.screen.shows_done(is)
+    w.work.screen.columns.shows_done(is)
+    w.left.value.boards.value.done_hidden = if is { .None } else { .Some(true) }
+    w.rests += 1
 }
 
 priv fn Window.goes(mut w: Window, to: screens.board.Goes) {
