@@ -44,7 +44,7 @@ pub fn steps(board: base.Id<base.of.Board>, missions: Vec<data.MissionRow>, wait
             .Question { mission, title, waiting, .. } => asks.push(.Answer { mission, title: title.clone(), count: waiting })
             .Continue { mission, title, wave, stages, .. } => paused.push(.Continue { mission, title: title.clone(), wave, stages: stages.clone() })
             .Card { row: card, .. } => if card.can_chat { cards.push(.Card { card: card.id, title: card.title.clone(), says: card.waits_for() }) }
-            .Inbox(_) => inbox += 1
+            .Inbox { .. } => inbox += 1
             .SendBack { mission, title, .. } => plans.push(.SendBack { mission, title: title.clone() })
             // The plans to approve come from `missions`, and the yard has no pull requests to review.
             .Approve { .. } | .Review { .. } => {}

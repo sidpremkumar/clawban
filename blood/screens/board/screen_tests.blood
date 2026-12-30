@@ -426,6 +426,22 @@ test "what a card's menu asks for goes to the engine once, and what needs a shee
     assert r.picks(22, .Press { what: .Answer }) == [Out.Go(.App(two))]
 }
 
+test "a stuck Kanban card's context menu sends ResetLoop once and disables Reset Loop & Resume while in flight" {
+    let p = few()
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(ago(1)), summary: .Some("CI failed 3x") }
+    p.cards[1] = data.CardRow { agent: .Some(.Failed), needs: .Some(.Failed), stuck: .Some(guard), ..row(22, 11, "Fix flaky CI") }
+    let r = rig(p)
+    let slot = board.Slot { col: 0, ix: 1 }
+    assert r.s.menu<In>(.Card(slot), { move what => what }).lines().contains("\te\t\tReset Loop & Resume")
+    let outs = r.picks(22, .Press { what: .ResetLoop })
+    assert outs.len() == 1 && outs[0] is .Do { command, .. } && command == .Agent(.ResetLoop { card: id(22) })
+    // Disabled in the menu and ignored on repeat press until the engine responds.
+    assert r.s.menu<In>(.Card(slot), { move what => what }).lines().contains("\t\t\tReset Loop & Resume")
+    assert r.picks(22, .Press { what: .ResetLoop }).is_empty()
+    // Non-stuck card ignores ResetLoop.
+    assert r.picks(21, .Press { what: .ResetLoop }).is_empty()
+}
+
 test "the line of a card that is with another one opens that card" {
     let p = few()
     p.cards[0] = with_agent(21, 11, "Paint the pier", .Running)

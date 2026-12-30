@@ -30,7 +30,8 @@ priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeR
         for item in board.inbox {
             if !asks_user(board, item.value) { continue }
             let it: data.InboxItem = item.value.clone()
-            ranked.push((3, action(board, if it.kind == .Decision { .Decide } else { .Unblock }, "inbox", item.value.id.text, "1", true, .Some(it.created_at), .Inbox(it))))
+            let stuck: Option<data.LoopGuard> = stuck_for_card(boards, it.card_id)
+            ranked.push((3, action(board, if it.kind == .Decision { .Decide } else { .Unblock }, "inbox", item.value.id.text, "1", true, .Some(it.created_at), .Inbox { item: it, stuck })))
         }
         let (family, is_known): (Family, bool) = (nobody(), false)
         for column in board.columns {

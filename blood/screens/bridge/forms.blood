@@ -94,7 +94,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
             if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
         }
         if row.what is .SendBack { .. } { v.text_box("blocked", data.BLOCKED_HELP, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
-        if row.what is .Inbox(_) { v.scope("drawn", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
+        if row.what is .Inbox { .. } { v.scope("drawn", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
         if row.what is .Continue { mission, stages, .. } { for words in s.stages_of(mission, stages) { v.text("stage-$words", words, t.words(mut v, .Body, .TextDim)) } }
         if ask is .Some(it) {
             if row.what is .Card { .. } { v.text("asks", it.text, t.words(mut v, .Body, .Text)) }
@@ -107,12 +107,12 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
         let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(.Continue, row.what))
         let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
-        let stuck_card: Option<base.Id<base.of.Card>> = if row.what is .Inbox(it) && it.card_id is .Some(cid) && s.page_of(cid) is .Some(cp) && (cp.row.stuck.is_some() || (cp.card.agent is .Some(a) && a.value.stuck().is_some())) { .Some(cid) } else { .None }
-        let names: Vec<str> = [name.clone() for name in [if stuck_card.is_some() { "Reset Loop & Resume" } else { "" }, go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
+        let has_reset = screens.sent.acts_of(row.what).contains(.ResetLoop)
+        let names: Vec<str> = [name.clone() for name in [if has_reset { "Reset Loop & Resume" } else { "" }, go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
         let widths: Vec<f32> = [kit.button_width(mut v, name, t, name == "Reset Loop & Resume") for name in names]
         kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
-            if names[i] == "Reset Loop & Resume" { if stuck_card is .Some(cid) { kit.button(mut v, "reset", names[i], kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy: s.sent.is_busy(key), disabled: s.sent.is_busy(key), room, tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering" }, t, .ResetLoop { key: key.clone(), card: cid }) } }
-            else if i + 1 == names.len() { kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && go == "" && stuck_card.is_none() { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
+            if names[i] == "Reset Loop & Resume" { kit.button(mut v, "reset", names[i], kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy: s.sent.is_busy(key), disabled: s.sent.is_busy(key), room, tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering" }, t, .Act { key: key.clone(), act: .ResetLoop }) }
+            else if i + 1 == names.len() { kit.button(mut v, "main", open, kit.ButtonLook { kind: if ask.is_none() && go == "" && !has_reset { .Primary } else { .Plain }, room }, t, .Show(place.clone())) }
             else if names[i] == go && go != "" { kit.button(mut v, "go", go, kit.ButtonLook { kind: .Primary, busy: s.sent.is_busy(key), room }, t, .Go { key: key.clone() }) }
             else { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: page.clone(), room }, t, .Show(.Page { url: page.clone() })) }
         }, .Whole)

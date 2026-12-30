@@ -35,7 +35,7 @@ priv fn full_page_label(item: data.ActionItem) -> str {
         .Review { .. } => "Open full review"
         .Card { row, .. } => if row.can_chat { "Open full chat" } else { "Open full card" }
         .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } => "Open mission"
-        .Inbox(_) => "Open in inbox"
+        .Inbox { .. } => "Open in inbox"
     }
 }
 
@@ -51,8 +51,8 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
 
     v.col("desk-whole", ui.Box { w: .Fill, max_w: DESK_MAX, gap: 14.0 }) { mut v =>
         v.describe(0, "Inspector: $title")
-        if stuck is .Some((card_id, _)) {
-            v.key(.Enter, ui.Mods { cmd: true, shift: true }, .ResetLoop { key: key.clone(), card: card_id })
+        if stuck.is_some() {
+            v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Do { key: key.clone(), act: .ResetLoop })
         }
 
         // 1. Header: origin, kind badge, waiting time, and explicit "Open full page" escape hatch.
@@ -91,8 +91,8 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
         }
 
         // 1b. Prominent loop-guard callout when the card's CI/steer circuit breaker is tripped.
-        if stuck is .Some((card_id, guard)) {
-            draw_loop_callout(mut v, s, key, card_id, guard, t)
+        if stuck is .Some(guard) {
+            screens.sent.draw_loop_callout(mut v, "loop-callout", guard, screens.sent.LoopCalloutLook { pad: DESK_INSIDE, busy, disabled: s.apart != "" || busy }, t, .Do { key: key.clone(), act: .ResetLoop })
         }
 
         // 2. Prominent 1-click "Boot & Try in Workshop" card when tied to a card/PR/branch with a repo.
@@ -172,31 +172,6 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     }
 }
 
-/// Prominent loop-paused / stuck callout with 1-click Reset Loop & Resume right inside Home's inspector desk.
-priv fn draw_loop_callout(mut v: ui.View<In>, s: Home, key: str, card_id: base.Id<base.of.Card>, guard: data.LoopGuard, t: kit.Theme) {
-    let paused = guard.paused_at.is_some()
-    let tone: kit.Tone = if paused { .Red } else { .Amber }
-    let tint = t.shade(tone)
-    let busy = s.sent.is_busy(key)
-    let look = ui.Style { bg: .Some(t.laid(tint, 0.06)), border_w: 1.0, border: .Some(t.laid(tint, 0.28)), radius: kit.RADIUS_LG }
-    v.col("loop-callout", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(DESK_INSIDE), style: v.style(look) }) { mut v =>
-        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(tint), icon: match guard.kind { .CiLoop => "arrow.clockwise", .SteerLoop => "pause.fill", .AuthExpired => "lock.fill", .MissingExe => "terminal", .BadArgs => "exclamationmark.triangle.fill" } }, t)
-            v.space()
-            v.text("count", kit.counted(guard.bounce_count.to_u64(), "bounce"), t.words(mut v, .Mono, .TextDim))
-        }
-        if guard.summary is .Some(why) && why != "" {
-            v.text_box("why", why, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
-        }
-        if paused {
-            v.text_box("paused", "Automated steering and nudges are paused until reset, passing checks, or a human reply.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
-        }
-        v.row("actions", ui.Box { w: .Fill, align: .Center, gap: SIDE }) { mut v =>
-            kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy, disabled: s.apart != "" || busy, tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering (⌘⇧⏎)" }, t, .ResetLoop { key: key.clone(), card: card_id })
-        }
-    }
-}
-
 /// Prominent 1-click Workshop launch card inside the right pane.
 priv fn draw_workshop_card(mut v: ui.View<In>, s: Home, key: str, target: TryTarget, leads: bool, t: kit.Theme) {
     let running = s.world_for(target)
@@ -244,17 +219,17 @@ priv fn draw_desk_form(mut v: ui.View<In>, s: Home, key: str, ask: screens.sent.
     kit.form(mut v, "ask-${ask.id}", label, words, look, t, { move what => In.Form { key: key.clone(), ask: ask.id.clone(), what: move what } })
 }
 
-/// Direct resolution buttons for the right-pane desk (Open full page lives in the header).
+/// Direct resolution buttons for the right-pane desk (Open full page lives in the header; loop reset lives in the callout above).
 priv fn Home.desk_actions(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
     let key = key_of(item)
-    let has_loop_callout = s.stuck_for(item).is_some()
     let out: Vec<(str, In)> = []
     if item.what is .Card { row, .. } && row.needs == .Some(.Answer) && s.asked(item) is .Some(ask) && ask.kind == .Link && ask.url is .Some(url) {
         out.push(("Open Page", .Show(.Page { url: url.clone() })))
     }
-    for act in screens.sent.acts_of(item.what) {
-        if act == .ResetLoop && has_loop_callout { continue }
-        out.push((screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }))
+    if s.stuck_for(item).is_none() {
+        for act in screens.sent.acts_of(item.what) {
+            out.push((screens.sent.act_words(act, item.what), .Do { key: key.clone(), act }))
+        }
     }
     out
 }

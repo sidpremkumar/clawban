@@ -223,22 +223,23 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
             // A page is in the window once, and the tab has more room for it.
             if !in_tray || s.wide <= 0.0 { v.scope("drawn", { move what => In.Drawn { what: move what } }) { mut v => screens.page.draw_card(mut v, "page", s.pages, key, t) } }
         }
-        if card is .Some(it) && it.stuck is .Some(guard) {
+        let guard_opt: Option<data.LoopGuard> = if row.stuck.is_some() { row.stuck.clone() } else if card is .Some(it) { it.stuck.clone() } else { .None }
+        if guard_opt is .Some(guard) {
             v.row("loop", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                 kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if guard.paused_at.is_some() { .Red } else { .Amber })) }, t)
                 if guard.summary is .Some(why) && why != "" { kit.one_line(mut v, "why", why, t.words(mut v, .Meta, .TextDim)) }
             }
         }
         draw_form(mut v, s, key, ask, "Reply to the minion", in_tray, t)
-        let stuck_card: Option<base.Id<base.of.Card>> = if card is .Some(it) && it.stuck.is_some() { .Some(it.id) } else { .None }
+        let has_reset = guard_opt.is_some() && row.card.is_some()
         let widths: Vec<f32> = []
-        if stuck_card.is_some() { widths.push(kit.button_width(mut v, "Reset Loop & Resume", t, true)) }
+        if has_reset { widths.push(kit.button_width(mut v, "Reset Loop & Resume", t, true)) }
         widths.push(kit.button_width(mut v, "Dismiss", t))
         widths.push(kit.button_width(mut v, "Discuss with captain", t))
         if card is .Some(it) && it.can_chat { widths.push(kit.button_width(mut v, "Open agent chat", t, true)) }
-        let base_ix: u64 = if stuck_card.is_some() { 0 } else { 1 }
+        let base_ix: u64 = if has_reset { 0 } else { 1 }
         kit.flow(mut v, "buttons", room, 6.0, widths, { mut v, i => match i + base_ix {
-            0 => if stuck_card is .Some(cid) { kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy: s.sent.is_busy(key), disabled: s.sent.is_busy(key), room, tip: "Clear the loop circuit breaker, resolve this Inbox item, and resume automated steering" }, t, .ResetLoop { key: key.clone(), card: cid }) }
+            0 => kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy: s.sent.is_busy(key), disabled: s.sent.is_busy(key), room, tip: "Clear the loop circuit breaker, resolve this Inbox item, and resume automated steering" }, t, .Act { key: key.clone(), act: .ResetLoop })
             1 => kit.button(mut v, "dismiss", "Dismiss", look, t, .Dismiss { key: key.clone() })
             2 => kit.button(mut v, "discuss", "Discuss with captain", look, t, .Discuss { key: key.clone() })
             _ => if card is .Some(it) { kit.button(mut v, "chat", "Open agent chat", kit.ButtonLook { icon: "bubble.left", tip: "Show the card's agent chat here", room }, t, .Show(.Chat(it.id))) }

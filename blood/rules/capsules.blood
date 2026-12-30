@@ -161,6 +161,15 @@ priv fn failure_words(failure: Option<str>) -> Option<str> {
     .None
 }
 
+/// The stripped loop-guard state of `card`, if its agent is currently stuck.
+priv fn stuck_for_card(boards: data.Workspace, card: Option<base.Id<base.of.Card>>) -> Option<data.LoopGuard> {
+    let cid = card?
+    let found = boards.cards.find({ kept => kept.value.id == cid })?
+    let agent = found.value.agent?
+    let guard = agent.value.stuck()?
+    .Some(data.LoopGuard { seen_attempt_keys: [], last_failure_signature: .None, ..guard })
+}
+
 /// Open items first, the longest wait first; then the settled ones, the latest first.
 priv fn inbox_rows(boards: data.Workspace, only: Option<base.Id<base.of.Board>>) -> Vec<data.InboxRow> {
     let open: Vec<data.InboxRow> = []
@@ -168,8 +177,10 @@ priv fn inbox_rows(boards: data.Workspace, only: Option<base.Id<base.of.Board>>)
     for board in boards.boards {
         if only is .Some(id) { if board.value.id != id { continue } }
         for item in board.value.inbox {
+            let cid = card_of(item.value)
             let row: data.InboxRow = data.InboxRow {
-                board: board.value.id, card: card_of(item.value), in_review: in_review(board.value, item.value), item: item.value.clone(), needs_user: asks_user(board.value, item.value)
+                board: board.value.id, card: cid, in_review: in_review(board.value, item.value), item: item.value.clone(), needs_user: asks_user(board.value, item.value)
+                stuck: if item.value.resolved_at.is_none() { stuck_for_card(boards, cid) } else { .None }
             }
             if item.value.resolved_at.is_none() { open.push(row) } else { settled.push(row) }
         }

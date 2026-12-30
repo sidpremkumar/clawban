@@ -81,7 +81,7 @@ fn Work.asked(s: Work) -> Option<(data.ActionItem, screens.sent.Ask)> {
     let ask: screens.sent.Ask = match item.what {
         .Card { row, requests } => screens.sent.ask_of(if s.card is .Some(page) { page.requests } else { requests }, row.thread)?
         .Question { question, .. } => screens.sent.Ask { id: question.id.text(), choices: [kit.choice_of(raw) for raw in question.options], text: question.question.clone() }
-        .Inbox(one) => screens.sent.Ask {
+        .Inbox { item: one, .. } => screens.sent.Ask {
             id: one.id.text.clone(), text: data.without_tag(one.summary)
             choices: [kit.Choice { text: one.options[i].value.label.clone(), title: one.options[i].value.label.clone(), detail: one.options[i].value.detail.clone() ?? "", recommended: if one.pick is .Some(at) { at.to_u64() == i } else { false } } for i in 0..one.options.len()]
         }
@@ -100,7 +100,7 @@ fn Work.heard(mut s: Work, key: str, ask: str, move what: kit.FormIn) {
     let command: data.Command = match item.what {
         .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: it.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
         .Question { mission, question, .. } => .Mission(.Answer { mission, question: question.id, answer: words })
-        .Inbox(one) => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words, on_own: false }) } else { return }
+        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words, on_own: false }) } else { return }
         _ => return
     }
     let _ = s.asks(key, command, it.id)
@@ -175,15 +175,9 @@ priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
 /// Strip over the card's chat when its CI/steer loop circuit breaker is tripped.
 priv fn draw_stuck_strip(mut v: ui.View<In>, s: Work, card_id: base.Id<base.of.Card>, guard: data.LoopGuard, t: kit.Theme) {
     let key = "reset-${card_id.text()}"
-    let paused = guard.paused_at.is_some()
     let busy = s.sent.is_busy(key)
-    v.col("stuck", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.all(INSIDE) }) { mut v =>
-        kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(t.shade(if paused { .Red } else { .Amber })) }, t)
-        if guard.summary is .Some(why) && why != "" { v.text_box("why", why, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
-        kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy, disabled: s.apart != "" || busy, tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering (⌘⇧⏎)" }, t, .Do { act: .ResetLoop })
-        if s.sent.trouble_of(key) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
-    }
-    kit.rule(mut v, "after-stuck", t)
+    let trouble = if s.sent.trouble_of(key) is .Some(it) { it.line() } else { "" }
+    screens.sent.draw_loop_strip(mut v, guard, screens.sent.LoopStripLook { pad: INSIDE, busy, disabled: s.apart != "" || busy, trouble }, t, .Do { act: .ResetLoop })
 }
 
 /// Only the words are new: it is the card's `hands_off`, and off unless the user turns it on.

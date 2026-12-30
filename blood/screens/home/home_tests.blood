@@ -830,9 +830,12 @@ test "a loop-paused card is reset directly from Home for both Inbox and Card ite
         summary: "Loop paused: Fix flaky CI — Loop paused · 3x CI"
         detail: "Automated steering and nudges are paused after **3** distinct failed attempts (`ci_loop`)."
     }
+    let loop_what: data.Waits = .Inbox { item: loop_inbox, stuck: .Some(guard) }
+    assert screens.sent.acts_of(loop_what) == [.ResetLoop]
+    assert screens.sent.command_of(.ResetLoop, loop_what) == .Some(.Agent(.ResetLoop { card: cid }))
     f.needs.items.push(data.ActionItem {
         id: data.ActionId { subject: "inbox:loop-7c", generation: "1" }, verb: .Unblock, board_id: .Some(samples.pier()), board_name: "Harbour"
-        subject_id: "loop-7c", blocking: true, waiting_since: .Some(NOW), what: .Inbox(loop_inbox)
+        subject_id: "loop-7c", blocking: true, waiting_since: .Some(NOW), what: loop_what
     })
 
     let a = after(SOON, f)
@@ -853,10 +856,10 @@ test "a loop-paused card is reset directly from Home for both Inbox and Card ite
     let .Some(rn) = ordered(rerun_outs) else { assert false; return }
     assert !a.s.went(rn, .Done) && std.mem.replace(mut a.s.outs, []).any({ o => o is .Say { text } && text == "The failed jobs run again." })
 
-    // Resetting the loop from Home sends AgentCommand.ResetLoop and advances Triage selection; refusal brings it back with the error.
-    let reset_outs = a.does(.ResetLoop { key: loop_key.clone(), card: cid })
+    // Resetting the loop from Home uses shared screens.sent.Act.ResetLoop and advances Triage selection; refusal brings it back with the error.
+    let reset_outs = a.does(.Do { key: loop_key.clone(), act: .ResetLoop })
     assert sent(reset_outs) == [.Agent(.ResetLoop { card: cid })]
-    assert a.does(.ResetLoop { key: loop_key.clone(), card: cid }).is_empty()
+    assert a.does(.Do { key: loop_key.clone(), act: .ResetLoop }).is_empty()
     let .Some(n) = ordered(reset_outs) else { assert false; return }
     assert a.s.went(n, .Refused(data.Refused { why: "Engine busy." })) && a.s.picked == loop_key && a.says().contains("Engine busy.")
 
@@ -864,7 +867,7 @@ test "a loop-paused card is reset directly from Home for both Inbox and Card ite
     let _ = a.does(.CatchUp { open: true })
     let catchup_words = a.says()
     assert catchup_words.contains("Loop paused") && catchup_words.contains("3x CI") && catchup_words.contains("Reset Loop & Resume")
-    let fail_outs = a.does(.ResetLoop { key: "reset-card-${cid.text()}", card: cid })
+    let fail_outs = a.does(.ResetCard { card: cid })
     assert sent(fail_outs) == [.Agent(.ResetLoop { card: cid })]
 
     // Direct stuck Card item (without an Inbox item) also shows Reset Loop & Resume via screens.sent.

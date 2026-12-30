@@ -27,7 +27,7 @@ fn waits(what: data.Waits, board: u64 = 1) -> data.BridgeRow { data.BridgeRow { 
 fn asked(row: data.MissionRow) -> data.BridgeRow {
     waits(.Question { mission: row.mission.id, title: row.mission.title.clone(), question: row.mission.questions[0].value.clone(), waiting: row.mission.questions.len().to_u32() })
 }
-fn inbox(n: u64) -> data.BridgeRow { waits(.Inbox(data.InboxItem { created_at: ago(1), detail: "", id: base.TextId { text: "ib-$n" }, kind: .Decision, summary: "Which rope?" })) }
+fn inbox(n: u64) -> data.BridgeRow { waits(.Inbox { item: data.InboxItem { created_at: ago(1), detail: "", id: base.TextId { text: "ib-$n" }, kind: .Decision, summary: "Which rope?" } }) }
 
 fn rig(missions: Vec<data.MissionRow>, cards: Vec<data.CardRow> = [], waiting: Vec<data.BridgeRow> = []) -> Rig {
     let r = Rig { a: Shown { s: Yard.new(ui.key("window").child("yard")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, WIDTH, 1200.0) }
@@ -84,7 +84,7 @@ test "questions come first, then plans, what is paused, the cards, and the Inbox
     let done = card(4, "Fix the ferry", .Completed, .Some(.Look))
     let rows: Vec<data.BridgeRow> = [
         inbox(1), waits(.Card { row: done, requests: [] }), waits(.Continue { mission: id(20), title: "Search", wave: 2, stages: ["S2"] }), waits(.Continue { mission: id(21), title: "Places", wave: 3, stages: ["S3", "S4"] }), asked(all[2]), inbox(2)
-        waits(.Inbox(data.InboxItem { created_at: ago(1), detail: "", id: base.TextId { text: "ib-9" }, kind: .Decision, summary: "Another board's" }), 2)
+        waits(.Inbox { item: data.InboxItem { created_at: ago(1), detail: "", id: base.TextId { text: "ib-9" }, kind: .Decision, summary: "Another board's" } }, 2)
     ]
     same(told(steps(id(1), all, rows, base.Moment { ms: NOW })), "Answer 2 questions: Offline / Approve the plan: Sharing / Continue S2: Search / Continue Wave 3: Places / Agent finished, your turn: Fix the ferry / Decide 2 inbox items: Open the Inbox")
     assert steps(id(1), [all[0].clone(), all[3].clone()], [], base.Moment { ms: NOW }).is_empty()

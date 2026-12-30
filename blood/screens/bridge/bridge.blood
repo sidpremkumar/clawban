@@ -29,7 +29,8 @@ pub enum In {
     Submit
     Show(screens.sent.Place)
     Dismiss { key: str, card: base.Id<base.of.Card> }
-    ResetLoop { key: str, card: base.Id<base.of.Card> }
+    /// Runs a shared `screens.sent.Act` for that row (e.g. `ResetLoop`).
+    Act { key: str, act: screens.sent.Act }
     /// `ask` is the question that was on screen.
     Form { key: str, ask: str, what: kit.FormIn }
     /// More or less of what stands behind that question.
@@ -111,7 +112,7 @@ fn Bridge.inside(s: Bridge) -> f32 { std.num.max(s.whole() - (if s.is_wide() { 2
 pub fn key_of(row: data.BridgeRow) -> str {
     let what = match row.what {
         .Card { row: card, .. } => "${if card.needs == .Some(.Answer) { "agent" } else { "card" }}-${card.id.text()}"
-        .Inbox(item) => "inbox-${item.id.text}"
+        .Inbox { item, .. } => "inbox-${item.id.text}"
         .Question { question, .. } => "question-${question.id.text()}"
         .Continue { mission, wave, .. } => "continue-${mission.text()}-$wave"
         .Approve { mission, revision, amendment, .. } => "approve-${mission.text()}-$revision-${amendment ?? 0}"
@@ -133,10 +134,10 @@ priv fn Bridge.is_open(s: Bridge, line: u64, key: str) -> bool {
 
 /// What a mate drew for the item `key`.
 priv fn drawn_for(rows: [data.BridgeRow], key: str) -> Option<str> {
-    for row in rows { if is_drawn(row) && row.what is .Inbox(item) && key_of(row) == key { return item.html.clone() } }
+    for row in rows { if is_drawn(row) && row.what is .Inbox { item, .. } && key_of(row) == key { return item.html.clone() } }
     .None
 }
-priv fn is_drawn(row: data.BridgeRow) -> bool { row.what is .Inbox(item) && item.html is .Some(html) && !html.trim_view().is_empty() }
+priv fn is_drawn(row: data.BridgeRow) -> bool { row.what is .Inbox { item, .. } && item.html is .Some(html) && !html.trim_view().is_empty() }
 
 /// Puts the pages of the items in the window that are open.
 priv fn Bridge.show_pages(mut s: Bridge) {
@@ -158,13 +159,7 @@ pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
         let .Item { at } = s.lines[i] else { continue }
         let row = s.rows[at].clone()
         if row.what is .Question { .. } | .Continue { .. } && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
-        if s.is_open(i, key_of(row)) {
-            match row.what {
-                .Card { row: card, .. } => if !out.contains(.Card(card.id)) { out.push(.Card(card.id)) }
-                .Inbox(item) => if item.card_id is .Some(cid) && !out.contains(.Card(cid)) { out.push(.Card(cid)) }
-                _ => ()
-            }
-        }
+        if s.is_open(i, key_of(row)) && row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
     }
     out
 }
@@ -257,10 +252,7 @@ priv fn Bridge.relist(mut s: Bridge) {
     s.follow()
     let keys = s.keys.clone()
     s.sent.troubles.retain({ t => keys.contains(t.key) })
-    s.cards.retain({ page =>
-        keys.any({ key => key.ends_with(page.card.id.text()) })
-            || s.rows.any({ row => row.waits(s.now) && row.what is .Inbox(it) && it.card_id == .Some(page.card.id) })
-    })
+    s.cards.retain({ page => keys.any({ key => key.ends_with(page.card.id.text()) }) })
 }
 
 /// Other lines. One is always picked: the first, when none was.
@@ -299,7 +291,7 @@ pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 fn place_of(row: data.BridgeRow) -> screens.sent.Place {
     match row.what {
         .Card { row: card, .. } => if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
-        .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
+        .Inbox { item, .. } => .Inbox { board: row.board, item: item.id.clone() }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => .Mission { board: row.board, mission }
         .Review { url, .. } => .Pull { url: url.clone() }
     }
@@ -351,7 +343,7 @@ pub fn Bridge.on(mut s: Bridge, move input: In, mut cmds: ui.Cmds<In>) {
             if opens { s.outs.push(.Show(place.clone())) }
         }
         .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
-        .ResetLoop { key, card } => s.asks(key, .Agent(.ResetLoop { card }))
+        .Act { key, act } => if s.item(key) is .Some(row) && screens.sent.command_of(act, row.what) is .Some(command) { s.asks(key, command) }
         .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
         .Drawn(what) => s.pages.on(what)
         .Harbour => s.harbour_pressed()

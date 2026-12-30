@@ -225,10 +225,7 @@ fn Work.open_card(s: Work) -> Option<data.CardRow> { if s.open is .Some(.Card(id
 fn Work.open_stuck(s: Work) -> Option<(base.Id<base.of.Card>, data.LoopGuard)> {
     let row = s.open_card()?
     if row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
-    if s.card is .Some(page) && page.card.id == row.id {
-        if page.card.agent is .Some(a) && a.value.stuck() is .Some(guard) { return .Some((row.id, guard)) }
-        if page.row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
-    }
+    if s.card is .Some(page) && page.card.id == row.id && page.stuck() is .Some(guard) { return .Some((row.id, guard)) }
     .None
 }
 
@@ -242,7 +239,7 @@ fn Work.role_of(s: Work, row: data.CardRow) -> Option<data.ColumnRole> {
 priv fn about(item: data.ActionItem) -> (Option<base.Id<base.of.Card>>, Option<base.Id<base.of.Mission>>) {
     match item.what {
         .Card { row, .. } => (.Some(row.id), .None)
-        .Inbox(one) => (one.card_id, .None)
+        .Inbox { item: one, .. } => (one.card_id, .None)
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => (.None, .Some(mission))
         _ => (.None, .None)
     }

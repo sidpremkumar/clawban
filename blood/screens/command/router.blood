@@ -196,7 +196,7 @@ priv fn new_card_target() -> Target {
 fn title_of(item: data.ActionItem) -> str {
     match item.what {
         .Card { row, .. } => row.title.clone()
-        .Inbox(it) => it.summary.clone()
+        .Inbox { item: it, .. } => it.summary.clone()
         .Question { title, .. } | .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Review { title, .. } => title.clone()
     }
 }
@@ -205,7 +205,7 @@ fn title_of(item: data.ActionItem) -> str {
 fn Known.leads_to(k: Known, item: data.ActionItem) -> Option<FlowPlace> {
     match item.what {
         .Card { row, .. } => .Some(.Task(row.id, .Task))
-        .Inbox(it) => if it.card_id is .Some(card) { .Some(.Task(card, .Task)) } else { .Some(.Home) }
+        .Inbox { item: it, .. } => if it.card_id is .Some(card) { .Some(.Task(card, .Task)) } else { .Some(.Home) }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => .Some(.Work(.Mission { board: item.board_id?, mission }))
         .Review { url, .. } => .Some(.Reviews(.Some(data.BarePrKey.of(url)?)))
     }

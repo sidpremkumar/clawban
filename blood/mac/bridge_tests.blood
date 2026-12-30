@@ -156,7 +156,7 @@ fn Rig.opened(mut r: Rig) -> Vec<str> {
 test "the page of an item is in the window only while the Bridge shows, and its links open like every other" {
     let r = at_bridge()
     let item = data.InboxItem { created_at: base.Moment { ms: 0 }, detail: "", html: .Some("<p>Topo</p>"), id: base.TextId { text: "ib-1" }, kind: .Decision, summary: "Which map?" }
-    r.page(waiting_page([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox(item) }]))
+    r.page(waiting_page([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox { item } }]))
     let pages = shell.App.pages(r.a, Win.Main)
     assert pages.len() == 1 && pages[0].slot == BRIDGE_SLOT && shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT).ends_with("<p>Topo</p>") && shell.App.pages(r.a, Win.Quick).is_empty()
     // It has the colours of the theme that is picked.

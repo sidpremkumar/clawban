@@ -115,8 +115,8 @@ pub enum In {
     MergePull { key: str, url: str }
     SummarizePull { url: str }
     RerunFailed { key: str, pull: str, check: str }
-    /// Clear a card's tripped loop circuit breaker (CI / steer loop) directly from Home.
-    ResetLoop { key: str, card: base.Id<base.of.Card> }
+    /// Clear a card's tripped loop circuit breaker from a Catch-Up failing-PR row.
+    ResetCard { card: base.Id<base.of.Card> }
     /// Decoded PR image pixels from the shell (`image == .None` when it couldn't decode).
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     /// Open a cached PR image in macOS Preview.
@@ -315,7 +315,7 @@ priv fn text_matches(haystack: str, needle: str) -> bool {
 priv fn matches_target_text(item: data.ActionItem, target: FocusTarget) -> bool {
     let candidates: Vec<str> = [title_of(item)]
     match item.what {
-        .Inbox(one) => {
+        .Inbox { item: one, .. } => {
             let clean = data.without_tag(one.summary)
             if !clean.is_empty() && !candidates.contains(clean) { candidates.push(clean) }
         }
@@ -341,7 +341,7 @@ priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
     let waiting: Vec<data.ActionItem> = [item.clone() for item in s.needs.items if item.waits(s.now)]
     if waiting.is_empty() { return .None }
     if !target.item.is_empty() {
-        if waiting.find({ one => one.what is .Inbox(it) && it.id.text == target.item }) is .Some(found) { return .Some(key_of(found)) }
+        if waiting.find({ one => one.what is .Inbox { item: it, .. } && it.id.text == target.item }) is .Some(found) { return .Some(key_of(found)) }
     }
     match target.at {
         .Some(.Card(cid)) => {
@@ -356,7 +356,7 @@ priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
         }
         .Some(.Inbox(bid)) => {
             let on_board: Vec<data.ActionItem> = [one.clone() for one in waiting if one.board_id == .Some(bid)]
-            let inboxes: Vec<data.ActionItem> = [one.clone() for one in on_board if one.what is .Inbox(_)]
+            let inboxes: Vec<data.ActionItem> = [one.clone() for one in on_board if one.what is .Inbox { .. }]
             if inboxes.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
             if !inboxes.is_empty() { return .Some(key_of(inboxes[0])) }
             if on_board.find({ one => matches_target_text(one, target) }) is .Some(found) { return .Some(key_of(found)) }
@@ -470,7 +470,7 @@ fn Home.board_repo_known(s: Home, board: base.Id<base.of.Board>) -> Option<bool>
 fn Home.card_id_of(s: Home, item: data.ActionItem) -> Option<base.Id<base.of.Card>> {
     match item.what {
         .Card { row, .. } => .Some(row.id)
-        .Inbox(one) => {
+        .Inbox { item: one, .. } => {
             if one.card_id.is_some() { return one.card_id }
             if s.inbox.find({ r => r.item.id == one.id }) is .Some(r) { r.card } else { .None }
         }
@@ -482,24 +482,12 @@ fn Home.card_id_of(s: Home, item: data.ActionItem) -> Option<base.Id<base.of.Car
     }
 }
 
-/// Card id and active loop-guard state if `item`'s card is currently loop-paused or stuck.
-fn Home.stuck_for(s: Home, item: data.ActionItem) -> Option<(base.Id<base.of.Card>, data.LoopGuard)> {
-    if item.what is .Card { row, .. } {
-        if row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
-        if s.card_of(row.id) is .Some(cp) {
-            if cp.card.agent is .Some(a) && a.value.stuck() is .Some(guard) { return .Some((row.id, guard)) }
-            if cp.row.stuck is .Some(guard) { return .Some((row.id, guard.clone())) }
-        }
-        return .None
-    }
+/// Active loop-guard state if `item`'s card is currently loop-paused or stuck.
+fn Home.stuck_for(s: Home, item: data.ActionItem) -> Option<data.LoopGuard> {
+    if screens.sent.stuck_of(item.what) is .Some((_, guard)) { return .Some(guard) }
     let cid = s.card_id_of(item)?
-    if s.card_of(cid) is .Some(cp) {
-        if cp.card.agent is .Some(a) && a.value.stuck() is .Some(guard) { return .Some((cid, guard)) }
-        if cp.row.stuck is .Some(guard) { return .Some((cid, guard.clone())) }
-    }
-    if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.stuck is .Some(guard) {
-        return .Some((cid, guard.clone()))
-    }
+    if s.card_of(cid) is .Some(cp) && cp.stuck() is .Some(guard) { return .Some(guard) }
+    if s.boards.agents.find({ c => c.id == cid }) is .Some(row) && row.stuck is .Some(guard) { return .Some(guard.clone()) }
     .None
 }
 
@@ -565,7 +553,7 @@ pub fn Home.try_target(s: Home, item: data.ActionItem) -> Option<TryTarget> {
             let pull_url = if s.pull_for(item) is .Some(p) { p.url.clone() } else { "" }
             .Some(TryTarget { card: .Some(row.id), board: .Some(row.board), branch, pull_url, title })
         }
-        .Inbox(_) => {
+        .Inbox { .. } => {
             let cid = s.card_id_of(item)?
             let cp = s.card_of(cid)
             let board = item.board_id
@@ -1070,7 +1058,7 @@ fn Home.desk_whole_id(s: Home, key: str) -> ui.Id { s.pane_id().child("rows").ch
 fn Home.asked(_s: Home, item: data.ActionItem) -> Option<screens.sent.Ask> {
     match item.what {
         .Question { .. } => screens.sent.question_ask(item.what)
-        .Inbox(one) => {
+        .Inbox { item: one, .. } => {
             let pick: Option<u64> = if one.pick is .Some(at) { .Some(at.to_u64()) } else { .None }
             let choices: Vec<kit.Choice> = [kit.Choice { text: one.options[i].value.label.clone(), title: one.options[i].value.label.clone(), detail: one.options[i].value.detail.clone() ?? "", recommended: pick == .Some(i) } for i in 0..one.options.len()]
             .Some(screens.sent.Ask { id: one.id.text.clone(), choices, hint: "Or reply in your own words…" })
@@ -1086,7 +1074,7 @@ fn change_of(it: Settled) -> screens.sent.Ask { screens.sent.Ask { id: "change",
 fn place_of(item: data.ActionItem) -> Place {
     match item.what {
         .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) }
-        .Inbox(one) => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
+        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox { board, item: one.id.clone() } } else { .Page { url: "" } }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } => if item.board_id is .Some(board) { .Mission { board, mission } } else { .Page { url: "" } }
         .Review { url, .. } => .Pull { url: url.clone() }
     }
@@ -1244,11 +1232,9 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
                 s.rerunning.push((n, key))
             }
         }
-        .ResetLoop { key, card } => {
+        .ResetCard { card } => {
             s.pending_focus = .None
-            if s.asks(key.clone(), .Agent(.ResetLoop { card })).is_some() && s.item(key).is_some() {
-                s.advance_after(key)
-            }
+            let _ = s.asks("reset-card-${card.text()}", .Agent(.ResetLoop { card }))
         }
         .Picture { path, image, w, h } => s.pictured(path, image, w, h)
         .OpenPullPhoto { path } => s.opens_pull_photo(path)
@@ -1449,7 +1435,7 @@ priv fn words_of(said: screens.sent.Said) -> str { if said.picked.is_empty() { s
 priv fn Home.answers(mut s: Home, item: data.ActionItem, ask: screens.sent.Ask, said: screens.sent.Said) {
     let command: data.Command = match item.what {
         .Question { .. } => if screens.sent.answer_of(item.what, said) is .Some(answer) { answer } else { return }
-        .Inbox(one) => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words_of(said), on_own: false }) } else { return }
+        .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Inbox(.Answer { board, item: one.id.clone(), answer: words_of(said), on_own: false }) } else { return }
         .Card { row, .. } => if row.thread is .Some(thread) { .Agent(.Answer { thread: thread.clone(), request: ask.id.clone(), picked: said.picked.clone(), text: said.text.clone(), each: said.each.clone() }) } else { return }
         _ => return
     }
