@@ -1,5 +1,4 @@
-/// Home in the window, on `samples.flow()`: where the app opens, when it opens what happened, and what alone moves the mark of what was
-/// seen.
+/// Home in the window, on `samples.flow()`: where the app opens, split-pane triage, clear-to-calm, Still Going graph/chat, and PR inspector.
 namespace mac
 
 priv fn Rig.clock(mut r: Rig, minutes: i64) { r.hear(.Now { at: base.Moment { ms: samples.FLOW_NOW.ms + minutes * 60_000 }, zone: base.Span.minutes(0) }) }
@@ -8,7 +7,6 @@ priv fn Rig.gets_flow(mut r: Rig, f: samples.Flow) {
     r.brings(.NeedsYou, .Own(.NeedsYou(f.needs.clone())))
     r.brings(.Inbox(.None), .Inbox(f.inbox.clone()))
     r.brings(.Missions(samples.beds_board()), .Missions(f.missions.clone()))
-    r.brings(.Journal, .Own(.Journal(f.journal.clone())))
 }
 priv fn homely() -> Rig {
     let r = home_rig()
@@ -22,113 +20,19 @@ priv fn homely() -> Rig {
     r
 }
 priv fn Rig.goes(mut r: Rig, on: sidebar.On) { r.hear(.Side { what: .Go(on) }) }
-priv fn Rig.sent_from_home(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
-/// What the engine is told of what the user saw.
-priv fn Rig.marks(mut r: Rig) -> Vec<data.Command> { [one.clone() for one in r.sent_from_home() if one is .Journal(.MarkSeen { .. })] }
-/// When the user was caught up last, as the next start of the app has it.
-priv fn Rig.kept(r: Rig) -> Option<base.Moment> { r.a.window.left.value.home.value.caught_at }
-/// The time of the toast is over.
-priv fn Rig.waits_out(mut r: Rig) { r.hear(.Home { what: .Sure { n: r.a.window.home.screen.presses } }) }
 
-test "the app opens on Home, with what happened while the user was away" {
+test "the app opens on Home in Triage mode without Catch-Up" {
     let r = home_rig()
     assert r.a.window.side.on is .Home
     let r = homely()
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_open
-    for words in ["Which paint for the crane?", "Water the beds by themselves", "Clawban Decided For You", "Blocked / Failed", "Shipped", "Moving"] { assert r.says(words) }
-}
-
-test "neither a look, a scroll nor half an hour elsewhere moves the mark of what was seen" {
-    let r = homely()
-    for minutes in 1..40i64 {
-        r.goes(if minutes % 2 == 0 { .Home } else { .Pulls })
-        r.clock(minutes)
-    }
-    r.hear(.Home { what: .All })
-    r.hear(.Closed)
-    r.hear(.Reopened)
-    r.clock(100)
-    r.goes(.Home)
-    assert r.marks().is_empty() && r.a.window.home.screen.journal.seen.through_seq == 40
-    r.press("Caught up")
-    assert r.marks().is_empty() && r.says("You're caught up")
-    r.waits_out()
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 == .Journal(.MarkSeen { through_seq: 47 }) && r.kept() is .None && !r.says("You're caught up")
-    // The time of the press is kept, and only once the engine has it.
-    let (at, rests) = (r.a.window.side.now, r.a.window.rests)
-    r.clock(101)
-    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
-    assert r.kept() == .Some(at) && r.a.window.rests > rests
-}
-
-test "a mark that never reaches the engine, or that it refuses, is kept nowhere, and Home shows again what was decided" {
-    let r = homely()
-    r.press("Caught up")
-    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
-    r.waits_out()
-    assert r.marks().is_empty() && r.kept() is .None && !r.says("You're caught up")
-    assert r.says("Clawban Decided For You") && r.says("Nothing was marked as seen")
-    r.came(.Joined)
-    r.clock(1)
-    // The toast lies over the button.
-    r.press("Dismiss notification")
-    r.press("Caught up")
-    assert !r.says("Clawban Decided For You")
-    r.waits_out()
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 is .Journal(.MarkSeen { .. })
-    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full.", quoted: "" }) })
-    assert r.kept() is .None && r.says("The disk is full.") && r.says("Clawban Decided For You")
-}
-
-test "what was caught up goes to the engine once its time is over, without waiting for the user's next move" {
-    let r = homely()
-    r.press("Caught up")
-    let now: u64 = 0
-    while r.a.window.orders.is_empty() && r.w.next_deadline_ns() is .Some(at) && at < 60_000_000_000 {
-        now = at
-        r.w.input_with(mut r.a, .Tick { now_ns: now }, shown, heard)
-    }
-    // The loop runs timers, waits, and only then gives the engine what they asked for. So another one has to end that wait.
-    assert r.a.window.home.screen.is_sure && r.w.next_deadline_ns() is .Some(next) && next <= now + 20_000_000
-    assert r.marks().len() == 1
-}
-
-test "Undo in the toast brings back what happened, and nothing went to the engine" {
-    let r = homely()
-    r.press("Caught up")
-    assert !r.says("Shipped")
-    r.press("Undo")
-    assert r.says("Shipped") && r.says("Blocked / Failed") && !r.says("You're caught up")
-    // The time of the first press is over, and it was taken back.
-    r.waits_out()
-    assert r.marks().is_empty() && r.a.window.left.value.home.value.caught_at.is_none()
-}
-
-test "what sinks or comes up goes to the native side right after its frame, once, and leaves the toast free" {
-    provide { shell.Stages } {
-        let r = homely()
-        assert r.a.window.home.screen.recess.is_none()
-        for name in ["Caught up", "Undo"] {
-            r.press(name)
-            let .Some(it) = r.a.window.home.screen.recess else { assert false; return }
-            assert it.lifts == (name == "Undo") && !it.rows.is_empty()
-            let toast = r.a.window.home.screen.over
-            assert toast.w > 0.0
-            for row in it.rows { for part in row.shows { assert part.x + part.w <= toast.x || part.x >= toast.x + toast.w || part.y >= toast.y + toast.h || part.y + part.h <= toast.y } }
-            // The loop wakes for it without another event.
-            assert shell.App.due(r.a) == .Some(r.a.window.asked)
-            r.a.sync_home(.Some(0))
-            assert r.a.window.home.screen.recess.is_none() && r.a.window.home.screen.clear_fx.is_none() && shell.App.due(r.a) != .Some(r.a.window.asked)
-        }
-    }
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_split()
+    for words in ["4 things need you", "Needs You", "Which paint for the crane?", "Water the beds by themselves", "Still Going"] { assert r.says(words) }
+    for gone in ["Catch-Up", "Caught up", "Show what happened", "Clawban Decided For You"] { assert !r.says(gone) }
 }
 
 test "clearing the last Needs-You item on Home queues clear_fx and sync_home drains it" {
     provide { shell.Stages } {
         let r = homely()
-        r.hear(.Home { what: .CatchUp { open: false } })
         assert r.a.window.home.screen.is_split() && r.a.window.home.screen.clear_fx.is_none()
         r.came(.Page { it: data.Held { read: .NeedsYou, revision: 9, page: .Own(.NeedsYou(data.NeedsYouPage {})) } })
         r.a.window.orders = []
@@ -137,44 +41,6 @@ test "clearing the last Needs-You item on Home queues clear_fx and sync_home dra
         r.a.sync_home(.Some(0))
         assert r.a.window.home.screen.clear_fx.is_none() && shell.App.due(r.a) != .Some(r.a.window.asked)
     }
-}
-
-test "Home opens Catch-Up under the Hybrid away rule (30m Mac away or 2h Clawban idle) and never spams on short restarts or switches" {
-    let r = homely()
-    r.goes(.Pulls)
-    r.clock(5)
-    r.goes(.Home)
-    assert !r.a.window.home.screen.is_open
-    // An hour goes by with Clawban open and no Mac sleep/lock: stays calm (below 2h app threshold).
-    r.clock(65)
-    r.gets_flow(samples.flow())
-    r.hear(.Front { is: true })
-    assert !r.a.window.home.screen.is_open
-    // Mac sleeps/locks for 35 minutes -> Catch-Up opens automatically on wake.
-    r.clock(100)
-    r.hear(.MacAway { ms: 35 * 60_000 })
-    assert r.a.window.home.screen.is_open
-    // Switch away and back after working in another app for 2h+ -> Hybrid 2h Clawban threshold opens Catch-Up.
-    r.goes(.Pulls)
-    r.clock(110)
-    r.goes(.Home)
-    assert !r.a.window.home.screen.is_open
-    r.clock(240)
-    r.hear(.Front { is: true })
-    assert r.a.window.home.screen.is_open
-
-    // Cold restart with persisted last_active_at 5 minutes ago does NOT false-trigger Catch-Up.
-    let restart = home_rig()
-    restart.size = ui.Size { w: 1280.0, h: 2400.0 }
-    restart.w = ui.Scene.open<Msg>(8192, 1280.0, 2400.0)
-    restart.w.prefer(.Instant)
-    let left = Left {}
-    left.home.value.last_active_at = .Some(base.Moment { ms: samples.FLOW_NOW.ms - 5 * 60_000 })
-    restart.a.window.restore(json.keep(left))
-    restart.came(.Joined)
-    restart.clock(0)
-    restart.gets_flow(samples.flow())
-    assert !restart.a.window.home.screen.is_open
 }
 
 test "Home's count is that of the projects and of the reviews in none, with a plan that has no card yet and two projects of one repo" {
@@ -188,17 +54,13 @@ test "Home's count is that of the projects and of the reviews in none, with a pl
     for words in ["Home, 4 waiting for you", "Harbour, 2 waiting for you", "Garden, 1 waiting for you", "Reviews, 1 review waiting, 1 in no project"] { assert r.says(words) }
 }
 
-test "an answer, a plan and a change go to the engine from Home, and it says how the change ended" {
+test "an answer and a plan go to the engine from Home, and refusals stay on Home" {
     let r = homely()
     // Approving the first selected item auto-advances the right pane straight to the inbox decision.
     r.press("Approve plan")
     r.press("White, There today, recommended")
-    r.hear(.Home { what: .Form { key: "settled-bell", ask: "change", what: .Pick { ix: 0 } } })
     let sent = r.commands()
-    assert sent.len() == 3 && sent[0].1 is .Mission(.Approve { .. }) && sent[1].1 is .Inbox(.Answer { answer, .. }) && answer == "White"
-    assert sent[2].1 is .Inbox(.ReviseDecision { replacement: "The large one", .. })
-    r.came(.Ended { n: sent[2].0, how: .Did(data.Answer { made: [], notes: [] }) })
-    assert r.says("Changed, as follow-up work")
+    assert sent.len() == 2 && sent[0].1 is .Mission(.Approve { .. }) && sent[1].1 is .Inbox(.Answer { answer, .. }) && answer == "White"
     r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The plan changed.", quoted: "" }) })
     assert r.says("The plan changed.") && r.a.window.side.on is .Home
 }
@@ -256,7 +118,6 @@ test "Home and Reviews have fade places and fade on switch, while Workshop and f
 
 test "Home split-pane triage stays on Home on click, steps with j/k, and auto-advances" {
     let r = homely()
-    r.hear(.Home { what: .CatchUp { open: false } })
     assert r.a.window.home.screen.is_split() && r.a.window.home.screen.picked == "mission-beds@1"
     // Clicking a row in the queue shows its inline options in the right pane without leaving Home.
     r.press("Which paint for the crane?")
@@ -274,7 +135,6 @@ test "Home split-pane triage stays on Home on click, steps with j/k, and auto-ad
 
 test "Boot & Try in Workshop from Home launches Workshop Take Over for that card and branch" {
     let r = homely()
-    r.hear(.Home { what: .CatchUp { open: false } })
     let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
     // Cache board repo (loaded automatically when selecting a card on Home).
     r.brings(.Board(samples.pier()), .Board(samples.on_repo(samples.pier())))
@@ -455,17 +315,8 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     assert r.a.window.side.on == .Board(board_id)
 }
 
-test "voice catch me up from Reviews switches to Home Catch-Up with the requested time window" {
-    let r = homely()
-    r.goes(.Pulls)
-    assert r.a.window.side.on is .Pulls
-    r.hear(.Command { what: .Voice(.Heard("catch me up since yesterday")) })
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_open && r.a.window.home.screen.window == .Yesterday
-}
-
 test "approving multiple PRs in Home clears each from the inbox on completion without sticking on Sending, and supports re-requested PRs" {
     let r = homely()
-    r.hear(.Home { what: .CatchUp { open: false } })
     let url1 = "https://github.com/acme/garden/pull/101"
     let url2 = "https://github.com/acme/garden/pull/102"
     let item1 = data.ActionItem { id: data.ActionId { subject: "pull:101", generation: "1" }, verb: .Review, subject_id: url1.clone(), blocking: false, what: .Review { url: url1.clone(), title: "Fix latch 101" } }
@@ -505,7 +356,6 @@ test "approving multiple PRs in Home clears each from the inbox on completion wi
 
 test "Home PR review shows PR description, runs on-demand Haiku summary, and opens virtualized inline diff" {
     let r = homely()
-    r.hear(.Home { what: .CatchUp { open: false } })
     let pr_url = "https://github.com/acme/garden/pull/38"
     r.press("Ask before deleting a trip")
     assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "$pr_url@1"
@@ -554,7 +404,6 @@ priv fn Rig.home_photo_asks(mut r: Rig, mut ids: Map<str, u64>) -> Vec<str> {
 
 test "Home PR view fetches PR images, decodes and displays them, opens them in Preview, and drops textures when leaving or closing" {
     let r = homely()
-    r.hear(.Home { what: .CatchUp { open: false } })
     let pr_url = "https://github.com/acme/garden/pull/38"
     let shot = "/made-up/data/renders/pr-photo-home1.png"
     r.press("Ask before deleting a trip")
@@ -597,7 +446,6 @@ test "Home PR view fetches PR images, decodes and displays them, opens them in P
 
 test "Home inspector subscribes to a card agent's chat transcript, decodes chat images at Retina resolution, opens them in Preview, and drops textures on switch" {
     let r = homely()
-    r.hear(.Home { what: .CatchUp { open: false } })
     r.press("Moor the ferry")
     let thread_id = base.TextId<base.of.Thread> { text: "flow-114" }
     let chat_read = data.Read.Chat { thread: thread_id.clone(), most: 100, before: .None }

@@ -2,13 +2,9 @@
 /// whether coming from another route or re-clicking the route already on show.
 namespace mac
 
-test "clicking Home or pressing ⌘1 lands on Triage even when already on Home in Catch-Up, Still Going graph/chat, or PR Diff" {
+test "clicking Home or pressing ⌘1 lands on Triage even when already on Home in Still Going graph/chat or PR Diff" {
     let r = homely()
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_open
-
-    // Re-clicking Home while in Catch-Up exits Catch-Up back to Triage landing.
-    r.press("Home, ")
-    assert r.a.window.side.on is .Home && !r.a.window.home.screen.is_open && r.a.window.home.screen.window == .SinceLeft && r.a.window.home.screen.filter_board.is_none()
+    assert r.a.window.side.on is .Home
 
     // Open a Still Going board graph and inline agent chat, then re-click Home -> closes both.
     let board_id = samples.pier()
@@ -19,18 +15,17 @@ test "clicking Home or pressing ⌘1 lands on Triage even when already on Home i
     r.press("Home, ")
     assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none() && r.a.window.home_talk().is_none() && !r.a.window.shows_home_graph()
 
-    // Open PR Diff tab + Catch-Up + landed banner, then press ⌘1 -> resets everything back to Triage Overview.
+    // Open PR Diff tab + landed banner, then press ⌘1 -> resets everything back to Triage Overview.
     r.a.window.home.screen.desk_tab = .Diff
-    r.a.window.home.screen.open_catchup(.Today, .Some(board_id))
     r.a.window.landed = .Some(Landed { to: Opens { title: "Alert", board: .Some(board_id) } })
     r.hear(.Do { it: .Home })
-    assert r.a.window.side.on is .Home && !r.a.window.home.screen.is_open && r.a.window.home.screen.desk_tab == .Overview && r.a.window.landed.is_none()
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.desk_tab == .Overview && r.a.window.landed.is_none()
 
     // Leaving Home with Still Going open and returning via sidebar also lands cleanly on Triage.
     r.press("Harbour, 1 agent working. Open graph in right panel")
     r.press("Reviews, ")
     r.press("Home, ")
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none() && !r.a.window.home.screen.is_open
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked_going.is_none()
 }
 
 test "clicking Reviews or pressing ⌘2 lands on the PR list, resets search/filter, and safely parks any unsent draft" {

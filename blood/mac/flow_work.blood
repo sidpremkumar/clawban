@@ -143,10 +143,8 @@ fn Mac.on_work(mut a: Mac, what: screens.work.In, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// After each message: Work learns the time and how things look, and what it wants is done.
-fn Mac.heed_work(mut a: Mac, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+fn Mac.heed_work(mut a: Mac, _msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = a.window.side.now
-    // Whoever works here isn't away, which Home asks.
-    if msg is .Work { .. } { a.window.home.touched = now }
     a.window.work.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
     a.window.work.screen.look(now)
     for out in std.mem.replace(mut a.window.work.screen.outs, []) {

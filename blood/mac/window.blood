@@ -450,6 +450,7 @@ fn Window.read(mut w: Window) {
     if w.hears.wants {
         if w.here() is .Some(here) && !reads.contains(.Memory(here)) { reads.push(.Memory(here)) }
         if !reads.contains(.Workshop) { reads.push(.Workshop) }
+        if !reads.contains(.Journal) { reads.push(.Journal) }
     }
     if (w.side.on is .Workshop || w.side.on is .Home || w.command.bar.is_open() || w.tried().is_some() || w.workshop.has_active_worlds() || w.workshop.taking_over.is_some()) && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.workshop.setup_card is .Some((bid, _, _)) && !reads.contains(.Board(bid)) { reads.push(.Board(bid)) }
@@ -498,13 +499,6 @@ fn Window.restore(mut w: Window, left: json.Kept<Left>) {
     w.left = left.clone()
     let folded = left.value.collapsed.value
     w.side.width = sidebar.within((left.value.panels.value.sidebar ?? sidebar.WIDTH.to_f64()).to_f32())
-    w.home.screen.caught_at = left.value.home.value.caught_at
-    w.home.screen.away_since = left.value.home.value.away_since
-    if left.value.home.value.last_active_at is .Some(at) {
-        w.home.touched = at
-        w.home.last_saved_touch = at
-        w.home.screen.has_persisted_active = true
-    }
     w.bridge.by_board = left.value.bridge.value.group_by_board
     w.card.width = (left.value.panels.value.card ?? screens.captain.WIDTH.to_f64()).to_f32()
     w.pulls.beside.width = (left.value.panels.value.review_chat ?? screens.review.CHAT_WIDE.to_f64()).to_f32()
