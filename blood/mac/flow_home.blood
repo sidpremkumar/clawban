@@ -168,7 +168,7 @@ fn Mac.heed_home(mut a: Mac, msg: Msg, was: sidebar.On, mut cmds: ui.Cmds<Msg>) 
                 a.window.left.value.home.value.caught_at = .Some(at)
                 a.window.rests += 1
             }
-            .Unseen { why } => a.show(kit.Toast { mood: .Error, title: "Nothing was marked as seen", detail: why.clone(), key: CAUGHT_UP }, mut cmds)
+            .Unseen { why } => a.show(a.unseen_toast(why), mut cmds)
             .Changed { follows } => a.show(kit.Toast { mood: .Success, title: if follows == "" { "Changed" } else { "Changed, as follow-up work" }, detail: if follows == "" { "The agents have your words." } else { follows.clone() }, key: "changed" }, mut cmds)
             .AddProject => a.make(true, "", mut cmds)
             .Tour => a.window.tour.to = true
@@ -351,7 +351,11 @@ priv fn Mac.try_from_home(mut a: Mac, target: screens.home.TryTarget, mut cmds: 
         }
         return
     }
-    a.show(kit.Toast { mood: .Warning, title: "No local repository linked", detail: "Link this pull request to a project board with a repository to boot it in Workshop." }, mut cmds)
+    if target.board is .Some(bid) {
+        a.show(kit.Toast { mood: .Warning, title: "No local repository linked", detail: "Configure a repository on this board to boot it in Workshop.", actions: [toast_board_settings(bid)] }, mut cmds)
+    } else {
+        a.show(kit.Toast { mood: .Warning, title: "No local repository linked", detail: "Open a local repository in Workshop to test this branch.", actions: [toast_open_workshop_repo()] }, mut cmds)
+    }
 }
 
 /// "Undo" in the toast. After its time Home does nothing.

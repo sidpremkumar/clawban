@@ -887,3 +887,78 @@ test "what_to_test scopes mission acceptance criteria to cards and Continue wave
     let cont_checks = a.s.what_to_test(cont_item)
     assert cont_checks.len() == 1 && cont_checks[0].text.contains("AC-2") && !cont_checks[0].text.contains("AC-1")
 }
+
+test "unlinked PR reviews and review-board PRs never offer Boot & Try in Workshop on Home, while PRs on a repo board or linked card do" {
+    let a = triage()
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    let pr_key = "$pr_url@1"
+    let _ = a.does(.Select { key: pr_key.clone() })
+
+    // 1. Unlinked PR review (no card, no board): even AFTER PullPage loads with a branch, no Boot & Try in Workshop!
+    let pull_page = data.PullPage {
+        base: "main", changed: 2, merge: .Clean
+        pull: data.Pull {
+            number: 38, url: pr_url.clone(), title: "Ask before deleting a trip", state: .Open
+            checks: .Passing, review: .ReviewRequired, branch: .Some("feat/confirm-delete"), head: .Some("abc1234"), by: .Some("alex")
+        }
+    }
+    a.s.take(.Pull(pull_page.clone()))
+    let .Some(unlinked_item) = a.s.selected_item() else { assert false; return }
+    assert a.s.try_target(unlinked_item).is_none()
+    assert !a.says().contains("Boot & Try in Workshop") && !a.says().contains("Test this live in Workshop")
+    // Narrow mode also hides Boot & Try in Workshop for unlinked PR reviews.
+    let narrow_only = triage()
+    narrow_only.s.take(.Own(.NeedsYou(data.NeedsYouPage.of([unlinked_item.clone()], NOW))))
+    narrow_only.s.take(.Pull(pull_page.clone()))
+    narrow_only.s.width = 640.0
+    assert !narrow_only.says().contains("Boot & Try in Workshop")
+
+    // 2. PR review on a Review Board (no local repo): Home reads its board, sees no repo, and still hides Boot & Try in Workshop.
+    let review_bid = samples.id<base.of.Board>(0x91)
+    let review_item = data.ActionItem {
+        id: data.ActionId { subject: "pull:review-board", generation: "1" }, verb: .Review
+        board_id: .Some(review_bid), board_name: "Team Reviews", subject_id: pr_url.clone(), blocking: false
+        what: .Review { url: pr_url.clone(), title: "Ask before deleting a trip" }
+    }
+    let repo_bid = samples.pier()
+    let repo_item = data.ActionItem {
+        id: data.ActionId { subject: "pull:repo-board", generation: "1" }, verb: .Review
+        board_id: .Some(repo_bid), board_name: "Harbour", subject_id: pr_url.clone(), blocking: false
+        what: .Review { url: pr_url.clone(), title: "Ask before deleting a trip" }
+    }
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage.of([review_item, repo_item], NOW))))
+    let _ = a.does(.Select { key: "pull:review-board@1" })
+    assert a.s.reads().contains(.Board(review_bid))
+    // Before BoardPage arrives, still not shown (no optimistic dead-end button).
+    let .Some(rb_item) = a.s.selected_item() else { assert false; return }
+    assert a.s.try_target(rb_item).is_none() && !a.says().contains("Boot & Try in Workshop")
+    // After BoardPage arrives with no repo, still hidden.
+    a.s.take(.Board(data.BoardPage { board: data.Board { id: review_bid, name: "Team Reviews", created_at: NOW, sort_order: json.Order {} } }))
+    assert a.s.try_target(rb_item).is_none() && !a.says().contains("Boot & Try in Workshop")
+
+    // 3. PR review on a project board WITH a configured local repo: once BoardPage arrives, Boot & Try in Workshop appears!
+    let _ = a.does(.Select { key: "pull:repo-board@1" })
+    assert a.s.reads().contains(.Board(repo_bid))
+    let .Some(proj_item) = a.s.selected_item() else { assert false; return }
+    assert a.s.try_target(proj_item).is_none()
+    a.s.take(.Board(samples.on_repo(repo_bid)))
+    assert a.s.try_target(proj_item) is .Some(t) && t.board == .Some(repo_bid) && t.branch == "feat/confirm-delete"
+    assert a.says().contains("Boot & Try in Workshop")
+
+    // 4. Card item whose loaded CardPage has NO branch and NO worktree also hides Boot & Try in Workshop.
+    let no_br_id = samples.id<base.of.Card>(0x92)
+    let no_br_row = data.CardRow { id: no_br_id, board: repo_bid, column: samples.id(0xC1), order: json.Order {}, title: "Unstarted idea", agent: .Some(.Waiting), needs: .Some(.Answer) }
+    let no_br_item = data.ActionItem {
+        id: data.ActionId { subject: "card:no-br", generation: "1" }, verb: .Unblock
+        board_id: .Some(repo_bid), board_name: "Harbour", subject_id: no_br_id.text(), blocking: true
+        what: .Card { row: no_br_row.clone(), requests: [] }
+    }
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage.of([no_br_item], NOW))))
+    let _ = a.does(.Select { key: "card:no-br@1" })
+    a.s.take(.Card(data.CardPage {
+        card: data.Card { id: no_br_id, board_id: repo_bid, column_id: samples.id(0xC1), created_at: NOW, updated_at: NOW, sort_order: json.Order {}, title: "Unstarted idea" }
+        row: no_br_row
+    }))
+    let .Some(loaded_no_br) = a.s.selected_item() else { assert false; return }
+    assert a.s.try_target(loaded_no_br).is_none() && !a.says().contains("Boot & Try in Workshop")
+}

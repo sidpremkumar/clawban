@@ -1455,3 +1455,18 @@ test "critical Workshop states swap out the stage instead of using top banners o
     assert !r.a.s.shows_crash_stage()
     assert r.w.rect_of(crash_stage_id).is_none() && r.w.rect_of(crash_banner_id).is_some()
 }
+
+test "Jump PR-number queries only emit TakeOverCard when can_take_over is true" {
+    let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }
+    let cid_no = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 10 } }
+    let cid_yes = base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 11 } }
+    let ctx = JumpContext {
+        cards: [
+            JumpCard { board_id: bid, board_name: "Reviews", card_id: cid_no, title: "Unlinked PR", can_take_over: false, prs: [412] }
+            JumpCard { board_id: bid, board_name: "Harbour", card_id: cid_yes, title: "Repo PR", can_take_over: true, prs: [413], branch: "feat/pr-413" }
+        ]
+    }
+    assert !match_jump_items("412", ctx.clone()).any({ r => r.action is .TakeOverCard { .. } })
+    assert !match_jump_items("#412", ctx.clone()).any({ r => r.action is .TakeOverCard { .. } })
+    assert match_jump_items("413", ctx).any({ r => r.action == .TakeOverCard { board_id: bid, card_id: cid_yes } })
+}

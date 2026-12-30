@@ -29,7 +29,7 @@ struct ReturnContext {
     stage: str = "", ac_id: str = ""
 }
 struct CachedBoard { id: base.Id<base.of.Board>, name: str, repo: str, base_branch: str, cards: Vec<data.CardRow> = [] }
-struct PendingWorktreeProbe { id: data.WorldId, repo: str, worktree: str, title: str, compare_base: bool }
+struct PendingWorktreeProbe { id: data.WorldId, card_id: base.Id<base.of.Card>, repo: str, worktree: str, title: str, compare_base: bool }
 struct TakeOverTarget { id: data.WorldId, repo: str, worktree: str, branch: str, title: str, compare_base: bool }
 struct MissionProofRef { mission_id: base.Id<base.of.Mission>, title: str, stage: str, ac_id: str, capsule_id: str, board_hint: Option<base.Id<base.of.Board>> = .None }
 
@@ -72,6 +72,8 @@ struct WorkshopHere {
     /// Last time actively viewed Worlds were touched for idle keep-alive, and which IDs were sent.
     last_touch_ms: u64 = 0
     last_touched_ids: Vec<data.WorldId> = []
+    /// Toasts queued during `sync_workshop` (which runs outside `Mac.on` without `cmds`), drained on the next turn.
+    says: Vec<kit.Toast> = []
 }
 
 fn WorkshopHere.has_active_worlds(ws: WorkshopHere) -> bool { ws.screen.worlds.any({ w => w.is_active() }) }
@@ -448,6 +450,7 @@ fn WorkshopHere.find_active_world(ws: WorkshopHere, repo: str, worktree: str, br
 /// Takes over a card whose branch is known. Returns what to tell the user when Compare can't open yet.
 fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<kit.Toast> {
     let missing = ""
+    let compare_actions: Vec<kit.ToastAction> = []
     let name = screens.workshop.short_repo_name(t.repo)
     if w.workshop.return_ctx.origin is .Card { board_id, board_name, card_id, .. } {
         let bn = board_name.clone()
@@ -467,6 +470,7 @@ fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<
                     w.workshop.screen.on(.OpenMultiverse { worlds: [(bw.id.text(), bw.branch.clone(), bw.url.clone(), bw.auth_token.clone()), (existing.id.text(), existing.branch.clone(), existing.url.clone(), existing.auth_token.clone())] }, mut cmds)
                 } else {
                     missing = "Compare needs ${if base_br.is_empty() { "the base branch" } else { "'$base_br'" }} of $name live too. Boot it from Open repository, then compare again."
+                    compare_actions = [toast_open_workshop_repo()]
                 }
             }
         } else {
@@ -484,7 +488,7 @@ fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<
     w.asked += 1
     if missing.is_empty() { return .None }
     w.workshop.screen.url_error = missing.clone()
-    .Some(kit.Toast { mood: .Info, title: "Compare isn't ready yet", detail: missing })
+    .Some(kit.Toast { mood: .Info, title: "Compare isn't ready yet", detail: missing, actions: compare_actions })
 }
 
 /// The World of a card is always this one.
@@ -516,7 +520,7 @@ fn Window.finish_take_over(mut w: Window, page: data.CardPage) -> Option<kit.Toa
     if repo.is_empty() {
         let msg = "Cannot Take Over \"${page.card.title}\": neither the card nor its board has a repository configured."
         w.workshop.screen.url_error = msg.clone()
-        return .Some(kit.Toast { mood: .Warning, title: "No repository configured", detail: msg })
+        return .Some(kit.Toast { mood: .Warning, title: "No repository configured", detail: msg, actions: [toast_board_settings(page.card.board_id)] })
     }
     let agent_wt: str = if page.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.trim().is_empty() { p.trim().clone() } else { "" }
     let worktree: str = if !agent_wt.is_empty() { agent_wt.clone() } else { repo.clone() }
@@ -524,13 +528,13 @@ fn Window.finish_take_over(mut w: Window, page: data.CardPage) -> Option<kit.Toa
     let id = world_of(page.card.id)
     if branch.is_empty() {
         if !agent_wt.is_empty() {
-            w.workshop.pending_wt_probe = .Some(PendingWorktreeProbe { id, repo, worktree: agent_wt, title: page.card.title.clone(), compare_base })
+            w.workshop.pending_wt_probe = .Some(PendingWorktreeProbe { id, card_id: page.card.id, repo, worktree: agent_wt, title: page.card.title.clone(), compare_base })
             w.asked += 1
             return .None
         }
         let msg = "Cannot Take Over \"${page.card.title}\": this card has no agent branch or PR head ref yet. Start an agent or open a branch from Clawban (⌘K)."
         w.workshop.screen.url_error = msg.clone()
-        return .Some(kit.Toast { mood: .Warning, title: "Card has no branch yet", detail: msg })
+        return .Some(kit.Toast { mood: .Warning, title: "Card has no branch yet", detail: msg, actions: [toast_open_card(page.card.id)] })
     }
     w.launch_resolved_take_over(TakeOverTarget { id, repo, worktree, branch, title: page.card.title.clone(), compare_base })
 }
@@ -610,19 +614,23 @@ priv fn agent_status_text(st: data.AgentStatus) -> str {
     match st { .Completed => "Completed", .Idle => "Idle", .Failed => "Failed", .Interrupted => "Interrupted", .Cancelled => "Cancelled", .Missing => "Missing", .RolledBack => "Rolled back", _ => "Agent" }
 }
 
+priv fn card_row_can_take_over(has_ws: bool, row: data.CardRow) -> bool {
+    has_ws && (row.agent.is_some() || (row.branch is .Some(br) && !br.trim().is_empty()) || !row.pulls.is_empty())
+}
+
 fn Window.jump_context(w: Window) -> screens.workshop.JumpContext {
     let boards: Vec<screens.workshop.JumpBoard> = [screens.workshop.JumpBoard { id: b.id, name: b.name.clone(), open: b.open } for b in w.boards.boards]
     let cards: Vec<screens.workshop.JumpCard> = []
     let seen_cards: Vec<base.Id<base.of.Card>> = []
     if w.page is .Some(bp) {
         let b = bp.0.board
-        let has_ws = b.rex.is_some() || b.t3.is_some()
+        let has_ws = (b.rex is .Some(x) && !x.value.repo_path.is_empty()) || (b.t3 is .Some(x) && !x.value.workspace_root.is_empty())
         for row in bp.0.cards {
             seen_cards.push(row.id)
             cards.push(screens.workshop.JumpCard {
                 board_id: b.id, board_name: b.name.clone(), card_id: row.id, title: row.title.clone()
                 has_agent: row.agent.is_some(), agent_label: if row.agent is .Some(st) { agent_status_text(st) } else { "" }
-                can_take_over: has_ws || row.agent.is_some(), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
+                can_take_over: card_row_can_take_over(has_ws, row), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
             })
         }
     }
@@ -634,7 +642,7 @@ fn Window.jump_context(w: Window) -> screens.workshop.JumpContext {
             cards.push(screens.workshop.JumpCard {
                 board_id: cb.id, board_name: cb.name.clone(), card_id: row.id, title: row.title.clone()
                 has_agent: row.agent.is_some(), agent_label: if row.agent is .Some(st) { agent_status_text(st) } else { "" }
-                can_take_over: has_ws || row.agent.is_some(), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
+                can_take_over: card_row_can_take_over(has_ws, row), prs: [p.number for p in row.pulls], branch: row.branch.clone() ?? ""
             })
         }
     }
@@ -875,6 +883,11 @@ priv fn WorkshopHere.run_at(ws: WorkshopHere, url: str) -> Option<(data.WorldId,
 /// Where a colour stands among those that `shell_tints` gets.
 priv fn nth(tone: kit.Tone) -> u32 { std.arena.Ordinal.index(tone).to_u32() }
 
+/// Drains toasts queued during `sync_workshop` into the window's toast stack.
+fn Mac.heed_workshop_says(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    for toast in std.mem.replace(mut a.window.workshop.says, []) { a.show(toast.clone(), mut cmds) }
+}
+
 /// Synchronizes pending Workshop screen commands and live `ShellStage` events with `shell.Stages`.
 /// Returns `true` when stage state changed and the window needs a fresh frame.
 fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, ui.WindowHost, std.sys.Fs, std.sys.Random, outside.Hashes } {
@@ -882,9 +895,11 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
     if a.window.workshop.pending_wt_probe.take() is .Some(probe) {
         let br = files.checkout_at(probe.worktree).name()
         if br.is_empty() {
-            a.window.workshop.screen.url_error = "Cannot Take Over \"${probe.title}\": this card has no branch or PR head ref yet. Start an agent or open a branch from Clawban (⌘K)."
-        } else {
-            let _ = a.window.launch_resolved_take_over(TakeOverTarget { id: probe.id, repo: probe.repo, worktree: probe.worktree, branch: br, title: probe.title, compare_base: probe.compare_base })
+            let msg = "Cannot Take Over \"${probe.title}\": this card has no branch or PR head ref yet. Start an agent or open a branch from Clawban (⌘K)."
+            a.window.workshop.screen.url_error = msg.clone()
+            a.window.workshop.says.push(kit.Toast { mood: .Warning, title: "Card has no branch yet", detail: msg, actions: [toast_open_card(probe.card_id)] })
+        } else if a.window.launch_resolved_take_over(TakeOverTarget { id: probe.id, repo: probe.repo, worktree: probe.worktree, branch: br, title: probe.title, compare_base: probe.compare_base }) is .Some(toast) {
+            a.window.workshop.says.push(toast)
         }
         changed = true
     }
