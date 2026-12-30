@@ -1,0 +1,172 @@
+/// Unit tests for S4 linked-PR exact-target verification, D3 host visual capture, hookless recovery, and frozen base hooks.
+namespace workflows
+
+const S4_BASE: str = "1111111111111111111111111111111111111111"
+const S4_HEAD: str = "2222222222222222222222222222222222222222"
+const S4_ALT: str  = "3333333333333333333333333333333333333333"
+const S4_DIGEST: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const S4_H_BEFORE: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const S4_H_AFTER: str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+const S4_H_VIDEO: str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
+priv fn base_target(files: Vec<DiffFileEntry>, has_recipe: bool = true) -> VerificationTarget {
+    VerificationTarget {
+        repo_id: "acme/app"
+        pr_number: 42u64
+        base_sha: S4_BASE
+        head_sha: S4_HEAD
+        diff_files: files.clone()
+        required_checks: [CheckSnapshot { name: "ci/build", required: true, passed: true }]
+        reviews: [ReviewSnapshot { author: "reviewer", approved: true, changes_requested: false }]
+        plan_id: .Some("plan-1")
+        recipe_id: .Some("recipe-1")
+        capsule_id: .Some("cap-1")
+        capsule_check_digest: .Some(S4_DIGEST)
+        ac_ids: ["AC-1"]
+        has_capture_recipe: has_recipe
+    }
+}
+
+priv fn base_evidence() -> VerificationEvidence {
+    VerificationEvidence {
+        observed_repo_id: "acme/app"
+        observed_pr_number: 42u64
+        observed_base_sha: S4_BASE
+        observed_head_sha: S4_HEAD
+        plan_id: .Some("plan-1")
+        recipe_id: .Some("recipe-1")
+        capsule_id: .Some("cap-1")
+        capsule_verdict: .Some(data.CapsuleVerdict {
+            verdict: .Passed
+            base_sha: S4_BASE
+            head_sha: S4_HEAD
+            check_digest: S4_DIGEST
+            base_red: 3
+            head_green: 3
+            flaky: false
+        })
+        verified_ac_ids: ["AC-1"]
+    }
+}
+
+priv fn valid_media(with_motion: bool = false, is_native: bool = false) -> HostMediaBundle {
+    HostMediaBundle {
+        bundle_id: "host-cap-1"
+        base_sha: S4_BASE
+        head_sha: S4_HEAD
+        host_root: "/tmp/clawban-host-proof"
+        before_path: "/tmp/clawban-host-proof/before.png"
+        before_sha256: S4_H_BEFORE
+        after_path: "/tmp/clawban-host-proof/after.png"
+        after_sha256: S4_H_AFTER
+        motion_video_path: if with_motion { .Some("/tmp/clawban-host-proof/motion.mp4") } else { .None }
+        motion_video_sha256: if with_motion { .Some(S4_H_VIDEO) } else { .None }
+        is_symlink: false
+        inside_host_root: true
+        hashes_match_disk: true
+        is_native_capture: is_native
+    }
+}
+
+test "S4 verification enforces exact 40-hex SHAs, base-only pushes, and exact plan/recipe/capsule/AC IDs" {
+    provide { outside.CommonCrypto, outside.AppleHashes } {
+        let t = base_target([DiffFileEntry { path: "blood/engine/logic.blood" }])
+        let ev = base_evidence()
+        assert evaluate_verification(t, ev) is .Verified { capsule_verified: true, .. }
+
+        // Short 7-hex prefix is rejected (positive 40-hex equality).
+        let short_ev = VerificationEvidence { observed_head_sha: "2222222", ..ev.clone() }
+        assert evaluate_verification(t, short_ev) is .Blocked { code: "ERR_HEAD_SHA_MOVED", .. }
+
+        // Base-only push (base_sha moved while head_sha unchanged) is rejected.
+        let base_moved = VerificationEvidence { observed_base_sha: S4_ALT, ..ev.clone() }
+        assert evaluate_verification(t, base_moved) is .Blocked { code: "ERR_BASE_SHA_MOVED", .. }
+
+        // Stale capsule base_sha (base-only push) is rejected.
+        let stale_cap_ev = ev.clone()
+        stale_cap_ev.capsule_verdict = .Some(data.CapsuleVerdict {
+            verdict: .Passed, base_sha: S4_ALT, head_sha: S4_HEAD, check_digest: S4_DIGEST, base_red: 3, head_green: 3
+        })
+        assert evaluate_verification(t, stale_cap_ev) is .Blocked { code: "ERR_CAPSULE_BASE_STALE", .. }
+
+        // Flaky capsule is rejected.
+        let flaky_ev = ev.clone()
+        flaky_ev.capsule_verdict = .Some(data.CapsuleVerdict {
+            verdict: .Inconclusive, base_sha: S4_BASE, head_sha: S4_HEAD, check_digest: S4_DIGEST, base_red: 3, head_green: 2, flaky: true
+        })
+        assert evaluate_verification(t, flaky_ev) is .Blocked { code: "ERR_CAPSULE_NOT_PASSED", .. }
+
+        // Wrong plan_id, recipe_id, capsule_id, or missing AC fail closed.
+        assert evaluate_verification(t, VerificationEvidence { plan_id: .Some("plan-other"), ..ev.clone() }) is .Blocked { code: "ERR_PLAN_ID_MISMATCH", .. }
+        assert evaluate_verification(t, VerificationEvidence { recipe_id: .Some("recipe-other"), ..ev.clone() }) is .Blocked { code: "ERR_RECIPE_ID_MISMATCH", .. }
+        assert evaluate_verification(t, VerificationEvidence { capsule_id: .Some("cap-other"), ..ev.clone() }) is .Blocked { code: "ERR_CAPSULE_ID_MISMATCH", .. }
+        assert evaluate_verification(t, VerificationEvidence { verified_ac_ids: [], ..ev.clone() }) is .Blocked { code: "ERR_AC_MISSING", .. }
+    }
+}
+
+test "S4 D3 rejects forged MCP checkpoints, symlinked/swapped media, detects renames, and surfaces CaptureRecipeMissing with native unblock" {
+    provide { outside.CommonCrypto, outside.AppleHashes } {
+        // Rename from UI file `Button.tsx` -> `notes.txt` STILL triggers UI classification!
+        let renamed_ui = base_target([DiffFileEntry { path: "docs/notes.txt", previous_path: .Some("src/components/Button.tsx") }], true)
+        let ev = base_evidence()
+
+        // Forged MCP AgentAnnotation checkpoint MUST NOT satisfy D3.
+        let forged_cp = data.VisualCheckpoint {
+            id: "cp-forged"
+            label: "Agent claims it looks great"
+            image_path: "/tmp/forged.png"
+            baseline_path: .Some("/tmp/base.png")
+            verdict: .Match
+            recorded_at: base.Moment { ms: 1_000i64 }
+            source: .AgentAnnotation
+            is_host_verified: false
+            media_sha256: .Some(S4_H_AFTER)
+            baseline_sha256: .Some(S4_H_BEFORE)
+            base_sha: .Some(S4_BASE)
+            head_sha: .Some(S4_HEAD)
+        }
+        let with_forged = VerificationEvidence { checkpoints: [forged_cp], ..ev.clone() }
+        assert evaluate_verification(renamed_ui, with_forged) is .Blocked { code: "ERR_UI_PROOF_REQUIRED", .. }
+
+        // Symlinked or swapped-hash host media fails closed.
+        let sym_media = HostMediaBundle { is_symlink: true, ..valid_media() }
+        assert evaluate_verification(renamed_ui, VerificationEvidence { host_media: [sym_media], ..ev.clone() }) is .Blocked { code: "ERR_MEDIA_SYMLINK", .. }
+        let swapped = HostMediaBundle { hashes_match_disk: false, ..valid_media() }
+        assert evaluate_verification(renamed_ui, VerificationEvidence { host_media: [swapped], ..ev.clone() }) is .Blocked { code: "ERR_MEDIA_HASH_MISMATCH", .. }
+
+        // Valid paired host media unblocks cleanly.
+        assert evaluate_verification(renamed_ui, VerificationEvidence { host_media: [valid_media()], ..ev.clone() }) is .Verified { ui_proof_verified: true, .. }
+
+        // Hookless repo (`has_capture_recipe == false`) with motion diff returns CaptureRecipeMissing with 2 CTAs (no Skip Proof).
+        let hookless = base_target([DiffFileEntry { path: "blood/screens/tour/glide.blood", patch_has_motion: true }], false)
+        let missing = evaluate_verification(hookless, ev)
+        assert missing is .CaptureRecipeMissing { ctas, .. } && ctas == ["Configure Capture Recipe", "Capture Paired Native Proof"]
+        // PNGs without motion video fail on motion diff.
+        assert evaluate_verification(hookless, VerificationEvidence { host_media: [valid_media(false, true)], ..ev.clone() }) is .Blocked { code: "ERR_MOTION_VIDEO_REQUIRED", .. }
+        // Host-captured paired native PNGs + motion video unblocks hookless repo cleanly!
+        assert evaluate_verification(hookless, VerificationEvidence { host_media: [valid_media(true, true)], ..ev.clone() }) is .Verified { ui_proof_verified: true, motion_proof_verified: true, .. }
+    }
+}
+
+test "S4 frozen base hooks reject branch-edited checker scripts called by an unchanged hook" {
+    provide { outside.CommonCrypto, outside.AppleHashes } {
+        let frozen = data.FrozenBaseHooks {
+            base_sha: S4_BASE
+            repo_trust: .Trusted
+            hooks_sha256: S4_DIGEST
+            hooks: .Some(data.LifecycleHooks {
+                ui_verify: .Some(json.keep(data.UiVerifyHook {
+                    command: .Some("python3 scripts/verify_ui.py --strict")
+                    required: .Some(true)
+                }))
+            })
+            pinned_scripts: [data.HookScriptPin { path: "scripts/verify_ui.py", sha256: S4_H_BEFORE }]
+        }
+        // Branch leaves `.clawban/hooks.json` unchanged, but edits `scripts/verify_ui.py` -> MUST fail closed!
+        let t = VerificationTarget {
+            base_hooks: .Some(frozen)
+            ..base_target([DiffFileEntry { path: "scripts/verify_ui.py" }], true)
+        }
+        assert evaluate_verification(t, base_evidence()) is .Blocked { code: "ERR_BRANCH_EDITED_CHECKER", .. }
+    }
+}

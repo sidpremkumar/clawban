@@ -51,3 +51,71 @@ fn Owner.heard_usage(mut o: Owner, found: data.UsageSnapshot) {
     o.usage = next
     o.tell([.Usage])
 }
+
+/// Reserves a prepaid `wf:` budget against `ProviderQuota` before launching a governed task (S4).
+/// Pauses on `ProviderQuota.resets_at` when quota is exhausted; resumes cleanly once `at >= resets_at`.
+pub fn Owner.reserve_workflow_budget(
+    mut o: Owner
+    board_id: base.Id<base.of.Board>
+    card_id: base.Id<base.of.Card>
+    reservation_id: str
+    provider: str
+    estimated_tokens: u64
+    estimated_cost_cents: u64
+    budget: Option<data.TokenBudgetHook>
+    at: base.Moment
+) -> workflows.BudgetDecision needs { Rules, Saves, outside.Hashes } {
+    let decision = workflows.reserve_task_budget(
+        reservation_id, board_id, card_id, provider, estimated_tokens, estimated_cost_cents, budget, o.usage.quotas, at
+    )
+    if decision is .Reserved { reservation } {
+        if o.wf.trial_enabled {
+            let rec = redact.clean_wf_op(redact.RawWorkflowOp {
+                op_id: "budget-${reservation.reservation_id}"
+                run_id: "card-${card_id.text()}"
+                board_id: board_id.text()
+                step: "budget_reserved"
+                status: "running"
+                attempt: 1u32
+                epoch: 1u64
+                updated_at_ms: at.ms
+                reserved: false
+            }, o.redactor)
+            if o.commit_workflows(redact.CleanWorkflowBatch.of([rec]), at) is .Some(why) {
+                return .Denied { reason: "Could not persist prepaid budget reservation: ${why.why}" }
+            }
+        }
+        o.budget_reservations.insert(reservation.reservation_id.clone(), reservation.clone())
+    }
+    decision
+}
+
+/// Settles a prepaid `wf:` budget reservation after task completion.
+/// Keeps the full prepaid reservation charged if final usage telemetry is missing (never refunds!).
+pub fn Owner.settle_workflow_budget(
+    mut o: Owner
+    board_id: base.Id<base.of.Board>
+    reservation_id: str
+    final_tokens: Option<u64>
+    final_cost_cents: Option<u64>
+    at: base.Moment
+) -> Option<data.BudgetReservation> needs { Rules, Saves, outside.Hashes } {
+    let .Some(cur) = o.budget_reservations.lookup(reservation_id) else { return .None }
+    let next = workflows.settle_budget_reservation(cur, final_tokens, final_cost_cents)
+    o.budget_reservations.insert(reservation_id.clone(), next.clone())
+    if o.wf.trial_enabled {
+        let rec = redact.clean_wf_op(redact.RawWorkflowOp {
+            op_id: "budget-$reservation_id"
+            run_id: "card-${next.card_id.text()}"
+            board_id: board_id.text()
+            step: if next.settled { "budget_settled" } else { "budget_kept_missing_usage" }
+            status: "completed"
+            attempt: 1u32
+            epoch: 1u64
+            updated_at_ms: at.ms
+            reserved: true
+        }, o.redactor)
+        let _ = o.commit_workflows(redact.CleanWorkflowBatch.of_reserved([rec]), at)
+    }
+    .Some(next)
+}

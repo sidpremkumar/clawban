@@ -1,0 +1,63 @@
+/// Looks a pull request up on GitHub when its number or its address is typed into a search, whoever is asked to review it.
+namespace screens.review
+
+/// So long after the last key GitHub is asked. An address that was pasted doesn't wait.
+const LOOK_AFTER_MS: i64 = 400
+
+struct LookUp {
+    /// What was typed, or "" while it names no pull request.
+    words: str = ""
+    /// The read that is out, or was answered. `.None` until the pause after the last key.
+    read: Option<data.Read> = .None
+    is_done: bool = false
+    /// The user wants the page of it as soon as it is found.
+    opens: bool = false
+    found: Vec<data.PullRow> = []
+    why: str = ""
+    /// Which pause is the last.
+    turn: u64 = 0
+}
+
+/// Another text is in the search. True when it names a pull request.
+fn LookUp.types(mut l: LookUp, text: str) -> bool {
+    let words: str = if data.pull_typed(text).is_some() || data.title_in_review(text).is_some() { text.trim().clone() } else { "" }
+    if words != "" && words == l.words { return true }
+    l = LookUp { words: words.clone(), turn: l.turn + 1 }
+    words != ""
+}
+fn LookUp.asks(mut l: LookUp, repos: Vec<str>) { if l.words != "" && l.read.is_none() { l.read = .Some(.FindPull { text: l.words.clone(), repos: repos.clone() }) } }
+fn LookUp.is_looking(l: LookUp) -> bool { l.words != "" && !l.is_done }
+/// The page that a read gave. True when it was for this one.
+fn LookUp.takes(mut l: LookUp, what: data.Read, page: data.Page) -> bool {
+    if l.read != .Some(what.clone()) { return false }
+    let .Pulls(all) = page else { return false }
+    l.is_done = true
+    l.found = all.rest.clone()
+    l.why = helped(all.trouble.clone() ?? "")
+    true
+}
+fn LookUp.refused(mut l: LookUp, what: data.Read, why: str) -> bool {
+    if l.read != .Some(what.clone()) { return false }
+    l.is_done = true
+    l.opens = false
+    l.why = helped(why)
+    true
+}
+/// Once more after it failed. It gives what is to be read.
+fn LookUp.again(mut l: LookUp) -> Option<data.Read> {
+    if l.why == "" { return .None }
+    l.is_done = false
+    l.why = ""
+    l.read.clone()
+}
+/// The one to open now: the user asked for it before it was there, and it is the only one.
+fn LookUp.opened(mut l: LookUp) -> Option<data.Pull> { if std.mem.replace(mut l.opens, false) && l.found.len() == 1 { .Some(l.found[0].pull.clone()) } else { .None } }
+/// How it is called in a sentence.
+fn LookUp.name(l: LookUp) -> str {
+    let .Some((repo, number)) = data.pull_typed(l.words) else { return "that pull request" }
+    if repo == "" { "#$number" } else { "$repo#$number" }
+}
+/// Why nothing is there.
+fn LookUp.nothing(l: LookUp) -> str {
+    if data.pull_typed(l.words) is .Some((repo, _)) && !repo.contains("/") { "None of your repositories has a pull request with that number. Paste its link to open one from anywhere else." } else { "GitHub has no such pull request, or you can't read it." }
+}

@@ -197,6 +197,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asked that every line says "merged",
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | merged |  |
 | Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | merged | 540 / 450 |
 | B: The review bots whose open threads the queue counts can also be picked in the review board's own sheet, and the count calls them by their names, such as Bugbot | 8 | 3c | merged | 25 / 15 |
+| Pull requests: a number or a link in the search of a review board's queue, or a number in the list of all, is looked up on GitHub (`Read.FindPull`), also when nobody asked the user to review it | F | – | merged | 330 / 200 |
 | Pull requests: the chat beside the page | 8 | 6d | merged | 365 / 480 |
 | The chat beside a pull request runs in T3 Code only, by design | 8 | 6a | merged | – |
 | Pull requests: the rest of the page of one | 8 | 6d | merged | 200 / – |

@@ -135,3 +135,15 @@ priv fn stop(agent: data.Agent, allowed: Option<str>) -> Option<str> needs { out
     if agent.own_worktree() is .Some(path) && (try outside.Repos.remove(path, .GivenUp, allowed)).is_err() { return .Some("Its worktree is still there.") }
     .None
 }
+
+/// Host-enforced post-run `git diff` write-scope verifier run before push or PR creation (S4).
+/// Fails closed if any changed file escapes `allowed_prefixes` or modifies frozen base hooks/checker scripts.
+pub fn verify_post_run_write_scope(
+    changed_paths: [str]
+    allowed_prefixes: [str]
+    frozen_hooks: Option<data.FrozenBaseHooks>
+) fails { data.Refused } {
+    if workflows.verify_write_scope(changed_paths, allowed_prefixes, frozen_hooks) is .Err(why) {
+        fail data.Refused { why }
+    }
+}

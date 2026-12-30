@@ -35,6 +35,10 @@ pub enum ListIn {
     LabelScroll { what: kit.ScrollIn }
     Found { what: kit.ScrollIn }
     Scroll { what: kit.ScrollIn }
+    /// Nothing was typed for a while, so GitHub is asked for the pull request that the search names.
+    LookUp { turn: u64 }
+    /// Asks once more after it failed.
+    LookAgain
 }
 
 @derive(Copy) pub enum Step { Up, Down, First, Last }
@@ -47,6 +51,9 @@ enum Line {
     Row { at: u64 }
     Nothing { repo: str }
     Cut { repo: str }
+    OnGitHub { count: u64 }
+    /// `at` is the place in `look.found`.
+    Found { at: u64 }
 }
 
 /// What lies over the list.
@@ -78,6 +85,8 @@ pub struct List {
     pub filter_text: str = ""
     filter: Which = .Open
     query: ui.TextField = ui.TextField {}
+    /// The pull request whose number is in the search, which may be on no list here.
+    look: LookUp = LookUp {}
     page: Option<data.PullsPage> = .None
     /// Whether the engine's `NeedsYouPage` review items have been supplied (single source of truth matching the sidebar badge).
     has_needs: bool = false
@@ -115,6 +124,7 @@ pub fn List.land(mut s: List) {
     s.layers = kit.Layers.new()
     s.filter = .Open
     s.query = ui.TextField {}
+    let _ = s.look.types("")
     s.relist()
     s.list.to(0.0)
 }
@@ -152,7 +162,10 @@ pub fn List.card_of(s: List, key: str) -> Option<base.Id<base.of.Card>> {
 /// The page it needs. The window reads it, and gives it each new one with `take`.
 pub fn List.reads(s: List) -> Vec<data.Read> {
     if !s.enabled { return [] }
-    if s.over is .Labels(pull) { [.AllPulls, .Sources(.PullLabels { pull: pull.clone() })] } else { [.AllPulls] }
+    let out: Vec<data.Read> = [.AllPulls]
+    if s.over is .Labels(pull) { out.push(.Sources(.PullLabels { pull: pull.clone() })) }
+    if s.look.read is .Some(read) { out.push(read.clone()) }
+    out
 }
 
 /// Reviews were turned on or off. Off, nothing that was read before stays, neither here nor for ⌘K.
@@ -164,6 +177,7 @@ pub fn List.turn(mut s: List, on: bool) {
     s.why = ""
     s.is_reading = false
     s.is_loading_more = false
+    s.look = LookUp { turn: s.look.turn + 1 }
     s.gather()
 }
 
@@ -174,6 +188,11 @@ fn List.has_more(s: List) -> bool { if s.page is .Some(page) { page.has_more } e
 pub fn List.take(mut s: List, what: data.Read, page: data.Page) {
     // One that was still on its way when Reviews were turned off.
     if !s.enabled { return }
+    if s.look.takes(what, page) {
+        s.relist()
+        if s.look.opened() is .Some(pull) { s.outs.push(.Pull(pull.url.clone())) }
+        return
+    }
     if what is .AllPulls && page is .AllPulls(all) {
         s.why = ""
         s.is_reading = false
@@ -190,6 +209,9 @@ pub fn List.refused(mut s: List, why: str) {
     s.is_reading = false
     s.is_loading_more = false
 }
+
+/// Why the pull request that the search names couldn't be looked up. True when it was asked for here.
+pub fn List.unfound(mut s: List, what: data.Read, why: str) -> bool { s.look.refused(what, why) }
 
 /// What is wrong, or "".
 fn List.trouble(s: List) -> str { trouble_of(s.why, s.page, s.zone_minutes) }
@@ -300,6 +322,16 @@ fn List.relist(mut s: List) {
             if cut.contains(repo) { s.lines.push(.Cut { repo }) }
         }
     }
+    let shown_keys: std.Set<str> = std.Set.new()
+    for url in s.urls { let _ = shown_keys.insert(data.pull_key(url)) }
+    let more: Vec<u64> = [i for i in 0..s.look.found.len() if !shown_keys.contains(data.pull_key(s.look.found[i].pull.url))]
+    if !more.is_empty() {
+        s.lines.push(.OnGitHub { count: more.len() })
+        for at in more {
+            s.lines.push(.Found { at })
+            s.urls.push(s.look.found[at].pull.url.clone())
+        }
+    }
     let sizes: Vec<f32> = [if line is .AttentionRow { .. } { ATTENTION_ROW } else { ROW } for line in s.lines]
     s.list.refill(sizes, std.num.min(top, s.lines.len()))
     if !s.urls.contains(s.picked) { s.picked = if s.urls.is_empty() { "" } else { s.urls[0].clone() } }
@@ -316,9 +348,12 @@ priv fn List.refind(mut s: List) {
 fn List.offers(s: List) -> u64 { if s.query.value.trim_view().is_empty() { s.counts[tab_of(.Open)] } else { visible(s.all, .Open, s.query.value, s.has_needs, s.need_keys).len() } }
 
 fn List.line_of(s: List, url: str) -> Option<u64> {
-    s.lines.view_of().find_index({ line => match line { .Row { at } | .AttentionRow { at } => s.all[at].pull.url == url, _ => false } })
+    s.lines.view_of().find_index({ line => match line { .Row { at } | .AttentionRow { at } => s.all[at].pull.url == url, .Found { at } => s.look.found[at].pull.url == url, _ => false } })
 }
-fn List.row(s: List, url: str) -> Option<data.PullRow> { s.all.find { row => row.pull.url == url } }
+fn List.row(s: List, url: str) -> Option<data.PullRow> {
+    if s.all.find({ row => row.pull.url == url }) is .Some(row) { return .Some(row.clone()) }
+    if s.look.found.find({ row => row.pull.url == url }) is .Some(row) { .Some(row.clone()) } else { .None }
+}
 
 fn List.list_id(s: List) -> ui.Id { s.at.child("body").child("list") }
 fn List.row_id(s: List, url: str) -> ui.Id { s.list_id().child("rows").child("strip").child(url).child("row").child("press") }
@@ -356,9 +391,29 @@ priv fn List.copies(mut s: List, url: str, mut cmds: ui.Cmds<ListIn>) {
 
 /// The pull request whose address is in the search. It may be on no list here.
 fn List.asked(s: List) -> Option<str> { if address_in(s.query.value) is .Some(.Ok(url)) { .Some(url) } else { .None } }
+/// The search has other words. A number, with a repository or without, is looked up on GitHub; an address opens as it is.
+priv fn List.typed(mut s: List) -> bool { s.look.types(if address_in(s.query.value).is_some() { "" } else { s.query.value.clone() }) }
+/// The repositories here, for a number that is typed without one.
+priv fn List.known_repos(s: List) -> Vec<str> {
+    let (out, known): (Vec<str>, std.Set<str>) = ([], std.Set.new())
+    if s.page is .Some(page) { for repo in page.repos { if known.insert(std.text.lower(repo.repo)) { out.push(repo.repo.clone()) } } }
+    for row in s.all { let repo = screens.pulls.repo_of(row.pull); if known.insert(std.text.lower(repo)) { out.push(repo) } }
+    out
+}
+/// Return in a search that names a pull request: opens the one there is, now or once GitHub has answered. False when it has to be picked.
+priv fn List.submits(mut s: List) -> bool {
+    if s.look.words == "" { return false }
+    if s.urls.len() == 1 && !s.look.is_looking() { s.outs.push(.Pull(s.urls[0].clone())); return true }
+    if !s.urls.is_empty() { return false }
+    s.look.asks(s.known_repos())
+    if s.look.is_looking() { s.look.opens = true }
+    s.look.is_looking()
+}
+
 /// The list is whole again for when the user comes back.
 priv fn List.opens(mut s: List, url: str) {
     s.query = ui.TextField {}
+    let _ = s.typed()
     s.outs.push(.Pull(url.clone()))
     s.relist()
     if s.is_choosing() { s.refind() }
@@ -388,19 +443,27 @@ pub fn List.on(mut s: List, move input: ListIn, mut cmds: ui.Cmds<ListIn>) {
             let _ = s.query.apply_change(change)
             // More than a key gives at once was pasted, and an address that was pasted is opened.
             if s.query.value.len() > before + 8 && s.asked() is .Some(url) { return s.opens(url) }
+            if s.typed() {
+                let turn = s.look.turn
+                cmds.after(std.time.millis(LOOK_AFTER_MS), .LookUp { turn })
+            }
             s.relist()
             if s.is_choosing() { s.refind() }
         }
-        .Search { what: .Submit } | .OpenAsked => if s.asked() is .Some(url) { s.opens(url) } else { s.to_rows(mut cmds) }
+        .Search { what: .Submit } | .OpenAsked => if s.asked() is .Some(url) { s.opens(url) } else if !s.submits() { s.to_rows(mut cmds) }
         .Search { what: .Escape } => {
             s.query = ui.TextField {}
+            let _ = s.typed()
             s.relist()
             if s.is_choosing() { s.refind() }
             s.to_rows(mut cmds)
         }
         .Search { what: .Leave } => {}
+        .LookUp { turn } => if turn == s.look.turn { s.look.asks(s.known_repos()) }
+        .LookAgain => if s.look.again() is .Some(read) { s.outs.push(.Anew(read)) }
         .ClearSearch => {
             s.query = ui.TextField {}
+            let _ = s.typed()
             s.filter = .All
             s.relist()
             if s.is_choosing() { s.refind() }

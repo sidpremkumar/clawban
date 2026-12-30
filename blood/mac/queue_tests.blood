@@ -264,3 +264,15 @@ test "why a queue can't be read stands in it, and the user's press asks GitHub a
     r.came(.Fresh { n: reads[0], it: .Err(data.Refused { why: "GitHub is asleep." }) })
     assert r.says("GitHub is asleep.") && r.says("Oil gate 8")
 }
+
+test "a pull request that nobody asked the user to review opens from its address in the queue's search" {
+    let r = at_seven()
+    let there = "https://github.com/sea/pond/pull/5"
+    r.hear(.Queue { what: .Find { what: .Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: there.clone() } } } } })
+    let read = data.Read.FindPull { text: there.clone(), repos: ["acme/garden"] }
+    assert r.a.window.reads.contains(read) && !r.has_gate(5)
+    r.heard_of(read, .Pulls(data.PullsPage { rest: [data.PullRow { pull: data.Pull { url: there.clone(), ..gate(5) } }] }))
+    assert r.a.window.pulls.is_on(there) && r.a.window.reads.contains(.Pull(there))
+    let one = data.ReviewPr { number: 5, repo: "sea/pond" }
+    std.test.assert_eq("the board", r.board_hears(), [data.ReviewEdit.Pinned([one.clone()]), .Hidden([]), .Selected(.Some(one))])
+}

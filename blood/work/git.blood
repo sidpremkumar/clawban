@@ -78,3 +78,47 @@ fn real(path: str) -> Option<str> needs { std.sys.Fs } {
     let found = std.sys.Fs.resolve(path) ?? return .None
     if std.sys.Fs.exists(found) ?? false { .Some(found.clone()) } else { .None }
 }
+
+/// Reads an immutable file blob directly from git commit `commit_sha` (`git show <sha>:<rel>`) without touching
+/// the candidate working tree. Rejects non-40-hex commits and traversal paths.
+pub fn git_show_blob(folder: str, commit_sha: str, rel_path: str) -> str needs { outside.Programs } fails { outside.Failed } {
+    if !data.is_hex_40(commit_sha) {
+        fail outside.refused("ERR_SHA_NOT_40HEX: git_show_blob requires a full 40-hex commit SHA.")
+    }
+    let clean = rel_path.trim().strip_prefix("./") ?? rel_path.trim()
+    if clean.is_empty() || clean.starts_with("/") || clean.contains("..") || clean.contains("\0") {
+        fail outside.refused("Invalid repository-relative path for git_show_blob.")
+    }
+    let spec = "${std.text.lower(commit_sha)}:$clean"
+    let run = git(folder, ["show", spec])
+    let ran = outside.Programs.run(run)?
+    if ran.status != 0 {
+        if ran.errors.contains("does not exist in") || ran.errors.contains("exists on disk, but not in") || ran.errors.contains("Path '") {
+            fail outside.failed(.NotFound, "File '$clean' not found at base commit ${base.first_chars(commit_sha, 7)}.")
+        }
+        fail unhappy("git", ran)
+    }
+    ran.output
+}
+
+/// Returns every changed path between `base_sha` and `head_sha` (including BOTH source and destination paths of renames).
+pub fn git_changed_paths(folder: str, base_sha: str, head_sha: str) -> Vec<str> needs { outside.Programs } fails { outside.Failed } {
+    if !data.is_hex_40(base_sha) || !data.is_hex_40(head_sha) {
+        fail outside.refused("ERR_SHA_NOT_40HEX: git_changed_paths requires full 40-hex base_sha and head_sha.")
+    }
+    let range = "${std.text.lower(base_sha)}..${std.text.lower(head_sha)}"
+    let raw = said(git(folder, ["diff", "--name-status", "-M", range]))?
+    let out: Vec<str> = []
+    for line in raw.split("\n") {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        let parts: Vec<str> = trimmed.split("\t")
+        if parts.len() >= 2 {
+            for idx in 1..parts.len() {
+                let p = parts[idx].trim().clone()
+                if !p.is_empty() && !out.contains(p) { out.push(p) }
+            }
+        }
+    }
+    out
+}

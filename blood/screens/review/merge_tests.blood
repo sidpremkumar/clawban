@@ -203,3 +203,34 @@ test "the box before the second press says which checks failed or still run, fol
     d.press("Confirm: squash and merge")
     assert asked(mut d) == [(1, merge(.Squash, false))]
 }
+
+test "governed pull requests block Merge as Admin and custom zsh actions and display AutoMergeWithheld state" {
+    let gov_blocked = data.PullPage {
+        governed: true
+        automerge_withheld: .Some("GitHub returned HTTP 403 reading branch protection.")
+        ..held_back(.Blocked, true)
+    }
+    let d = on_page(gov_blocked)
+    assert merges(gov_blocked) is .Err(why) && why.contains("Admin merge bypass is disabled")
+    assert !d.says("Merge as Admin") && d.says("AutoMergeWithheld")
+    tell(mut d, .Merge { as_admin: true })
+    assert d.a.s.acts.merging.is_none() && asked(mut d).is_empty()
+
+    // Custom shell action button is refused on governed PRs.
+    d.a.s.buttons = [data.ReviewAction { id: "a1", title: "Deploy", command: "echo deploy" }]
+    d.a.s.runs("a1")
+    assert asked(mut d).is_empty()
+
+    // Non-admin user merge still works cleanly on a clean governed PR and shows the AutoMergeWithheld warning inside the confirm box.
+    let gov_ready = data.PullPage {
+        governed: true
+        automerge_withheld: .Some("Base branch lacks strict:true required checks.")
+        ..ready()
+    }
+    let d2 = on_page(gov_ready)
+    assert d2.says("AutoMergeWithheld")
+    d2.press("Merge")
+    assert d2.says("AutoMergeWithheld: Base branch lacks strict:true required checks.")
+    d2.press("Confirm: squash and merge")
+    assert asked(mut d2) == [(1, merge(.Squash, false))]
+}
