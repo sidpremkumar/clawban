@@ -300,11 +300,13 @@ pub fn Seat.name(seat: Seat) -> str { match seat { .Captain => "captain", .Minio
     /// The stage's pull request waits for the user, and the build with it.
     Checkpoint(base.Id<base.of.Stage>)
     Merged(base.Id<base.of.Stage>)
+    /// That child stage may start now under this plan revision.
+    Start { stage: base.Id<base.of.Stage>, plan_revision: u32 }
     AllMerged
     /// To vet the plan with that revision.
     ReviewAsked(u32)
-    /// To run the closing checks.
-    ChecksAsked(RunBy)
+    /// To run the closing checks for that round.
+    ChecksAsked { by: RunBy, round: u32 }
 }
 
 /// Something that somebody has to hear, as a `Tell` carries it: what counts as told once the message got through, and not before.
@@ -530,7 +532,11 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     pub findings: Vec<str> = [], pub disagreements: Vec<str> = []
 }
 
-@derive(std.Json, Eq) pub struct CheckDraft { pub kind: CheckKind, pub passed: bool, pub summary: str, pub findings: Vec<str> = [] }
+@derive(std.Json, Eq) pub struct CheckDraft {
+    pub kind: CheckKind, pub passed: bool, pub summary: str, pub findings: Vec<str> = []
+    @std.Json(omit_empty: true) pub round: Option<u32> = .None
+    @std.Json(omit_empty: true) pub request_id: Option<str> = .None
+}
 
 /// Something the build turned up that planning had missed.
 @derive(std.Json, Eq) pub struct EscapeDraft { pub kind: EscapeKind, pub stage_tag: str, pub description: str }

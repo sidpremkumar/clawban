@@ -15,6 +15,7 @@ namespace mcp.tools
     @std.Json(omit_empty: true) stages: Vec<StageInfo>
     /// A question came up in the build, so it is being planned again.
     @std.Json(omit_empty: true) replanning: Option<bool>
+    @std.Json(omit_empty: true) check_round: Option<u32> = .None
     @std.Json(omit_empty: true) checks: Option<Vec<CheckInfo>>
     /// Only for whoever runs the closing checks: what each looks for.
     @std.Json(omit_empty: true) sweeps: Vec<SweepInfo> = []
@@ -30,7 +31,11 @@ namespace mcp.tools
 
 @derive(std.Json) struct DecisionInfo { id: str, question: str, answer: str }
 
-@derive(std.Json) struct SweepInfo { check: data.CheckKind, means: str }
+@derive(std.Json) struct SweepInfo {
+    check: data.CheckKind, means: str
+    @std.Json(omit_empty: true) round: Option<u32> = .None
+    @std.Json(omit_empty: true) request_id: Option<str> = .None
+}
 
 @derive(std.Json) struct StageInfo {
     id: str, title: str
@@ -63,6 +68,9 @@ namespace mcp.tools
 @derive(std.Json) struct CheckInfo {
     check: data.CheckKind, name: str, state: data.CheckState, summary: str, findings: Vec<str>
     @std.Json(omit_empty: true) by: Option<data.RunBy>
+    @std.Json(omit_empty: true) round: Option<u32> = .None
+    @std.Json(omit_empty: true) request_id: Option<str> = .None
+    @std.Json(omit_empty: true) timed_out: Option<bool> = .None
 }
 
 @derive(std.Json) struct ReviewInfo {
@@ -133,7 +141,7 @@ fn mission_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
         decisions: [DecisionInfo { id: "D${d.value.number}", question: d.value.question.clone(), answer: d.value.answer.clone() } for d in m.decisions]
         agent_defaults: m.agent_defaults.clone(), waiting_on_user: [q.value.question.clone() for q in m.questions]
         plan: m.plan.clone(), plan_revision: m.plan_revision, stages: [stage_info(row, i, cards) for i in 0..row.stages.len()]
-        replanning: yes(m.phase == .Build && !m.questions.is_empty()), checks: if has_checks { .Some([check_info(c.value) for c in m.checks]) } else { .None }, review
+        replanning: yes(m.phase == .Build && !m.questions.is_empty()), check_round: if has_checks { m.check_round } else { .None }, checks: if has_checks { .Some([check_info(c.value) for c in m.checks]) } else { .None }, review
         scoping: unless_empty([ScopingInfo { lens: s.value.lens, status: s.value.status, citations: s.value.citations.clone(), limit_reason: s.value.limit_reason.clone() } for s in m.scoping])
         acceptance: unless_empty([criterion_info(row, c.value) for c in m.acceptance])
         original_plan_digest: m.original_plan_digest.clone(), effective_plan_digest: m.effective_plan_digest.clone(), frozen_at: time_of(m.frozen_at)
@@ -159,7 +167,13 @@ fn plan_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
 /// With what the closing checks read: every pull request of its stages, and what each check looks for.
 fn build_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
     let info: MissionInfo = mission_info(row, cards)
-    info.sweeps = [SweepInfo { check: .Performance, means: data.CheckKind.Performance.means() }, SweepInfo { check: .Bugs, means: data.CheckKind.Bugs.means() }]
+    let sweeps: Vec<SweepInfo> = []
+    for kind in [data.CheckKind.Performance, .Bugs] {
+        let found: Option<json.Kept<data.Check>> = row.mission.checks.find({ c => c.value.kind == kind })
+        let (round, request_id): (Option<u32>, Option<str>) = if found is .Some(c) { (if c.value.round.is_some() { c.value.round } else { row.mission.check_round }, c.value.request_id.clone()) } else { (row.mission.check_round, .None) }
+        sweeps.push(SweepInfo { check: kind, means: kind.means(), round, request_id })
+    }
+    info.sweeps = sweeps
     for i in 0..info.stages.len() {
         info.stages[i].prs = .Some([])
         let .Some(card) = cards.find({ card => row.stages[i].stage.card_id == .Some(card.id) }) else { continue }
@@ -192,7 +206,7 @@ priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> Stag
 }
 
 priv fn check_info(check: data.Check) -> CheckInfo {
-    CheckInfo { check: check.kind, name: check.kind.label(), state: check.state, summary: check.summary.clone(), findings: check.findings.clone(), by: check.by }
+    CheckInfo { check: check.kind, name: check.kind.label(), state: check.state, summary: check.summary.clone(), findings: check.findings.clone(), by: check.by, round: check.round, request_id: check.request_id.clone(), timed_out: check.timed_out }
 }
 
 priv fn criterion_info(row: data.MissionRow, c: data.Acceptance) -> CriterionInfo {

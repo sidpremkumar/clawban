@@ -274,7 +274,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .Forward => return a.on_side(.Give(.Forward), mut cmds)
         .NewCard => return a.new_card(mut cmds)
         .BoardSettings => {
-            if a.window.side.on is .Board(id) { a.window.board_prefs.to = .Some(id) } else { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) }
+            if a.window.side.on is .Board(id) { a.window.board_prefs.to = .Some(id) } else { a.show(a.open_board_first_toast(), mut cmds) }
             return
         }
         // The menu has these keys before a screen does, and Workshop's panes have the same ones.
@@ -524,7 +524,7 @@ impl shell.App<Win, Msg> for Mac {
             // Without T3 Code on this Mac.
             .PageIn { url, is } => if !is { a.window.chats.asks.push(.OpenWeb { url: url.clone() }) }
             .Opened { number, is } => a.window.orders.push(.Answer { number, granted: is })
-            .RexCame { is } => if !is { a.show(kit.Toast { mood: .Warning, title: "Rex.app isn't on this Mac.", key: "app" }, mut cmds) }
+            .RexCame { is } => if !is { a.show(kit.Toast { mood: .Warning, title: "Rex.app isn't on this Mac.", actions: [toast_open_settings("rex", "Rex Settings")], key: "app" }, mut cmds) }
             .Lacks { app } => for s in mut a.window.prefs.open { if !s.around.lacks.contains(app) { s.around.lacks.push(app.clone()) } }
             .Again => {
                 a.window.stand = .Starting
@@ -587,7 +587,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.board_prefs.give_way()
                 a.leaves_bar(mut cmds)
                 a.leave_prefs(mut cmds)
-                if !a.window.follow(url) { a.show(kit.Toast { mood: .Info, title: "That link opens nothing in Clawban.", key: "link" }, mut cmds) }
+                if !a.window.follow(url) { a.show(kit.Toast { mood: .Info, title: "That link opens nothing in Clawban.", actions: [toast_go_home()], key: "link" }, mut cmds) }
             }
             .Clicked { at } => {
                 a.come()
@@ -622,6 +622,7 @@ impl shell.App<Win, Msg> for Mac {
         // So may a board's settings.
         a.open_board_prefs(mut cmds)
         a.heed_board_prefs(mut cmds)
+        a.heed_workshop_says(mut cmds)
         a.heed_finds(mut cmds)
         a.window.heed_prefs()
         a.heed_tour(mut cmds)

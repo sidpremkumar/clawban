@@ -56,7 +56,9 @@ priv fn board_remembers(root: str, board: base.Id<base.of.Board>, orders: Vec<da
         }
         let .Some(found) = next else { continue }
         let words: redact.CleanText = redact.clean_text(found.text, redactor)
-        let one: data.MemoryEntry = data.MemoryEntry { text: words.as_str(), ..found }
+        let candidate: data.MemoryEntry = data.MemoryEntry { text: words.as_str(), ..found }
+        let kept_evidence: Option<data.EvidenceRef> = if fact_of(candidate, redactor) is .Some(fact) && !fact.json_str().contains("\"evidence\":\"\"") { candidate.evidence.clone() } else { .None }
+        let one: data.MemoryEntry = data.MemoryEntry { evidence: kept_evidence, ..candidate }
         if all.contains(one) { continue }
         if all.any({ was => was.id == one.id }) { gone.push(one.id.clone()) }
         all.retain({ was => was.id != one.id })
@@ -88,7 +90,7 @@ priv fn found_by(all: Vec<data.MemoryEntry>, query: str) -> Vec<data.MemoryEntry
 priv fn fact_of(one: data.MemoryEntry, redactor: keys.Redactor) -> Option<redact.CleanFact> {
     let kind: str = std.json.encode<data.MemoryKind>(one.kind).replace("\"", "")
     let evidence: str = if one.evidence is .Some(from) { std.json.encode<data.EvidenceRef>(from) } else { "" }
-    redact.clean_memory(one.id, kind, one.at.ms, redact.clean_text(one.text, redactor), evidence)
+    redact.clean_memory(one.id, kind, one.at.ms, redact.clean_text(one.text, redactor), evidence, redactor)
 }
 
 /// All that the board's store has. A line that can't be read is none, since the journal has it.

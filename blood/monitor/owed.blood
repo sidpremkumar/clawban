@@ -7,9 +7,14 @@ const MISSIONS_EVERY: base.Span = base.Span { ms: 300_000 }
 /// When each board's missions were looked at, and the boards of which something is new since. `missed`: that may be any.
 struct Owed { looked: Map<str, base.Moment> = Map.new(), news: std.Set<str> = std.Set.new(), missed: bool = false }
 
-/// Whether a look can find anything: a stage to go on with, or a review or the closing checks to ask for.
+/// Whether a closing sweep still has a check waiting to finish (or hasn't been requested yet).
+fn has_unfinished_checks(m: data.Mission) -> bool {
+    m.phase == .Checks && (m.check_requested_at.is_none() || m.checks.is_empty() || m.checks.any({ c => c.value.state is .Pending | .Running }))
+}
+
+/// Whether a look can find anything: a stage to go on with, a review to ask for, or closing checks still unfinished.
 fn is_under_way(m: data.Mission) -> bool {
-    m.phase == .Build || (m.phase == .Checks && m.check_requested_at.is_none()) || (m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none())
+    m.phase == .Build || has_unfinished_checks(m) || (m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none())
 }
 
 fn Owed.hear(mut o: Owed, news: data.News) {

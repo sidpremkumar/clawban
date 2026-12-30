@@ -4,6 +4,84 @@ namespace missions
 /// Characters in a summary, a finding or a disagreement.
 priv const LINE_MOST: u64 = 400
 priv const FINDINGS_MOST: u64 = 12
+/// After this long without a reply, unfinished closing checks are marked failed so Home offers a Rerun.
+pub const SWEEP_TIMEOUT: base.Span = base.Span.minutes(20)
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SweepPull {
+    @std.Json(omit_empty: true) head: Option<str> = .None
+    state: str
+    url: str
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SweepStage {
+    @std.Json(omit_empty: true) card_id: Option<str> = .None
+    @std.Json(omit_empty: true) proof_head_sha: Option<str> = .None
+    pulls: Vec<SweepPull> = []
+    tag: str
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SweepExtraCard {
+    card_id: str
+    column_id: str
+    pulls: Vec<SweepPull> = []
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SweepIntegration {
+    extra_cards: Vec<SweepExtraCard> = []
+    plan_digest: str
+    plan_revision: u32
+    stages: Vec<SweepStage> = []
+}
+
+priv fn card_pulls_for_digest(site: Site, card: Option<data.Card>) -> Vec<SweepPull> {
+    let out: Vec<SweepPull> = []
+    for p in pulls_of(card) {
+        let head: Option<str> = if site.pull(p.url) is .Some(d) { d.head.clone() } else { .None }
+        out.push(SweepPull { head, state: site.state_word(p), url: data.pull_key(p.url) })
+    }
+    out.sort_by { a, b => a.url.cmp(b.url) }
+    out
+}
+
+/// Fingerprint of the integrated mission state being swept: plan digest, stages' merged PRs/heads, and attached fix cards.
+fn integration_digest(m: data.Mission, site: Site) -> str needs { outside.Hashes } {
+    let stage_cards: Vec<base.Id<base.of.Card>> = []
+    let stages: Vec<SweepStage> = []
+    for i in 0..m.stages.len() {
+        let st: view data.Stage = m.stages[i].value
+        if st.card_id is .Some(cid) { stage_cards.push(cid) }
+        let card: Option<data.Card> = site.card(st.card_id)
+        stages.push(SweepStage {
+            card_id: if st.card_id is .Some(cid) { .Some(cid.text()) } else { .None }
+            proof_head_sha: st.proof_head_sha.clone()
+            pulls: card_pulls_for_digest(site, card)
+            tag: tag(i)
+        })
+    }
+    let extra_cards: Vec<SweepExtraCard> = []
+    for kept in site.cards[..] {
+        let c: view data.Card = kept.value
+        if c.pending_archive || c.mission_id != .Some(m.id) || stage_cards.contains(c.id) { continue }
+        extra_cards.push(SweepExtraCard { card_id: c.id.text(), column_id: c.column_id.text(), pulls: card_pulls_for_digest(site, .Some(kept.value.clone())) })
+    }
+    extra_cards.sort_by { a, b => a.card_id.cmp(b.card_id) }
+    let payload: str = std.json.encode<SweepIntegration>(SweepIntegration {
+        extra_cards
+        plan_digest: (m.effective_plan_digest ?? m.original_plan_digest ?? "").clone()
+        plan_revision: m.plan_revision ?? 0
+        stages
+    })
+    "sha256:${std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(payload)))}"
+}
+
+/// Issued request id bound cryptographically to `(mission, round, kind, actor, integration_digest)`.
+fn sweep_request_id(mission: base.Id<base.of.Mission>, round: u32, kind: data.CheckKind, by: data.RunBy, digest: str) -> str needs { outside.Hashes } {
+    let kind_word: str = if kind == .Performance { "performance" } else { "bugs" }
+    let actor_word: str = if by == .Minion { "minion" } else { "mate" }
+    let raw: str = "${mission.text()}\n$round\n$kind_word\n$actor_word\n$digest"
+    let hex: str = std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(raw)))
+    "sw-$round-$kind_word-${first(hex, 16)}"
+}
 
 priv fn lens_name(lens: data.Lens) -> str { std.json.encode<data.Lens>(lens).replace("\"", "") }
 /// How messages name who reviewed or checked. A file keeps `mate` for what is also the captain.
@@ -77,11 +155,38 @@ fn check_line(c: data.Check) -> str {
     "${c.kind.label()}: ${std.json.encode<data.CheckState>(c.state).replace("\"", "")}${if c.summary.is_empty() { "" } else { " (${base.noted(c.summary, SAID_MOST)})" }}"
 }
 
-/// Both checks, not asked for yet.
-fn restart_checks(mut m: data.Mission, now: base.Moment) {
-    m.checks = [json.keep(data.Check { kind: .Performance }), json.keep(data.Check { kind: .Bugs })]
+/// Both checks, not asked for yet, on a fresh sweep round bound to the current integration digest.
+fn restart_checks(mut m: data.Mission, site: Site, by: data.RunBy, now: base.Moment) needs { outside.Hashes } {
+    let round: u32 = (m.check_round ?? 0) + 1
+    let digest: str = integration_digest(m, site)
+    m.check_round = .Some(round)
+    m.check_by = .Some(by)
+    m.check_integration_digest = .Some(digest.clone())
+    m.checks = [
+        json.keep(data.Check { kind: .Performance, request_id: .Some(sweep_request_id(m.id, round, .Performance, by, digest)), round: .Some(round) }),
+        json.keep(data.Check { kind: .Bugs, request_id: .Some(sweep_request_id(m.id, round, .Bugs, by, digest)), round: .Some(round) }),
+    ]
     m.check_requested_at = .None
     m.updated_at = now
+}
+
+/// Ensures the active Checks phase has a round, integration digest, runner, and per-check `request_id`s before asking.
+fn ensure_sweep_round(mut m: data.Mission, site: Site, by: data.RunBy) -> u32 needs { outside.Hashes } {
+    ensure_checks(mut m)
+    let round: u32 = m.check_round ?? 1
+    let digest: str = if m.check_integration_digest is .Some(d) { d.clone() } else { integration_digest(m, site) }
+    if m.check_round.is_none() { m.check_round = .Some(round) }
+    if m.check_integration_digest.is_none() { m.check_integration_digest = .Some(digest.clone()) }
+    if m.check_by.is_none() || (m.check_requested_at.is_none() && m.check_by != .Some(by)) { m.check_by = .Some(by) }
+    let actor: data.RunBy = m.check_by ?? by
+    for check in mut m.checks {
+        let expected: str = sweep_request_id(m.id, round, check.value.kind, actor, digest)
+        if check.value.round != .Some(round) || check.value.request_id != .Some(expected.clone()) {
+            check.value.round = .Some(round)
+            check.value.request_id = .Some(expected)
+        }
+    }
+    round
 }
 
 /// Adds the check that is missing: a mission that came here in an older build may have none.
@@ -96,24 +201,80 @@ priv fn ensure_checks(mut m: data.Mission) {
 /// Who runs the closing checks on this board.
 fn runner(board: data.Board) -> data.RunBy { if board.minion.is_some() { .Minion } else { .Mate } }
 
-/// The request got through: they run, but for one that reported meanwhile.
-fn checks_asked(mut m: data.Mission, by: data.RunBy, now: base.Moment) {
+/// The request got through: they run, but for one that reported meanwhile. Stale-round delivery notes are ignored.
+fn checks_asked(mut m: data.Mission, by: data.RunBy, round: u32, now: base.Moment) {
     if m.phase != .Checks { return }
+    if m.check_round is .Some(current) && current != round { return }
     ensure_checks(mut m)
     for check in mut m.checks { if check.value.state == .Pending { check.value.state = .Running; check.value.by = .Some(by) } }
     m.check_requested_at = .Some(now)
     m.updated_at = now
 }
 
-/// Records a check's result. The mission is done when both passed.
-fn report(mut m: data.Mission, given: data.CheckDraft, by: data.RunBy, now: base.Moment) -> data.Check fails { data.Refused } {
+/// Marks unfinished closing checks failed once the sweep has waited at least `SWEEP_TIMEOUT` (20 minutes), preserving any
+/// sibling check that already passed or failed. Never auto-reissues the request.
+fn expire_overdue_checks(mut m: data.Mission, now: base.Moment) -> bool {
+    if m.phase != .Checks { return false }
+    let .Some(requested_at) = m.check_requested_at else { return false }
+    if now.ms < requested_at.ms + SWEEP_TIMEOUT.ms { return false }
+    ensure_checks(mut m)
+    let changed: bool = false
+    let round: u32 = m.check_round ?? 1
+    for check in mut m.checks {
+        if check.value.state is .Pending | .Running {
+            check.value.state = .Failed
+            check.value.at = .Some(now)
+            check.value.timed_out = .Some(true)
+            check.value.summary = "Timed out after 20 minutes with no reply."
+            check.value.findings = ["${check.value.kind.label()} did not report within 20 minutes (round $round). Run checks again to issue a fresh sweep round."]
+            changed = true
+        }
+    }
+    if changed { m.updated_at = now }
+    changed
+}
+
+/// Records a check's result. Rejects uncorrelated or stale-round replies whenever a sweep round was issued. The mission is
+/// done when both passed.
+fn report(mut m: data.Mission, site: Site, given: data.CheckDraft, by: data.RunBy, now: base.Moment) -> data.Check needs { outside.Hashes } fails { data.Refused } {
     if m.phase != .Checks { fail no("This mission isn't in Checks (phase: ${m.phase.label()}); the closing checks run once every stage is merged.", m.title) }
     let .Some(summary) = filled(.Some(given.summary.clone())) else { fail no("Missing `summary`: one line on why it passed or failed.", "") }
-    let result: data.Check = data.Check {
-        at: .Some(now), by: .Some(by), findings: entries(given.findings, FINDINGS_MOST, LINE_MOST), kind: given.kind, state: if given.passed { .Passed } else { .Failed }, summary: first(summary, LINE_MOST)
-    }
     ensure_checks(mut m)
-    for check in mut m.checks { if check.value.kind == given.kind { check.value = result.clone() } }
+    let .Some(at) = m.checks.find_index({ c => c.value.kind == given.kind }) else { fail no("Unknown closing check.", m.title) }
+    let existing: data.Check = m.checks[at].value.clone()
+    let (saved_round, saved_id): (Option<u32>, Option<str>) = (.None, .None)
+    if m.check_round is .Some(current_round) {
+        let .Some(got_round) = given.round else {
+            fail no("Uncorrelated closing check result: sweep round $current_round requires `round` and `request_id` (call `clawban_check_result` with only `mission` to read the current round and request_id).", m.title)
+        }
+        if got_round != current_round {
+            fail no("Stale closing check result: submitted for round $got_round, but the mission is now on round $current_round. Ignore the prior round or reread with `clawban_check_result`.", m.title)
+        }
+        let .Some(got_id) = filled(given.request_id) else {
+            fail no("Uncorrelated closing check result: sweep round $current_round requires `request_id` from the issued check request.", m.title)
+        }
+        if m.check_by is .Some(expected_by) && expected_by != by {
+            fail no("Uncorrelated closing check result: sweep round $current_round was issued to the ${who_runs(expected_by)}, not the ${who_runs(by)}.", m.title)
+        }
+        let digest: str = if m.check_integration_digest is .Some(d) { d.clone() } else { integration_digest(m, site) }
+        let bound_id: str = sweep_request_id(m.id, current_round, given.kind, by, digest)
+        let expected_id: str = existing.request_id ?? bound_id.clone()
+        if got_id != expected_id || got_id != bound_id {
+            fail no("Uncorrelated closing check result: `request_id` \"$got_id\" does not match the issued ${given.kind.label()} for round $current_round.", m.title)
+        }
+        if existing.timed_out == .Some(true) {
+            fail no("Stale closing check result: ${given.kind.label()} for round $current_round already timed out after 20 minutes. Wait for the user to run checks again for a fresh round.", m.title)
+        }
+        saved_round = .Some(current_round)
+        saved_id = .Some(expected_id)
+    } else if given.round.is_some() || filled(given.request_id).is_some() {
+        fail no("Uncorrelated closing check result: no sweep round has been issued for this mission.", m.title)
+    }
+    let result: data.Check = data.Check {
+        at: .Some(now), by: .Some(by), findings: entries(given.findings, FINDINGS_MOST, LINE_MOST), kind: given.kind
+        request_id: saved_id, round: saved_round, state: if given.passed { .Passed } else { .Failed }, summary: first(summary, LINE_MOST)
+    }
+    m.checks[at].value = result.clone()
     if m.checks.all({ c => c.value.state == .Passed }) { m.phase = .Done }
     m.updated_at = now
     result
@@ -153,7 +314,17 @@ fn check_request(m: data.Mission, site: Site, by: data.RunBy, fence: base.Fence)
     s.push(" Stages: ${std.text.join(lines, " | ")}.")
     s.push(if has_proof { "\n${fence.instruction()}\n" } else { " " })
     s.push("The checks: ${data.CheckKind.Performance.means()} ${data.CheckKind.Bugs.means()}")
-    s.push(" Call `clawban_check_result` with only `mission` to read every stage, PR, proof and decision again. Then call it once per check with `check` (performance or bugs), `result` (pass or fail), a one-line `summary`, and `findings` (each one sentence, naming the stage and the file or number). Fail only for something that should be fixed before the mission is called done. These are checks, not PRs: don't change code, and never open, merge or push anything. The user sees each result on the mission's Checks card.")
+    if m.check_round is .Some(round) {
+        let issued: Vec<str> = []
+        for c in m.checks {
+            if c.value.request_id is .Some(req) {
+                let name: str = if c.value.kind == .Performance { "performance" } else { "bugs" }
+                issued.push("$name request_id `$req`")
+            }
+        }
+        s.push(" Sweep round $round (${std.text.join(issued, ", ")}).")
+    }
+    s.push(" Call `clawban_check_result` with only `mission` to read every stage, PR, proof, decision, `round` and `request_id` again. Then call it once per check with `check` (performance or bugs), `round`, `request_id`, `result` (pass or fail), a one-line `summary`, and `findings` (each one sentence, naming the stage and the file or number). Fail only for something that should be fixed before the mission is called done. These are checks, not PRs: don't change code, and never open, merge or push anything. The user sees each result on the mission's Checks card.")
     s
 }
 
