@@ -56,6 +56,34 @@ echo "{\"workflow_runs\":[$mine]}" >"$W/runs.json"; rm -f "$W/down" "$W/why"
 sleep 6 & it=$!; (sleep 2; echo "{\"workflow_runs\":[$mine,$later]}" >"$W/runs.json") &
 started=$SECONDS; env PATH="$W/bin:$PATH" W="$W" GITHUB_REPOSITORY=a/b GITHUB_RUN_ID=10 EVERY=1 scripts/ci-gives-way.sh $it "$W/why"; wait $it; code=$?
 is "  one that comes to wait later ends it within a few seconds" "$code $([ $((SECONDS - started)) -le 4 ] && echo soon)" "143 soon"
+# --after, for keeping that has its turn: whoever waits, it goes on until its time is over.
+is "--after: a check that waits doesn't end keeping that has its turn" "$(gives "[$mine,$waiting]" "" "--after 60")" "ran to its end "
+is "  and when its time is over it ends" "$(gives "[$mine]" "" "--after 1")" "ended: its turn of 0 minutes is over"
+# ci-turn.sh: when keeping has its turn. turn FRESH-HOURS-AGO TURN-HOURS-AGO, each empty for none: what it says and leaves.
+turn() {
+    local k="$W/kept" now; now="$(date +%s)"; rm -rf "$k"; mkdir -p "$k/now"
+    [ -z "$1" ] || echo $((now - $1 * 3600)) >"$k/now/fresh"
+    [ -z "$2" ] || echo $((now - $2 * 3600)) >"$k/turn"
+    if KEPT="$k" scripts/ci-turn.sh; then [ $(($(cat "$k/turn") - now)) -ge 0 ] && echo "noted"; else echo "no turn"; fi | paste -sd ' ' -
+}
+is "a fill from nothing that is due, but not overdue, has no turn" "$(turn 23 "")" "no turn"
+is "  after 24 hours it has one, and that is noted" "$(turn 25 "")" "what is kept began from nothing 25 hours ago noted"
+is "  not again within 6 hours, whatever became of it" "$(turn 30 5)" "no turn"
+is "  but after them" "$(turn 32 7)" "what is kept began from nothing 32 hours ago noted"
+is "  nothing kept: it has its turn" "$(turn "" "")" "nothing is kept noted"
+is "  nor that twice within 6 hours" "$(turn "" 1)" "no turn"
+# The step of slow.yml itself, with stand-ins for what it starts: with a turn the place isn't given away, and without one it is.
+step="$(ruby -ryaml -e 'puts YAML.load_file(".github/workflows/slow.yml")["jobs"]["check"]["steps"].find { |s| s["id"] == "keep" }["run"]')"
+mkdir -p "$W/step/scripts"
+printf '#!/bin/bash\necho "watch $*" | sed "s/ [0-9]* file$/ PID file/" >"$SAID"\n' >"$W/step/scripts/ci-gives-way.sh"
+printf '#!/bin/bash\nwhile [ ! -s "$SAID" ]; do sleep 0.1; done; echo "$1 ${CLAWBAN_CHECK_GIVES_WAY:-nobody}; $(cat "$SAID")"\n' >"$W/step/scripts/ci-bundle.sh"
+keeps() {  # keeps HOW TURN-CODE
+    printf '#!/bin/bash\necho overdue; exit %s\n' "$2" >"$W/step/scripts/ci-turn.sh"; chmod +x "$W/step/scripts/"*; rm -f "$W/step/said"
+    (cd "$W/step" && SAID="$W/step/said" HOW="$1" CLAWBAN_CHECK_GIVES_WAY=file bash -e -c "$step" | tail -1)
+}
+is "slow.yml: keeping with its turn gives way to nobody, for 50 minutes" "$(keeps --keep 0)" "--keep nobody; watch --after 3000 PID file"
+is "  without one it gives way as before" "$(keeps --keep 1)" "--keep file; watch PID file"
+is "  and only taking an offer never has one" "$(keeps --adopt 0)" "--adopt file; watch PID file"
 ) >"$T/gives.said" 2>&1 &
 gives_at=$!
 # Each alone would take long, so the script's own two patterns are asked, as it asks them.

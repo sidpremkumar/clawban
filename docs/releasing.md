@@ -89,8 +89,8 @@ those times, as it makes the databases anew anyway. Every other check keeps the 
 goes with them in what is kept, offered and adopted), so that no package lands in a database that has none of its verdicts. A new package goes to
 the group that takes least.
 
-A PR never waits for main's fill: `slow.yml`'s keeping, its cones and the slow steps after them give way at once to a PR's check that wants the
-place, also when they hold it already, and also the fill from nothing. As a PR's check with both runners taken never gets so far as to ask for the
+A PR doesn't wait for main's fill, but for one that is overdue (below): `slow.yml`'s keeping, its cones and the slow steps after them give way at once to a PR's check that wants the
+place, also when they hold it already, and also a fill from nothing that isn't overdue. As a PR's check with both runners taken never gets so far as to ask for the
 place, keeping and the cones also look on GitHub, at once and every 20 s, for another run that waits for a runner, and end when one does
 (`scripts/ci-gives-way.sh`); a run that only runs, as Release, doesn't count. So that what is kept still keeps up on a busy evening, most merges need no fill:
 a PR's check that passes as a whole, of what is committed, offers its database and the cones of all tests beside what is kept (`offer`, at most 2,
@@ -110,7 +110,10 @@ whether cones came along ("the cones of N tests" or "no cones"), and the test st
 Keeping gets its turn: `slow.yml` keeps whenever what is kept is behind main's `blood/` and no PR's check of that tree offered one, also while PRs'
 checks run or wait, and then waits for its place on the Mac as a PR's check does. But what was kept less than 2 hours ago lets runs that run or wait
 go first, and only takes an offer then, so that PRs wait for one fill of a batch of merges, not one after each; the hourly clock tries again. Once in 20 hours (`FRESH_HOURS`) `--keep`
-takes no offer and begins from nothing, so main has check, lint, the build and all tests from nothing about once a day. That is not promised: it needs the Mac
+takes no offer and begins from nothing, so main has check, lint, the build and all tests from nothing about once a day. On a busy day a PR's check
+always waits, and a fill that gives way to each never ends: what is kept then falls behind, and every check runs more tests. So when it began from nothing 24 hours
+ago or more, or nothing is kept, the fill has a turn (`scripts/ci-turn.sh`): it gives way to nobody, no PR's check and no release, until it is done or
+50 minutes have passed. There is one turn in 6 hours, whatever became of the last (`turn` beside what is kept says when it began); between them the fill gives way as before. That is not promised: it needs the Mac
 to run `slow.yml` (its clock asks every hour), and while main's head is red it waits for the next push. Red then, what was kept is thrown away, and
 the checks begin from nothing until a run from nothing is green again. When what is kept began from nothing 24 hours ago or more, or nothing is
 kept, every run of Release says so, as a warning ("The check from nothing doesn't keep up") and in its summary. What a PR's check proved from a copy counts for the release check as well,

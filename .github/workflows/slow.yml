@@ -6,7 +6,8 @@
 #
 # Keeping gets its turn: it runs whenever what is kept is behind main's blood/ or began from nothing over 20 hours ago, also while other runs run
 # or wait, and then waits for its place on the Mac as a PR's check does. Once it has it, it gives it at once to any check that waits, also from
-# nothing, and this run is cancelled, not failed: no PR waits for a fill. Before it fills, it takes the green check of a PR of exactly main's tree,
+# nothing, and this run is cancelled, not failed: no PR waits for a fill, but for one that is overdue. When what is kept began from nothing 24 hours
+# ago or more, or nothing is kept, the fill has a turn (scripts/ci-turn.sh): it gives way to nobody for 50 minutes at most, and once in 6 hours. Before it fills, it takes the green check of a PR of exactly main's tree,
 # which that check offered (blood/scripts/facts.py offer and adopt): then nothing is filled, and that takes a moment. When what is kept is of
 # this head and has no cones, they are listed alone (check.sh --cones), and that gives way too. The slow steps run only when something in blood/
 # changed since the last run that ended with a result, and hold up nothing: they begin only when no other run of this repo runs or waits, and a
@@ -135,7 +136,9 @@ jobs:
       # Blood, and the green check of a PR of exactly this tree taken as main's database if one offered it; else room on the disk (12 GB) and main's
       # database kept, after a place on the Mac as a PR's check gets one. That place is anybody's who waits: facts.py placed writes the file and
       # ends it with TERM, and so does ci-gives-way.sh beside it, at once and every 20 s, when another run waits for a runner, as a PR's check
-      # with both runners taken never comes to ask for the place. With keep=adopt, only the taking. `exec`, as a job that is cancelled tells only
+      # with both runners taken never comes to ask for the place. A fill that is overdue has its turn (ci-turn.sh): it says nowhere that it gives way,
+      # and only ends when it isn't done after 50 minutes, as long as a check or a release waits for its place (facts.py placed). With keep=adopt,
+      # only the taking. `exec`, as a job that is cancelled tells only
       # the first program of its step.
       - name: Keep main's database
         id: keep
@@ -148,7 +151,14 @@ jobs:
           CLAWBAN_CHECK_GIVES_WAY: ${{ steps.folder.outputs.folder }}/keep-gave-way
           HOW: ${{ needs.whether.outputs.keep == 'yes' && '--keep' || '--adopt' }}
         run: |
-          scripts/ci-gives-way.sh $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &
+          file="$CLAWBAN_CHECK_GIVES_WAY"
+          if [ "$HOW" = --keep ] && why="$(scripts/ci-turn.sh)"; then
+            echo "Keeping has its turn, and gives way to nobody for 50 minutes: $why"
+            unset CLAWBAN_CHECK_GIVES_WAY
+            scripts/ci-gives-way.sh --after 3000 $$ "$file" </dev/null >/dev/null 2>&1 &
+          else
+            scripts/ci-gives-way.sh $$ "$file" </dev/null >/dev/null 2>&1 &
+          fi
           exec scripts/ci-bundle.sh "$HOW"
 
       # Of what is kept now, of this head and without cones: they are listed from a copy of it, and nothing runs. It gives way as keeping does.
