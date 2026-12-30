@@ -381,3 +381,16 @@ test "a dry run opens, tells and closes nothing, and forgets nothing" {
         assert w.log().is_empty() && pane_of(w.known, thread()).is_some()
     }
 }
+
+test "rex.start fails closed with IsolationUnverified for unattended AutonomousWriter without verified process sandboxing" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            let auto_launch = outside.Launch { isolation: .AutonomousWriter, t3_sandbox_verified: false, ..launch() }
+            let res = try outside.Agents.start(auto_launch)
+            assert res is .Err(e) && e.fault == .Refused && e.why.contains("IsolationUnverified")
+        } }
+        assert outside.asked(w.system).is_empty()
+    }
+}

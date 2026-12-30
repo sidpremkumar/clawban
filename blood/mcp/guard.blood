@@ -26,6 +26,14 @@ pub fn may_use(known: data.Known, has_pane_token: bool, asked: Request, tools: V
     Caller { by, is_confined }
 }
 
+priv fn extract_scoped_id(raw: str, prefix: str) -> Option<str> {
+    let clean = raw.trim()
+    if clean.is_empty() { return .None }
+    if clean.starts_with(prefix) { return .Some(clean[prefix.len()..].trim().clone()) }
+    if base.Id.parse<base.of.Board>(clean).is_some() { return .Some(clean.clone()) }
+    .None
+}
+
 /// Enforces S4 single-card, single-board scoped MCP bearer token isolation on top of `may_use`.
 /// Rejects cross-board reads/writes, cross-card reads/writes, and unconfined/coordinator callers.
 pub fn may_use_card_scoped(
@@ -43,24 +51,32 @@ pub fn may_use_card_scoped(
     if !caller.is_confined || board != bound_board || card != bound_card {
         fail Denied { reason: "card_scope_mismatch", why: "Access denied: MCP bearer token is pinned to a different board or card.", status: .Unauthorized }
     }
-    if json.text_in(asked.args, "board") is .Some(req_board) && !req_board.trim().is_empty() {
-        if !std.text.eq_ignore_ascii_case(req_board.trim(), bound_board.text()) {
-            fail Denied { reason: "cross_board", why: "Access denied: single-card MCP token cannot read or write board \"$req_board\" (cross-board refused)." }
+    let has_named_board: bool = false
+    for key in ["board", "board_id"] {
+        if json.text_in(asked.args, key) is .Some(raw) && !raw.trim().is_empty() {
+            if raw.trim().starts_with("clawban://card/") {
+                let cid = raw.trim()["clawban://card/".len()..].trim()
+                if !std.text.eq_ignore_ascii_case(cid, bound_card.text()) {
+                    fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
+                }
+            } else if extract_scoped_id(raw, "clawban://board/") is .Some(req_board) {
+                if !std.text.eq_ignore_ascii_case(req_board, bound_board.text()) {
+                    fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
+                }
+            } else {
+                has_named_board = true
+            }
         }
     }
-    if json.text_in(asked.args, "board_id") is .Some(req_board) && !req_board.trim().is_empty() {
-        if !std.text.eq_ignore_ascii_case(req_board.trim(), bound_board.text()) {
-            fail Denied { reason: "cross_board", why: "Access denied: single-card MCP token cannot read or write board \"$req_board\" (cross-board refused)." }
-        }
-    }
-    if json.text_in(asked.args, "card") is .Some(req_card) && !req_card.trim().is_empty() {
-        if !std.text.eq_ignore_ascii_case(req_card.trim(), bound_card.text()) {
-            fail Denied { reason: "cross_card", why: "Access denied: single-card MCP token cannot access card \"$req_card\" (cross-card refused)." }
-        }
-    }
-    if json.text_in(asked.args, "card_id") is .Some(req_card) && !req_card.trim().is_empty() {
-        if !std.text.eq_ignore_ascii_case(req_card.trim(), bound_card.text()) {
-            fail Denied { reason: "cross_card", why: "Access denied: single-card MCP token cannot access card \"$req_card\" (cross-card refused)." }
+    if !has_named_board {
+        for key in ["card", "card_id"] {
+            if json.text_in(asked.args, key) is .Some(raw) {
+                if extract_scoped_id(raw, "clawban://card/") is .Some(req_card) {
+                    if !std.text.eq_ignore_ascii_case(req_card, bound_card.text()) {
+                        fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own card. Cross-card access refused." }
+                    }
+                }
+            }
         }
     }
     caller

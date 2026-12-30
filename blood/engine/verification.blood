@@ -209,6 +209,7 @@ pub fn Owner.prepare_d2_automerge(
                     epoch: 1u64
                     updated_at_ms: at.ms
                     reserved: false
+                    payload_json: .Some(std.json.encode<workflows.MergeIntent>(intent))
                 }, o.redactor)
                 if o.commit_workflows(redact.CleanWorkflowBatch.of([op_rec]), at) is .Some(why) {
                     let withheld = workflows.AutoMergeDecision.AutoMergeWithheld {
@@ -272,6 +273,7 @@ pub fn Owner.reconcile_merge_intent(
             epoch: 1u64
             updated_at_ms: at.ms
             reserved: true
+            payload_json: .Some(std.json.encode<workflows.MergeIntent>(next))
         }, o.redactor)
         let _ = o.commit_workflows(redact.CleanWorkflowBatch.of_reserved([op_rec]), at)
     }
@@ -301,7 +303,45 @@ pub fn Owner.trip_automerge_kill_switch(
             epoch: 1u64
             updated_at_ms: at.ms
             reserved: true
+            payload_json: .Some(std.json.encode<data.AutoMergeKillSwitch>(o.automerge_kill_switch))
         }, o.redactor)
         let _ = o.commit_workflows(redact.CleanWorkflowBatch.of_reserved([ks_rec]), at)
+    }
+}
+
+/// Restores persisted S4 operational state from `wf:op:*` and `wf:proof:*` on engine boot:
+/// `automerge_kill_switch`, `merge_intents` (+ `governed_pulls`), `budget_reservations`,
+/// and already-applied Workshop capsule op IDs/digests (before any Workshop Heartbeat arrives).
+pub fn Owner.restore_s4_state_from_held(mut o: Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
+    if !o.wf.trial_enabled { return }
+    o.restore_applied_capsule_ops(held)
+    let raw_ops: Vec<(str, str)> = Shared.with_mutex(held) { h =>
+        let out: Vec<(str, str)> = []
+        let keys = (try h.wf_keys("wf:op:")).ok() ?? []
+        for k in keys {
+            if (try h.wf_inspect(k)).ok() is .Some(.Some(text)) {
+                out.push((k.clone(), text))
+            }
+        }
+        out
+    }
+    for (key, text) in raw_ops {
+        let .Ok(doc) = try std.json.decode<redact.CleanOpDoc>(text) else { continue }
+        if key == "wf:op:d2-kill-switch" {
+            if doc.payload_json is .Some(pjson) && (try std.json.decode<data.AutoMergeKillSwitch>(pjson)) is .Ok(ks) {
+                o.automerge_kill_switch = ks
+            } else if doc.step == "kill_switch_tripped" {
+                o.automerge_kill_switch = data.AutoMergeKillSwitch { tripped: true, tripped_at_ms: .Some(doc.updated_at_ms), reason: .Some("Restored tripped D2 kill-switch from wf:op:d2-kill-switch") }
+            }
+        } else if key.starts_with("wf:op:merge-") {
+            if doc.payload_json is .Some(pjson) && (try std.json.decode<workflows.MergeIntent>(pjson)) is .Ok(intent) {
+                o.mark_pull_governed(intent.pr_url)
+                o.merge_intents.insert(intent.intent_id.clone(), intent)
+            }
+        } else if key.starts_with("wf:op:budget-") {
+            if doc.payload_json is .Some(pjson) && (try std.json.decode<data.BudgetReservation>(pjson)) is .Ok(res) {
+                o.budget_reservations.insert(res.reservation_id.clone(), res)
+            }
+        }
     }
 }

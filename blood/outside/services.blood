@@ -258,10 +258,11 @@ pub shareable service GitHub {
     fn open(pull: str) -> data.PullPage fails { Failed };
     /// `Run` isn't for here: the engine looks that command up and calls `run`.
     /// `Labels` that the repository doesn't have fail as `NotFound`, with their names in `quoted`, one on each line.
-    fn act(pull: str, what: data.PullAct) fails { Failed };
+    /// When `governed` is true, `--admin` merge and custom `zsh -lc` `.Run` actions fail closed.
+    fn act(pull: str, what: data.PullAct, governed: bool) fails { Failed };
     /// Runs a command of the user's own in their shell, as it stands in their settings, with the pull request in the places it names.
-    /// Gives its last lines, or fails with them. They may hold a secret, so they are shown and never logged.
-    fn run(pull: str, command: str) -> str fails { Failed };
+    /// Fails closed when `governed` is true.
+    fn run(pull: str, command: str, governed: bool) -> str fails { Failed };
     /// Puts a picture on it, in a comment or at the end of its description, and gives the Markdown that shows it.
     fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed };
     /// Labels, and who can be asked for a review.

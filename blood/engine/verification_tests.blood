@@ -219,3 +219,114 @@ test "Owner prepaid wf: budget reservation pauses on ProviderQuota.resets_at, ke
         }
     }
 }
+
+test "S4 boot-restore reloads kill-switch, merge intents, budget reservations, and wf:op:capop-* digests before any Heartbeat" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-boot")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+        let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 99, lo: 1 } }
+        let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 99, lo: 2 } }
+        let col1 = base.Id<base.of.Column> { uuid: std.Uuid { hi: 99, lo: 3 } }
+        let mid = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 99, lo: 4 } }
+        let check_digest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        let base_sha = "1111111111111111111111111111111111111111"
+        let head_sha = "2222222222222222222222222222222222222222"
+        let pr_url = "https://github.com/acme/lab/pull/77"
+        let m = data.Mission {
+            id: mid, title: "Boot Restore", goal: "Survive restart", phase: .Build
+            created_at: AT, updated_at: AT
+            stages: [json.keep(data.Stage { id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 99, lo: 5 } }, title: "Stage 1", brief: "Boot test", card_id: .Some(c1), capsule_id: .Some("cap-boot"), capsule_check_digest: .Some(check_digest.clone()) })]
+            acceptance: [json.keep(data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Cap", proof_signal: "Capsule", capsule_id: .Some("cap-boot"), capsule_check_digest: .Some(check_digest.clone()) })]
+        }
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board {
+                created_at: AT, id: b1, name: "BootLab", sort_order: json.Order { value: 1.0 }
+                columns: [json.keep(data.Column { id: col1, name: "To Do", role: .Todo })]
+                t3: .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-boot" }, project_title: "Boot", workspace_root: "/tmp/boot", base_branch: "main" }))
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active }))
+            })]
+            cards: [json.keep(data.Card { id: c1, board_id: b1, column_id: col1, title: "Durable task", created_at: AT, updated_at: AT, sort_order: json.Order { value: 1.0 } })]
+        }
+        ws.missions.insert(b1.text(), [json.keep(m)])
+
+        // First boot: persist Capsule op, merge intent, budget reservation, and tripped kill-switch!
+        let intent_id: str = ""
+        let expected_digest: str = ""
+        provide { InStore(place, held), OnThisMac } {
+            let o1 = Owner.start("eng-s4-boot-1", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
+            // 1. Verify Owner.ready stamps AutonomousWriter on unattended durable board start vs Interactive for user!
+            let auto_ready = o1.ready(c1, data.Start {}, false, .None)?
+            assert auto_ready.launch.isolation == .AutonomousWriter && !auto_ready.launch.t3_sandbox_verified
+            let user_ready = o1.ready(c1, data.Start {}, true, .None)?
+            assert user_ready.launch.isolation == .Interactive
+
+            // 2. Persist real 64-hex SHA-256 request_digest + applied Capsule op.
+            let done_op = data.WorkshopOpRecord {
+                op_id: "restart-1", board_id: b1, repo: "/tmp/boot", capsule_id: "cap-boot"
+                base_ref: base_sha.clone(), head_ref: head_sha.clone(), check_digest: check_digest.clone()
+                mission_id: .Some(mid), stage: "S1", ac_id: "AC-1", status: .Completed
+                verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: base_sha.clone(), head_sha: head_sha.clone(), check_digest: check_digest.clone(), base_red: 3, head_green: 3 })
+            }
+            expected_digest = workshop_op_request_digest(done_op)
+            assert data.is_hex_64(expected_digest)
+            let op_with_digest = data.WorkshopOpRecord { request_digest: expected_digest.clone(), ..done_op }
+            let _ = o1.workshop.on_call(.Heartbeat { pid: 6001, worlds: [], ops: [op_with_digest] })
+            o1.reconcile_capsule_ops(AT)
+            assert o1.workshop.ops[0].applied
+
+            // 3. Persist merge intent, budget reservation, and tripped kill-switch.
+            o1.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true })
+            let ok_ver = workflows.VerificationOutcome.Verified { target_digest: "a".repeat(64), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
+            let strict_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 404u16, ruleset_status: 200u16, ruleset_strict: true, ruleset_required_checks: ["ci"] }
+            let pr_in = workflows.AutoMergePullInput { pr_url: pr_url.clone(), repo: "acme/lab", pr_number: 77u64, base_sha: base_sha.clone(), head_sha: head_sha.clone(), risk: .Trivial }
+            let (_, i_opt) = o1.prepare_d2_automerge(b1, pr_in, ok_ver, strict_prot, AT)
+            let .Some(intent) = i_opt else { assert false; return }
+            intent_id = intent.intent_id
+            let _ = o1.reserve_workflow_budget(b1, c1, "boot-r1", "claudeAgent", 25_000u64, 50u64, .None, AT)
+            o1.trip_automerge_kill_switch(b1, "https://github.com/acme/lab/pull/78", "Reverted #77", AT.plus(base.Span.seconds(5)))
+        }
+
+        // Second boot (fresh Owner.start BEFORE any Workshop Heartbeat arrives!):
+        provide { InStore(place, held), OnThisMac } {
+            let o2 = Owner.start("eng-s4-boot-2", place, held, data.Seen { at: AT.plus(base.Span.seconds(30)), zone_minutes: 0 }, data.Workspace {}, false, .Throwaway)?
+            // All S4 durable state must be restored BEFORE any Heartbeat!
+            assert o2.automerge_kill_switch.tripped
+            assert o2.merge_intents.lookup(intent_id).is_some()
+            assert o2.is_governed_pull(pr_url)
+            assert o2.budget_reservations.lookup("boot-r1") is .Some(r) && r.reserved_tokens == 25_000u64
+            assert o2.workshop.ops.is_empty()
+            assert o2.workshop.restored_ops.lookup("restart-1") == .Some(expected_digest.clone())
+
+            // Reconnecting Heartbeat with same op_id + same digest stays applied (never double-applies)!
+            let reconnect_same = data.WorkshopOpRecord {
+                op_id: "restart-1", board_id: b1, repo: "/tmp/boot", capsule_id: "cap-boot"
+                base_ref: base_sha.clone(), head_ref: head_sha.clone(), check_digest: check_digest.clone()
+                mission_id: .Some(mid), stage: "S1", ac_id: "AC-1", status: .Completed, applied: false
+                request_digest: expected_digest.clone()
+            }
+            let _ = o2.workshop.on_call(.Heartbeat { pid: 6002, worlds: [], ops: [reconnect_same] })
+            assert o2.workshop.ops.len() == 1 && o2.workshop.ops[0].applied && o2.workshop.ops[0].error.is_empty()
+
+            // Reconnecting op with same op_id but MISMATCHED digest fails closed!
+            let reconnect_tampered = data.WorkshopOpRecord {
+                op_id: "restart-1", board_id: b1, repo: "/tmp/boot", capsule_id: "cap-boot"
+                base_ref: base_sha, head_ref: head_sha, check_digest
+                mission_id: .Some(mid), stage: "S1", ac_id: "AC-1", status: .Completed, applied: false
+                request_digest: "f".repeat(64)
+            }
+            let _ = o2.workshop.on_call(.Heartbeat { pid: 6002, worlds: [], ops: [reconnect_tampered] })
+            assert o2.workshop.ops[0].error.contains("ERR_OP_DIGEST_MISMATCH")
+
+            // Tripped kill-switch restored from disk continues to withhold D2 auto-merge!
+            o2.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true })
+            let ok_ver = workflows.VerificationOutcome.Verified { target_digest: "a".repeat(64), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
+            let strict_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 404u16, ruleset_status: 200u16, ruleset_strict: true, ruleset_required_checks: ["ci"] }
+            let pr_next = workflows.AutoMergePullInput { pr_url: "https://github.com/acme/lab/pull/79", repo: "acme/lab", pr_number: 79u64, base_sha: "1".repeat(40), head_sha: "3".repeat(40), risk: .Trivial }
+            let (d_ks, _) = o2.prepare_d2_automerge(b1, pr_next, ok_ver, strict_prot, AT.plus(base.Span.seconds(40)))
+            assert d_ks is .AutoMergeWithheld { code: "ERR_KILL_SWITCH_TRIPPED", .. }
+        }
+    }
+}

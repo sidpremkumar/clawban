@@ -26,6 +26,9 @@ pub struct WorkshopState {
     priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
     priv world_boards: Map<str, base.Id<base.of.Board>> = Map.new()
     pub multiverse_board: Option<base.Id<base.of.Board>> = .None
+    /// Durable `op_id -> request_digest` restored from `wf:op:capop-*` / `wf:proof:capop-*` on boot,
+    /// before any reconnecting `clawban-workshop` Heartbeat arrives.
+    pub restored_ops: Map<str, str> = Map.new()
     priv pending_orders: Vec<data.WorkshopOrder> = []
     priv worker_pid: u32 = 0
     pub restarts: u32 = 0
@@ -40,15 +43,27 @@ pub fn WorkshopState.has_unapplied_ops(w: WorkshopState) -> bool {
 }
 
 pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, preserve_applied: bool = false) {
-    if w.ops.find_index({ o => o.op_id == rec.op_id }) is .Some(i) {
-        let merged = rec.clone()
-        if preserve_applied { merged.applied = w.ops[i].applied }
+    let incoming = rec.clone()
+    if w.restored_ops.lookup(incoming.op_id) is .Some(restored_digest) {
+        if !restored_digest.is_empty() && !incoming.request_digest.is_empty() && !std.text.eq_ignore_ascii_case(restored_digest, incoming.request_digest) {
+            incoming.error = "ERR_OP_DIGEST_MISMATCH: restored op_id \"${incoming.op_id}\" does not match original request digest."
+            incoming.applied = true
+        } else {
+            incoming.applied = true
+            if incoming.request_digest.is_empty() && !restored_digest.is_empty() {
+                incoming.request_digest = restored_digest
+            }
+        }
+    }
+    if w.ops.find_index({ o => o.op_id == incoming.op_id }) is .Some(i) {
+        let merged = incoming
+        if preserve_applied && w.ops[i].applied { merged.applied = true }
         if merged.request_digest.is_empty() && !w.ops[i].request_digest.is_empty() {
             merged.request_digest = w.ops[i].request_digest.clone()
         }
         w.ops[i] = merged
     } else {
-        w.ops.push(rec.clone())
+        w.ops.push(incoming)
         while w.ops.len() > MAX_WORKSHOP_OPS { let _ = w.ops.try_remove(0) }
     }
 }
@@ -56,14 +71,12 @@ pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, p
 /// Persisted `wf:op:` key prefix for durable Workshop capsule operation reconciliation.
 pub const WORKSHOP_OP_WF_PREFIX: str = "capop-"
 
-/// Canonical request digest over all immutable parameters of a `WorkshopOpRecord`.
+/// Canonical 64-hex SHA-256 request digest over all immutable parameters of a `WorkshopOpRecord`.
 /// Rejects duplicate `op_id` reuse when any target field differs.
-pub fn workshop_op_request_digest(op: data.WorkshopOpRecord) -> str {
+pub fn workshop_op_request_digest(op: data.WorkshopOpRecord) -> str needs { outside.Hashes } {
     let mid_str = if op.mission_id is .Some(m) { m.text() } else { "" }
     let raw = "${op.board_id.text()}|${op.repo.trim()}|${op.capsule_id.trim()}|${op.base_ref.trim()}|${op.head_ref.trim()}|${std.text.lower(op.check_digest.trim())}|$mid_str|${std.text.lower(op.stage.trim())}|${std.text.lower(op.ac_id.trim())}"
-    let h1 = data.plain_hash(raw)
-    let h2 = data.plain_hash("v2:$raw:${raw.len()}")
-    "${h1}-${h2}"
+    std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(raw)))
 }
 
 priv fn trim_l2_traces(mut traces: Vec<data.L2TraceInfo>) {
