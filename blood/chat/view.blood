@@ -310,7 +310,7 @@ pub fn Screen.own_fields(s: Screen) -> Vec<ui.Id> {
     for form in [s.roll_id().child("rows").child("strip"), s.form_id()] { for of in 0..look.parts.len() { all.push(kit.form_field(form.child("asks"), of)) } }
     all
 }
-priv fn Screen.form_id(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle") }
+fn Screen.form_id(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle") }
 fn Screen.roll_id(s: Screen) -> ui.Id { s.form_id().child("several").child("roll") }
 /// Each question has a field of its own. In one for all, whoever types on when the next question comes would answer that, and the rest of a
 /// secret could stand there to read.
@@ -319,14 +319,20 @@ fn Screen.own_key(s: Screen) -> str { "own ${s.talks[s.now].asks} ${s.talks[s.no
 /// Several questions at once, which scroll where they are higher than that. A phone scrolls all of this itself.
 priv const MOST: f32 = 420.0
 
+/// What is asked, in a list of its own that leaves room for the chat. A phone moves all of the form instead.
+priv fn Screen.in_roll(s: Screen, t: kit.Theme, mut v: ui.View<In>, body: |mut ui.View<In>| -> ()) {
+    if t.device is .IPhone { body(mut v); return }
+    let c = s.talks[s.now]
+    let most = if s.tallest > 0.0 { std.num.min(s.tallest, t.scaled(MOST)) } else { t.scaled(MOST) }
+    v.col("several", ui.Box { w: .Fill, h: kit.pt(std.num.min(c.roll.total(), most)) }) { mut v =>
+        kit.scroll(mut v, "roll", "Questions", c.roll, kit.ScrollLook {}, t, { what => .Roll { what } }) { mut v, _ => body(mut v) }
+    }
+}
+
 priv fn Screen.draw_several(s: Screen, look: kit.FormLook, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     let of = s.own_key()
-    if t.device is .IPhone { kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) } else {
-        v.col("several", ui.Box { w: .Fill, h: kit.pt(std.num.min(c.roll.total(), t.scaled(MOST))) }) { mut v =>
-            kit.scroll(mut v, "roll", "Questions", c.roll, kit.ScrollLook {}, t, { what => .Roll { what } }) { mut v, _ => kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) }
-        }
-    }
+    s.in_roll(t, mut v) { mut v => kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) }
     kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare }, t, .Aside { on: true })
 }
 
@@ -344,30 +350,33 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 8.0 }) { mut v =>
             v.text("needs", "The agent needs your answer to continue", t.strong(mut v, .Meta, t.asking_tone(.AmberText)))
             if several is .Some(look) { return s.draw_several(look, t, mut v) }
-            v.text_box("question", text, .Fill, .Hug, t.strong(mut v, .Body, .Text))
-            if !url.is_empty() { kit.button(mut v, "page", "Open the page", kit.ButtonLook { icon: "arrow.up.right.square", tip: url.clone() }, t, .Open { url: url.clone() }) }
-            if many { v.text("many", "Pick one or more.", t.words(mut v, .Meta, .TextDim)) }
-            for i in 0..choices.len() {
-                let on = c.picked.contains(i)
-                v.stack_at("choice", i, ui.Box { w: .Fill }) { mut v =>
-                    let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), border: .Some(t.color(if on { t.asking_tone() } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 7.0) }
-                    v.col("press", ui.Box { w: .Fill, min_h: t.touch(), gap: 2.0, justify: .Center, style: v.style(look) }) { mut v =>
-                        v.on_click(.Pick { ix: i })
-                        v.describe(if on { ui.CHECKED } else { 0u8 }, "${choices[i].label}. ${choices[i].says}")
-                        v.row("label", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                            v.decorative()
-                            kit.symbol(mut v, "mark", if many { if on { "checkmark.square.fill" } else { "square" } } else if on { "largecircle.fill.circle" } else { "circle" }, t.icon(.Meta), t.color(if on { t.asking_tone() } else { .TextDim }))
-                            v.text("words", choices[i].label, t.strong(mut v, .Meta, .Text))
-                        }
-                        if !choices[i].says.is_empty() {
-                            v.row("says", ui.Box { w: .Fill, pad: ui.Insets { left: t.icon(.Meta) * 1.2 + 8.0 } }) { mut v =>
+            // On the Mac the question and its choices scroll where they are higher than their share, and what sends the answer stays in view.
+            s.in_roll(t, mut v) { mut v => v.col("asks", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.text_box("question", text, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+                if !url.is_empty() { kit.button(mut v, "page", "Open the page", kit.ButtonLook { icon: "arrow.up.right.square", tip: url.clone() }, t, .Open { url: url.clone() }) }
+                if many { v.text("many", "Pick one or more.", t.words(mut v, .Meta, .TextDim)) }
+                for i in 0..choices.len() {
+                    let on = c.picked.contains(i)
+                    v.stack_at("choice", i, ui.Box { w: .Fill }) { mut v =>
+                        let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), border: .Some(t.color(if on { t.asking_tone() } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 7.0) }
+                        v.col("press", ui.Box { w: .Fill, min_h: t.touch(), gap: 2.0, justify: .Center, style: v.style(look) }) { mut v =>
+                            v.on_click(.Pick { ix: i })
+                            v.describe(if on { ui.CHECKED } else { 0u8 }, "${choices[i].label}. ${choices[i].says}")
+                            v.row("label", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                                 v.decorative()
-                                v.text_box("words", choices[i].says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                                kit.symbol(mut v, "mark", if many { if on { "checkmark.square.fill" } else { "square" } } else if on { "largecircle.fill.circle" } else { "circle" }, t.icon(.Meta), t.color(if on { t.asking_tone() } else { .TextDim }))
+                                v.text("words", choices[i].label, t.strong(mut v, .Meta, .Text))
+                            }
+                            if !choices[i].says.is_empty() {
+                                v.row("says", ui.Box { w: .Fill, pad: ui.Insets { left: t.icon(.Meta) * 1.2 + 8.0 } }) { mut v =>
+                                    v.decorative()
+                                    v.text_box("words", choices[i].says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                                }
                             }
                         }
                     }
                 }
-            }
+            } }
             kit.field(mut v, s.own_key(), if note { "Why not" } else { "Your own answer" }, c.own, kit.FieldLook { hint: if note { kit.WHY_NOT } else if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what, of: s.own_key() } })
             let widths = [kit.button_width(mut v, name, t) for name in ["Write a message instead", "Decline", "Send answer"] if secret || name != "Decline"]
             kit.flow(mut v, "acts", room, 8.0, widths, { mut v, i =>

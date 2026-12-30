@@ -18,17 +18,18 @@ fn draw_plan(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) 
             _ => if tone is .TextFaint { label(mut v, "is", is, t) } else { tag(mut v, "is", is, tone, t) }
         } }
         draw_plan_summary(mut v, s, m, t)
+        // The decision goes before all that is there to read about it.
+        let assumed = m.agent_defaults.len()
+        if assumed > 0 { small(mut v, "assumed", "$assumed ${if assumed == 1 { "thing is" } else { "things are" }} still assumed, not decided. Approving accepts them.", .AmberText, t) }
+        draw_acts(mut v, s, row, t)
         if current(row) is .Some(review) { draw_review(mut v, s, row, review, s.inside(), t) }
         draw_stages(mut v, s, row, s.inside(), t)
         draw_scoping(mut v, m, s.inside(), t)
-        draw_chain(mut v, row, s.inside(), t)
+        draw_chain(mut v, s, row, s.inside(), true, t)
         v.col("closing", ui.Box { gap: 4.0 }) { mut v =>
             label(mut v, "label", "THEN CLOSING CHECKS", t)
             small(mut v, "words", "Performance sweep · Bug sweep", .TextDim, t)
         }
-        let assumed = m.agent_defaults.len()
-        if assumed > 0 { small(mut v, "assumed", "$assumed ${if assumed == 1 { "thing is" } else { "things are" }} still assumed, not decided. Approving accepts them.", .AmberText, t) }
-        draw_acts(mut v, s, row, t)
     }
 }
 
@@ -61,7 +62,7 @@ priv fn draw_reviewing(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: k
             draw_plan_summary(mut v, s, m, t)
             draw_stages(mut v, s, row, s.inside(), t)
             draw_scoping(mut v, m, s.inside(), t)
-            draw_chain(mut v, row, s.inside(), t)
+            draw_chain(mut v, s, row, s.inside(), true, t)
             v.col("closing", ui.Box { gap: 4.0 }) { mut v =>
                 label(mut v, "label", "THEN CLOSING CHECKS", t)
                 small(mut v, "words", "Performance sweep · Bug sweep", .TextDim, t)
@@ -152,7 +153,7 @@ fn draw_review(mut v: ui.View<In>, s: Screen, row: data.MissionRow, review: data
         let by = if review.by == .Minion { "MINION" } else { "MATE" }
         let named = if review.plan_revision is .Some(n) { "REVIEW BY THE $by · REV $n" } else { "REVIEW BY THE $by" }
         sum(mut v, "title", room, named, if verdict != review.verdict { "rolled up from ${review.verdict.label()}" } else { "" }, verdict_tone(verdict), t)
-        v.text_box("summary", review.summary, .Fill, .Hug, t.strong(mut v, .Meta, .Text))
+        draw_gist(mut v, s, id, "review-summary", review.summary, t.strong(mut v, .Meta, .Text), t)
         let lenses = lenses_of(review)
         if lenses.len() > 0 {
             let on = s.lens(id, review)
@@ -184,19 +185,19 @@ fn draw_review(mut v: ui.View<In>, s: Screen, row: data.MissionRow, review: data
                         1 => tag(mut v, "is", one.verdict.label(), tone, t)
                         _ => kit.icon_button(mut v, "close", "Collapse lens findings", "xmark", kit.ButtonLook {}, t, .Lens { mission: id, lens: one.lens })
                     } }, .Apart)
-                    small(mut v, "summary", one.summary, .Text, t)
+                    draw_gist(mut v, s, id, "summary-$name", one.summary, t.words(mut v, .Meta, .Text), t)
                     if one.findings.len() == 0 { small(mut v, "none", "No issues raised for this lens.", .TextFaint, t) }
-                    bullets(mut v, "finding", one.findings, .TextDim, t)
+                    draw_points(mut v, s, id, "findings-$name", one.findings, .TextDim, t)
                 }
             } }
         }
         if review.disagreements.len() > 0 { boxed(mut v, "disagree", "Lens disagreements", .Some(.Amber), t) { mut v =>
             v.text("title", "LENS DISAGREEMENTS · ${review.disagreements.len()}", t.strong(mut v, .Micro, .AmberText))
-            bullets(mut v, "each", review.disagreements, .Text, t)
+            draw_points(mut v, s, id, "disagreements", review.disagreements, .Text, t)
         } }
         if review.findings.len() > 0 {
             if lenses.len() > 0 { label(mut v, "general", "GENERAL FINDINGS", t) }
-            bullets(mut v, "finding", review.findings, .TextDim, t)
+            draw_points(mut v, s, id, "general-findings", review.findings, .TextDim, t)
         }
     }
 }
@@ -327,11 +328,20 @@ priv fn draw_scope(mut v: ui.View<In>, found: data.Scoping, room: f32, t: kit.Th
 }
 
 /// The criteria the mission is held to, each met, met on an older commit, open or replaced.
-fn draw_chain(mut v: ui.View<In>, row: data.MissionRow, room: f32, t: kit.Theme) {
+/// Where `folds`, more than a few of them stand behind their sum.
+fn draw_chain(mut v: ui.View<In>, s: Screen, row: data.MissionRow, room: f32, folds: bool, t: kit.Theme) {
     if row.mission.acceptance.len() == 0 { return }
+    let tone: kit.Tone = if row.stale.len() > 0 { .AmberText } else { .TextDim }
+    if folds && row.mission.acceptance.len() > FEW { return draw_section(mut v, s, row.mission.id, "chain", "ACCEPTANCE CHAIN", chain_sum(row), tone, true, room, t) { mut v => draw_criteria(mut v, row, room, t) } }
     v.col("chain", ui.Box { gap: 5.0 }) { mut v =>
         v.describe(0, "Acceptance chain")
-        sum(mut v, "title", room, "ACCEPTANCE CHAIN", chain_sum(row), if row.stale.len() > 0 { .AmberText } else { .TextDim }, t)
+        sum(mut v, "title", room, "ACCEPTANCE CHAIN", chain_sum(row), tone, t)
+        draw_criteria(mut v, row, room, t)
+    }
+}
+
+priv fn draw_criteria(mut v: ui.View<In>, row: data.MissionRow, room: f32, t: kit.Theme) {
+    v.col("criteria", ui.Box { gap: 5.0 }) { mut v =>
         for kept in row.mission.acceptance {
             let one: view data.Acceptance = kept.value
             let old: Option<str> = if one.status == .Passing { row.stale.get_cloned_str(one.id) } else { .None }

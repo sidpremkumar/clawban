@@ -182,12 +182,6 @@ fn chain_sum(row: data.MissionRow) -> str {
 }
 
 fn pending(m: data.Mission) -> u64 { m.amendments.filter({ a => a.value.status == .Pending }).len() }
-/// The number of the newest that waits, or 0.
-fn newest_pending(m: data.Mission) -> u32 {
-    let out: u32 = 0
-    for a in m.amendments { if a.value.status == .Pending { out = std.num.max(out, a.value.seq) } }
-    out
-}
 fn has_proof(stage: data.Stage) -> bool { (stage.proof ?? "") != "" }
 
 /// "abc1234 → def5678" while the pull request has moved on since the proof.
@@ -256,12 +250,26 @@ fn Go.goes_on(go: Go, row: data.MissionRow, most: u64) -> str {
     else { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others wait on $on to merge." }
 }
 
-/// "AMENDMENTS (1) · ESCAPES (2)".
-fn changes_title(m: data.Mission) -> str {
-    let out: Vec<str> = []
-    if m.amendments.len() > 0 { out.push("AMENDMENTS (${m.amendments.len()})") }
-    if m.escapes.len() > 0 { out.push("ESCAPES (${m.escapes.len()})") }
-    std.text.join(out, " · ")
+/// "1 approved · 2 rejected".
+fn decided_sum(all: Vec<data.Amendment>) -> str {
+    let of = [(data.AmendmentStatus.Pending, "pending"), (data.AmendmentStatus.Approved, "approved"), (data.AmendmentStatus.Rejected, "rejected")]
+    let counts: Vec<(u64, str)> = [(all.filter({ a => a.status == one.0 }).len(), one.1.clone()) for one in of]
+    std.text.join(["${one.0} ${one.1}" for one in counts if one.0 > 0], " · ")
+}
+
+/// "3 scope · 1 design".
+fn escapes_sum(m: data.Mission) -> str {
+    let of = [(data.EscapeKind.Scope, "scope"), (data.EscapeKind.Design, "design"), (data.EscapeKind.Plan, "plan")]
+    let counts: Vec<(u64, str)> = [(m.escapes.filter({ e => e.value.kind == one.0 }).len(), one.1.clone()) for one in of]
+    std.text.join(["${one.0} ${one.1}" for one in counts if one.0 > 0], " · ")
+}
+
+/// What an amendment does beside its summary: "Why · 1 criterion · 2 new briefs".
+fn change_sum(one: data.Amendment) -> str {
+    let out = "Why"
+    if one.supersedes.len() > 0 { out.push(if one.supersedes.len() == 1 { " · 1 criterion" } else { " · ${one.supersedes.len()} criteria" }) }
+    if one.updated_briefs.len() > 0 { out.push(" · ${kit.counted(one.updated_briefs.len(), "new brief")}") }
+    out
 }
 
 fn short_digest(digest: str) -> str { base.first_chars(digest.replace("sha256:", ""), 8) }
