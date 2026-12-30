@@ -163,7 +163,10 @@ priv fn Mac.opens_source(mut a: Mac, id: str, mut cmds: ui.Cmds<Msg>) {
     let .Some(one) = page.entries.find({ one => one.id == id }) else { return }
     let .Some(from) = one.evidence.clone() else { return }
     match from {
-        .Inbox(_) => a.window.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
+        .Inbox(item) => {
+            a.window.heads(.Some(.Board(board)), .Some(.InboxItem { card: .None, captain: true }), .Some((board, .None)))
+            a.window.inbox.reveal = .Some(item.clone())
+        }
         .Capsule { mission, stage, capsule_id, .. } => a.window.open_mission_proof(MissionProofRef { mission_id: mission, title: one.text.clone(), stage: stage.clone(), ac_id: "", capsule_id: capsule_id.clone(), board_hint: .Some(board) })
         .Question { mission, .. } | .Default { mission, .. } | .Stage { mission, .. } | .MissionPhase { mission, .. } => a.goes(.Mission { board, mission }, mut cmds)
         .Agent { card, .. } | .Merge { card, .. } | .Pull { card, .. } => a.window.open_subject_on_board(board, .Card(card))

@@ -370,7 +370,7 @@ fn Mac.workshop_back(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             a.window.panel.left.tab = .Chat
             a.window.panel.left.agent_card = .None
             a.window.panel.left.mission = .Some(mid)
-            a.window.missions.goal = .Some((bid, mid))
+            a.window.missions.goal = .Some((bid, .Some(mid)))
             a.window.missions.screen.focused_stage = ctx.stage.clone()
             a.window.missions.screen.focused_ac = ctx.ac_id.clone()
         }
@@ -717,7 +717,7 @@ fn Mac.execute_jump_action(mut a: Mac, action: screens.workshop.JumpAction, mut 
         }
         .TakeOverCard { board_id, card_id, compare_base } => a.window.start_take_over(card_id, compare_base, .Some(board_id))
         .OpenMission { board_id, mission_id } => {
-            a.window.heads(.Some(.Board(board_id)), .Some(.Tab(.Chat)), .Some((board_id, mission_id)))
+            a.window.heads(.Some(.Board(board_id)), .Some(.Tab(.Chat)), .Some((board_id, .Some(mission_id))))
         }
         .ViewMissionProof { board_id, mission_id, title, stage, ac_id, capsule_id } => {
             a.window.open_mission_proof(MissionProofRef { mission_id, title: title.clone(), stage: stage.clone(), ac_id: ac_id.clone(), capsule_id: capsule_id.clone(), board_hint: .Some(board_id) })

@@ -260,7 +260,7 @@ fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
         }
         .Captain(board) => {
             if from_home { w.close_home_task() } else { w.close_board_task() }
-            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .None)))
         }
         .Page { url } => w.open_web(url)
     }
@@ -293,7 +293,7 @@ fn Window.heed_column(mut w: Window, out: screens.board.Out) {
             w.seed_work_card(.Card(id))
         }
         .Go(.Chat(id)) => w.leaves_work(.Chat(id))
-        .Go(.Inbox) => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
+        .Go(.Inbox) => w.heads(.Some(.Board(board)), .Some(.InboxItem { card: .None, captain: true }), .Some((board, .None)))
         .Go(_) => w.heads(.Some(.Board(board)))
         .Box { .. } => ()
     }

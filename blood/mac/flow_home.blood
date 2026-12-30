@@ -55,9 +55,29 @@ fn Window.shows_home_graph(w: Window) -> bool {
     w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() && w.home.chat.is_none() && w.home.task.is_none()
 }
 
-/// The live agent chat open inline in Home's right panel, if any.
+/// The live agent chat open inline in Home's right panel (either from a clicked Still Going graph node
+/// or from a Needs-You item shown in Live-Thread-First mode).
 fn Window.home_talk(w: Window) -> Option<HomeChat> {
-    if w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() && w.home.task.is_none() { w.home.chat.clone() } else { .None }
+    if !(w.side.on is .Home) || !w.home.screen.is_split() { return .None }
+    if w.home.screen.shows_going() {
+        return if w.home.task.is_none() { w.home.chat.clone() } else { .None }
+    }
+    if !w.home.screen.shows_item_thread() { return .None }
+    let tt = w.home.screen.selected_thread_target()?
+    let folder: Option<str> = if w.home.graph.board_page(tt.board) is .Some(bp) {
+        folder_of(bp.board, tt.runtime, tt.card.is_some())
+    } else {
+        w.home.screen.board_repo_path_of(tt.board)
+    }
+    let tab: Option<screens.captain.Tab> = match tt.seat {
+        .Some(.Captain) | .Some(.MissionMate(_)) => .Some(.Chat)
+        .Some(.Minion) => .Some(.Minion)
+        .None => .None
+    }
+    .Some(HomeChat {
+        board: tt.board, thread: tt.thread, title: tt.title, who: tt.who, place: tt.place, folder, runtime: tt.runtime
+        card: tt.card, mission: tt.mission, tab
+    })
 }
 
 /// The live card row for Home's inline agent chat, if it belongs to a card.
@@ -70,7 +90,13 @@ fn Window.home_chat_card(w: Window, hc: HomeChat) -> Option<data.CardRow> {
 }
 
 /// View id where Home's inline chat mounts `talk` and `foot`.
-fn Window.home_chat_room(w: Window) -> ui.Id { w.home.screen.desk_id().child("going").child("chat").child("room") }
+fn Window.home_chat_room(w: Window) -> ui.Id {
+    if w.home.screen.shows_going() {
+        w.home.screen.desk_id().child("going").child("chat").child("room")
+    } else {
+        w.home.screen.desk_id().child("thread").child("room")
+    }
+}
 
 /// Resets Home to its default Triage landing state (closing Still Going graph/chat/task, PR diff, and notification banner).
 fn Window.land_home(mut w: Window) {
@@ -116,6 +142,7 @@ fn Mac.heed_home(mut a: Mac, _msg: Msg, _was: sidebar.On, mut cmds: ui.Cmds<Msg>
             }
             .OpenPhoto { path } => a.window.chats.asks.push(.OpenMedia { path: path.clone() })
             .Refresh => { let _ = a.window.asks_anew(.NeedsYou) }
+            .Copy { text } => a.window.chats.asks.push(.Copy { text: text.clone() })
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
         }
     }
@@ -172,7 +199,7 @@ priv fn Window.opens_from_home_graph(mut w: Window, target: screens.graph.NodeTa
                     tab: .Some(.Chat)
                 })
             } else {
-                w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+                w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .None)))
             }
         }
         .Minion { board } => {
@@ -197,7 +224,7 @@ priv fn Window.opens_from_home_graph(mut w: Window, target: screens.graph.NodeTa
                     mission: .Some(mission), tab: .Some(.Chat)
                 })
             } else {
-                w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+                w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .Some(mission))))
             }
         }
         .CardChat { board, card } => {
@@ -234,20 +261,29 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
         .Board(id) => w.heads(.Some(.Board(id)))
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-        .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
+        .Inbox { board, item, card } => {
+            w.heads(.Some(.Board(board)), .Some(.InboxItem { card }), .Some((board, .None)))
+            w.inbox.reveal = .Some(item.clone())
+        }
+        .Gate { board } => w.heads(.Some(.Board(board)), .Some(.InboxItem { card: .None, captain: true }), .Some((board, .None)))
         .Mission { board, mission } => {
-            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .Some(mission))))
             w.missions.to_bench = true
         }
         .MissionBench { board, mission } => w.open_mission_bench(board, mission)
         .BoardMission { board, mission } => w.open_board_mission(board, mission)
         .Seat { board, seat } => match seat {
-            .Captain => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+            .Captain => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .None)))
             .Minion => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
-            .MissionMate(mission) => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+            .MissionMate(mission) => {
+                w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .Some(mission))))
+                w.missions.to_bench = true
+                w.missions.unfold_chat = true
+            }
         }
         .App { card } => w.show_app(card)
         .Page { url } | .Pull { url } => w.open_web(url)
+        .Link { url } => { let _ = w.follow(url) }
         .Agents(board) => w.heads(.Some(.Board(board)), .Some(.Working))
     }
 }
@@ -341,9 +377,10 @@ fn Mac.on_home_chat(mut a: Mac, what: HomeChatIn, mut cmds: ui.Cmds<Msg>) {
             if hc.card is .Some(card) {
                 a.window.heads(.Some(.Card(card)), .Some(.Agent(card)))
             } else if hc.mission is .Some(mission) {
-                a.window.heads(.Some(.Board(hc.board)), .Some(.Tab(.Chat)), .Some((hc.board, mission)))
+                a.window.heads(.Some(.Board(hc.board)), .Some(.Tab(.Chat)), .Some((hc.board, .Some(mission))))
             } else if hc.tab is .Some(tab) {
-                a.window.heads(.Some(.Board(hc.board)), .Some(.Tab(tab)))
+                let mission: Option<(base.Id<base.of.Board>, Option<base.Id<base.of.Mission>>)> = if tab is .Chat { .Some((hc.board, .None)) } else { .None }
+                a.window.heads(.Some(.Board(hc.board)), .Some(.Tab(tab)), mission)
             } else {
                 a.window.show_thread(hc.thread)
             }
@@ -415,9 +452,21 @@ priv fn Window.home_board_prunes_task(mut w: Window, page: data.BoardPage) {
 
 fn draw_home(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.col("home", ui.Box.fill()) { mut v =>
-        screens.home.draw_with(mut v, "all", w.home.screen, t, { move what => Msg.Home { what: move what } }) { mut v =>
-            draw_home_going(w, t, mut v)
-        }
+        screens.home.draw_with(
+            mut v, "all", w.home.screen, t,
+            { move what => Msg.Home { what: move what } },
+            { mut v => draw_home_going(w, t, mut v) },
+            { mut v, steering => draw_home_thread(w, t, steering, mut v) },
+        )
+    }
+}
+
+/// Live agent or coordinator chat inside Home's right panel (`DeskTab.Thread`):
+/// draws the full scrollable thread (`talk`), and mounts the live chat composer (`foot`) only when `steering` is toggled on.
+priv fn draw_home_thread(w: Window, t: kit.Theme, steering: bool, mut v: ui.View<Msg>) {
+    v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_talk(t, mut v, { mut v, item => draw_drawn(w, item, t, mut v) }) }
+    if steering {
+        v.scope("foot", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_foot(t, mut v) }
     }
 }
 

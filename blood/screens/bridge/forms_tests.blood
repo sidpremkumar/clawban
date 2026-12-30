@@ -388,5 +388,11 @@ test "a mission mate's prompt on the Bridge answers inline via Agent.Answer and 
     r.click(r.option("r-mate", 0))
     assert r.sent() == [.Agent(.Answer { thread: base.TextId { text: "mm-1" }, request: "r-mate", picked: ["All 5"], text: .None })]
     r.click(r.button("main"))
-    assert r.a.s.outs.view_of().any({ one => one is .Show(.Mission { board, mission }) && board == id(1) && mission == id(20) })
+    assert r.a.s.outs.view_of().any({ one => one is .Show(.Seat { board, seat: .MissionMate(mission) }) && board == id(1) && mission == id(20) })
+
+    // Bridge place_of delegates Inbox (carrying card_id) and Gate to screens.sent.place_of.
+    let card_ib = data.InboxItem { created_at: base.Moment { ms: NOW }, card_id: .Some(id(7)), detail: "", id: base.TextId { text: "ib-7" }, kind: .Decision, summary: "Pick one" }
+    assert place_of(waits(1, true, 1, .Inbox { item: card_ib })) == .Inbox { board: id(1), item: base.TextId { text: "ib-7" }, card: .Some(id(7)) }
+    let gate = data.AttentionGate { board: id(1), execution: "wf-1", kind: .TrialDecision, generation: "g1", target: "s1" }
+    assert place_of(waits(1, true, 1, .Gate { gate, title: "Confirm", summary: "Ready?" })) == .Gate { board: id(1) }
 }

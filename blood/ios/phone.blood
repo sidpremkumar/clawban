@@ -564,7 +564,7 @@ fn Phone.heed(mut p: Phone) {
         match out {
             .Do { n, command, secret } => p.todo.push((command.clone(), .Bridge { n, secret }))
             .Show(.Board(id)) => p.go(.Board, .Some(id), .None)
-            .Show(.Inbox { board, .. }) => p.to_tray(board)
+            .Show(.Inbox { board, .. }) | .Show(.Gate { board }) => p.to_tray(board)
             // The app of its agent is on the Mac. Its chat is here.
             .Show(.Card(id)) | .Show(.Chat(id)) | .Show(.App { card: id, .. }) => {
                 let (place, board): (Place, Option<base.Id<base.of.Board>>) = (p.place, .None)

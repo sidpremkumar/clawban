@@ -124,7 +124,7 @@ pub fn Home.set_photos_active(mut s: Home, active: bool) {
 
 /// Local paths of PR and chat-transcript images that should currently stay decoded in GPU memory.
 priv fn Home.shown_photo_paths(s: Home) -> Vec<str> {
-    if !s.photos_active || s.shows_going() { return [] }
+    if !s.photos_active || s.shows_going() || s.shows_item_thread() { return [] }
     let .Some(item) = s.selected_item() else { return [] }
     let out: Vec<str> = []
     for one in s.shown_item_photos(item) {

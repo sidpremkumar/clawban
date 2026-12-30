@@ -10,10 +10,12 @@ struct Missions {
     news: u64 = 0
     /// The board whose missions the screen has.
     of: Option<base.Id<base.of.Board>> = .None
-    /// The mission to open once its board shows.
-    goal: Option<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = .None
+    /// The mission to open once its board shows, or `.None` to explicitly return to the board's captain chat.
+    goal: Option<(base.Id<base.of.Board>, Option<base.Id<base.of.Mission>>)> = .None
     /// Whether it opens on its workbench, and not beside the board.
     to_bench: bool = false
+    /// Whether opening the mission workbench should unfold the mission mate's chat immediately.
+    unfold_chat: bool = false
 }
 
 /// `room` is what they are drawn in, over the chat.
@@ -50,27 +52,34 @@ fn Window.show_missions(mut w: Window) {
             w.panel.left.filter_mission = .None
             w.keep_panel()
         } else if is_new { w.missions.screen.filter = w.panel.left.filter_mission }
-        if goal is .Some((board, id)) && w.on == .Some(board) {
+        if goal is .Some((board, maybe_id)) && w.on == .Some(board) {
             w.missions.goal = .None
             let to_bench = std.mem.replace(mut w.missions.to_bench, false)
-            // What was only proposed is on the board's own tab.
-            let begun = them.missions.any({ row => row.mission.id == id && row.mission.phase != .Proposed })
-            w.missions.screen.open(if begun { .Some(id) } else { .None })
-            if begun && to_bench {
-                w.missions.screen.fold(false)
-                if page.board.captain.is_some() {
-                    w.panel.covered = false
-                    w.panel.left.shipping_yard = true
-                    w.panel.left.crew_open = false
-                    w.panel.left.agent_card = .None
-                    w.panel.left.tab = .Chat
-                    w.keep_panel()
-                } else {
+            let unfold = std.mem.replace(mut w.missions.unfold_chat, false)
+            if maybe_id is .Some(id) {
+                // What was only proposed is on the board's own tab.
+                let begun = them.missions.any({ row => row.mission.id == id && row.mission.phase != .Proposed })
+                w.missions.screen.open(if begun { .Some(id) } else { .None })
+                if begun && to_bench {
+                    w.missions.screen.fold(false)
+                    if page.board.captain.is_some() {
+                        w.panel.covered = false
+                        w.panel.left.shipping_yard = true
+                        w.panel.left.crew_open = false
+                        w.panel.left.agent_card = .None
+                        w.panel.left.tab = .Chat
+                        w.keep_panel()
+                    } else {
+                        w.panel.open(.Chat)
+                    }
+                } else if !begun && to_bench {
+                    w.panel.left.shipping_yard = false
                     w.panel.open(.Chat)
                 }
-            } else if !begun && to_bench {
-                w.panel.left.shipping_yard = false
-                w.panel.open(.Chat)
+                if unfold { w.missions.screen.shows_chat() }
+            } else {
+                // Explicitly return to the board's own chat (Captain), clearing any previously selected mission.
+                w.missions.screen.open(.None)
             }
         }
         w.panel.mates = []

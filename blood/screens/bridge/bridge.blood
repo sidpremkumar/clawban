@@ -353,14 +353,10 @@ pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 
 /// What an item's main button leads to.
 fn place_of(row: data.BridgeRow) -> screens.sent.Place {
-    match row.what {
-        .Card { row: card, .. } => if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
-        .Inbox { item, .. } => .Inbox { board: row.board, item: item.id.clone() }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board: row.board, mission }
-        .Seat { seat, .. } => match seat { .MissionMate(mission) => .Mission { board: row.board, mission }, _ => .Seat { board: row.board, seat } }
-        .Review { url, .. } => .Pull { url: url.clone() }
-        .Gate { gate, .. } => .Board(gate.board)
+    if row.what is .Card { row: card, .. } {
+        return if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
     }
+    screens.sent.place_of(row.what, row.board)
 }
 
 /// Sends something about an item, once. `ask` names the draft that goes with it.

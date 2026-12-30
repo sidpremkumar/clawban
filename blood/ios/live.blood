@@ -124,7 +124,7 @@ priv fn url_of(place: screens.sent.Place) -> str {
         .Chat(id) | .App { card: id, .. } => (.AgentChat, id.text())
         .Mission { mission, .. } => (.Mission, mission.text())
         .Seat { board, seat } => match seat { .MissionMate(mission) => (.Mission, mission.text()), _ => (.Captain, board.text()) }
-        .Inbox { board, .. } => (.Inbox, board.text())
+        .Inbox { board, .. } | .Gate { board } => (.Inbox, board.text())
         // The Bridge sends nobody there.
         .Thread { .. } | .Link { .. } => return ""
     }

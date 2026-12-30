@@ -234,15 +234,12 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             s.list.to(0.0)
         }
         .Do(wish) => s.outs.push(move wish)
-        .Link { at, link } => if at < s.said.len() && link > 0 && link.to_u64() <= s.said[at].laid.links.len() {
-            let to = s.said[at].laid.links[link.to_u64() - 1].clone()
+        .Link { at, link } => if at < s.said.len() && s.said[at].laid.link_at(link) is .Some(to) {
             if to.starts_with(kit.text.PLACE) { let _ = s.shows(to.replace(kit.text.PLACE, ""), mut cmds) } else if base.is_web(to) { s.outs.push(.Link(to)) }
         }
-        .Code { at, pane } => if at < s.said.len() && pane > 0 && pane.to_u64() <= s.said[at].laid.panes.len() {
-            if s.said[at].laid.panes[pane.to_u64() - 1].code is .Some(r) {
-                s.outs.push(.Copy(s.said[at].laid.text[r.from..r.to].clone()))
-                s.copied.shows(s.said[at].code_key(pane), mut cmds, { turn => PageIn.Copied { turn } })
-            }
+        .Code { at, pane } => if at < s.said.len() && s.said[at].laid.code_at(pane) is .Some(code) {
+            s.outs.push(.Copy(code))
+            s.copied.shows(s.said[at].code_key(pane), mut cmds, { turn => PageIn.Copied { turn } })
         }
         .Slide { at, x, y, by } => if at < s.said.len() { let _ = s.said[at].laid.slide(x, y, by) }
         .Scroll { what } => s.list.on(what, mut cmds, { what => PageIn.Scroll { what } })

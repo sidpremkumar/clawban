@@ -30,10 +30,7 @@ struct Told { key: str, in_tray: bool, text: str, wide: f32, zoom: f32, laid: ki
 }
 
 /// What there is to read beside the summary, if anything.
-fn detail_of(item: data.InboxItem) -> str {
-    let detail: str = item.detail.trim().clone()
-    if detail == item.summary || detail == data.without_tag(item.summary) { "" } else { detail }
-}
+fn detail_of(item: data.InboxItem) -> str { item.extra_detail() }
 
 /// The page a mate drew for the item `key`.
 fn drawn_for(rows: [data.InboxRow], key: str) -> Option<str> {
@@ -170,14 +167,10 @@ fn Inbox.on_told(mut s: Inbox, key: str, in_tray: bool, what: ToldIn, mut cmds: 
         }
         .Focus => s.focused = .Some((key.clone(), in_tray))
         .Blur => if s.focused == .Some((key.clone(), in_tray)) { s.focused = .None }
-        .Link { link } => if link > 0 && link.to_u64() <= s.told[i].laid.links.len() {
-            if place_of(s.told[i].laid.links[link.to_u64() - 1]) is .Some(place) { s.outs.push(.Show(place)) }
-        }
-        .Copy { pane } => if pane > 0 && pane.to_u64() <= s.told[i].laid.panes.len() {
-            if s.told[i].laid.panes[pane.to_u64() - 1].code is .Some(r) {
-                s.outs.push(.Copy { text: s.told[i].laid.text[r.from..r.to].clone() })
-                s.copied.shows((key.clone(), in_tray, pane), mut cmds, { turn => In.Copied { turn } })
-            }
+        .Link { link } => if s.told[i].laid.link_at(link) is .Some(url) && place_of(url) is .Some(place) { s.outs.push(.Show(place)) }
+        .Copy { pane } => if s.told[i].laid.code_at(pane) is .Some(code) {
+            s.outs.push(.Copy { text: code })
+            s.copied.shows((key.clone(), in_tray, pane), mut cmds, { turn => In.Copied { turn } })
         }
         .Slide { x, y, by } => { let _ = s.told[i].laid.slide(x, y, by) }
     }
@@ -204,7 +197,7 @@ priv fn hears(dragging: bool, key: str, in_tray: bool, e: ui.InputEvent) -> ui.R
         .Blur => .Blur
         .Key { key: pressed, .. } if pressed == .Char { ch: 'c' } && e.mods.cmd => .CopyChosen
         .Key { key: pressed, .. } if pressed == .Char { ch: 'a' } && e.mods.cmd => .All
-        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Slide { x: e.x, y: e.y, by: dx } } else { return .Pass }
+        .Wheel { .. } => if kit.text.slide_wheel(e) is .Some(dx) { .Slide { x: e.x, y: e.y, by: dx } } else { return .Pass }
         _ => return .Pass
     }
     .Send(.Told { key: key.clone(), in_tray, what })

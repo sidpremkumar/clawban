@@ -30,18 +30,170 @@ priv fn verb_badge(item: data.ActionItem, t: kit.Theme) -> (str, Option<kit.Srgb
     }
 }
 
-priv fn full_page_label(item: data.ActionItem) -> str {
+priv fn full_page_label(s: Home, item: data.ActionItem) -> str {
     match item.what {
-        .Review { .. } => "Open full review"
-        .Card { row, .. } => if row.can_chat { "Open full chat" } else { "Open full card" }
+        .Review { .. } => "Open review"
+        .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat {
+            if row.runtime == .Some(.Rex) { "Open in Rex" } else { "Open in T3 Code" }
+        } else if row.can_chat { "Open agent chat" } else { "Open card" }
         .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } => "Open mission"
         .Seat { seat, .. } => match seat { .MissionMate(_) => "Open mission", .Captain => "Open captain", .Minion => "Open minion" }
-        .Inbox { .. } => "Open in inbox"
-        .Gate { .. } => "Open board"
+        .Inbox { .. } => if s.inbox_chat_card(item).is_some() { "Open agent chat" } else { "Open in inbox" }
+        .Gate { .. } => "Open inbox"
     }
 }
 
-/// Draws the right-pane inspector desk for the currently selected Needs-You item.
+/// Shared segmented tab switcher for Home's right-pane inspector (`Thread`, `Overview`, `Diff (N)`).
+fn draw_desk_tabs(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
+    let tabs: Vec<(DeskTab, str)> = []
+    if s.has_live_thread(item) { tabs.push((.Thread, "Thread")) }
+    tabs.push((.Overview, "Overview"))
+    if s.pull_page_for(item) is .Some(pp) && !pp.files.is_empty() {
+        tabs.push((.Diff, "Diff (${pp.files.len()})"))
+    }
+    if tabs.len() <= 1 { return }
+    let active: u64 = tabs.view_of().find_index({ one => one.0 == s.desk_tab }) ?? 0
+    let labels: Vec<str> = [one.1.clone() for one in tabs]
+    let kinds: Vec<DeskTab> = [one.0 for one in tabs]
+    kit.segmented(
+        mut v, "desk-tabs", "Inspector view",
+        labels, active, t,
+        { pick => In.PickDeskTab { tab: if pick.ix < kinds.len() { kinds[pick.ix] } else { .Overview } } },
+        280.0,
+    )
+}
+
+priv fn draw_open_button(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
+    let .Some(place) = s.place_of(item) else { return }
+    let label = full_page_label(s, item)
+    kit.button(mut v, "open-full", label.clone(), kit.ButtonLook { kind: .Bare, icon: "arrow.up.forward.square", tip: "$label (o)" }, t, .Show(place))
+}
+
+/// Fixed compact header above the live chat thread when Home's right pane is in Live-Thread-First mode (`DeskTab.Thread`).
+fn draw_thread_header(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
+    let (key, title) = (key_of(item), title_of(item))
+    let branch = s.branch_of(item)
+    let try_it = s.try_target(item)
+    let busy = s.sent.is_busy(key)
+    let stuck = s.stuck_for(item)
+    let issue: str = if item.what is .Card { row, .. } { row.issue.clone() ?? "" } else { "" }
+
+    v.col("head", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(16.0, 10.0), style: v.style(ui.Style { bg: .Some(t.color(.Card)) }) }) { mut v =>
+        v.describe(0, "Thread: $title")
+        if stuck.is_some() {
+            v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Do { key: key.clone(), act: .ResetLoop })
+        }
+        v.row("meta", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            if item.board_id is .Some(bid) {
+                if s.icons.view_of().find_index({ one => one.0 == bid }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
+                kit.button(mut v, "board", item.board_name.clone(), kit.ButtonLook { kind: .Bare, tip: "Open ${item.board_name}" }, t, .Show(.Board(bid)))
+            } else {
+                v.text("board", "Reviews", t.strong(mut v, .Meta, .TextDim))
+            }
+            let (vlabel, vtint) = verb_badge(item, t)
+            kit.badge(mut v, "verb", vlabel, kit.BadgeLook { as_: .Pill, tint: vtint }, t)
+            if item.waiting_since is .Some(since) { v.text("waited", "waiting ${s.now.since(since).compact()}", t.words(mut v, .Mono, .TextFaint)) }
+            if busy { kit.badge(mut v, "busy", if item.what is .Gate { .. } | .Approve { .. } { screens.sent.CONFIRMING } else { "Sending" }, kit.BadgeLook { as_: .Pill, busy: .Some(.TextDim) }, t) }
+            v.space()
+            draw_desk_tabs(mut v, s, item, t)
+            draw_open_button(mut v, s, item, t)
+        }
+        v.row("title-row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            kit.one_line(mut v, "title", title, t.strong(mut v, .Body, .Text))
+            if issue != "" { kit.badge(mut v, "issue", issue, kit.BadgeLook { as_: .Mono }, t) }
+            if branch != "" { kit.badge(mut v, "branch", branch, kit.BadgeLook { as_: .Mono, icon: "arrow.triangle.branch" }, t) }
+            if try_it is .Some(target) {
+                let running = s.world_for(target)
+                let (wlabel, wicon): (str, str) = if running.is_some() { ("Open in Workshop", "arrow.up.forward.app") } else { ("Boot & Try in Workshop", "play.fill") }
+                kit.button(mut v, "boot-workshop", wlabel, kit.ButtonLook { kind: .Plain, icon: wicon, disabled: s.apart != "", tip: "Open and boot this branch in Workshop" }, t, .TryInWorkshop { key: key.clone() })
+            }
+            if s.steering {
+                kit.button(mut v, "back-decision", "Back to decision", kit.ButtonLook { kind: .Plain, icon: "arrow.uturn.left", tip: "Return to the pinned decision bar" }, t, .ToggleSteer)
+            }
+        }
+        if stuck is .Some(guard) {
+            screens.sent.draw_loop_strip(mut v, guard, screens.sent.LoopStripLook { pad: 0.0, busy, disabled: s.apart != "" || busy }, t, .Do { key: key.clone(), act: .ResetLoop })
+        }
+    }
+    kit.rule(mut v, "head-rule", t)
+}
+
+/// Pinned bottom decision & action bar under the live chat thread (`DeskTab.Thread`), T3-style.
+/// Stays anchored outside the chat's scroll area, collapses to 1 line, or swaps to `Steer in chat`.
+fn draw_pinned_bar(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
+    let (key, title, behind, ask) = (key_of(item), title_of(item), s.behind(item), s.asked(item))
+    let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
+    let busy = s.sent.is_busy(key)
+    let room = std.num.max(s.desk_room() - 32.0, 220.0)
+    let (vlabel, vtint) = verb_badge(item, t)
+
+    kit.rule(mut v, "pin-rule", t)
+    v.col("pin", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(16.0, 10.0), style: v.style(ui.Style { bg: .Some(t.color(.Card)) }) }) { mut v =>
+        v.describe(0, "Action bar: $title")
+        if s.pin_collapsed {
+            v.row("collapsed", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                kit.badge(mut v, "verb", vlabel, kit.BadgeLook { as_: .Pill, tint: vtint }, t)
+                kit.one_line(mut v, "summary", title, t.strong(mut v, .Body, .Text))
+                kit.button(mut v, "steer", "Steer in chat", kit.ButtonLook { kind: .Bare, icon: "text.bubble", tip: "Message the agent directly without settling this item" }, t, .ToggleSteer)
+                kit.button(mut v, "expand", "Expand", kit.ButtonLook { kind: .Plain, icon: "chevron.up", tip: "Show the decision controls" }, t, .TogglePinCollapse)
+            }
+            return
+        }
+        v.row("pin-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            let heading: str = match item.what {
+                .Inbox { .. } => "REPLY TO THE MINION"
+                .Question { .. } => "MISSION QUESTION"
+                .Card { .. } | .Seat { .. } => if ask.is_some() { "AGENT QUESTION" } else { std.text.upper(vlabel) }
+                _ => std.text.upper(vlabel)
+            }
+            v.text("label", heading, t.strong(mut v, .Micro, .TextDim))
+            if item.what is .Inbox { item: one, .. } && one.html is .Some(html) && !html.trim_view().is_empty() {
+                kit.button(mut v, "see-page", "View attached page", kit.ButtonLook { kind: .Bare, icon: "doc.richtext", tip: "View the rendered HTML page in Overview" }, t, .PickDeskTab { tab: .Overview })
+            }
+            v.space()
+            kit.button(mut v, "steer", "Steer in chat", kit.ButtonLook { kind: .Bare, icon: "text.bubble", tip: "Message the agent directly without settling this item" }, t, .ToggleSteer)
+            kit.icon_button(mut v, "collapse", "Collapse action bar", "chevron.down", kit.ButtonLook { kind: .Bare, tip: "Collapse to see more of the thread" }, t, .TogglePinCollapse)
+        }
+        if ask is .Some(it) && it.kind != .Link {
+            if behind != "" && behind != title {
+                let brief_key = "pin-brief-$key"
+                kit.long_text(mut v, "brief", behind, kit.LongLook { open: s.is_turned(brief_key), chars: 200, lines: 2, more: "More" }, t, .Turn { key: brief_key.clone() })
+            }
+            let look = s.sent.look(key, it)
+            look.room = room
+            look.disabled = look.disabled || s.apart != ""
+            let words: ui.TextField = if s.sent.draft(key, it.id) is .Some(typed) { typed.words } else { ui.TextField {} }
+            kit.form(mut v, "ask-${it.id}", if it.kind == .Secret { "The secret" } else { "Your answer" }, words, look, t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })
+            let has_inbox_acts = item.what is .Inbox { .. }
+            if has_inbox_acts || it.url.is_some() {
+                v.row("pin-extra", ui.Box { w: .Fill, align: .Center, gap: SIDE }) { mut v =>
+                    if has_inbox_acts {
+                        kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { kind: .Plain, disabled: s.apart != "" || busy, tip: "Dismiss this inbox item" }, t, .DismissInbox { key: key.clone() })
+                        kit.button(mut v, "discuss", "Discuss with captain", kit.ButtonLook { kind: .Plain, disabled: s.apart != "" || busy, tip: "Hand this item to the board's captain to talk over with you" }, t, .DiscussInbox { key: key.clone() })
+                    }
+                    if it.url is .Some(url) {
+                        kit.button(mut v, "open-page", "Open Page", kit.ButtonLook { icon: "safari" }, t, .Show(.Page { url: url.clone() }))
+                    }
+                }
+            }
+        } else {
+            if failed && behind != "" {
+                kit.long_text(mut v, "failure", behind, kit.LongLook { open: s.is_turned("pin-fail-$key"), tone: .RedText, chars: 220, lines: 2, more: "More" }, t, .Turn { key: "pin-fail-$key" })
+            } else if item.what is .Approve { amendment: .Some(_), .. } && s.amendment_of(item) is .Some(am) {
+                v.text("amend", am.summary, t.words(mut v, .Body, .Text))
+            }
+            if s.sent.trouble_of(key) is .Some(err) {
+                v.text("trouble", err.line(), t.words(mut v, .Meta, .RedText))
+            }
+            let acts = s.desk_actions(item)
+            if !acts.is_empty() {
+                draw_desk_buttons(mut v, s, key, acts, true, t)
+            }
+        }
+    }
+}
+
+/// Draws the right-pane inspector desk (`Overview` tab) for the currently selected Needs-You item.
 fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
     let (key, title, behind, ask) = (key_of(item), title_of(item), s.behind(item), s.asked(item))
     let failed = item.what is .Card { row, .. } && row.needs == .Some(.Failed)
@@ -75,16 +227,8 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                 if item.waiting_since is .Some(since) { v.text("waited", "waiting ${s.now.since(since).compact()}", t.words(mut v, .Mono, .TextFaint)) }
                 if busy { kit.badge(mut v, "busy", if item.what is .Gate { .. } | .Approve { .. } { screens.sent.CONFIRMING } else { "Sending" }, kit.BadgeLook { as_: .Pill, busy: .Some(.TextDim) }, t) }
                 v.space()
-                if s.pull_page_for(item) is .Some(pp) && !pp.files.is_empty() {
-                    kit.segmented(
-                        mut v, "desk-tabs", "Inspector view",
-                        ["Overview", "Diff (${pp.files.len()})"],
-                        0, t,
-                        { pick => In.PickDeskTab { tab: if pick.ix == 0 { .Overview } else { .Diff } } },
-                        220.0,
-                    )
-                }
-                kit.button(mut v, "open-full", "Open full page", kit.ButtonLook { kind: .Bare, icon: "arrow.up.forward.square", tip: full_page_label(item) }, t, .Show(place_of(item)))
+                draw_desk_tabs(mut v, s, item, t)
+                draw_open_button(mut v, s, item, t)
             }
             v.text("title", title, v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
             let issue: str = if item.what is .Card { row, .. } { row.issue.clone() ?? "" } else { "" }
@@ -109,19 +253,48 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
         // 3. Inline answer form (agent question, inbox decision, mission question), visual plan canvas + summary, or standard context.
         if ask is .Some(it) && it.kind != .Link {
             desk_well(mut v, "answer-well", "Reply", t) { mut v =>
-                if behind != "" { v.text("brief", behind, t.words(mut v, .Body, .Text)) }
+                if item.what is .Inbox { item: one, .. } {
+                    let detail = one.extra_detail()
+                    if !detail.is_empty() {
+                        draw_markdown_doc(mut v, s, "brief", "inbox-detail-$key", detail, s.desk_form_room(), t)
+                    }
+                    if inbox_html_key(item) is .Some(hkey) {
+                        v.scope("inbox-page", { move what: screens.page.CardIn => In.PlanPage(move what) }) { mut v =>
+                            screens.page.draw_card(mut v, "card", s.pages, hkey, t)
+                        }
+                    }
+                } else if behind != "" {
+                    v.text("brief", behind, t.words(mut v, .Body, .Text))
+                }
                 draw_desk_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t)
-                if it.url is .Some(url) {
+                if item.what is .Inbox { .. } || it.url.is_some() {
                     v.row("link", ui.Box { w: .Fill, gap: SIDE }) { mut v =>
-                        kit.button(mut v, "open-page", "Open Page", kit.ButtonLook { icon: "safari" }, t, .Show(.Page { url: url.clone() }))
+                        if item.what is .Inbox { .. } {
+                            kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { kind: .Plain, disabled: s.apart != "" || busy, tip: "Dismiss this inbox item" }, t, .DismissInbox { key: key.clone() })
+                            kit.button(mut v, "discuss", "Discuss with captain", kit.ButtonLook { kind: .Plain, disabled: s.apart != "" || busy, tip: "Hand this item to the board's captain to talk over with you" }, t, .DiscussInbox { key: key.clone() })
+                        }
+                        if it.url is .Some(url) {
+                            kit.button(mut v, "open-page", "Open Page", kit.ButtonLook { icon: "safari" }, t, .Show(.Page { url: url.clone() }))
+                        }
                     }
                 }
             }
         } else if is_plan && plan_row is .Some(mrow) {
             draw_plan_desk(mut v, s, item, key, mrow, t)
         } else {
-            // Context / brief / plan / failure details for non-form items.
-            if behind != "" {
+            // Mission amendment details (summary, reason, affected stages) instead of dumping the old plan.
+            if s.amendment_of(item) is .Some(am) {
+                desk_well(mut v, "amendment-well", "Amendment #${am.seq}", t) { mut v =>
+                    v.row("am-head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        v.text("label", "AMENDMENT #${am.seq}", t.strong(mut v, .Micro, .TextDim))
+                        for st_tag in am.affected_stages {
+                            kit.badge(mut v, "st-$st_tag", st_tag, kit.BadgeLook { as_: .Mono }, t)
+                        }
+                    }
+                    if !am.summary.trim().is_empty() { v.text("summary", am.summary.trim(), t.strong(mut v, .Body, .Text)) }
+                    if !am.reason.trim().is_empty() { v.text("reason", am.reason.trim(), t.words(mut v, .Body, .TextDim)) }
+                }
+            } else if behind != "" {
                 desk_well(mut v, "context-well", "Context", t) { mut v =>
                     if failed {
                         v.text("failure", behind, t.words(mut v, .Body, .RedText))
@@ -148,14 +321,22 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                 }
                 _ => ()
             }
-            // Last agent message when CardPage is loaded and it adds context beyond `behind`.
-            if s.card_id_of(item) is .Some(cid) && s.card_of(cid) is .Some(cp) && cp.card.agent is .Some(agent) && agent.value.last_message is .Some(msg) {
-                let trimmed = msg.trim().clone()
-                if !trimmed.is_empty() && trimmed != behind {
-                    desk_well(mut v, "agent-msg", "Last agent message", t) { mut v =>
-                        v.text("label", "LAST AGENT MESSAGE", t.words(mut v, .Micro, .TextFaint))
-                        v.text("words", base.first_chars(trimmed, 800), t.words(mut v, .Body, .TextDim))
+        }
+
+        // 3b. Recent rendered agent message(s) — shown in Markdown even when a question form is open (never truncated to 800 plain chars).
+        let agent_msgs = s.agent_messages_for(item)
+        if !agent_msgs.is_empty() {
+            let joined = std.text.join(agent_msgs, "\n\n---\n\n")
+            if joined != behind {
+                desk_well(mut v, "agent-msg", "What the agent said", t) { mut v =>
+                    v.row("am-head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        v.text("label", if agent_msgs.len() > 1 { "WHAT THE AGENT SAID · ${agent_msgs.len()} MESSAGES" } else { "WHAT THE AGENT SAID" }, t.words(mut v, .Micro, .TextFaint))
+                        v.space()
+                        if s.has_live_thread(item) {
+                            kit.button(mut v, "open-thread", "Open full thread", kit.ButtonLook { kind: .Bare, icon: "text.bubble" }, t, .PickDeskTab { tab: .Thread })
+                        }
                     }
+                    draw_markdown_doc(mut v, s, "words", "agent-msgs-$key", joined, s.desk_form_room(), t)
                 }
             }
         }

@@ -134,10 +134,10 @@ pub fn sort_of(what: data.Waits) -> str {
 pub fn place_of(what: data.Waits, board: base.Id<base.of.Board>) -> Place {
     match what {
         .Card { row, .. } => .Card(row.id)
-        .Inbox { item, .. } => .Inbox { board, item: item.id.clone() }
+        .Inbox { item, .. } => .Inbox { board, item: item.id.clone(), card: item.card_id }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board, mission }
-        .Seat { seat, .. } => match seat { .MissionMate(mission) => .Mission { board, mission }, _ => .Seat { board, seat } }
+        .Seat { seat, .. } => .Seat { board, seat }
         .Review { url, .. } => .Pull { url: url.clone() }
-        .Gate { gate, .. } => .Board(gate.board)
+        .Gate { gate, .. } => .Gate { board: gate.board }
     }
 }
