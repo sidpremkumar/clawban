@@ -1,0 +1,94 @@
+/// Closing-sweep polling in `monitor.Owed`: unfinished sweeps keep polling every 5 minutes and expire within 25 minutes.
+namespace monitor
+
+priv layer OwedRules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine, data.Boards needs { data.BoardRules, data.MissionRules, std.sys.Clock } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let boards: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
+        let now: data.Now = data.Now { seen: data.Seen { at: moment(), zone_minutes: 0 }, ids: [std.Uuid { hi: 1, lo: i } for i in 0..64] }
+        let is_mission: bool = ask.command is .Noticed(.LookAtMissions { .. } | .NoteTold { .. }) || ask.command is .Mission(_)
+        let came: data.Outcome = if is_mission { data.MissionRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? } else { data.BoardRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? }
+        Shared.with_mutex(there) { mut r =>
+            r.boards = boards.clone()
+            for next in came.next {
+                if next is .Crew(.Tell { text, notes, .. }) {
+                    let mission_notes: Vec<data.MissionNote> = [note for owed in notes if owed is .Mission { note, .. }]
+                    if !mission_notes.is_empty() { for note in mission_notes { r.owed.push((note, text.clone())) } }
+                    else { r.told.push(text.clone()) }
+                }
+            }
+        }
+        came.answer
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Refused { why: "It has no such page." } }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
+        .Some(Shared.new(all))
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+test "is_under_way keeps polling unfinished requested closing sweeps and stops once both settle" {
+    let base_mission: data.Mission = data.Mission {
+        goal: "Ship", id: n<base.of.Mission>(1), phase: .Checks, title: "Ship"
+        check_requested_at: .Some(at(100)), check_round: .Some(1)
+    }
+    let running: data.Mission = data.Mission {
+        checks: [
+            json.keep(data.Check { kind: .Performance, state: .Passed, summary: "60 fps" })
+            json.keep(data.Check { kind: .Bugs, state: .Running })
+        ]
+        ..base_mission.clone()
+    }
+    let settled: data.Mission = data.Mission {
+        checks: [
+            json.keep(data.Check { kind: .Performance, state: .Passed, summary: "60 fps" })
+            json.keep(data.Check { kind: .Bugs, state: .Failed, summary: "Timed out", timed_out: .Some(true) })
+        ]
+        ..base_mission.clone()
+    }
+    assert is_under_way(running)
+    assert !is_under_way(settled)
+    assert is_under_way(data.Mission { check_requested_at: .None, ..running.clone() })
+}
+
+test "unfinished closing sweep expires within 20m + 1 poll (25m bound), preserves passed sibling, and sends no duplicate sweep" {
+    provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } {
+        let t0: base.Moment = moment()
+        let w: data.Workspace = building(.Checks)
+        w.boards[0].value.minion = a_seat("t-min")
+        w.missions.with_value_mut(0) { mut all =>
+            all[0].value.check_round = .Some(1)
+            all[0].value.check_by = .Some(.Minion)
+            all[0].value.check_requested_at = .Some(t0)
+            all[0].value.checks = [
+                json.keep(data.Check { kind: .Performance, state: .Passed, summary: "60 fps", round: .Some(1), request_id: .Some("sw-1-performance-aaaa") })
+                json.keep(data.Check { kind: .Bugs, state: .Running, round: .Some(1), request_id: .Some("sw-1-bugs-bbbb") })
+            ]
+        }
+        let there: Shared<std.sync.Mutex<Ruled>> = Shared.new_mutex<Ruled>(Ruled { boards: w })
+        defer Shared.release_mutex<Ruled>(move there)
+        provide { OwedRules(there) } {
+            let owed: Owed = Owed {}
+            // Worst-case alignment: polls at 4m, 9m, 14m, 19m (not yet 20m), then 24m (<= 25m bound!).
+            let elapsed: u64 = 0
+            for t in [4u64 * 60, 9 * 60, 14 * 60, 19 * 60, 24 * 60] {
+                std.sys.Clock.Test.advance(std.time.seconds((t - elapsed).to_i64()))
+                elapsed = t
+                let snap: data.Workspace = data.of_boards({ all => all.clone() })? ?? data.Workspace {}
+                let next: Option<base.Moment> = owed.round(snap, moment())?
+                let m: data.Mission = Shared.with_mutex(there) { mut r => r.boards.missions.values_view()[0][0].value.clone() }
+                if t < 20 * 60 {
+                    assert m.checks[0].value.state == .Passed && m.checks[1].value.state == .Running && next.is_some()
+                } else {
+                    assert m.checks[0].value.state == .Passed && m.checks[0].value.summary == "60 fps"
+                    assert m.checks[1].value.state == .Failed && m.checks[1].value.timed_out == .Some(true)
+                }
+            }
+            // Once settled, no sweep message was auto-resent and the next round schedules nothing further.
+            assert Shared.with_mutex(there) { mut r => r.owed.is_empty() && r.told.is_empty() }
+            std.sys.Clock.Test.advance(std.time.seconds(5 * 60))
+            let after_snap: data.Workspace = data.of_boards({ all => all.clone() })? ?? data.Workspace {}
+            assert owed.round(after_snap, moment())?.is_none()
+        }
+    } }
+}

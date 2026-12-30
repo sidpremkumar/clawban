@@ -21,7 +21,7 @@ fn find_setting(home: str, words: str) -> data.Answer needs { Finds } fails { ou
 fn checked(words: str) -> str needs { Passes } fails { outside.Failed } {
     let line = words.trim()
     if line.is_empty() || line.len() > LONGEST_WORDS { fail not_that("Ask in a few words.") }
-    if Passes.clean(line) != line { fail not_that("Clawban never sends a key, a token or a password. Nothing was sent.") }
+    if redact.strip_secrets_and_pii(line, Passes.redactor()) != line { fail not_that("Clawban never sends a key, a token or a password. Nothing was sent.") }
     line.clone()
 }
 
@@ -34,7 +34,10 @@ fn ask_claude(home: str, prompt: str, input: str, timeout_ms: u64) -> str needs 
         args: ["-p", prompt.clone(), "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--settings", NO_HOOKS]
         env: [("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"), ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")]
     })?
-    if came.status != 0 { fail outside.Failed { fault: .Refused, why: "Claude Code gave no answer.", quoted: base.start_of(came.errors, LONGEST_COMPLAINT) } }
+    if came.status != 0 {
+        let cleaned: str = redact.strip_secrets_and_pii(came.errors, Passes.redactor())
+        fail outside.Failed { fault: .Refused, why: "Claude Code gave no answer.", quoted: base.start_of(cleaned, LONGEST_COMPLAINT) }
+    }
     came.output.clone()
 }
 

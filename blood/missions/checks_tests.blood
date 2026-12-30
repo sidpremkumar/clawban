@@ -10,6 +10,11 @@ priv fn judging(revision: Option<u32>, verdict: data.Verdict, lenses: Vec<json.K
 priv fn result(kind: data.CheckKind, passed: bool, summary: str) -> data.MissionCommand {
     .Check { mission: mission_id(), check: data.CheckDraft { findings: ["S2: TrailCache.swift"], kind, passed, summary: summary.clone() } }
 }
+priv fn World.correlated(w: World, kind: data.CheckKind, passed: bool, summary: str) -> data.MissionCommand {
+    let m: data.Mission = w.m()
+    let req: Option<str> = if m.checks.find({ c => c.value.kind == kind }) is .Some(c) { c.value.request_id.clone() } else { .None }
+    .Check { mission: mission_id(), check: data.CheckDraft { findings: ["S2: TrailCache.swift"], kind, passed, summary: summary.clone(), round: m.check_round, request_id: req } }
+}
 priv fn submitted_to_minion() -> World fails { std.json.Bad } {
     let w: World = World.new()?
     w.gets_minion()
@@ -116,30 +121,30 @@ test "both checks have to pass, and the coordinator hears what the minion found"
     let w: World = checking(true)?
     let _ = w.looks()
     let _ = w.looks()
-    assert w.does(minion(), result(.Performance, true, "60 fps")) == "" && w.states() == [.Passed, .Running]
+    assert w.does(minion(), w.correlated(.Performance, true, "60 fps")) == "" && w.states() == [.Passed, .Running]
     assert missing(w.told(), ["The minion ran the performance sweep", "PASS. 60 fps", "Bug sweep not reported yet."]) == []
-    assert w.does(minion(), result(.Bugs, false, "Crash on empty cache")) == "" && w.m().phase == .Checks
+    assert w.does(minion(), w.correlated(.Bugs, false, "Crash on empty cache")) == "" && w.m().phase == .Checks
     assert missing(w.told(), ["FAIL. Crash on empty cache", "Findings: S2: TrailCache.swift", "clawban_add_cards"]) == []
     // Again, from the start.
     assert w.does(.User, .Rerun { mission: mission_id() }) == "" && w.states() == [.Pending, .Pending]
     assert missing(w.told(), ["earlier results are cleared", "minion: [Clawban] Run the closing checks"]) == []
     assert w.does(.User, .Rerun { mission: mission_id() }).contains("being asked for already")
     let _ = w.looks()
-    for (kind, state) in [(data.CheckKind.Performance, true), (.Bugs, true)] { assert w.does(minion(), result(kind, state, "Clean")) == "" }
+    for (kind, state) in [(data.CheckKind.Performance, true), (.Bugs, true)] { assert w.does(minion(), w.correlated(kind, state, "Clean")) == "" }
     assert w.m().phase == .Done && missing(w.told(), ["is done: both closing checks passed", "Performance sweep PASS: Clean. Bug sweep PASS: Clean."]) == [] && w.looks() == ""
-    assert w.does(minion(), result(.Bugs, true, "Clean")).contains("isn't in Checks (phase: Done)")
+    assert w.does(minion(), w.correlated(.Bugs, true, "Clean")).contains("isn't in Checks (phase: Done)")
 }
 
 test "a result that says nothing is refused, and one that came early is kept" {
     let w: World = checking(false)?
     assert w.does(mate(), result(.Bugs, true, "Early")).contains("isn't in Checks (phase: Build)")
     let _ = w.looks()
-    assert w.does(mate(), result(.Bugs, true, " ")).contains("Missing `summary`")
-    assert w.does(mate(), result(.Performance, true, "Fine")) == ""
+    assert w.does(mate(), w.correlated(.Bugs, true, " ")).contains("Missing `summary`")
+    assert w.does(mate(), w.correlated(.Performance, true, "Fine")) == ""
     let _ = w.looks()
     assert w.states() == [.Passed, .Running]
     // The captain runs this mission and reported it, so nobody has to tell them.
-    assert w.does(.Captain { board: board_id() }, result(.Bugs, true, "Fine")) == "" && w.m().phase == .Done && w.told() == ""
+    assert w.does(.Captain { board: board_id() }, w.correlated(.Bugs, true, "Fine")) == "" && w.m().phase == .Done && w.told() == ""
 }
 
 test "the user may finish without the checks, but only then" {
@@ -147,7 +152,7 @@ test "the user may finish without the checks, but only then" {
     let finish: data.MissionCommand = .FinishAnyway { mission: mission_id() }
     assert w.does(.User, finish).contains("in the Build phase")
     let _ = w.looks()
-    assert w.does(minion(), result(.Bugs, false, "Broken")) == "" && w.does(.User, finish) == ""
+    assert w.does(minion(), w.correlated(.Bugs, false, "Broken")) == "" && w.does(.User, finish) == ""
     assert w.m().phase == .Done && missing(w.told(), ["pressed Finish anyway", "Left open: S2: TrailCache.swift."]) == [] && w.does(.User, finish) != ""
     // One from an older build may have no checks at all.
     let old: World = World.new()?
@@ -205,7 +210,7 @@ test "a new mission starts out as its board says, unless somebody says else, and
 test "one that its checks or an earlier build ended goes back to the checks, and no plan goes to Linear by being done" {
     let w: World = checking(true)?
     let _ = w.looks()
-    for kind in [data.CheckKind.Bugs, .Performance] { assert w.does(minion(), result(kind, true, "Fine")) == "" }
+    for kind in [data.CheckKind.Bugs, .Performance] { assert w.does(minion(), w.correlated(kind, true, "Fine")) == "" }
     assert w.m().phase == .Done && w.m().done_from.is_none() && w.m().may_write_milestone()
     assert w.does(.User, .Reopen { mission: mission_id() }) == "" && w.m().phase == .Checks && !can_finish(w.m())
     assert w.does(.User, .MarkDone { mission: mission_id() }) == "" && w.m().phase == .Done
@@ -263,7 +268,7 @@ test "what a mission has to say goes to its own mate while it has one" {
         m.mate = .Some(json.keep(data.Coordinator { settled, started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-mate" } }))
         w.set(m)
         assert w.looks().starts_with("$who: ") && w.looks().starts_with("minion: ")
-        assert w.does(minion(), result(.Bugs, false, "Slow")) == "" && w.told().starts_with("$who: ")
+        assert w.does(minion(), w.correlated(.Bugs, false, "Slow")) == "" && w.told().starts_with("$who: ")
         w.boards.boards[0].value.minion = .None
         assert w.does(.User, .Rerun { mission: mission_id() }) == "" && w.looks().starts_with("$who: [Clawban] Run the closing checks")
     }
@@ -285,4 +290,59 @@ test "a mission is cancelled in any phase after the proposal, and nothing waits 
         assert w.m().phase == .Cancelled && w.m().questions.is_empty() && w.m().amendments[0].value.status == .Rejected
         assert w.told().contains("did not stop: \"Stage 1\".") && !w.told().contains("deleted")
     }
+}
+
+test "sweep replies require matching round, request_id and actor, and stale or unscoped replies never close a reissued round" {
+    let w: World = checking(true)?
+    let _ = w.looks()
+    let prompt_r1: str = w.looks()
+    let m1: data.Mission = w.m()
+    let r1_perf_id: str = (m1.checks[0].value.request_id ?? "").clone()
+    let r1_bugs_id: str = (m1.checks[1].value.request_id ?? "").clone()
+    assert m1.check_round == .Some(1) && r1_perf_id.starts_with("sw-1-performance-") && r1_bugs_id.starts_with("sw-1-bugs-") && r1_perf_id != r1_bugs_id
+    assert prompt_r1.contains("Sweep round 1") && prompt_r1.contains(r1_perf_id) && prompt_r1.contains(r1_bugs_id)
+
+    // Uncorrelated (missing round / request_id / swapped kind / wrong actor) are all rejected.
+    assert w.does(minion(), result(.Bugs, true, "Unscoped")).contains("Uncorrelated")
+    assert w.does(minion(), .Check { mission: mission_id(), check: data.CheckDraft { kind: .Bugs, passed: true, summary: "No id", round: .Some(1), request_id: .None } }).contains("Uncorrelated")
+    assert w.does(minion(), .Check { mission: mission_id(), check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Wrong kind id", round: .Some(1), request_id: .Some(r1_perf_id.clone()) } }).contains("Uncorrelated")
+    assert w.does(mate(), .Check { mission: mission_id(), check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Wrong actor", round: .Some(1), request_id: .Some(r1_bugs_id.clone()) } }).contains("issued to the minion")
+
+    // Pass Performance in round 1; Bugs fails; user presses Rerun -> round 2 with distinct request_ids.
+    assert w.does(minion(), .Check { mission: mission_id(), check: data.CheckDraft { kind: .Performance, passed: true, summary: "Fast", round: .Some(1), request_id: .Some(r1_perf_id.clone()) } }) == ""
+    assert w.does(minion(), .Check { mission: mission_id(), check: data.CheckDraft { kind: .Bugs, passed: false, summary: "Bug", round: .Some(1), request_id: .Some(r1_bugs_id.clone()) } }) == ""
+    assert w.does(.User, .Rerun { mission: mission_id() }) == ""
+    let _ = w.looks()
+    let m2: data.Mission = w.m()
+    let r2_bugs_id: str = (m2.checks[1].value.request_id ?? "").clone()
+    assert m2.check_round == .Some(2) && r2_bugs_id.starts_with("sw-2-bugs-") && r2_bugs_id != r1_bugs_id
+
+    // Delayed round-1 Bugs pass and unscoped Bugs pass are BOTH rejected and leave round 2 open.
+    assert w.does(minion(), .Check { mission: mission_id(), check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Late R1", round: .Some(1), request_id: .Some(r1_bugs_id) } }).contains("Stale closing check result")
+    assert w.does(minion(), result(.Bugs, true, "Unscoped R2")).contains("Uncorrelated")
+    assert w.m().phase == .Checks && w.states() == [.Running, .Running]
+}
+
+test "overdue closing sweep after 20 minutes marks only missing checks failed, preserves passed sibling, and does not auto-resend" {
+    let w: World = checking(true)?
+    let _ = w.looks()
+    let _ = w.looks()
+    let r1_bugs_id: str = (w.m().checks[1].value.request_id ?? "").clone()
+    assert w.does(minion(), w.correlated(.Performance, true, "60 fps, 14 MB")) == ""
+    assert w.states() == [.Passed, .Running]
+
+    // At 19m59s nothing times out yet and no message is resent.
+    w.at = LATER.plus(base.Span.seconds(19 * 60 + 59))
+    assert w.looks() == "" && w.states() == [.Passed, .Running]
+
+    // At 20m00s only Bugs is marked failed (timed_out = true); Performance stays Passed; zero messages resent.
+    w.at = LATER.plus(base.Span.minutes(20))
+    assert w.looks() == ""
+    let after: data.Mission = w.m()
+    assert after.phase == .Checks
+    assert after.checks[0].value.state == .Passed && after.checks[0].value.summary == "60 fps, 14 MB" && after.checks[0].value.timed_out.is_none()
+    assert after.checks[1].value.state == .Failed && after.checks[1].value.timed_out == .Some(true) && after.checks[1].value.summary.contains("Timed out after 20 minutes")
+
+    // A late reply to the timed-out round-1 check is rejected.
+    assert w.does(minion(), .Check { mission: mission_id(), check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Too late", round: .Some(1), request_id: .Some(r1_bugs_id) } }).contains("already timed out")
 }

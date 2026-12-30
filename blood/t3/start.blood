@@ -80,7 +80,7 @@ const MOST_NAMES: u64 = 20
 /// Starts a thread with its first message, within 75 seconds. A branch that is there already, from an earlier agent whose thread
 /// is gone, stays as it is, and the new thread gets the next free name. As with [[act]], **`TimedOut` means that it may be there**, and so
 /// does an answer without a thread in it. T3 makes the worktree once the thread runs, so the branch comes with the next look.
-pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agent
+pub fn start(folder: str, launch: outside.Launch, now: base.Moment, redactor: keys.Redactor = keys.Redactor.new()) -> data.Agent
     needs { Sqlite, outside.Programs, outside.Others, std.sys.Clock } fails { outside.Failed } {
     let .T3 { project, provider } = launch.works_in else { fail outside.failed(.Refused, "T3 Code starts threads only in its own projects.") }
     // Without a branch to begin from it would run in the project's own folder, which only the user may choose.
@@ -112,9 +112,10 @@ pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agen
     args.push(as_id(project.text)?)
     args.push("-")
     // The message goes in by itself: a command line is there for every program to read.
-    let said = on_free_branch(args, named, launch.prompt, due)?
+    let said = on_free_branch(args, named, launch.prompt, due) catch { why => fail outside.Failed { quoted: redact.strip_secrets_and_pii(why.quoted, redactor), ..why } }
     let .Some((id, link)) = started_in(said) else {
-        fail outside.Failed { quoted: base.start_of(said, 300), ..unsure("T3 Code's command didn't say which thread it started") }
+        let scrubbed: str = redact.strip_secrets_and_pii(said, redactor)
+        fail outside.Failed { quoted: base.start_of(scrubbed, 300), ..unsure("T3 Code's command didn't say which thread it started") }
     }
     data.Agent {
         link, runtime: .Some(.T3), started_at: now, status: .Starting, thread_id: base.TextId<base.of.Thread> { text: id },

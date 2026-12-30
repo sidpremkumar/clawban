@@ -81,4 +81,6 @@ test "each tool for missions, canvases, inbox and Grafana holds a call to its sc
     }
     assert slips.tools == 21
     slips.are_only(LEFT_TO_THE_RULES.to_vec())
+    let .Some(check_tool) = tables.tools().find({ t => t.name == "check_result" }) else { assert false; return }
+    assert check_tool.args.any({ a => a.name == "round" }) && check_tool.args.any({ a => a.name == "request_id" })
 }
