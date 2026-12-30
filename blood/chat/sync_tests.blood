@@ -478,3 +478,16 @@ test "streaming text growth on an existing agent item updates only the last row 
     a.show(mut w, [words("u1", .You, "Go"), done])
     assert a.s.talks[0].rows[2].rev == r2_rev_before + 1
 }
+
+test "one long question scrolls, too, and what sends its answer stays in view" {
+    let choices = [Choice { label: "Choice $n", says: "What it means. ".repeat(12) } for n in 0..8u64]
+    let (a, w) = staged([talk([Item { id: "k", state: .Waiting, body: .Question { text: "May I change the plan? ".repeat(60), answer: "", choices } }])])
+    a.s.tallest = 180.0
+    a.frame(mut w)
+    a.frame(mut w)
+    let at = w.rect_of(a.s.roll_id()) ?? ui.Rect.zero()
+    assert at.h > 100.0 && at.h <= 180.0 && a.s.talks[0].roll.can_move()
+    assert w.rect_of(a.s.form_id().child("acts")) is .Some(acts) && acts.h > 0.0 && acts.y >= at.y + at.h && acts.y + acts.h <= H
+    play(mut a, mut w, [.Move { x: at.x + 20.0, y: at.y + 60.0 }, .Wheel { dy: 9000.0, x: at.x + 20.0, y: at.y + 60.0 }])
+    assert a.s.talks[0].roll.at_end()
+}

@@ -10,6 +10,10 @@ pub fn Sidebar.menu<Msg>(s: Sidebar, of: Of, send: |In| -> Msg) -> shell.Menu<Ms
             m.item("New Section…", send(.Ask(.Section(.None))))
         }
         .Board(id) => if s.board(id) is .Some(at) { s.board_menu(s.page.boards[at], mut m, send) }
+        .Mission { board, mission } => {
+            m.item("Open Workbench", send(.Give(.Mission { board, mission })))
+            m.item("Filter Board to Mission", send(.Give(.FilterMission { board, mission })))
+        }
         .Section(id) => {
             m.item("Rename Section…", send(.Ask(.Section(.Some(id)))))
             m.danger("Delete Section", send(.Give(.Do(.DeleteSection { section: id }))))

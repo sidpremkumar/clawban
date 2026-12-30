@@ -1,0 +1,104 @@
+/// Shared state and sync helpers for mission plan canvases (published board canvas with fallback to
+/// the synthesized `clawban.diagram` stage graph) embedded inside `screens.page.Cards` across Home,
+/// Work, and Bridge.
+namespace screens.page
+
+pub struct PlanPages {
+    canvases: Vec<data.CanvasPage> = []
+    failed: Vec<(base.TextId<base.of.Canvas>, str)> = []
+}
+
+/// Key in `Cards` for `row`'s visual plan canvas (published canvas, or synthesized stage graph).
+pub fn PlanPages.key(p: PlanPages, row: data.MissionRow) -> Option<str> {
+    if row.mission.canvas_id is .Some(cid) {
+        let is_failed = p.failed.any({ pair => pair.0 == cid })
+        if !is_failed || row.stages.is_empty() { return .Some("canvas:${cid.text}") }
+    }
+    if row.stages.is_empty() { return .None }
+    .Some(data.plan_graph_key(row))
+}
+
+/// Published canvas id to read from the engine for `row`, if any.
+pub fn PlanPages.wanted_canvas(p: PlanPages, row: data.MissionRow) -> Option<base.TextId<base.of.Canvas>> {
+    let .Some(cid) = row.mission.canvas_id else { return .None }
+    if p.failed.any({ pair => pair.0 == cid }) && !row.stages.is_empty() { return .None }
+    .Some(cid.clone())
+}
+
+/// Header title for `row`'s plan canvas card.
+pub fn PlanPages.title(p: PlanPages, row: data.MissionRow) -> str {
+    if row.mission.canvas_id is .Some(cid) && !p.failed.any({ pair => pair.0 == cid }) {
+        if p.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) && !cp.canvas.title.trim().is_empty() {
+            return cp.canvas.title.clone()
+        }
+        return "Mission canvas"
+    }
+    data.plan_graph_title(row)
+}
+
+/// Appends the `Wanted` entry and ready `Got` source (if any) for `row`, skipping duplicate keys.
+pub fn PlanPages.collect(p: PlanPages, row: data.MissionRow, mut wanted: Vec<Wanted>, mut sources: Vec<(str, Got)>) {
+    let .Some(pkey) = p.key(row) else { return }
+    if wanted.any({ w => w.key == pkey }) { return }
+    wanted.push(Wanted { key: pkey.clone(), kind: .Canvas, title: p.title(row) })
+    if pkey.starts_with("canvas:") {
+        if row.mission.canvas_id is .Some(cid) {
+            if p.canvases.find({ cp => cp.canvas.id == cid }) is .Some(cp) {
+                sources.push((pkey.clone(), .Page(Source.of(cp))))
+            } else if p.failed.find({ pair => pair.0 == cid }) is .Some((_, why)) {
+                sources.push((pkey.clone(), .Failed { why: why.clone() }))
+            }
+        }
+    } else {
+        sources.push((pkey.clone(), .Page(Source.of_plan(row))))
+    }
+}
+
+/// Delivers any collected `sources` whose keys are still missing in `cards`.
+pub fn deliver(mut cards: Cards, sources: [(str, Got)]) {
+    for (pkey, got) in sources {
+        if cards.missing().contains(pkey) { cards.came(pkey, got) }
+    }
+}
+
+/// Synchronizes `cards` exclusively with the plan canvases for `rows`.
+pub fn PlanPages.sync(p: PlanPages, mut cards: Cards, rows: [data.MissionRow]) {
+    let wanted: Vec<Wanted> = []
+    let sources: Vec<(str, Got)> = []
+    for row in rows { p.collect(row, mut wanted, mut sources) }
+    cards.shows(wanted)
+    deliver(mut cards, sources)
+}
+
+/// Records a loaded `CanvasPage` and delivers it to `cards` immediately if mounted.
+pub fn PlanPages.take(mut p: PlanPages, mut cards: Cards, page: data.CanvasPage) {
+    let cid = page.canvas.id.clone()
+    p.failed.retain({ pair => pair.0 != cid })
+    p.canvases.retain({ cp => cp.canvas.id != cid })
+    p.canvases.push(page.clone())
+    cards.came("canvas:${cid.text}", .Page(Source.of(page)))
+}
+
+/// Records a failed canvas read so `key`/`wanted_canvas` fall back to the synthesized graph when stages exist.
+/// Returns `true` if this failure is new or changed.
+pub fn PlanPages.canvas_failed(mut p: PlanPages, canvas: base.TextId<base.of.Canvas>, why: str) -> bool {
+    if p.failed.any({ pair => pair.0 == canvas && pair.1 == why }) { return false }
+    p.failed.retain({ pair => pair.0 != canvas })
+    p.failed.push((canvas.clone(), why.clone()))
+    true
+}
+
+/// Drops cached canvases and failures not referenced by `active`.
+pub fn PlanPages.retain(mut p: PlanPages, active: [base.TextId<base.of.Canvas>]) {
+    p.canvases.retain({ cp => active.any({ id => id == cp.canvas.id }) })
+    p.failed.retain({ pair => active.any({ id => id == pair.0 }) })
+}
+
+/// Handles a non-`.Open` `CardIn`: clears any recorded failure on `.Again` and forwards to `cards.on`.
+pub fn PlanPages.on(mut p: PlanPages, mut cards: Cards, card_in: CardIn) {
+    if card_in.what is .Again && card_in.key.starts_with("canvas:") {
+        let cid = base.TextId<base.of.Canvas> { text: card_in.key[7..].clone() }
+        p.failed.retain({ pair => pair.0 != cid })
+    }
+    cards.on(card_in)
+}

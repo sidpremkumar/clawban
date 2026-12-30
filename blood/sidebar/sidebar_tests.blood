@@ -146,10 +146,10 @@ test "a section goes only before another section" {
 
 test "boards stand in their groups, and one whose section is gone in none" {
     let r = rig(page())
-    assert r.names() == "[home] [work] [pulls] [workshop] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
+    assert r.names() == "[home] [pulls] [workshop] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
     let _ = r.p.sections.remove(0)?
     r.news()
-    assert r.names() == "[home] [work] [pulls] [workshop] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
+    assert r.names() == "[home] [pulls] [workshop] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
 }
 
 test "a review board stands among the projects" {
@@ -167,23 +167,23 @@ test "a click on a board shows it, and it is marked" {
     assert r.outs() == [Out.Show(.Home)] && !r.says().contains("Trailhead, button, selected")
 }
 
-test "the four places are at the top, each with its own count, and a project is added right below the others" {
+test "the three places are at the top, each with its own count, and a project is added right below the others" {
     let r = rig(page())
-    for (key, on) in [("work", On.Work), ("pulls", On.Pulls), ("workshop", On.Workshop)] {
+    for (key, on) in [("pulls", On.Pulls), ("workshop", On.Workshop)] {
         r.click(r.a.s.press_id(key))
         assert r.outs() == [Out.Show(on)]
     }
     r.click(r.a.s.press_id("add"))
     assert r.outs() == [Out.NewBoard]
-    assert r.says().contains("Work, button") && r.says().contains("Reviews, button") && r.says().contains("Workshop, button") && !r.says().contains("Graph, button")
+    assert !r.has(r.a.s.press_id("work")) && r.says().contains("Reviews, button") && r.says().contains("Workshop, button") && !r.says().contains("Graph, button")
     // One of three reviews is in no project, and that one adds up with the projects to Home's number.
     r.a.s.waiting = 3
     r.a.s.unlinked = 1
     r.a.s.reviews = 3
     r.p.agents = [agent(31, "Runs", .Running), agent(32, "Broke", .Failed)]
     r.news()
-    assert r.says().contains("Work, 1 agent at work, button") && r.says().contains("Reviews, 3 reviews waiting, 1 in no project, button")
-    assert r.has(r.a.s.row_id("pulls").child("face").child("badge")) && !r.has(r.a.s.row_id("work").child("face").child("badge"))
+    assert r.says().contains("Reviews, 3 reviews waiting, 1 in no project, button")
+    assert r.has(r.a.s.row_id("pulls").child("face").child("badge"))
     // Turning Reviews off removes the Reviews row; turning it back on restores it.
     r.a.s.set_reviews_enabled(false)
     r.news()
@@ -648,8 +648,8 @@ test "everything in the sidebar is reached with Tab, and has a name" {
         count += 1
         assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")
     }
-    // Back, Forward and New, the services and the settings, Home, Work, Reviews, Workshop, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
-    assert count == 24 && stops.contains(r.a.s.edge_id())
+    // Back, Forward and New, the services and the settings, Home, Reviews, Workshop, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
+    assert count == 23 && stops.contains(r.a.s.edge_id())
 }
 
 // Services and history.
@@ -729,4 +729,34 @@ test "the wheel over a completed board moves the list it is in, and leaves the o
     let over = r.middle(r.board(1))
     r.input(.Wheel { x: over.x, y: over.y, dy: 20.0 })
     assert r.a.s.lower.offset() == 30.0 && r.a.s.upper.offset() == 20.0
+}
+
+test "open missions nest under their board in the sidebar, click to open workbench, and offer filter in context menu" {
+    let p = page()
+    let m1 = id<base.of.Mission>(41)
+    let m2 = id<base.of.Mission>(42)
+    p.boards[0].missions = [
+        data.BoardMission { id: m1, title: "Auth migration", phase: .Build, cards: 4, done: 2, stages: 4, merged: 2, working: true }
+        data.BoardMission { id: m2, title: "API redesign", phase: .Planning, needs_user: true }
+    ]
+    // Completed boards never show nested missions.
+    p.boards[4].missions = [data.BoardMission { id: id<base.of.Mission>(43), title: "Old mission", phase: .Build }]
+    let r = rig(move p)
+    let spoken = r.says()
+    assert spoken.contains("Mission Auth migration, Build, 2 of 4 stages merged, working")
+    assert spoken.contains("Mission API redesign, Plan, waiting for you")
+    assert !spoken.contains("Old mission")
+    // Clicking a nested mission opens its Shipping Yard workbench.
+    r.click(r.a.s.mission_id(m1))
+    assert r.outs() == [Out.Mission { board: id(1), mission: m1 }]
+    // Right-click menu offers both Open Workbench and Filter Board to Mission.
+    let menu = r.a.s.menu(.Mission { board: id(1), mission: m2 }, { what => what.clone() })
+    assert menu.lines().contains("Open Workbench") && menu.lines().contains("Filter Board to Mission")
+    r.pick(.Give(.FilterMission { board: id(1), mission: m2 }))
+    assert r.outs() == [Out.FilterMission { board: id(1), mission: m2 }]
+    // Highlighting active_mission selects the mission row cleanly without crashing layout.
+    r.a.s.on = .Board(id(1))
+    r.a.s.active_mission = .Some((id(1), m1))
+    r.settle()
+    assert r.has(r.a.s.mission_id(m1))
 }

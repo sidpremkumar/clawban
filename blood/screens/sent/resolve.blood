@@ -1,11 +1,25 @@
 /// What settles a thing that waits on the user, wherever it is shown: Home and a board's Inbox send the same command for the same press.
 namespace screens.sent
 
+/// Disabled button label shown immediately while an Approve/Reject command is in flight.
+pub const CONFIRMING: str = "Confirming…"
+/// Explicit inline copy shown on stale-generation / head-moved refusals before refreshing.
+pub const STALE_COPY: str = data.STALE_GATE_COPY
+
 /// What a button of a waiting item does.
-@derive(Copy, Eq) pub enum Act { Approve, KeepPlanning, Continue, Rerun, Dismiss }
+@derive(Copy, Eq) pub enum Act { Approve, Reject, KeepPlanning, Continue, Rerun, Dismiss, ResetLoop }
 
 /// "Wave 2 (S2, S3)", or the one stage that is left of it.
 pub fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }
+
+/// The card id and active loop guard carried by a waiting item, if its agent is stuck.
+pub fn stuck_of(what: data.Waits) -> Option<(base.Id<base.of.Card>, data.LoopGuard)> {
+    match what {
+        .Card { row, .. } => if row.stuck is .Some(guard) { .Some((row.id, guard.clone())) } else { .None }
+        .Inbox { item, stuck } => if stuck is .Some(guard) && item.card_id is .Some(card) { .Some((card, guard.clone())) } else { .None }
+        _ => .None
+    }
+}
 
 /// The command of that press, or none where it does nothing for it.
 pub fn command_of(act: Act, what: data.Waits) -> Option<data.Command> {
@@ -15,20 +29,31 @@ pub fn command_of(act: Act, what: data.Waits) -> Option<data.Command> {
         (.KeepPlanning, .SendBack { mission, revision, .. }) => .Some(.Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }))
         (.Continue, .Continue { mission, wave, stages, .. }) => .Some(.Mission(.Continue { mission, stage: .Some(wave_name(wave, stages)) }))
         (.Rerun, .Rerun { mission, .. }) => .Some(.Mission(.Rerun { mission }))
-        // What an agent finished, to try or to review. One that failed is mended on its card.
+        (.Approve, .Gate { gate, .. }) => .Some(.Workflow(.ResolveGate { gate: gate.clone(), approved: true, note: .None }))
+        (.Reject, .Gate { gate, .. }) => .Some(.Workflow(.ResolveGate { gate: gate.clone(), approved: false, note: .None }))
+        // What an agent finished, to try or to review.
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look | .Review) { .Some(.Card(.DismissTurn { card: row.id, dismissed: true })) } else { .None }
+        // A loop-paused or stuck agent can be reset right where it waits, whether surfaced as a Card or an Inbox item.
+        (.ResetLoop, _) => if stuck_of(what) is .Some((card, _)) { .Some(.Agent(.ResetLoop { card })) } else { .None }
         _ => .None
     }
 }
 
-/// The acts that settle it, the main one first. None for what only its own place settles: a pull request, a failed agent, a question.
+/// The acts that settle it, the main one first. None for what only its own place settles: a pull request, an unstuck failed agent, a question.
 pub fn acts_of(what: data.Waits) -> Vec<Act> {
     match what {
         .Approve { .. } => [.Approve, .KeepPlanning]
         .SendBack { .. } => [.KeepPlanning]
         .Continue { .. } => [.Continue]
         .Rerun { .. } => [.Rerun]
-        .Card { row, .. } => if row.needs is .Some(.Look | .Review) { [.Dismiss] } else { [] }
+        .Gate { .. } => [.Approve, .Reject]
+        .Card { row, .. } => {
+            let out: Vec<Act> = []
+            if row.stuck.is_some() { out.push(.ResetLoop) }
+            if row.needs is .Some(.Look | .Review) { out.push(.Dismiss) }
+            out
+        }
+        .Inbox { .. } => if stuck_of(what).is_some() { [.ResetLoop] } else { [] }
         _ => []
     }
 }
@@ -38,10 +63,13 @@ pub fn act_words(act: Act, what: data.Waits) -> str {
     match (act, what) {
         (.Approve, .Approve { amendment, .. }) => if amendment.is_some() { "Approve change" } else { "Approve plan" }
         (.KeepPlanning, .Approve { amendment, .. }) => if amendment.is_some() { "Decline" } else { "Keep planning" }
-        (.KeepPlanning, .SendBack { .. }) => data.SEND_BACK
+        (.KeepPlanning, .SendBack { blocked, .. }) => if blocked { data.SEND_BACK } else { data.KEEP_PLANNING }
         (.Continue, .Continue { wave, stages, .. }) => "Continue to ${wave_name(wave, stages)}"
         (.Rerun, .Rerun { .. }) => "Run checks again"
+        (.Approve, .Gate { .. }) => "Approve"
+        (.Reject, .Gate { .. }) => "Reject"
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look) { "Tried it" } else { "Reviewed" }
+        (.ResetLoop, _) => "Reset Loop & Resume"
         _ => ""
     }
 }
@@ -72,10 +100,10 @@ priv fn seat_role(seat: data.Seat) -> str {
 pub fn title_of(what: data.Waits) -> str {
     match what {
         .Card { row, .. } => if row.issue is .Some(issue) { "$issue ${row.title}" } else { row.title.clone() }
-        .Inbox(one) => data.without_tag(one.summary)
+        .Inbox { item, .. } => data.without_tag(item.summary)
         .Question { question, .. } => question.question.clone()
         .Seat { title, .. } => title.clone()
-        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .Review { title, .. } => title.clone()
+        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
     }
 }
 
@@ -83,7 +111,7 @@ pub fn title_of(what: data.Waits) -> str {
 pub fn sort_of(what: data.Waits) -> str {
     match what {
         .Card { row, .. } => row.waits_for()
-        .Inbox(one) => one.kind.name()
+        .Inbox { item, .. } => item.kind.name()
         .Question { title, .. } => "Decision for $title"
         .Seat { seat, says, .. } => {
             let role = seat_role(seat)
@@ -95,9 +123,10 @@ pub fn sort_of(what: data.Waits) -> str {
         }
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Approve { revision, amendment, .. } => if amendment is .Some(seq) { "Amendment #$seq to approve" } else { "Plan to approve, rev $revision" }
-        .SendBack { .. } => data.PLAN_BLOCKED
+        .SendBack { blocked, .. } => if blocked { data.PLAN_BLOCKED } else { data.PLAN_NEEDS_WORK }
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
         .Review { .. } => "Pull request to review"
+        .Gate { .. } => "Decision gate"
     }
 }
 
@@ -105,9 +134,10 @@ pub fn sort_of(what: data.Waits) -> str {
 pub fn place_of(what: data.Waits, board: base.Id<base.of.Board>) -> Place {
     match what {
         .Card { row, .. } => .Card(row.id)
-        .Inbox(one) => .Inbox { board, item: one.id.clone() }
+        .Inbox { item, .. } => .Inbox { board, item: item.id.clone() }
         .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board, mission }
         .Seat { seat, .. } => match seat { .MissionMate(mission) => .Mission { board, mission }, _ => .Seat { board, seat } }
         .Review { url, .. } => .Pull { url: url.clone() }
+        .Gate { gate, .. } => .Board(gate.board)
     }
 }

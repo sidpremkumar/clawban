@@ -29,3 +29,22 @@ test "the button shows the rest and hides it again, and a short text has none" {
         }
     }
 }
+
+test "LongLook supports custom line, char, and toggle labels" {
+    let more: ui.Id = ui.key("fold").child("more").child("press")
+    // 3 lines fits within lines: 3 (no button), while 4 lines folds with the custom label.
+    let short = Folded { text: "One\nTwo\nThree", look: LongLook { chars: 240, lines: 3, more: "Show full summary", less: "Hide summary" } }
+    let (w, shell) = (ui.Scene.open<bool>(256, 400.0, 500.0), ui.FakeShell {})
+    let _ = w.step_with(short, mut shell, ui.OutlineText {}, draw_folded)
+    assert w.rect_of(more).is_none()
+
+    let long = Folded { text: "One\nTwo\nThree\nFour", look: LongLook { chars: 240, lines: 3, more: "Show full summary", less: "Hide summary" } }
+    let w2 = ui.Scene.open<bool>(256, 400.0, 500.0)
+    let _ = w2.step_with(long, mut shell, ui.OutlineText {}, draw_folded)
+    assert w2.rect_of(more).is_some() && w2.a11y.speak(more).starts_with("Show full summary")
+    assert !hands.nodes(w2).any({ n => w2.a11y.speak(n.id).contains("Four") })
+    long.look.open = true
+    w2.invalidate()
+    let _ = w2.step_with(long, mut shell, ui.OutlineText {}, draw_folded)
+    assert w2.a11y.speak(more).starts_with("Hide summary") && hands.nodes(w2).any({ n => w2.a11y.speak(n.id).contains("Four") })
+}

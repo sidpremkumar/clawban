@@ -115,19 +115,11 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     let (main, rex, gone) = (main_of(agent, k.has_rex), in_rex(agent), in_rex(agent) && agent.status is .Missing)
     let app = if rex { "Rex" } else { "T3 Code" }
     if agent.stuck() is .Some(guard) {
-        let paused = guard.paused_at.is_some()
-        let tone: kit.Tone = if paused { .Red } else { .Amber }
-        callout(mut v, "loop", tone, t) { mut v =>
-            v.row("head", ui.Box { align: .Center }) { mut v =>
-                kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(t.shade(tone)), icon: match guard.kind { .CiLoop => "arrow.clockwise", .SteerLoop => "pause.fill", .AuthExpired => "lock.fill", .MissingExe => "terminal", .BadArgs => "exclamationmark.triangle.fill" } }, t)
-                v.space()
-                v.text("count", kit.counted(guard.bounce_count.to_u64(), "bounce"), t.words(mut v, .Mono, .TextDim))
-            }
-            if guard.summary is .Some(why) && why != "" { note(mut v, "why", why, .TextDim, t) }
-            if paused { note(mut v, "paused", "Automated steering and nudges are paused until reset, passing checks, or a human reply.", .TextFaint, t) }
+        screens.sent.draw_loop_callout(mut v, "loop", guard, screens.sent.LoopCalloutLook {
+            pad: CALLOUT, gap: 6.0, radius: kit.RADIUS_MD
             // An open form has the main button.
-            kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: if s.ask_open && asks_here(agent) { .Plain } else { .Primary }, icon: "arrow.counterclockwise", busy: s.is_at(k, .Resets), tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering (⌘⇧⏎)" }, t, .Act { act: k.resets() })
-        }
+            primary: !(s.ask_open && asks_here(agent)), busy: s.is_at(k, .Resets)
+        }, t, .Act { act: k.resets() })
     }
     if asks_here(agent) {
         if main != .Answer { kit.fold(mut v, "request", "Pending request: ${agent.waiting_request ?? ""}", s.ask_open, t, .FoldAsk) { _ => () } }

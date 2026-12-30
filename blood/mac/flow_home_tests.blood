@@ -51,7 +51,7 @@ test "Home's count is that of the projects and of the reviews in none, with a pl
     assert side.waiting == 4 && side.unlinked == 1 && side.reviews == 1
     assert [row.needs_user for row in side.page.boards] == [2, 1]
     assert side.waiting == [row.needs_user for row in side.page.boards].fold(side.unlinked, { sum, n => sum + n.to_u64() })
-    for words in ["Home, 4 waiting for you", "Harbour, 2 waiting for you", "Garden, 1 waiting for you", "Reviews, 1 review waiting, 1 in no project", "Work, 1 agent at work"] { assert r.says(words) }
+    for words in ["Home, 4 waiting for you", "Harbour, 2 waiting for you", "Garden, 1 waiting for you", "Reviews, 1 review waiting, 1 in no project"] { assert r.says(words) }
 }
 
 test "an answer and a plan go to the engine from Home, and refusals stay on Home" {
@@ -65,14 +65,12 @@ test "an answer and a plan go to the engine from Home, and refusals stay on Home
     assert r.says("The plan changed.") && r.a.window.side.on is .Home
 }
 
-test "a link leaves Home for its board, and Work, Reviews and a project are a press away" {
+test "a link leaves Home for its board, and Reviews and a project are a press away" {
     let r = homely()
     r.hear(.Link { url: "clawban://board/${samples.beds_board().text()}" })
     assert r.a.window.side.on == .Board(samples.beds_board())
     r.press("Home, ")
-    assert r.a.window.side.on is .Home
-    r.press("Work, ")
-    assert r.a.window.side.on is .Work && r.says("Work")
+    assert r.a.window.side.on is .Home && !r.says("Work, ")
     r.press("Reviews, ")
     assert r.a.window.side.on is .Pulls
     r.press("Harbour, ")
@@ -88,7 +86,7 @@ test "without an engine Home keeps what it has, and says so" {
     assert !r.says("Not connected")
 }
 
-test "Home and Work have fade places and fade on switch, while Workshop and full Try It stay instant" {
+test "Home and Reviews have fade places and fade on switch, while Workshop and full Try It stay instant" {
     let r = homely()
     let middle = ui.key("mac").child("screens").child("rest").child("middle")
     assert r.a.window.place() == "home"
@@ -98,9 +96,9 @@ test "Home and Work have fade places and fade on switch, while Workshop and full
     r.w.invalidate()
     let _ = r.w.step_with(r.a, mut ui.FakeShell {}, ui.OutlineText {}, shown)
     let _ = r.a.window.fade.shown(r.a.window.place(), now)
-    // Switching Home -> Work changes place and triggers the screen-switch fade on `middle`.
-    r.a.window.side.on = .Work
-    assert r.a.window.place() == "work"
+    // Switching Home -> Reviews changes place and triggers the screen-switch fade on `middle`.
+    r.a.window.side.on = .Pulls
+    assert r.a.window.place() == "pulls"
     now += 16_666_667
     r.w.input_with(mut r.a, .Tick { now_ns: now }, shown, heard)
     r.w.invalidate()
@@ -219,29 +217,60 @@ test "clicking Still Going on Home opens that board's graph in the right panel a
     let mpage = data.MissionsPage {
         missions: [data.MissionRow { done: 0, cards: 1, mission: data.Mission { id: mission_id, title: "Lighthouse sweep", goal: "Keep the light turning", phase: .Build, mate: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-h-mate" }, runtime: .Some(.T3) })) } }]
     }
-    r.brings(.Board(board_id), .Board(bpage))
+    r.brings(.Board(board_id), .Board(bpage.clone()))
     r.brings(.Missions(board_id), .Missions(mpage))
     assert r.says("WORKER: Rotate the lamps")
 
-    // Clicking the Worker node opens its live chat inline in Home's right panel instead of navigating away.
+    // Clicking the Worker card node opens its Work-like task view inline in Home's right panel instead of navigating away.
+    r.hear(.Front { is: true })
     r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
-    assert r.a.window.side.on is .Home && !r.a.window.shows_home_graph()
-    assert r.a.window.home_talk() is .Some(hc) && hc.thread.text == "t-h-worker" && hc.title == "Rotate the lamps"
-    assert r.a.window.chats.thread == .Some(base.TextId { text: "t-h-worker" })
-    assert r.a.window.reads.contains(.Chat { thread: base.TextId { text: "t-h-worker" }, most: chat.PAGE, before: .None })
-    assert r.says("Back to graph") && r.says("Open on board")
+    assert r.a.window.side.on is .Home && !r.a.window.shows_home_graph() && r.a.window.shows_home_task()
+    assert r.a.window.home.task == .Some(.Card(worker_id)) && r.a.window.home_talk().is_none()
+    assert r.a.window.looked == .Some(.Look { at: .Some(.Board(board_id)), chat: .Some(base.TextId { text: "t-h-worker" }), seen: true })
+    assert r.a.window.reads.contains(.Card(worker_id))
+    assert r.a.window.reads.contains(.Chat { thread: base.TextId { text: "t-h-worker" }, most: 80, before: .None })
+    assert r.says("Back to graph") && r.says("Card details") && r.says("Open on board") && r.says("I'll steer this one myself") && r.says("Result") && r.says("Plan") && r.says("Changes")
 
-    // Incoming chat messages render right inside Home's right panel.
+    // Incoming card + chat pages render right inside Home's Work-like task view.
+    let w_card = data.CardPage {
+        card: data.Card {
+            id: worker_id, board_id: board_id, column_id: samples.id(0x90), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW
+            title: "Rotate the lamps", sort_order: json.Order { value: 1.0 }
+            agent: .Some(json.keep(data.Agent { started_at: samples.FLOW_NOW, status: .Running, thread_id: base.TextId { text: "t-h-worker" }, runtime: .Some(.T3) }))
+        }
+        row: bpage.cards[0].clone()
+    }
     let w_chat = data.ChatPage {
         thread: data.Thread { id: base.TextId { text: "t-h-worker" }, runtime: .T3, status: .Running, title: "Rotate the lamps" }
         items: [data.ChatItem { id: "m1", by: .Agent, text: "Polishing the Fresnel lens now.", body: .Words }]
     }
-    r.brings(.Chat { thread: base.TextId { text: "t-h-worker" }, most: chat.PAGE, before: .None }, .Chat(w_chat))
-    assert r.says("Polishing the Fresnel lens now.")
+    r.brings(.Card(worker_id), .Card(w_card))
+    r.brings(.Chat { thread: base.TextId { text: "t-h-worker" }, most: 80, before: .None }, .Chat(w_chat))
+    assert r.says("Polishing the Fresnel lens now.") && r.says("To: Rotate the lamps · run 1")
+
+    // Card details is one click away from the Work-like view in Home, and Close panel keeps the task view open.
+    r.press("Card details")
+    assert r.a.window.card.on == .Some(worker_id) && r.says("Card: Rotate the lamps")
+    r.press("Close panel")
+    assert r.a.window.card.on.is_none() && r.a.window.shows_home_task()
 
     // Clicking Back ("Back to graph") returns to Harbour's graph in the right panel and stays on Home.
     r.press("Back to graph")
-    assert r.a.window.side.on is .Home && r.a.window.shows_home_graph() && r.a.window.home_talk().is_none() && r.a.window.chats.thread.is_none()
+    assert r.a.window.side.on is .Home && r.a.window.shows_home_graph() && r.a.window.home.task.is_none() && r.a.window.home_talk().is_none() && r.a.window.chats.thread.is_none()
+
+    // External .Gone closes Home's task view even when Card details is closed; .Board refresh without the card also closes it.
+    r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
+    assert r.a.window.shows_home_task() && r.a.window.card.on.is_none()
+    r.came(.Unread { it: data.Unread { read: .Card(worker_id), why: data.Refused { why: "That card no longer exists.", kind: .Gone } } })
+    assert !r.a.window.shows_home_task() && r.a.window.home.task.is_none() && r.a.window.shows_home_graph()
+    r.press("Dismiss notification")
+    r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
+    assert r.a.window.shows_home_task()
+    let pruned = bpage.clone()
+    pruned.cards = []
+    r.brings(.Board(board_id), .Board(pruned))
+    assert !r.a.window.shows_home_task() && r.a.window.home.task.is_none() && r.a.window.shows_home_graph()
+    r.brings(.Board(board_id), .Board(bpage.clone()))
 
     // Home's embedded graph also reports Grab / Grabbing cursors and resets to Default when opening inline chat.
     r.hear(.Front { is: true })
@@ -403,7 +432,7 @@ test "Home PR view fetches PR images, decodes and displays them, opens them in P
     assert r.home_photo_asks(mut ids) == ["open $shot"]
 
     // Switching away from Home drops the GPU texture; coming back re-requests it.
-    r.goes(.Work)
+    r.goes(.Pulls)
     assert r.home_photo_asks(mut ids) == ["drop $first_id"]
     r.goes(.Home)
     assert r.home_photo_asks(mut ids) == ["read $shot"]
@@ -450,24 +479,188 @@ test "Home inspector subscribes to a card agent's chat transcript, decodes chat 
     assert shell.App.asks(mut r.a).any({ ask => ask is .DropPicture { id, .. } && id == pics[0].0 })
 }
 
-test "Home, Work, and Reviews switch via menu commands (⌘1-⌘3), Workshop split panes intercept ⌘1-⌘3, and Graph tab is gone" {
+test "Home and Reviews switch via menu commands (⌘1-⌘2), Workshop split panes intercept ⌘1-⌘2, and Work and Graph tabs are gone" {
     let r = homely()
     assert r.a.window.side.on is .Home
-    assert !r.says("Graph, button")
+    assert !r.says("Work, button") && !r.says("Graph, button")
 
-    r.hear(.Do { it: .Work })
-    assert r.a.window.side.on is .Work
     r.hear(.Do { it: .PullRequests })
     assert r.a.window.side.on is .Pulls
     r.hear(.Do { it: .Home })
     assert r.a.window.side.on is .Home
 
-    // In Workshop the menu's ⌘1 to ⌘3 choose among apps beside each other, and lead away when there is only one.
+    // In Workshop the menu's ⌘1 and ⌘2 choose among apps beside each other, and lead away when there is only one.
     r.press("Workshop")
     r.a.window.workshop.screen.split = true
-    r.hear(.Do { it: .Work })
+    r.hear(.Do { it: .PullRequests })
     assert r.a.window.side.on is .Workshop && r.a.window.workshop.screen.focused_pane == 1
     r.a.window.workshop.screen.split = false
-    r.hear(.Do { it: .Work })
-    assert r.a.window.side.on is .Work
+    r.hear(.Do { it: .PullRequests })
+    assert r.a.window.side.on is .Pulls
+}
+
+test "Home plan approval mounts the plan graph canvas WebView in Main, upgrades to a published canvas, and tears it down on switch" {
+    let r = homely()
+    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "mission-beds@1"
+
+    // Synthesized interactive clawban.diagram canvas is active in Home's WebView slot range.
+    let pages = shell.App.pages(r.a, Win.Main)
+    assert pages.len() == 1 && pages[0].slot >= HOME_PAGES && pages[0].slot < DRAWN_SLOT
+    let graph_html = shell.App.page_html(r.a, Win.Main, pages[0].slot)
+    assert graph_html.contains("clawban.diagram") && graph_html.contains("Lay the hoses") && shell.App.pages(r.a, Win.Quick).is_empty()
+
+    // When the mission has a published canvas, Home subscribes to Read.Canvas and displays its HTML.
+    let f = samples.flow()
+    let cid = base.TextId<base.of.Canvas> { text: "beds-canvas" }
+    f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
+    r.brings(.Missions(samples.beds_board()), .Missions(f.missions.clone()))
+    assert r.a.window.reads.contains(.Canvas { canvas: cid.clone(), minutes: 0 })
+    r.brings(.Canvas { canvas: cid.clone(), minutes: 0 }, .Canvas(data.CanvasPage {
+        canvas: data.Canvas { id: cid.clone(), title: "Garden flow", updated_at: samples.FLOW_NOW, version: 1 }
+        html: "<section>Garden Graph</section>"
+    }))
+    let pub = shell.App.pages(r.a, Win.Main)
+    assert pub.len() == 1 && shell.App.page_html(r.a, Win.Main, pub[0].slot).contains("<section>Garden Graph</section>")
+
+    // Selecting a non-plan item tears down the Home plan canvas WebView cleanly.
+    r.press("Which paint for the crane?")
+    assert r.a.window.home.screen.picked == "inbox-paint@1" && shell.App.pages(r.a, Win.Main).is_empty()
+}
+
+test "clicking Open on Home's synthesized plan graph opens Workbench with the same synthesized graph" {
+    let r = homely()
+    let f = samples.flow()
+    let mrow = f.missions.missions[0]
+    let pkey = data.plan_graph_key(mrow)
+    r.hear(.Home { what: .PlanPage(screens.page.CardIn { key: pkey, what: .Open }) })
+    // Arrives at the board with missions & board page -> Workbench opens automatically with the synthesized graph.
+    let board = samples.beds_board()
+    let bp = data.BoardPage {
+        board: data.Board {
+            id: board, name: "Garden", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            columns: [json.keep(data.Column { id: samples.id(0xC1), name: "Todo", role: .Todo })]
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-garden-cap" }, runtime: .Some(.T3) }))
+        }
+        cards: []
+    }
+    r.brings(.Board(board), .Board(bp))
+    r.brings(.Missions(board), .Missions(f.missions.clone()))
+    assert r.a.window.has_yard() && r.a.window.missions.screen.is_at_bench
+    assert r.says("Blueprint: Water the beds by themselves") && !r.says("No visual blueprint canvas yet")
+    let bench_html = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT + 1)
+    assert bench_html.contains("clawban.diagram") && bench_html.contains("Lay the hoses") && bench_html.contains("Set the timer")
+}
+
+test "Home Missions in Progress and nested sidebar missions jump straight to workbench or filtered board" {
+    let r = homely()
+    let board_id = samples.pier()
+    let mission_id = samples.id<base.of.Mission>(0xD1)
+    let f = samples.flow()
+    f.boards.boards[0].missions = [
+        data.BoardMission { id: mission_id, title: "Lighthouse sweep", phase: .Build, cards: 2, done: 1, stages: 2, merged: 1, working: true }
+    ]
+    r.brings(.Boards, .Boards(f.boards))
+    let mpage = data.MissionsPage {
+        missions: [data.MissionRow {
+            done: 1, cards: 2
+            mission: data.Mission {
+                id: mission_id, title: "Lighthouse sweep", goal: "Keep the light turning", phase: .Build
+                mate: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-m-mate" }, runtime: .Some(.T3) }))
+            }
+            stages: [
+                data.StageRow { tag: "S1", stands: .Merged, unblocked: true, stage: data.Stage { id: samples.id(0xD2), title: "S1", brief: "b1" } }
+                data.StageRow { tag: "S2", stands: .Working, unblocked: true, stage: data.Stage { id: samples.id(0xD3), title: "S2", brief: "b2" } }
+            ]
+        }]
+    }
+    let bpage = data.BoardPage {
+        board: data.Board {
+            id: board_id, name: "Harbour", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            columns: [json.keep(data.Column { id: samples.id(0x90), name: "Doing", role: .InProgress })]
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-m-cap" }, runtime: .Some(.T3) }))
+        }
+        cards: [
+            data.CardRow { id: samples.id(0xD4), board: board_id, column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Mission task", mission: .Some(mission_id) }
+            data.CardRow { id: samples.id(0xD5), board: board_id, column: samples.id(0x90), order: json.Order { value: 2.0 }, title: "Other task" }
+        ]
+    }
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.says("Missions in Progress") && r.says("Lighthouse sweep") && r.says("An agent is building")
+
+    // Clicking the mission row on Home opens its Shipping Yard workbench and highlights it in the sidebar.
+    r.hear(.Home { what: .Show(.MissionBench { board: board_id, mission: mission_id }) })
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
+    assert r.a.window.side.active_mission == .Some((board_id, mission_id))
+
+    // Going back to Home and clicking the secondary filter button opens the board in cards view filtered to that mission.
+    r.goes(.Home)
+    r.hear(.Home { what: .Show(.BoardMission { board: board_id, mission: mission_id }) })
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && !r.a.window.has_yard() && r.a.window.panel.left.filter_mission == .Some(mission_id)
+    assert r.a.window.cards.screen.board.cols[0].cards.len() == 1 && r.a.window.cards.screen.board.cols[0].cards[0].title == "Mission task"
+
+    // Clicking the nested mission directly in the sidebar opens its workbench in Shipping Yard.
+    r.hear(.Side { what: .Give(.Mission { board: board_id, mission: mission_id }) })
+    assert r.a.window.side.on == .Board(board_id) && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
+
+    // The Work-like view's mission jump shares `open_mission_bench` too (closing Try-It / restoring Workshop sidebar and opening workbench).
+    r.a.window.open_subject_on_board(board_id, .Mission { board: board_id, mission: mission_id })
+    assert r.a.window.shows_board_task()
+    r.a.window.tryit.full = true
+    r.a.window.workshop.return_ctx.retracted = true
+    r.a.window.workshop.return_ctx.restore_sidebar = true
+    r.a.window.side.hidden = true
+    r.hear(.Work { what: .Show(.Mission { board: board_id, mission: mission_id }) })
+    r.brings(.Board(board_id), .Board(bpage.clone()))
+    r.brings(.Missions(board_id), .Missions(mpage.clone()))
+    assert r.a.window.side.on == .Board(board_id) && !r.a.window.tryit.full && !r.a.window.side.hidden && r.a.window.has_yard() && r.a.window.panel.left.mission == .Some(mission_id)
+}
+
+test "Home's inline card chat shows Reset Loop & Resume when loop-paused and dispatches ResetLoop without leaving Home" {
+    let r = homely()
+    let board_id = samples.pier()
+    let worker_id = samples.id(0x73)
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(samples.FLOW_NOW), summary: .Some("PR #14 checks failing") }
+    r.press("Harbour, 1 agent working. Open graph in right panel")
+    let bpage = data.BoardPage {
+        board: data.Board {
+            id: board_id, name: "Harbour", created_at: samples.FLOW_NOW, sort_order: json.Order { value: 1.0 }
+            captain: .Some(json.keep(data.Coordinator { started_at: samples.FLOW_NOW, thread_id: base.TextId { text: "t-h-cap" }, runtime: .Some(.T3) }))
+        }
+        cards: [
+            data.CardRow { id: worker_id, board: board_id, column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Rotate the lamps", agent: .Some(.Failed), thread: .Some(base.TextId { text: "t-h-worker" }), can_chat: true, runtime: .Some(.T3), stuck: .Some(guard) },
+        ]
+    }
+    r.brings(.Board(board_id), .Board(bpage))
+    r.hear(.HomeGraph { what: .Open("card-${worker_id.text()}") })
+    // The card opens as Work has it, with the same strip over its chat.
+    assert r.a.window.side.on is .Home && r.a.window.home.task == .Some(.Card(worker_id))
+    assert r.says("Loop paused") && r.says("3x CI") && r.says("PR #14 checks failing") && r.says("Reset Loop & Resume")
+    let _ = r.commands()
+    r.press("Reset Loop & Resume")
+    let of_task = r.commands()
+    assert of_task.len() == 1 && of_task[0].1 == .Agent(.ResetLoop { card: worker_id }) && r.a.window.side.on is .Home
+    r.press("Reset Loop & Resume")
+    assert r.commands().is_empty()
+    r.came(.Ended { n: of_task[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+
+    // A T3 thread that belongs to the card opens as a chat in the graph's place.
+    r.press("Back to graph")
+    r.a.window.home.chat = .Some(HomeChat { board: board_id, thread: base.TextId { text: "t-h-worker" }, title: "Rotate the lamps", who: "T3 thread", place: "card ${worker_id.text()}", card: .Some(worker_id) })
+    r.hear(.Front { is: true })
+    assert r.a.window.side.on is .Home && r.a.window.home_talk().is_some()
+    assert r.says("Loop paused") && r.says("3x CI") && r.says("PR #14 checks failing") && r.says("Reset Loop & Resume")
+
+    let _ = r.commands()
+    r.press("Reset Loop & Resume")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.ResetLoop { card: worker_id })
+    // Busy until engine responds; duplicate press does nothing.
+    r.press("Reset Loop & Resume")
+    assert r.commands().is_empty()
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert r.a.window.home.resetting.is_none()
 }

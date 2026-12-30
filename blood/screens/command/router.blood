@@ -3,15 +3,13 @@ namespace screens.command
 
 /// What of a task shows.
 @derive(Copy, Eq) pub enum Pane { Task, Chat }
-/// What of Work shows.
-@derive(Copy, Eq) pub enum Filter { All, Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
 /// Time window for journal recap questions from the command bar or voice assistant.
 @derive(Copy, Eq) pub enum CatchUpRange { Last4h, Today, Yesterday }
 
 /// A place in the new flow. The window goes there, and Back leads to where the user was.
 @derive(Eq) pub enum FlowPlace {
     Home
-    Work(Filter)
+    Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
     Project(base.Id<base.of.Board>)
     Task(base.Id<base.of.Card>, Pane)
     /// A task's app, at that path of it. "" is its first page.
@@ -192,8 +190,8 @@ priv fn new_card_target() -> Target {
 fn title_of(item: data.ActionItem) -> str {
     match item.what {
         .Card { row, .. } => row.title.clone()
-        .Inbox(it) => it.summary.clone()
-        .Question { title, .. } | .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Seat { title, .. } | .Rerun { title, .. } | .Review { title, .. } => title.clone()
+        .Inbox { item: it, .. } => it.summary.clone()
+        .Question { title, .. } | .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Seat { title, .. } | .Rerun { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
     }
 }
 
@@ -201,21 +199,21 @@ fn title_of(item: data.ActionItem) -> str {
 fn Known.leads_to(k: Known, item: data.ActionItem) -> Option<FlowPlace> {
     match item.what {
         .Card { row, .. } => .Some(.Task(row.id, .Task))
-        .Inbox(it) => if it.card_id is .Some(card) { .Some(.Task(card, .Task)) } else { .Some(.Home) }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Some(.Work(.Mission { board: item.board_id?, mission }))
+        .Inbox { item: it, .. } => if it.card_id is .Some(card) { .Some(.Task(card, .Task)) } else { .Some(.Home) }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Some(.Mission { board: item.board_id?, mission })
         .Seat { seat, .. } => match seat {
-            .MissionMate(mission) => .Some(.Work(.Mission { board: item.board_id?, mission }))
+            .MissionMate(mission) => .Some(.Mission { board: item.board_id?, mission })
             _ => .Some(.Project(item.board_id?))
         }
         .Review { url, .. } => .Some(.Reviews(.Some(data.BarePrKey.of(url)?)))
+        .Gate { .. } => .Some(.Home)
     }
 }
 
 priv fn places() -> Vec<Target> {
     [
         Target { title: "Home", about: "What needs you", shortcut: "⌘1", icon: "house", leads: .Place(.Home) }
-        Target { title: "Work", about: "Every task and mission", shortcut: "⌘2", icon: "list.bullet", words: "tasks missions", leads: .Place(.Work(.All)) }
-        Target { title: "Reviews", about: "Pull requests", shortcut: "⌘3", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
+        Target { title: "Reviews", about: "Pull requests", shortcut: "⌘2", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
         Target { title: "Workshop", about: "Live apps and World Graph", icon: "play.rectangle", words: "world graph live", leads: .Place(.Workshop) }
         Target { title: "Settings", about: "How Clawban works and looks", icon: "gearshape", words: "preferences", leads: .Place(.Setting("")) }
         Target { title: "Replay Tour", about: "Four beats, one minute", icon: "play.circle", words: "getting started tutorial help", leads: .Place(.Tour) }
@@ -238,7 +236,7 @@ priv fn Known.targets(k: Known) -> Vec<Target> {
         for pull in row.pulls { if data.BarePrKey.of(pull.url) is .Some(key) { out.push(of_pull(pull, key)) } }
     }
     for (board, rows) in k.missions { for row in rows {
-        out.push(Target { title: row.mission.title.clone(), about: beside(k.name_of(board), "mission"), icon: "flag", leads: .Place(.Work(.Mission { board, mission: row.mission.id })) })
+        out.push(Target { title: row.mission.title.clone(), about: beside(k.name_of(board), "mission"), icon: "flag", leads: .Place(.Mission { board, mission: row.mission.id }) })
     } }
     for item in k.needs.items {
         if k.leads_to(item) is .Some(place) && !out.any({ one => one.leads == .Place(place.clone()) }) { out.push(Target { title: title_of(item), about: beside(item.board_name, "waits for you"), icon: "exclamationmark.circle", words: number_word(item), leads: .Place(place) }) }
@@ -341,14 +339,7 @@ fn Known.describe_opened(k: Known, place: FlowPlace, target_title: str = "") -> 
             if waiting == 0 { "Opened Home — nothing waiting for you." }
             else { "Opened Home — ${kit.counted(waiting, "item")} ${if waiting == 1 { "needs" } else { "need" }} you." }
         }
-        .Work(.All) => {
-            let active = [true for row in k.cards() if row.agent is .Some(st) && st.is_active()].len()
-            if active > 0 { return "Opened Work — ${kit.counted(active, "agent")} running." }
-            let open: u64 = 0
-            for b in k.boards.boards { if !b.completed && b.review.is_none() { open += b.open.to_u64() } }
-            if open > 0 { "Opened Work — ${kit.counted(open, "open task")}." } else { "Opened Work." }
-        }
-        .Work(.Mission { board, mission }) => {
+        .Mission { board, mission } => {
             let proj = k.name_of(board)
             for (bid, rows) in k.missions {
                 if bid != board { continue }

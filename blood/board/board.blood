@@ -23,6 +23,8 @@ pub enum Press {
     AutoMove
     /// Files its agent away, or brings it back.
     Settle
+    /// Clears a tripped loop circuit breaker and resumes automated steering.
+    ResetLoop
     /// It isn't the user's turn after all, or it is again.
     Dismiss
     /// Opens its branch's World in Workshop, or that beside its base's.
@@ -33,9 +35,10 @@ pub enum Press {
 @derive(Copy, Eq, Show)
 pub enum Session { New, T3, Rex }
 
-/// What the menus offer besides what is on the board: the other boards by id and name, and where agents run on this one, first the
+/// What the menus offer besides what is on the board: all of the board's columns (including those not drawn on the board),
+/// the Done column id for "Mark as Done", the other boards by id and name, and where agents run on this one, first the
 /// one it starts them in.
-pub struct Around { pub boards: Vec<(str, str)> = [], pub apps: Vec<str> = [] }
+pub struct Around { pub columns: Vec<MoveColumn> = [], pub done_column: Option<str> = .None, pub boards: Vec<(str, str)> = [], pub apps: Vec<str> = [] }
 
 /// What someone did, for whoever keeps the cards. The board shows moves, names, priorities, colours and collapsing at once;
 /// the rest waits for new cards through `show`.
@@ -549,6 +552,33 @@ priv fn Board.send(mut b: Board, held: Held, to: Slot, mut cmds: ui.Cmds<In>) {
     b.let_go(false, mut cmds)
 }
 
+/// Moves a card to a column that isn't drawn on the board (such as Done while it is hidden).
+priv fn Board.send_away(mut b: Board, at: Slot, dest: MoveColumn, mut cmds: ui.Cmds<In>) {
+    if !b.is_free() || !b.has_card(at) { return }
+    b.stop_editing(true)
+    if !b.has_card(at) { return }
+    let card = b.cols[at.col].cards[at.ix].clone()
+    if dest.done && b.parting.contains(card.id) { return }
+    b.end_flight(card.id)
+    b.asks.push(.Say { text: "Moved ${card.title} to ${dest.title}." })
+    b.outs.push(.Moved { card: card.id.clone(), column: dest.id.clone(), at: 0 })
+    if dest.done && b.moments {
+        b.mark(card.id.clone(), .Done)
+        if b.shows.view_of().any({ s => s.card == card.id }) {
+            if !b.parting.contains(card.id) { b.parting.push(card.id.clone()) }
+            return
+        }
+    }
+    b.parting.retain({ one => one != card.id })
+    b.shows.retain({ s => s.card != card.id })
+    let _ = b.cols[at.col].cards.try_remove(at.ix)
+    without(mut b.lanes[at.col].list, at.ix, 0.0)
+    b.lanes[at.col].seen = Seen {}
+    if at.ix < b.cols[at.col].cards.len() { cmds.focus(b.card_id(at)) }
+    else if b.cols[at.col].cards.len() > 0 { cmds.focus(b.card_id(Slot { col: at.col, ix: b.cols[at.col].cards.len() - 1 })) }
+    else { cmds.focus(b.header_id(at.col)) }
+}
+
 /// Remembers where a thing is and how large, from what was laid out last. It is the user's from here on.
 priv fn Board.size_up(mut b: Board, held: Held) {
     if !held.column { b.end_flight(b.id_of(held).clone()) }
@@ -837,7 +867,14 @@ priv fn Board.picked(mut b: Board, id: str, what: Pick, mut cmds: ui.Cmds<In>) {
         let last = b.cols[at.col].cards.len() - 1
         match what {
             .Rename => b.rename(.Card { at }, mut cmds)
-            .MoveTo { column } => if column_at(b.cols, column) is .Some(col) && col != at.col { b.send(Held { column: false, from: at }, Slot { col, ix: b.cols[col].cards.len() }, mut cmds) }
+            .MoveTo { column } => if column_at(b.cols, column) is .Some(col) {
+                if col != at.col {
+                    b.parting.retain({ one => one != id })
+                    b.send(Held { column: false, from: at }, Slot { col, ix: b.cols[col].cards.len() }, mut cmds)
+                }
+            } else if b.around.columns.find({ c => c.id == column }) is .Some(dest) {
+                b.send_away(at, dest, mut cmds)
+            }
             .Top => b.send(Held { column: false, from: at }, Slot { ix: 0, ..at }, mut cmds)
             .Bottom => b.send(Held { column: false, from: at }, Slot { ix: last, ..at }, mut cmds)
             .Rank { to } => {

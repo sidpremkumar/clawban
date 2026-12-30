@@ -17,6 +17,8 @@ namespace screens.board
     Labels { pull: str }
     /// Opens the menu that `Screen.menu` makes, at a point of the window.
     Menu { of: Of, x: f32, y: f32 }
+    /// The user wants the closed columns on show, or out of sight, on every board and from now on.
+    ShowDone { is: bool }
     /// For a screen reader.
     Say { text: str }
     /// For the box in which a card's title is typed.
@@ -42,15 +44,19 @@ namespace screens.board
     Delete(base.Id<base.of.Card>)
     /// The board shows all missions again.
     AllMissions
+    /// Filter this board down to one mission's cards (independent of Captain panel).
+    FilterMission(base.Id<base.of.Mission>)
+    /// Filter this board down to cards that belong to no mission.
+    FilterNoMission
     /// The board is no review board any more. It loses its queries by that, so the window asks the user first.
     EndReviews
     Inbox, Canvases, Sidebar, Review, NewSession, Captain, CaptainsCanvas, Yard, FindAgent, MissingTickets, LinkCanvas, Settings
 }
 
 /// What a menu is about.
-@derive(Copy, Eq) pub enum Of { Card(board.Slot), Move(board.Slot), Column(u64), Row(u64), Options, New }
+@derive(Copy, Eq) pub enum Of { Card(board.Slot), Move(board.Slot), Column(u64), Row(u64), Options, New, Mission }
 
-pub enum In { Board(board.In), Next(board.NextIn), List(board.ListIn), Tools(board.ToolIn), Option(board.OptionPick), New(board.NewPick), Colour(kit.ColourIn), Shut }
+pub enum In { Board(board.In), Next(board.NextIn), List(board.ListIn), Tools(board.ToolIn), Option(board.OptionPick), New(board.NewPick), Mission(board.MissionPick), Colour(kit.ColourIn), Shut }
 
 /// What the user wants of a new agent: nothing in particular.
 const FREELY: data.Start = data.Start { prompt: .None, runtime: .None, model: .None, rex: .None, base_branch: .None, branch: .None, worktree: .None }
@@ -69,6 +75,8 @@ pub struct Screen {
     pub runtime: data.Runtime = .T3
     /// The boards a card can move to, by id and name. This one may be among them.
     pub boards: Vec<(str, str)> = []
+    /// Open missions on this board, offered in the toolbar mission filter dropdown.
+    pub missions: Vec<data.MissionRow> = []
     pub board: board.Board, pub next: board.NextBar, pub list: board.List
     /// The window gives it the board's icon, and the sidebar's state.
     pub bar: board.Toolbar
@@ -99,6 +107,8 @@ struct Painting { column: str, custom: Option<str>, picker: kit.ColourPicker }
     Syncs(base.Id<base.of.Board>)
     /// The card's agent, or it is brought back.
     Settles(base.Id<base.of.Card>)
+    /// Clears the card's tripped loop circuit breaker.
+    Resets(base.Id<base.of.Card>)
     /// Changes the labels of that pull request.
     Labels(str)
     /// Makes a ticket for the card in Linear.
@@ -137,6 +147,12 @@ priv fn Screen.working_list(mut s: Screen) {
     if !s.wants_working || s.page.is_none() { return }
     s.wants_working = false
     if s.next.working > 0 { s.lists(.Some(.Working), "") }
+}
+
+/// What the user chose on this screen or on another one, or in the file: the next `show` draws it, also for a page that was here already.
+pub fn Screen.shows_done(mut s: Screen, is: bool) {
+    s.site.shows_done = is
+    s.seen = std.u64.MAX
 }
 
 /// Whether the board is ahead of its page. `again` would show what was before the user did something.
@@ -208,18 +224,26 @@ pub fn Screen.land(mut s: Screen, mut cmds: ui.Cmds<In>) {
 /// Shows the page again, as another minute or another theme wants.
 pub fn Screen.again(mut s: Screen, mut cmds: ui.Cmds<In>) {
     let .Some(page) = s.page else { return }
-    s.board.around = board.Around { boards: [one.clone() for one in s.boards if one.0 != page.board.id.text()], apps: s.apps() }
+    let all_columns: Vec<board.MoveColumn> = [board.MoveColumn { id: c.value.id.text(), title: c.value.name.clone(), done: c.value.role == .Done } for c in page.board.columns]
+    let done_column: Option<str> = if page.board.column_for(.Done) is .Some(i) { .Some(page.board.columns[i].value.id.text()) } else { .None }
+    s.board.around = board.Around { columns: all_columns, done_column, boards: [one.clone() for one in s.boards if one.0 != page.board.id.text()], apps: s.apps() }
     s.board.scale = s.site.theme.scaled(1.0)
     s.board.tint = s.site.look.status_colors
     s.board.loud = s.site.look.loud_working_cards
     s.board.moments = s.site.theme.traits.moments
-    s.board.sees_off(if s.board.moments && !s.site.shows_done { [row.id.text() for row in page.cards if role_of(page, row) is .Done] } else { [] })
+    s.board.sees_off(if s.board.moments { [row.id.text() for row in page.cards if is_hidden_done(page, row, s.site)] } else { [] })
     s.board.show(board.narrowed(s.with_settling(page, s.site), s.filter))
     fill_next(mut s.next, page, s.inbox, s.is_syncing(), s.site)
     // Its column may be gone, or hidden.
     if s.paints is .Some(p) && s.board.colour_id(p.column).is_none() { s.shut(mut cmds) }
     s.bar.title = page.board.name.clone()
     s.bar.tools = .Some(tools(page, s.captain_open))
+    s.bar.missions = [board.MissionChoice {
+        id: m.mission.id.text(), title: m.mission.title.clone(), phase: m.mission.phase_label()
+        cards: m.cards.to_u64(), done: m.done.to_u64(), open: m.mission.phase.is_open()
+    } for m in s.missions if m.mission.phase.is_open()]
+    s.bar.mission_filter = if s.site.mission is .Some(only) { .Only { id: only.mission.id.text() } } else if s.site.no_mission { .None } else { .All }
+    s.bar.unassigned_cards = page.cards.count { row => row.mission.is_none() && (s.site.shows_done || !is_closed(role_of(page, row))) }
     let asked = ui.Cmds.new<board.ListIn>()
     s.list.show(s.listed(), mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => In.List(move what) })) })
@@ -250,17 +274,23 @@ pub fn Screen.window_closes(mut s: Screen) {
 }
 pub fn Screen.window_opens(mut s: Screen) { if !s.is_ahead() { s.again(mut ui.Cmds.new<In>()) } }
 
-/// The agent of a card that is being settled can't be settled again meanwhile.
+/// The agent of a card that is being settled or reset can't be asked again meanwhile.
 fn Screen.with_settling(s: Screen, page: data.BoardPage, site: Site) -> Vec<board.Column> {
     let out = columns(page, site)
-    for one in s.going { if one.1 is .Settles(card) { for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == card.text() { out[i].cards[n].settling = true } } } } }
+    for one in s.going {
+        match one.1 {
+            .Settles(card) => for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == card.text() { out[i].cards[n].settling = true } } }
+            .Resets(card) => for i in 0..out.len() { for n in 0..out[i].cards.len() { if out[i].cards[n].id == card.text() { out[i].cards[n].resetting = true } } }
+            _ => ()
+        }
+    }
     out
 }
 
 /// What a list can show: all cards, whatever the board leaves out.
 fn Screen.listed(s: Screen) -> Vec<board.Column> {
     let .Some(page) = s.page else { return [] }
-    let all = s.with_settling(page, Site { shows_done: true, mission: .None, ..s.site.clone() })
+    let all = s.with_settling(page, Site { shows_done: true, mission: .None, no_mission: false, ..s.site.clone() })
     if s.about == "" { return all }
     [board.Column { cards: [card.clone() for card in c.cards if card.id == s.about], ..c.clone() } for c in all]
 }
@@ -298,7 +328,7 @@ pub fn Screen.show_card(mut s: Screen, card: base.Id<base.of.Card>, mut cmds: ui
     let .Some(page) = s.page else { return }
     let .Some(row) = s.row(id) else { return }
     if is_closed(role_of(page, row)) { s.site.shows_done = true }
-    if s.site.mission.is_some() { s.all_missions() }
+    if s.site.mission.is_some() || s.site.no_mission { s.all_missions() }
     s.filter = ""
     s.bar.clear()
     s.again(mut cmds)
@@ -339,7 +369,7 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
         s.awaits = .None
     } else if s.going.view_of().find_index({ one => one.0 == n }) is .Some(i) && s.going.try_remove(i) is .Some((_, what)) {
         match what {
-            .Syncs(_) | .Settles(_) => shows = true
+            .Syncs(_) | .Settles(_) | .Resets(_) => shows = true
             .Labels(url) => {
                 s.list.labelling.retain({ one => one != url })
                 // The board has them once GitHub was looked at again.
@@ -377,6 +407,7 @@ priv fn Screen.saves(mut s: Screen, command: data.Command) {
 
 priv fn Screen.all_missions(mut s: Screen) {
     s.site.mission = .None
+    s.site.no_mission = false
     s.list.close()
     s.outs.push(.Go(.AllMissions))
 }
@@ -393,6 +424,26 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             .Card => s.new_card(mut cmds)
             .Import { from } => s.outs.push(.Go(.Import(if from == "Rex" { .Rex } else { .T3 })))
             .Issue => s.outs.push(.Go(.ImportIssue(.None)))
+        }
+        .Mission(pick) => match pick {
+            .All => {
+                s.all_missions()
+                s.again(mut cmds)
+            }
+            .None => {
+                s.site.mission = .None
+                s.site.no_mission = true
+                s.list.close()
+                s.outs.push(.Go(.FilterNoMission))
+                s.again(mut cmds)
+            }
+            .Only { id } => if base.Id.parse<base.of.Mission>(id) is .Some(mid) {
+                s.site.no_mission = false
+                s.site.mission = s.missions.find({ m => m.mission.id == mid })
+                s.list.close()
+                s.outs.push(.Go(.FilterMission(mid)))
+                s.again(mut cmds)
+            }
         }
         .Colour(what) => s.chooses(move what, mut cmds)
         .Shut => s.shut(mut cmds)
@@ -518,6 +569,7 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
         .HandsOff => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetHandsOff { card: id, on: !row.hands_off })) }
         .Dismiss => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.DismissTurn { card: id, dismissed: !row.turn_dismissed })) }
         .Settle => if s.row(card) is .Some(row) { s.settles_it(id, !row.settled, mut cmds) }
+        .ResetLoop => if s.row(card) is .Some(row) && row.stuck.is_some() { s.resets_it(id, mut cmds) }
     }
 }
 
@@ -525,6 +577,13 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
 priv fn Screen.settles_it(mut s: Screen, card: base.Id<base.of.Card>, is: bool, mut cmds: ui.Cmds<In>) {
     if s.is_going(.Settles(card)) { return }
     s.going.push((s.asks(.Agent(.Settle { card, settled: is, remove_worktree: false })), .Settles(card)))
+    if !s.is_ahead() { s.again(mut cmds) }
+}
+
+/// Once, until it is known how that went.
+priv fn Screen.resets_it(mut s: Screen, card: base.Id<base.of.Card>, mut cmds: ui.Cmds<In>) {
+    if s.is_going(.Resets(card)) { return }
+    s.going.push((s.asks(.Agent(.ResetLoop { card })), .Resets(card)))
     if !s.is_ahead() { s.again(mut cmds) }
 }
 
@@ -553,6 +612,7 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
         match one {
             .Pressed { what: .Options, x, y } => s.outs.push(.Menu { of: .Options, x, y })
             .Pressed { what: .NewMore, x, y } => s.outs.push(.Menu { of: .New, x, y })
+            .Pressed { what: .MissionFilter, x, y } => s.outs.push(.Menu { of: .Mission, x, y })
             .Pressed { what: .Pulls, .. } => s.lists(.None, "")
             .Pressed { what, .. } => s.outs.push(.Go(match what {
                 .Sidebar => .Sidebar, .Review => .Review, .Captain => .Captain, .Yard => .Yard, .Inbox => .Inbox, .Canvases => .Canvases, .FindAgent => .FindAgent, _ => .NewSession
@@ -611,6 +671,7 @@ priv fn Screen.option(mut s: Screen, pick: board.OptionPick, mut cmds: ui.Cmds<I
     match pick {
         .ShowDone { is } => {
             s.site.shows_done = is
+            s.outs.push(.ShowDone { is })
             s.again(mut cmds)
         }
         .Sync => if !s.is_syncing() {
@@ -640,6 +701,7 @@ pub fn Screen.menu<Msg>(s: Screen, of: Of, send: |move In| -> Msg) -> shell.Menu
         .Row(row) => s.list.menu(row, { what => send(.List(what.clone())) })
         .New => board.new_menu(s.apps(), { what => send(.New(what.clone())) })
         .Options => s.options().menu({ what => send(.Option(what.clone())) })
+        .Mission => s.bar.mission_menu({ what => send(.Mission(what.clone())) })
     }
 }
 

@@ -316,7 +316,7 @@ def needs_page():
         m = row["mission"]
         if m["phase"] == "approve": items.append(one("plan:" + m["id"], "Approve", ago(45), {"Approve": {"mission": m["id"], "title": m["title"], "revision": m.get("planRevision") or 0, "amendment": None}}))
     for row in INBOX:
-        if row["item"]["kind"] != "fyi" and not row["item"].get("resolvedAt"): items.append(one("inbox:" + row["item"]["id"], "Decide" if row["item"]["kind"] == "decision" else "Unblock", row["item"]["createdAt"], {"Inbox": {"0": row["item"]}}))
+        if row["item"]["kind"] != "fyi" and not row["item"].get("resolvedAt"): items.append(one("inbox:" + row["item"]["id"], "Decide" if row["item"]["kind"] == "decision" else "Unblock", row["item"]["createdAt"], {"Inbox": {"item": row["item"]}}))
     for c in cards:
         if c["board"] == board_id(1) and c.get("needs"):
             items.append(one("card:" + c["id"], {"answer": "Unblock", "review": "Review", "look": "TryIt", "failed": "Fix"}[c["needs"]], c.get("waiting_since") or c.get("agent_since"), {"Card": {"row": c, "requests": []}}, c["needs"] == "answer"))
@@ -518,6 +518,9 @@ def page(read, more=()):
     if "Card" in read:
         row = next((c for c in cards if c["id"] == read["Card"]), None)
         return row and of("Card", card_page(row))
+    if isinstance(read, dict) and "Search" in read:
+        q = (read["Search"] or "").lower()
+        return of("Search", {"boards": [], "cards": [c for c in cards if c.get("agent") and (not q or q in c["title"].lower())], "plain": []})
     if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in (CANVASES if read["Canvases"]["board"] == board_id(1) else CANVASES[2:])] if MISSIONS else []})
     if "Canvas" in read:
         one = next((c for c in CANVASES if c["id"] == read["Canvas"]["canvas"]), None)

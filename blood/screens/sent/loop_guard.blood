@@ -1,0 +1,63 @@
+/// Shared loop-paused / stuck callout and compact chat strip drawers used by Card Detail, Home, Captain, Work, and Home inline chat.
+namespace screens.sent
+
+pub const RESET_LOOP_TIP: str = "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering (⌘⇧⏎)"
+pub const PAUSED_NOTE: str = "Automated steering and nudges are paused until reset, passing checks, or a human reply."
+
+pub struct LoopCalloutLook {
+    pub pad: f32 = 14.0
+    pub gap: f32 = 8.0
+    pub radius: f32 = kit.RADIUS_LG
+    pub primary: bool = true
+    pub busy: bool = false
+    pub disabled: bool = false
+    pub tip: str = RESET_LOOP_TIP
+}
+
+pub struct LoopStripLook {
+    pub pad: f32 = kit.SPACE_LG
+    pub busy: bool = false
+    pub disabled: bool = false
+    pub trouble: str = ""
+    pub tip: str = RESET_LOOP_TIP
+}
+
+/// Tinted callout card with badge, bounce count, failure summary, paused explanation, and Reset Loop & Resume button.
+/// The button sits directly under `key` as child `"reset"` so callers can target `key.child("reset").child("press")`.
+pub fn draw_loop_callout<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, guard: data.LoopGuard, look: LoopCalloutLook, t: kit.Theme, move on_reset: Msg) {
+    let paused = guard.paused_at.is_some()
+    let tone: kit.Tone = if paused { .Red } else { .Amber }
+    let tint = t.shade(tone)
+    let box_style = ui.Style { bg: .Some(t.laid(tint, 0.06)), border_w: 1.0, border: .Some(t.laid(tint, 0.28)), radius: look.radius }
+    v.col(key, ui.Box { w: .Fill, gap: look.gap, pad: ui.Insets.all(look.pad), style: v.style(box_style) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(tint), icon: guard.icon() }, t)
+            v.space()
+            v.text("count", kit.counted(guard.bounce_count.to_u64(), "bounce"), t.words(mut v, .Mono, .TextDim))
+        }
+        if guard.summary is .Some(why) && why != "" {
+            v.text_box("why", why, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+        }
+        if paused {
+            v.text_box("paused", PAUSED_NOTE, .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
+        }
+        kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: if look.primary { .Primary } else { .Plain }, icon: "arrow.counterclockwise", busy: look.busy, disabled: look.disabled, tip: look.tip.clone() }, t, on_reset.clone())
+    }
+}
+
+/// Compact top strip above an agent chat (Captain panel, Work task page, Home inline chat) with badge, summary, Reset Loop & Resume, and a bottom rule.
+/// The strip key is `"stuck"` and the button child key is `"reset"`.
+pub fn draw_loop_strip<Msg: std.Clone>(mut v: ui.View<Msg>, guard: data.LoopGuard, look: LoopStripLook, t: kit.Theme, move on_reset: Msg) {
+    let paused = guard.paused_at.is_some()
+    v.col("stuck", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.all(look.pad) }) { mut v =>
+        kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(t.shade(if paused { .Red } else { .Amber })) }, t)
+        if guard.summary is .Some(why) && why != "" {
+            v.text_box("why", why, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+        }
+        kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy: look.busy, disabled: look.disabled, tip: look.tip.clone() }, t, on_reset.clone())
+        if look.trouble != "" {
+            v.text_box("trouble", look.trouble, .Fill, .Hug, t.words(mut v, .Meta, .RedText))
+        }
+    }
+    kit.rule(mut v, "after-stuck", t)
+}

@@ -103,6 +103,8 @@ pub enum Msg {
     Again
     Now { at: base.Moment, zone: base.Span = base.Span { ms: 0 } }
     Front { is: bool }
+    /// OS sleep/wake or system clock-change signal forwarded to `clawban-engine`.
+    SystemWake { woke: bool, clock_changed: bool }
     Minute
     /// The last look at T3 Code's theme is a while ago.
     Theme
@@ -277,8 +279,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         }
         // The menu has these keys before a screen does, and Workshop's panes have the same ones.
         .Home => return if a.window.has_panes() { a.on_workshop(.FocusPane { index: 0 }, mut cmds) } else { a.goes(.Home, mut cmds) }
-        .Work => return if a.window.has_panes() { a.on_workshop(.FocusPane { index: 1 }, mut cmds) } else { a.goes(.Work(.All), mut cmds) }
-        .PullRequests => return if a.window.has_panes() { a.on_workshop(.FocusPane { index: 2 }, mut cmds) } else { a.goes(.Reviews(.None), mut cmds) }
+        .PullRequests => return if a.window.has_panes() { a.on_workshop(.FocusPane { index: 1 }, mut cmds) } else { a.goes(.Reviews(.None), mut cmds) }
         .ToggleShippingYard => return a.window.turn_yard()
         .Filter => return a.focus_filter(mut cmds)
         .SyncLinear => return a.sync(mut cmds)
@@ -342,10 +343,18 @@ impl shell.App<Win, Msg> for Mac {
         a.window.panel.room = size.w - a.window.side.wide()
         if a.window.has_cards() { a.window.cards.screen.board.sized(a.window.panel.room - a.window.beside_wide()) }
         a.window.workshop.screen.strip_w = if a.window.tryit.full { size.w } else { a.window.panel.room }
-        a.window.home.screen.width = a.window.panel.room
+        a.window.home.screen.width = a.window.panel.room - (if a.window.shows_home_task() && a.window.card.on.is_some() { a.window.beside_wide() } else { 0.0 })
         a.window.home.screen.prepare(a.theme, measure)
         a.window.home.graph.sized(a.window.home.screen.desk_room())
-        a.window.work.screen.sized(size.w, a.window.panel.room)
+        if a.window.shows_home_task() {
+            let room_w = a.window.home.screen.desk_room()
+            a.window.work.screen.split_at = HOME_WORK_SPLIT
+            a.window.work.screen.sized(room_w, room_w)
+        } else {
+            let room_w = a.window.panel.room - (if a.window.card.on.is_some() { a.window.beside_wide() } else { 0.0 })
+            a.window.work.screen.split_at = screens.work.SPLIT
+            a.window.work.screen.sized(if a.window.card.on.is_some() { room_w } else { size.w }, room_w)
+        }
         a.window.memory.screen.width = a.window.panel.room
         a.window.bridge.sized(a.window.panel.room)
         a.window.show_bench()
@@ -353,7 +362,12 @@ impl shell.App<Win, Msg> for Mac {
         let look = a.palette()
         a.window.bridge.pages.dress(look, a.theme.scaled(1.0))
         a.window.inbox.screen.pages.dress(look, a.theme.scaled(1.0))
+        a.window.home.screen.pages.dress(look, a.theme.scaled(1.0))
+        a.window.work.screen.pages.dress(look, a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
+        // A question in the chat has more of the panel than the missions over it, and what is said before it stays in view.
+        a.window.missions.screen.chat_asks = a.window.chats.thread is .Some(_) && a.window.chats.screen.talks[a.window.chats.screen.now].waits_for_user()
+        a.window.chats.screen.tallest = a.window.missions.screen.room * (if a.window.has_missions() { 0.28 } else { 0.45 })
         a.window.lay_drawn(look, a.theme)
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) } else { a.window.chats.screen.want_pictures() }
         a.window.lay_inbox(a.theme, measure, stops)
@@ -369,13 +383,19 @@ impl shell.App<Win, Msg> for Mac {
         }
     }
 
-    fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if !(win is .Main) || !a.window.is_open { [] } else if a.window.side.on is .Bridge { a.window.bridge.pages.web() } else {
+    fn pages(a: Self, win: Win) -> Vec<kit.WebPage> { if !(win is .Main) || !a.window.is_open { [] } else if a.window.side.on is .Bridge { a.window.bridge.pages.web() } else if a.window.side.on is .Home {
+        let out = if a.window.shows_home_task() { a.window.work.screen.pages.web() } else { a.window.home.screen.pages.web() }
+        if a.window.shows_drawn() { out.append_move(a.window.chats.pages.cards.web()) }
+        out
+    } else if a.window.shows_board_task() {
+        a.window.work.screen.pages.web()
+    } else {
         let out = a.window.pages()
         if a.window.shows_drawn() { out.append_move(a.window.chats.pages.cards.web()) }
         out
     } }
 
-    fn page_html(a: Self, _win: Win, slot: u32) -> str { if slot < INBOX_PAGES { a.window.bridge.pages.web_html(slot) } else if slot < CANVAS_SLOT { a.window.inbox.screen.pages.web_html(slot) } else if slot >= DRAWN_SLOT { a.window.chats.pages.cards.web_html(slot) } else { a.window.canvases.web_html(slot) } }
+    fn page_html(a: Self, _win: Win, slot: u32) -> str { if slot < INBOX_PAGES { a.window.bridge.pages.web_html(slot) } else if slot < CANVAS_SLOT { a.window.inbox.screen.pages.web_html(slot) } else if slot >= DRAWN_SLOT { a.window.chats.pages.cards.web_html(slot) } else if slot >= WORK_PAGES { a.window.work.screen.pages.web_html(slot) } else if slot >= HOME_PAGES { a.window.home.screen.pages.web_html(slot) } else { a.window.canvases.web_html(slot) } }
 
     fn cursor(a: Self, win: Win) -> shell.Cursor {
         if !(win is .Main) || !a.open || !a.window.is_front || a.window.sheets > 0 || a.window.command.bar.is_open() { return .Default }
@@ -443,7 +463,7 @@ impl shell.App<Win, Msg> for Mac {
             }
             .Side { what } => a.on_side(what.clone(), mut cmds)
             .Panel { what } => a.on_panel(what, mut cmds)
-            .Captain => a.window.panel.toggle()
+            .Captain => if a.window.shows_board_task() { a.window.close_board_task(); if !a.window.panel.in_yard() { a.window.panel.open(.Chat) } } else { a.window.panel.toggle() }
             .Home { what } => a.on_home(what, mut cmds)
             .HomeGraph { what } => a.on_home_graph(what.clone(), mut cmds)
             .HomeChat { what } => a.on_home_chat(what, mut cmds)
@@ -528,6 +548,9 @@ impl shell.App<Win, Msg> for Mac {
                 if is { a.window.voice_page_front() }
                 if !is { a.window.missions.screen.left_front() }
                 a.window.cards.front(is)
+            }
+            .SystemWake { woke, clock_changed } => {
+                a.window.orders.push(.Wake { woke, clock_changed })
             }
             .Now { at, zone } => {
                 a.window.side.now = at
@@ -657,6 +680,7 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => .Some(.Reopened)
             .Stepped { back } => .Some(.Do { it: if back { .Back } else { .Forward } })
             .Front { is } => .Some(.Front { is })
+            .SystemWake { woke, clock_changed } => .Some(.SystemWake { woke, clock_changed })
             .System { is } => .Some(.System { is })
             .Page { slot, it, .. } | .PageApart { slot, it } => .Some(.Page { slot, it: it.clone() })
             .Shot { slot, why } => .Some(.Shot { slot, why: why.clone() })

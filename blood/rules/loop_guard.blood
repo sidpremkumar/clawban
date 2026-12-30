@@ -103,7 +103,7 @@ priv fn tell_of_loop(agent: data.Agent, guard: data.LoopGuard, card: data.Card, 
     let name: str = if card.linear is .Some(link) { link.value.identifier.clone() } else { card.title.clone() }
     let detail: str = "Automated steering and nudges are paused for [Open in Clawban](clawban://card/${card.id.text()}) after **${guard.bounce_count}** distinct failed attempts (`${loop_name(guard.kind)}`)."
     if guard.summary is .Some(last) { detail.push("\n\nLatest failure: $last") }
-    detail.push("\n\nOpen the card to fix the blocker and click **Reset Loop & Resume** (or send with `reset_loop: true`).")
+    detail.push("\n\nFix the blocker and click **Reset Loop & Resume** (or send with `reset_loop: true`).")
     // From the card and the moment, as a command that sees many pull requests may need more new ids than it was given.
     let id: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: "loop-${base.first_chars(card.id.text(), 8)}-${at.ms / 1000}" }
     // Reviewed, so that it doesn't wait for the captain.

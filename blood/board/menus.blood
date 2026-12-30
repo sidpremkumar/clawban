@@ -12,6 +12,9 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     if !b.has_card(at) { return m }
     let card = b.cols[at.col].cards[at.ix]
     m.item("Rename", send(about(card.id, .Rename)))
+    if !(b.cols[at.col].done && !b.cols[at.col].canceled) {
+        if b.done_column() is .Some(done) { m.item("Mark as Done", send(about(card.id, .MoveTo { column: done }))) }
+    }
     m.begin("Move to")
     b.columns_for(mut m, at, send)
     m.line()
@@ -38,6 +41,7 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
         m.item("Open in ${card.app()}", send(press(card.id, .OpenApp)))
         if !card.in_rex { m.item("Switch Thread…", send(press(card.id, .Thread))) }
         if card.your_turn { m.item("Dismiss “Your Turn”", send(press(card.id, .Dismiss))) } else if card.dismissed { m.item("Restore “Your Turn”", send(press(card.id, .Dismiss))) }
+        if card.stuck != "" { m.item_if(!card.resetting, "Reset Loop & Resume", send(press(card.id, .ResetLoop))) }
         if card.settled is .Some(is) {
             m.item_if(!card.settling && (is || !card.agent.works()), if is { "Unsettle Thread" } else if card.in_rex { "Settle Pane" } else { "Settle Thread" }, send(press(card.id, .Settle)))
         }
@@ -63,9 +67,27 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     m
 }
 
+/// The columns a card can move to: all columns of the board when provided, else those on show.
+priv fn Board.move_columns(b: Board) -> Vec<MoveColumn> {
+    if !b.around.columns.is_empty() { return b.around.columns.clone() }
+    [MoveColumn { id: c.id.clone(), title: c.title.clone(), done: c.done && !c.canceled } for c in b.cols]
+}
+
+/// The column "Mark as Done" sends a card to: `around.done_column` when set, else the first Done column in `around.columns`,
+/// or in `cols` when `around.columns` is empty.
+priv fn Board.done_column(b: Board) -> Option<str> {
+    if b.around.done_column is .Some(id) { return .Some(id.clone()) }
+    if !b.around.columns.is_empty() {
+        return if b.around.columns.find({ c => c.done }) is .Some(c) { .Some(c.id.clone()) } else { .None }
+    }
+    if b.cols.find({ c => c.done && !c.canceled }) is .Some(c) { .Some(c.id.clone()) } else { .None }
+}
+
 /// The columns, of which the card is in one.
 priv fn Board.columns_for<Msg>(b: Board, mut m: shell.Menu<Msg>, at: Slot, send: |In| -> Msg) {
-    for c in b.cols { m.choice(c.title, send(about(b.cols[at.col].cards[at.ix].id, .MoveTo { column: c.id.clone() })), c.id == b.cols[at.col].id) }
+    let card = b.cols[at.col].cards[at.ix].id
+    let here = b.cols[at.col].id
+    for c in b.move_columns() { m.choice(c.title, send(about(card, .MoveTo { column: c.id.clone() })), c.id == here) }
 }
 
 /// The same alone, from the button on the card's face.

@@ -247,7 +247,16 @@ test "a caller hears of its own step in the answer, and another by a message" {
     m.questions.push(json.keep(data.Question { id: nil<base.of.Question>(), question: "Which edit wins?" }))
     w.set(m)
     assert w.does(mate(), .Answer { mission: mission_id(), question: nil<base.of.Question>(), answer: "The last" }) == ""
-    assert w.told() == "" && w.last.answer.notes[0].starts_with("[Clawban] Decision D2")
+    // The board's captain, who doesn't have the mission, hears it too, or it would ask the user the same again.
+    assert w.told().starts_with("captain: [Clawban] Decision D2") && w.told().contains("-> The last") && w.told().contains("don't ask the user the same again") && !w.told().contains("mate: ")
+    assert w.last.answer.notes[0].starts_with("[Clawban] Decision D2")
+    for by in [data.Caller.User, .Captain { board: board_id() }] {
+        let again: data.Mission = w.m()
+        again.questions = [json.keep(data.Question { id: nil<base.of.Question>(), question: "Which edit wins?" })]
+        w.set(again)
+        assert w.does(by, .Answer { mission: mission_id(), question: nil<base.of.Question>(), answer: "The last" }) == ""
+        assert w.told().contains("mate: [Clawban] Decision D") && w.told().contains("captain: ") == (by == .User)
+    }
     w.phase(.Approve)
     assert w.does(.User, .SendBack { mission: mission_id(), plan_revision: .None, note: .Some("Add an offline banner") }) == ""
     assert w.m().phase == .Planning && w.m().review_requested_at.is_none()

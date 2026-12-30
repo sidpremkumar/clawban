@@ -11,6 +11,10 @@ pub const WIDTH: f32 = 230.0
     /// For the engine.
     Do(data.BoardCommand)
     Show(On)
+    /// Open a mission's workbench in Shipping Yard.
+    Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    /// Open a board filtered down to this mission's cards.
+    FilterMission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
     Settings(base.Id<base.of.Board>)
     NewBoard
     /// A new board for one of Linear's projects, filled in, whose captain then starts.
@@ -35,11 +39,11 @@ pub const WIDTH: f32 = 230.0
 }
 
 /// What the window shows beside the sidebar, as far as its rows can say it.
-@derive(Copy, Eq) pub enum On { Nothing, Home, Work, Bridge, Pulls, Workshop, Board(base.Id<base.of.Board>) }
+@derive(Copy, Eq) pub enum On { Nothing, Home, Memory(base.Id<base.of.Board>), Bridge, Pulls, Workshop, Board(base.Id<base.of.Board>) }
 
 /// What a menu is about.
 @derive(Eq) pub enum Of {
-    New, Board(base.Id<base.of.Board>), Section(base.Id<base.of.Section>), Offer { project: str }
+    New, Board(base.Id<base.of.Board>), Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }, Section(base.Id<base.of.Section>), Offer { project: str }
 }
 
 /// What is asked over the window before it is done.
@@ -86,6 +90,8 @@ pub struct Sidebar {
     /// The id of the view `draw_beside` makes, if the window has one.
     pub beside: ui.Id = ui.Id.none()
     pub on: On = .Nothing
+    /// Mission currently open in Shipping Yard / mission workbench, highlighted under its board.
+    pub active_mission: Option<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = .None
     /// How much waits on the user: over all boards, and the reviews that are on none.
     pub waiting: u64 = 0
     pub unlinked: u64 = 0
@@ -237,6 +243,7 @@ fn Sidebar.row_id(s: Sidebar, key: str) -> ui.Id {
 /// The control of a row, by the row's key: what has the keyboard.
 pub fn Sidebar.press_id(s: Sidebar, key: str) -> ui.Id { s.row_id(key).child("press") }
 pub fn Sidebar.board_id(s: Sidebar, id: base.Id<base.of.Board>) -> ui.Id { s.press_id(board_key(id)) }
+pub fn Sidebar.mission_id(s: Sidebar, id: base.Id<base.of.Mission>) -> ui.Id { s.press_id(mission_key(id)) }
 pub fn Sidebar.section_id(s: Sidebar, id: base.Id<base.of.Section>) -> ui.Id { s.press_id(section_key(id)) }
 
 fn Sidebar.moving_id(s: Sidebar, what: Moving) -> ui.Id { match what { .Board(id) => s.board_id(id), .Section(id) => s.section_id(id) } }
@@ -246,7 +253,7 @@ fn Sidebar.name_id(s: Sidebar, id: base.Id<base.of.Board>) -> ui.Id { s.row_id(b
 fn Sidebar.sheet_id(s: Sidebar) -> ui.Id { kit.panel_id(s.over.child("question")) }
 
 fn Sidebar.of_id(s: Sidebar, of: Of) -> ui.Id {
-    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project") }
+    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Mission { mission, .. } => s.mission_id(mission), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project") }
 }
 
 /// Takes from a layout what the sidebar goes by. The main loop calls it after each, and for true lays out again.

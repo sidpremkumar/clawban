@@ -122,6 +122,8 @@ pub struct Owner {
     is_seen: bool = false
     /// In-memory Workshop supervision and world state (never saved to `clawban.bdb`).
     pub workshop: WorkshopState = WorkshopState {}
+    /// In-memory S3 workflow host for trial durable letters and `DurableDeferred` gates.
+    pub wf: WorkflowHost = WorkflowHost {}
     priv events: Vec<data.Event> = []
     /// How many events went before those in `events`.
     priv gone: u64 = 0
@@ -262,6 +264,7 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .Set { .. } | .Persona(_) | .Recheck { .. } | .T3 { .. } | .Look { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .SummarizePull { .. } | .FetchIcon { .. } => .Some(A_HAND)
         }
         .Journal(what) => match what { .MarkSeen { .. } => .Some(A_HAND) }
+        .Workflow(_) => .Some("Only your own press resolves a decision gate.")
         .Noticed(_) => .Some(A_HAND)
     }
 }
@@ -417,7 +420,7 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
 }
 
 /// [[Owner.commit]] without the sidebar, which [[Owner.act_all]] looks at once for all asks.
-priv fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.Workspace>>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> PutOutcome needs { Rules, Saves } {
+fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.Workspace>>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> PutOutcome needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return .Failed(why) }
     let has_wf: bool = !workflows.is_empty()
     let .Some(next) = move next_opt else {
@@ -563,6 +566,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
+        if command is .Workflow(_) { fail data.Refused { why: "A decision gate must be resolved by itself, never inside a batch." } }
         if command is .Noticed(.Fleeting(_)) {
             if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what looks outside for Clawban says that." } }
             // `act_all` takes them.
@@ -776,7 +780,7 @@ pub fn is_outside(command: data.Command) -> bool {
         .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what is .Sweep { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }
         .Noticed(what) => what is .PullsLabelled { .. }
-        .Mission(_) | .Inbox(_) => false
+        .Mission(_) | .Inbox(_) | .Workflow(_) => false
     }
 }
 

@@ -47,9 +47,9 @@ priv fn Seat.says(mut a: Seat) -> str {
 
 priv fn titles(s: Home) -> Vec<str> { [title.clone() for line in s.lines if line is .Heading { title, .. }] }
 
-test "Home opens directly in Triage with Needs You and Still Going, and no Catch-Up controls" {
+test "Home opens directly in Triage with Needs You, Missions in Progress, and Still Going, and no Catch-Up controls" {
     let a = triage()
-    assert titles(a.s) == ["Needs You", "Still Going"]
+    assert titles(a.s) == ["Needs You", "Missions in Progress", "Still Going"]
     assert a.s.says() == "4 things need you"
     let words = a.says()
     assert words.contains("4 things need you") && words.contains("Needs You") && words.contains("Still Going")
@@ -75,7 +75,7 @@ test "a blocked plan that nobody mends says why it waits, and is sent back where
     f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
     a.gets(f)
     for words in ["The review blocked this plan", "Send it back to be mended.", "Send it back"] { std.test.assert_eq(words, a.says().contains(words), true) }
-    assert !a.says().contains("Approve")
+    assert !a.says().contains("Approve plan") && !a.says().contains("Approve anyway")
     assert sent(a.does(.Do { key: "mission-beds@1", act: .KeepPlanning })) == [.Mission(.SendBack { mission: id, plan_revision: .Some(1), note: .None })]
 }
 
@@ -113,6 +113,41 @@ test "a decision and an agent's question are answered in their cards" {
     // An answer to a question that isn't on screen any more goes nowhere, and that is said.
     let late = a.does(.Form { key: "inbox-paint@1", ask: "older", what: .Pick { ix: 1 } })
     assert late.len() == 1 && late[0] is .Say { .. }
+}
+
+test "trial DurableDeferred gate shows Confirming state on click and explicit stale-generation copy + Refresh on race" {
+    let (a, f) = (triage(), samples.flow())
+    let gate = data.AttentionGate { board: samples.pier(), execution: "exec-s3", kind: .TrialDecision, generation: "g1", target: "gate-1" }
+    let item = data.ActionItem {
+        id: data.ActionId { subject: "gate:${gate.gate_id()}", generation: "g1" }
+        verb: .Decide, board_id: .Some(samples.pier()), board_name: "Pier", subject_id: gate.gate_id(), blocking: true
+        what: .Gate { gate: gate.clone(), title: "Approve S3 rollout?", summary: "Confirm trial gate" }
+    }
+    f.needs = data.NeedsYouPage.of([item], base.Moment { ms: NOW.ms })
+    a.gets(f)
+    assert a.says().contains("Approve S3 rollout?") && a.says().contains("Approve") && a.says().contains("Reject")
+    let key = "gate:${gate.gate_id()}@g1"
+    let outs = a.does(.Do { key: key.clone(), act: .Approve })
+    assert sent(outs) == [.Workflow(.ResolveGate { gate: gate.clone(), approved: true, note: .None })]
+    // In-flight click immediately disables button into "Confirming…" and rejects double-click.
+    assert a.says().contains(screens.sent.CONFIRMING.replace("…", "???")) && a.does(.Do { key: key.clone(), act: .Approve }).is_empty()
+    let .Some(n) = ordered(outs) else { assert false; return }
+    let handled = a.s.went(n, .Refused(data.Refused { why: "stale", kind: .Stale }))
+    assert handled && a.s.outs.any({ o => o is .Refresh })
+    assert a.says().contains(screens.sent.STALE_COPY.replace("…", "???"))
+}
+
+test "NeedsWork SendBack renders Keep planning copy without Approve" {
+    let (a, f) = (triage(), samples.flow())
+    let id: base.Id<base.of.Mission> = samples.id(0xE3)
+    let .Some(it) = f.needs.items.find({ one => one.id.subject == "mission-beds" }) else { assert false; return }
+    it.what = .SendBack { mission: id, title: "Raise the beds", revision: 2, blocked: false }
+    f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
+    a.gets(f)
+    // Another mission in progress may be at "Approve": what counts is that this one has no such button.
+    let words = a.says()
+    assert words.contains(data.PLAN_NEEDS_WORK) && words.contains(data.KEEP_PLANNING)
+    for button in ["Approve, button", "Approve plan", "Approve anyway"] { assert !words.contains(button) }
 }
 
 test "without an engine it keeps what it has and sends nothing" {
@@ -481,6 +516,244 @@ test "Forge Mark surface stays fixed-size with exact clear_seq across home-calm 
         checked += 1
     }
     assert checked == 7
+}
+
+test "plan approval on Home shows the visual canvas graph and concise summary instead of dumping stages and acceptance criteria" {
+    let f = samples.flow()
+    // Attach an acceptance criterion to verify it is NOT dumped as a "What to test" wall during plan approval.
+    f.missions.missions[0].mission.acceptance = [json.keep(data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Every bed waters automatically", proof_signal: "Run morning timer" })]
+    let a = seat_of(f)
+    assert a.s.is_split() && a.s.picked == "mission-beds@1"
+
+    let words = a.says()
+    // Shows summary, stage/wave pills, and the synthesized Plan graph canvas card.
+    assert words.contains("2 stages") && words.contains("2 waves")
+    assert words.contains("First a hose for each bed")
+    assert words.contains("Plan graph")
+    // Does NOT dump individual stage rows or acceptance criteria wall by default.
+    assert !words.contains("What to test")
+    assert !words.contains("Lay the hoses")
+    assert !words.contains("Every bed waters automatically")
+    // Synthesized WebView canvas embeds an interactive clawban.diagram spec with stage nodes, wave groups, and edge.
+    let pages = a.s.pages.web()
+    assert pages.len() == 1
+    let html = a.s.pages.web_html(pages[0].slot)
+    assert html.contains("clawban.diagram") && html.contains("Lay the hoses") && html.contains("Set the timer") && html.contains("Wave 1") && html.contains("Wave 2")
+
+    // Expanding the opt-in Details fold reveals stages and criteria on demand.
+    let _ = a.does(.Turn { key: "plan-details-mission-beds@1" })
+    let expanded = a.says()
+    assert expanded.contains("Lay the hoses") && expanded.contains("Every bed waters automatically")
+
+    // When a mission has a published canvas, Home subscribes to it, renders it in the canvas card, and falls back to the graph on error.
+    let cid = base.TextId<base.of.Canvas> { text: "beds-plan" }
+    f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
+    a.s.take_missions(samples.beds_board(), f.missions)
+    assert a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 }) && a.s.reads().contains(.Board(samples.beds_board()))
+    let canvas_page = data.CanvasPage {
+        canvas: data.Canvas { id: cid.clone(), title: "Irrigation blueprint", updated_at: NOW, version: 2 }
+        html: "<h1>Irrigation</h1><div id='g'></div>"
+    }
+    a.s.take(.Canvas(canvas_page))
+    let with_canvas = a.says()
+    assert with_canvas.contains("Irrigation blueprint")
+    let pub_pages = a.s.pages.web()
+    assert pub_pages.len() == 1 && a.s.pages.web_html(pub_pages[0].slot).contains("<h1>Irrigation</h1>")
+
+    // Clicking Open on the plan canvas card navigates to the mission.
+    let open_outs = a.does(.PlanPage(screens.page.CardIn { key: "canvas:beds-plan", what: .Open }))
+    assert open_outs.len() == 1 && open_outs[0] is .Show(.Mission { board, mission }) && board == samples.beds_board() && mission == samples.id(0xE3)
+
+    // If a published canvas fails to load, Home gracefully falls back to the synthesized stage graph.
+    a.s.canvas_failed(cid, "Canvas not found")
+    let fallback_pages = a.s.pages.web()
+    assert fallback_pages.len() == 1 && a.s.pages.web_html(fallback_pages[0].slot).contains("clawban.diagram")
+}
+
+test "what_to_test scopes mission acceptance criteria to cards and Continue waves, not Questions or Amendments" {
+    let f = samples.flow()
+    let mid = samples.id<base.of.Mission>(0xE3)
+    f.missions.missions[0].mission.acceptance = [
+        json.keep(data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Hoses reach every bed", proof_signal: "Check corners" })
+        json.keep(data.Acceptance { id: "AC-2", stage_tag: "S2", text: "Timer fires at 06:00", proof_signal: "Watch relay" })
+    ]
+    let a = seat_of(f)
+    let base_item = f.needs.items[0].clone()
+    let q_item = data.ActionItem { what: .Question { mission: mid, title: "Water the beds", question: data.Question { id: samples.id(0x88), question: "Which valve?" }, waiting: 1 }, ..base_item.clone() }
+    let amend_item = data.ActionItem { what: .Approve { mission: mid, title: "Water the beds", revision: 1, amendment: .Some(1) }, ..base_item.clone() }
+    let plan_item = data.ActionItem { what: .Approve { mission: mid, title: "Water the beds", revision: 1, amendment: .None }, ..base_item.clone() }
+    let sendback_item = data.ActionItem { what: .SendBack { mission: mid, title: "Water the beds", revision: 1 }, ..base_item.clone() }
+    let cont_item = data.ActionItem { what: .Continue { mission: mid, title: "Water the beds", wave: 2, stages: ["S2"] }, ..base_item.clone() }
+
+    assert a.s.what_to_test(q_item).is_empty()
+    assert a.s.what_to_test(amend_item).is_empty()
+    assert a.s.what_to_test(plan_item).is_empty()
+    assert a.s.what_to_test(sendback_item).is_empty()
+    let cont_checks = a.s.what_to_test(cont_item)
+    assert cont_checks.len() == 1 && cont_checks[0].text.contains("AC-2") && !cont_checks[0].text.contains("AC-1")
+}
+
+test "Home surfaces Missions in Progress with live status, workbench click, and filtered-board action" {
+    let f = samples.flow()
+    let m_build = samples.id<base.of.Mission>(0xA1)
+    let m_wait = samples.id<base.of.Mission>(0xA2)
+    let m_done = samples.id<base.of.Mission>(0xA3)
+    // Add a second board with an open mission in BoardRow.missions so Home discovers and reads it even without NeedsYou items.
+    f.boards.boards[0].missions = [
+        data.BoardMission { id: m_build, title: "Lighthouse sweep", phase: .Build, cards: 3, done: 1, stages: 3, merged: 1, working: true }
+        data.BoardMission { id: m_wait, title: "Harbour auth", phase: .Planning, needs_user: true }
+    ]
+    let a = Seat { s: Home.new(ui.key("window").child("home")), cmds: ui.Cmds.new<In>() }
+    a.s.look(NOW)
+    a.s.take(.Boards(f.boards.clone()))
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage {})))
+    assert a.s.reads().contains(.Missions(samples.pier()))
+    // Before MissionsPage arrives, BoardRow.missions already populates Missions in Progress with waiting-on-you first.
+    let initial = a.s.active_missions()
+    assert initial.len() == 2 && initial[0].id == m_wait && initial[0].needs_user && initial[1].id == m_build && initial[1].is_busy
+
+    // Once full MissionsPage arrives, live stage progress & question status replace summary fallbacks, and Done missions are hidden.
+    a.s.take_missions(samples.pier(), data.MissionsPage {
+        missions: [
+            data.MissionRow {
+                cards: 3, done: 1
+                mission: data.Mission { id: m_build, title: "Lighthouse sweep", goal: "Keep light turning", phase: .Build }
+                stages: [
+                    data.StageRow { tag: "S1", stands: .Merged, unblocked: true, stage: data.Stage { id: samples.id(0xB1), title: "S1", brief: "b1" } }
+                    data.StageRow { tag: "S2", stands: .Working, unblocked: true, stage: data.Stage { id: samples.id(0xB2), title: "S2", brief: "b2" } }
+                    data.StageRow { tag: "S3", stands: .NotStarted, unblocked: false, stage: data.Stage { id: samples.id(0xB3), title: "S3", brief: "b3" } }
+                ]
+            }
+            data.MissionRow {
+                cards: 0, done: 0
+                mission: data.Mission {
+                    id: m_wait, title: "Harbour auth", goal: "Add OAuth", phase: .Planning
+                    questions: [json.keep(data.Question { id: samples.id(0xB4), question: "PKCE?" })]
+                }
+            }
+            data.MissionRow {
+                cards: 1, done: 1
+                mission: data.Mission { id: m_done, title: "Already shipped", goal: "Done", phase: .Done }
+            }
+        ]
+    })
+    let live = a.s.active_missions()
+    assert live.len() == 2 && live[0].id == m_wait && live[0].status == "One decision is yours"
+    assert live[1].id == m_build && live[1].status == "An agent is building" && live[1].progress == "1/3 stages"
+    let words = a.says()
+    assert words.contains("Missions in Progress") && words.contains("Harbour auth") && words.contains("Lighthouse sweep") && !words.contains("Already shipped")
+
+    // Clicking the mission row opens its workbench; clicking its filter button opens the board filtered to it.
+    let bench_outs = a.does(.Show(.MissionBench { board: samples.pier(), mission: m_build }))
+    assert bench_outs.len() == 1 && bench_outs[0] is .Show(.MissionBench { board, mission }) && board == samples.pier() && mission == m_build
+    let board_outs = a.does(.Show(.BoardMission { board: samples.pier(), mission: m_build }))
+    assert board_outs.len() == 1 && board_outs[0] is .Show(.BoardMission { board, mission }) && board == samples.pier() && mission == m_build
+
+    // `row.in_review()` shows phase "Review" (not "Approve"), and draft/failing open PRs are not marked needs_user.
+    let m_review = samples.id<base.of.Mission>(0xA4)
+    let m_draft_pr = samples.id<base.of.Mission>(0xA5)
+    let m_ready_pr = samples.id<base.of.Mission>(0xA6)
+    let c_draft = samples.id<base.of.Card>(0xC1)
+    let c_ready = samples.id<base.of.Card>(0xC2)
+    f.boards.agents.push(data.CardRow {
+        id: c_draft, board: samples.pier(), column: samples.id(0x90), order: json.Order { value: 1.0 }, title: "Draft PR stage", mission: .Some(m_draft_pr)
+        pulls: [data.Pull { number: 11, url: "https://github.com/acme/harbour/pull/11", title: "WIP", state: .Open, draft: true, checks: .Failing, review: .None }]
+    })
+    f.boards.agents.push(data.CardRow {
+        id: c_ready, board: samples.pier(), column: samples.id(0x90), order: json.Order { value: 2.0 }, title: "Ready PR stage", mission: .Some(m_ready_pr)
+        pulls: [data.Pull { number: 12, url: "https://github.com/acme/harbour/pull/12", title: "Ready", state: .Open, draft: false, checks: .Passing, review: .None }]
+    })
+    a.s.take(.Boards(f.boards.clone()))
+    a.s.take_missions(samples.pier(), data.MissionsPage {
+        missions: [
+            data.MissionRow {
+                cards: 0, done: 0
+                mission: data.Mission { id: m_review, title: "Minion review", goal: "Review", phase: .Approve, review_requested_at: .Some(NOW) }
+                next: [.SendBack, .ApproveAnyway]
+            }
+            data.MissionRow {
+                cards: 1, done: 0
+                mission: data.Mission { id: m_draft_pr, title: "Draft PR mission", goal: "Draft", phase: .Build }
+                stages: [data.StageRow { tag: "S1", stands: .PrOpen, unblocked: true, stage: data.Stage { id: samples.id(0xB5), title: "S1", brief: "b", card_id: .Some(c_draft) } }]
+            }
+            data.MissionRow {
+                cards: 1, done: 0
+                mission: data.Mission { id: m_ready_pr, title: "Ready PR mission", goal: "Ready", phase: .Build }
+                stages: [data.StageRow { tag: "S1", stands: .PrOpen, unblocked: true, stage: data.Stage { id: samples.id(0xB6), title: "S1", brief: "b", card_id: .Some(c_ready) } }]
+            }
+        ]
+    })
+    let refined = a.s.active_missions()
+    let .Some(rev) = refined.find({ one => one.id == m_review }) else { assert false; return }
+    assert rev.phase_label == "Review" && rev.status == "The minion reviews the plan" && rev.is_busy && !rev.needs_user
+    let .Some(dpr) = refined.find({ one => one.id == m_draft_pr }) else { assert false; return }
+    assert dpr.status == "A pull request isn't ready yet" && !dpr.needs_user
+    let .Some(rpr) = refined.find({ one => one.id == m_ready_pr }) else { assert false; return }
+    assert rpr.status == "A pull request waits for you" && rpr.needs_user
+}
+
+test "a loop-paused card is reset directly from Home for both Inbox and Card items, in split and narrow Triage, and failed CI checks can rerun" {
+    let f = samples.flow()
+    let cid = samples.id(0x7C)
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW), summary: .Some("PR #99 checks failing (333cccc)") }
+    let pr_url = "https://github.com/acme/harbour/pull/99"
+    let run_url = "https://github.com/acme/harbour/actions/runs/77/job/456"
+    let stuck_row = data.CardRow {
+        id: cid, board: samples.pier(), column: samples.id(0x90), order: json.Order { value: 1.0 }
+        title: "Fix flaky CI", agent: .Some(.Failed), needs: .Some(.Failed), stuck: .Some(guard.clone())
+        pulls: [data.Pull { url: pr_url.clone(), number: 99, title: "Fix flaky CI", state: .Open, checks: .Failing, review: .None }]
+    }
+    f.boards.agents.push(stuck_row.clone())
+    let loop_inbox = data.InboxItem {
+        id: base.TextId { text: "loop-7c" }, kind: .Action, card_id: .Some(cid), created_at: NOW, reviewed_at: .Some(NOW)
+        summary: "Loop paused: Fix flaky CI — Loop paused · 3x CI"
+        detail: "Automated steering and nudges are paused after **3** distinct failed attempts (`ci_loop`)."
+    }
+    let loop_what: data.Waits = .Inbox { item: loop_inbox, stuck: .Some(guard) }
+    assert screens.sent.acts_of(loop_what) == [.ResetLoop]
+    assert screens.sent.command_of(.ResetLoop, loop_what) == .Some(.Agent(.ResetLoop { card: cid }))
+    f.needs.items.push(data.ActionItem {
+        id: data.ActionId { subject: "inbox:loop-7c", generation: "1" }, verb: .Unblock, board_id: .Some(samples.pier()), board_name: "Harbour"
+        subject_id: "loop-7c", blocking: true, waiting_since: .Some(NOW), what: loop_what
+    })
+
+    let a = seat_of(f)
+    let loop_key = "inbox:loop-7c@1"
+    let _ = a.does(.Select { key: loop_key.clone() })
+    a.s.take(.Pull(data.PullPage {
+        pull: data.Pull { url: pr_url.clone(), number: 99, title: "Fix flaky CI", state: .Open, checks: .Failing, review: .None, head: .Some("abc1234") }
+        checks: [data.PullCheck { name: "ios-tests", end: .Failed, url: .Some(run_url.clone()), required: true }]
+    }))
+    let desk_words = a.says()
+    assert desk_words.contains("Loop paused") && desk_words.contains("3x CI") && desk_words.contains("PR #99 checks failing (333cccc)") && desk_words.contains("Reset Loop & Resume") && desk_words.contains("Rerun Failed")
+
+    // Re-running a failed GitHub Actions check dispatches PullAct.RerunFailed from Home.
+    let rerun_outs = a.does(.RerunFailed { key: "rerun-77", pull: pr_url.clone(), check: run_url.clone() })
+    assert sent(rerun_outs) == [.Pull(.Act { pull: pr_url.clone(), act: .RerunFailed { check: run_url.clone() } })]
+    // Duplicate press while busy is ignored; completion clears busy and announces.
+    assert a.does(.RerunFailed { key: "rerun-77", pull: pr_url.clone(), check: run_url.clone() }).is_empty()
+    let .Some(rn) = ordered(rerun_outs) else { assert false; return }
+    assert !a.s.went(rn, .Done) && std.mem.replace(mut a.s.outs, []).any({ o => o is .Say { text } && text == "The failed jobs run again." })
+
+    // Resetting the loop from Home uses shared screens.sent.Act.ResetLoop and advances Triage selection; refusal brings it back with the error.
+    let reset_outs = a.does(.Do { key: loop_key.clone(), act: .ResetLoop })
+    assert sent(reset_outs) == [.Agent(.ResetLoop { card: cid })]
+    assert a.does(.Do { key: loop_key.clone(), act: .ResetLoop }).is_empty()
+    let .Some(n) = ordered(reset_outs) else { assert false; return }
+    assert a.s.went(n, .Refused(data.Refused { why: "Engine busy." })) && a.s.picked == loop_key && a.says().contains("Engine busy.")
+
+    // Narrow single-column mode also surfaces Reset Loop & Resume directly on the Needs-You card.
+    a.s.width = 640.0
+    let narrow_words = a.says()
+    assert narrow_words.contains("Loop paused") && narrow_words.contains("3x CI") && narrow_words.contains("Reset Loop & Resume")
+
+    // Direct stuck Card item (without an Inbox item) also shows Reset Loop & Resume via screens.sent.
+    let card_only = data.ActionItem {
+        id: data.ActionId { subject: "card:${cid.text()}", generation: "1" }, verb: .Fix, board_id: .Some(samples.pier()), board_name: "Harbour"
+        subject_id: cid.text(), blocking: true, waiting_since: .Some(NOW), what: .Card { row: stuck_row, requests: [] }
+    }
+    assert screens.sent.acts_of(card_only.what) == [.ResetLoop]
+    assert screens.sent.command_of(.ResetLoop, card_only.what) == .Some(.Agent(.ResetLoop { card: cid }))
 }
 
 test "a mission mate or captain prompt shows on Home, answers inline via Agent.Answer, and navigates to its chat" {

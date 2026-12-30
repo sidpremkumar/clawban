@@ -92,70 +92,26 @@ priv fn status_named(name: str) -> Option<str> {
 
 priv fn tone(from: std.json.Value) -> str { match word(from, "tone") { "good" => " t-good", "warn" => " t-warn", "bad" => " t-bad", "ask" => " t-ask", _ => "" } }
 
-/// A flow as the page's `clawban.diagram` takes it.
-@derive(std.Json) struct Diagram {
-    @std.Json(omit_empty: true) direction: Option<str> = .None
-    edges: Vec<Arrow> = []
-    @std.Json(omit_empty: true) height: Option<f64> = .None
-    @std.Json(omit_empty: true) legend: Map<str, str> = Map.new()
-    nodes: Vec<Shape> = []
-    @std.Json(omit_empty: true) steps: Vec<Stop> = []
-}
-@derive(std.Json) struct Shape {
-    /// The card it stands for, whose status it shows.
-    @std.Json(omit_empty: true) card: Option<str>
-    @std.Json(omit_empty: true) detail: Option<str>
-    @std.Json(omit_empty: true) group: Option<str>
-    id: str, label: str
-    @std.Json(omit_empty: true) status: Option<str>
-    @std.Json(omit_empty: true) sub: Option<str>
-}
-@derive(std.Json) struct Arrow {
-    @std.Json(omit_empty: true) dashed: Option<bool> = .None
-    from: str
-    @std.Json(omit_empty: true) label: Option<str> = .None
-    @std.Json(omit_empty: true) live: Option<bool> = .None
-    to: str
-}
-/// One step of a walkthrough: along an arrow, or to a node.
-@derive(std.Json) struct Stop {
-    @std.Json(omit_empty: true) from: Option<str> = .None
-    @std.Json(omit_empty: true) node: Option<str> = .None
-    @std.Json(omit_empty: true) payload: Option<str>
-    say: str
-    @std.Json(omit_empty: true) to: Option<str> = .None
-}
-
 /// The page draws it. A plain list of the arrows is under it for whoever can't run the script.
 priv fn flow(block: std.json.Value, at: u64) -> str fails { data.Refused } {
-    let diagram: Diagram = diagram_of(block)?
-    let list: str = ""
-    for arrow in diagram.edges {
-        let says: str = if arrow.label is .Some(label) { " (${escaped(label)})" } else { "" }
-        list.push("<li>${escaped(diagram.label(arrow.from))} → ${escaped(diagram.label(arrow.to))}$says</li>")
-    }
-    // Without a "<" nothing in it can end the script, and the other two end a line in older scripts.
-    let written: str = std.json.encode<Diagram>(diagram).replace("<", "\\u003c").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
-    let script: str = "(function(){var s=$written;if(window.clawban&&clawban.diagram)clawban.diagram('#nkf$at',s)})()"
-    "<figure class=\"nk-fig\"><div id=\"nkf$at\"><ul class=\"nk-flow-fallback\">$list</ul></div><script>$script</script>${tagged("figcaption", "figcaption", block, "caption")}</figure>"
+    let diagram: data.Diagram = diagram_of(block)?
+    data.diagram_figure_html(diagram, "nkf$at", cut(block, "caption") ?? "")
 }
 
-priv fn Diagram.label(diagram: Diagram, id: str) -> str { if diagram.nodes.find({ node => node.id == id }) is .Some(node) { node.label.clone() } else { id.clone() } }
-
 /// The node that stands under `key`, when it is there.
-priv fn Diagram.node(diagram: Diagram, from: std.json.Value, key: str) -> Option<str> {
+priv fn diagram_node(diagram: data.Diagram, from: std.json.Value, key: str) -> Option<str> {
     let id: str = cut(from, key)?
     if diagram.nodes.any({ node => node.id == id }) { .Some(id) } else { .None }
 }
-priv fn Diagram.arrow(diagram: Diagram, from: std.json.Value) -> Option<(str, str)> {
-    let (start, end): (str, str) = (diagram.node(from, "from")?, diagram.node(from, "to")?)
+priv fn diagram_arrow(diagram: data.Diagram, from: std.json.Value) -> Option<(str, str)> {
+    let (start, end): (str, str) = (diagram_node(diagram, from, "from")?, diagram_node(diagram, from, "to")?)
     if start == end { .None } else { .Some((start, end)) }
 }
 
-priv fn diagram_of(block: std.json.Value) -> Diagram fails { data.Refused } {
+priv fn diagram_of(block: std.json.Value) -> data.Diagram fails { data.Refused } {
     let nodes: Vec<std.json.Value> = json.objects_in(block, "nodes") ?? []
     if nodes.is_empty() { fail refused("A flow needs `nodes`: [{id, label}].") }
-    let out: Diagram = Diagram {}
+    let out: data.Diagram = data.Diagram {}
     for i in 0..std.num.min(nodes.len(), MOST_NODES) {
         let node: view std.json.Value = nodes[i]
         let label: Option<str> = cut(node, "label")
@@ -165,18 +121,18 @@ priv fn diagram_of(block: std.json.Value) -> Diagram fails { data.Refused } {
         if status.is_none() { status = status_named(word(node, "tone")) }
         let sub: Option<str> = cut(node, "note")
         if sub.is_none() { sub = cut(node, "sub") }
-        out.nodes.push(Shape { card: cut(node, "card"), detail: cut(node, "detail", DETAIL), group: cut(node, "group"), label: label ?? id.clone(), id, status, sub })
+        out.nodes.push(data.DiagramNode { card: cut(node, "card"), detail: cut(node, "detail", DETAIL), group: cut(node, "group"), label: label ?? id.clone(), id, status, sub })
     }
     for edge in json.objects_in(block, "edges") ?? [] {
-        let .Some((from, to)) = out.arrow(edge) else { continue }
-        out.edges.push(Arrow { dashed: is_on(edge, "dashed"), from, label: cut(edge, "label"), live: is_on(edge, "live"), to })
+        let .Some((from, to)) = diagram_arrow(out, edge) else { continue }
+        out.edges.push(data.DiagramEdge { dashed: is_on(edge, "dashed"), from, label: cut(edge, "label"), live: is_on(edge, "live"), to })
     }
     let hops: Vec<std.json.Value> = json.objects_in(block, "steps") ?? []
     for i in 0..std.num.min(hops.len(), MOST_HOPS) {
         let .Some(say) = cut(hops[i], "say", SAID) else { continue }
         let payload: Option<str> = cut(hops[i], "payload", SAID)
-        if out.arrow(hops[i]) is .Some((from, to)) { out.steps.push(Stop { from: .Some(from), payload, say, to: .Some(to) }) }
-        else if out.node(hops[i], "node") is .Some(node) { out.steps.push(Stop { node: .Some(node), payload, say }) }
+        if diagram_arrow(out, hops[i]) is .Some((from, to)) { out.steps.push(data.DiagramStep { from: .Some(from), payload, say, to: .Some(to) }) }
+        else if diagram_node(out, hops[i], "node") is .Some(node) { out.steps.push(data.DiagramStep { node: .Some(node), payload, say }) }
     }
     if json.object_in(block, "legend") is .Some(legend) && legend is .Object { keys, .. } {
         for i in 0..keys.len() { if status_named(keys[i]).is_some() && cut(legend, keys[i], LEGEND) is .Some(means) { out.legend.insert(keys[i].clone(), means) } }

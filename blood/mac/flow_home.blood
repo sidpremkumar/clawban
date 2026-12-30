@@ -3,9 +3,11 @@ namespace mac
 
 /// Max decoded pixels for an image shown in Home's inspector desk (crisp 2x Retina up to ~640×400pt).
 const HOME_PR_PHOTO: (u32, u32) = (1280, 800)
+/// First WebView slot reserved for Home's embedded mission plan canvas cards (between CANVAS_SLOT and DRAWN_SLOT).
+const HOME_PAGES: u32 = 1_200_000
 
 /// Header actions on Home's right-hand Still Going panel (board topology graph or inline agent chat).
-@derive(Copy, Eq) pub enum HomeChatIn { Back, Close, OpenBoard, OpenFull }
+@derive(Copy, Eq) pub enum HomeChatIn { Back, Close, OpenBoard, OpenFull, ResetLoop }
 
 /// Live agent chat opened inline inside Home's right panel from a clicked graph node.
 @derive(Eq) struct HomeChat {
@@ -30,12 +32,16 @@ struct AtHome {
     refreshes: Vec<u64> = []
     /// Live agent chat opened inline inside Home's right panel from a clicked graph node.
     chat: Option<HomeChat> = .None
+    /// Card or mission focused in the Work-like view inside Home's right panel from a clicked graph node.
+    task: Option<screens.work.Subject> = .None
+    /// In-flight `ResetLoop` command triggered from Home's inline agent chat `(cmd_n, card_id)`.
+    resetting: Option<(u64, base.Id<base.of.Card>)> = .None
     /// Cached PR images on Home currently requested from the shell, by shell picture id.
     pictures: Vec<(u64, str)> = []
 }
 
 fn AtHome.new(at: ui.Id) -> AtHome {
-    let screen = screens.home.Home.new(at.child("rest").child("middle").child("home").child("all"))
+    let screen = screens.home.Home.new(at.child("rest").child("middle").child("home").child("all"), HOME_PAGES)
     let graph = screens.graph.Graph.new(
         screen.desk_id().child("going").child("graph").child("all"),
         ui.key("mac").child("home_graph_over").child("all"),
@@ -44,22 +50,32 @@ fn AtHome.new(at: ui.Id) -> AtHome {
     AtHome { screen, graph }
 }
 
-/// True while Home is showing an embedded board graph in its right panel (not an inline chat).
+/// True while Home is showing an embedded board graph in its right panel (not an inline chat or task view).
 fn Window.shows_home_graph(w: Window) -> bool {
-    w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() && w.home.chat.is_none()
+    w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() && w.home.chat.is_none() && w.home.task.is_none()
 }
 
 /// The live agent chat open inline in Home's right panel, if any.
 fn Window.home_talk(w: Window) -> Option<HomeChat> {
-    if w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() { w.home.chat.clone() } else { .None }
+    if w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() && w.home.task.is_none() { w.home.chat.clone() } else { .None }
+}
+
+/// The live card row for Home's inline agent chat, if it belongs to a card.
+fn Window.home_chat_card(w: Window, hc: HomeChat) -> Option<data.CardRow> {
+    let cid = hc.card?
+    if w.home.graph.board_page(hc.board) is .Some(bp) && bp.cards.find({ c => c.id == cid }) is .Some(row) {
+        return .Some(row)
+    }
+    w.boards.agents.find({ c => c.id == cid })
 }
 
 /// View id where Home's inline chat mounts `talk` and `foot`.
 fn Window.home_chat_room(w: Window) -> ui.Id { w.home.screen.desk_id().child("going").child("chat").child("room") }
 
-/// Resets Home to its default Triage landing state (closing Still Going graph/chat, PR diff, and notification banner).
+/// Resets Home to its default Triage landing state (closing Still Going graph/chat/task, PR diff, and notification banner).
 fn Window.land_home(mut w: Window) {
     w.home.chat = .None
+    w.close_home_task()
     w.landed = .None
     w.home.screen.land()
 }
@@ -81,6 +97,7 @@ fn Mac.heed_home(mut a: Mac, _msg: Msg, _was: sidebar.On, mut cmds: ui.Cmds<Msg>
             .Show(place) => a.window.leaves_home(place)
             .InspectGoing { board } => {
                 a.window.home.chat = .None
+                a.window.close_home_task()
                 a.window.home.graph.selected = .None
                 a.window.home.graph.hovered = .None
                 a.window.home.graph.on(.SelectProject(.Some(board)), mut ui.Cmds.new<screens.graph.In>())
@@ -98,17 +115,24 @@ fn Mac.heed_home(mut a: Mac, _msg: Msg, _was: sidebar.On, mut cmds: ui.Cmds<Msg>
                 a.window.home.pictures.retain({ one => one.1 != path })
             }
             .OpenPhoto { path } => a.window.chats.asks.push(.OpenMedia { path: path.clone() })
+            .Refresh => { let _ = a.window.asks_anew(.NeedsYou) }
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
         }
     }
+    let home_board: Option<data.BoardPage> = if a.window.home.screen.selected_plan_board() is .Some(bid) { a.window.home.graph.board_page(bid) } else { .None }
+    a.window.home.screen.pages.on_board(home_board, a.window.side.now, a.window.cards.zone)
+    let home_outs = std.mem.replace(mut a.window.home.screen.pages.outs, [])
+    a.window.home.screen.pages.outs = a.window.heed_page_outs(home_outs)
     if a.window.home.screen.picked_going is .Some(bid) {
         if a.window.home.graph.project != .Some(bid) {
             a.window.home.chat = .None
+            a.window.close_home_task()
             a.window.home.graph.on(.SelectProject(.Some(bid)), mut ui.Cmds.new<screens.graph.In>())
         }
         if a.window.home.chat is .Some(hc) && hc.board != bid { a.window.home.chat = .None }
     } else {
         a.window.home.chat = .None
+        if a.window.home.task.is_some() { a.window.close_home_task() }
         if a.window.home.graph.project.is_some() {
             a.window.home.graph.on(.SelectProject(.None), mut ui.Cmds.new<screens.graph.In>())
         }
@@ -181,19 +205,10 @@ priv fn Window.opens_from_home_graph(mut w: Window, target: screens.graph.NodeTa
                 bp.cards.find({ c => c.id == card })
             } else { .None }
             let row = if found.is_some() { found } else { w.boards.agents.find({ c => c.id == card }) }
-            if row is .Some(c) && c.thread is .Some(thread) {
-                let runs_in = c.runtime ?? .T3
-                let folder: Option<str> = if w.home.graph.board_page(board) is .Some(bp) { folder_of(bp.board, runs_in, true) } else { .None }
-                if c.finished_at.is_some() { w.sees(card) }
-                w.home.chat = .Some(HomeChat {
-                    board, thread: thread.clone(), title: c.title.clone(), who: "The agent"
-                    place: "card ${card.text()}", folder, runtime: runs_in, card: .Some(card)
-                })
-            } else {
-                w.heads(.Some(.Card(card)), .Some(.Agent(card)))
-            }
+            if row is .Some(c) && c.finished_at.is_some() { w.sees(card) }
+            w.open_home_task(board, .Card(card))
         }
-        .CardDetail { card, .. } => w.heads(.Some(.Card(card)))
+        .CardDetail { board, card } => w.open_home_task(board, .Card(card))
         .Thread { thread, linked_card, .. } => {
             let board_opt: Option<base.Id<base.of.Board>> = if w.home.screen.picked_going.is_some() {
                 w.home.screen.picked_going
@@ -220,7 +235,12 @@ priv fn Window.leaves_home(mut w: Window, place: screens.home.Place) {
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
         .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
-        .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+        .Mission { board, mission } => {
+            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+            w.missions.to_bench = true
+        }
+        .MissionBench { board, mission } => w.open_mission_bench(board, mission)
+        .BoardMission { board, mission } => w.open_board_mission(board, mission)
         .Seat { board, seat } => match seat {
             .Captain => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
             .Minion => w.heads(.Some(.Board(board)), .Some(.Tab(.Minion)))
@@ -328,6 +348,13 @@ fn Mac.on_home_chat(mut a: Mac, what: HomeChatIn, mut cmds: ui.Cmds<Msg>) {
                 a.window.show_thread(hc.thread)
             }
         }
+        .ResetLoop => if a.window.home.chat is .Some(hc) && hc.card is .Some(card) {
+            if a.window.home.resetting is .Some((_, busy_card)) && busy_card == card { return }
+            a.window.act(.Agent(.ResetLoop { card }))
+            let n = a.window.count
+            a.window.home.resetting = .Some((n, card))
+            a.window.owes(.HomeChat, n)
+        }
     }
 }
 
@@ -342,22 +369,32 @@ fn Window.home_takes(mut w: Window, came: Came) {
     match came {
         .Page { it } => {
             w.home.graph.take(it.read, it.page)
+            if it.page is .Board(page) { w.home_board_prunes_task(page) }
             if it.page is .Missions(page) { if it.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
             // An inbox of one board isn't all of them.
             if it.page is .Inbox(_) && it.read != .Inbox(.None) { return }
             if it.page is .Chat(_) && !(it.read is .Chat { before: .None, .. }) { return }
             w.home.screen.take(it.page)
         }
-        .Unread { it } => { let _ = w.home.graph.misses(it.read, in_one(refusal(it.why))) }
+        .Unread { it } => {
+            if it.read is .Canvas { canvas, .. } {
+                w.home.screen.canvas_failed(canvas, "${it.why.why} ${it.why.quoted}".trim().clone())
+            }
+            let _ = w.home.graph.misses(it.read, in_one(refusal(it.why)))
+        }
         .Fresh { n, it } => {
             if w.home.refreshes.contains(n) {
                 w.home.refreshes.retain({ one => one != n })
                 match it {
-                    .Ok(held) => w.home.graph.take(held.read, held.page)
+                    .Ok(held) => {
+                        w.home.graph.take(held.read, held.page)
+                        if held.page is .Board(page) { w.home_board_prunes_task(page) }
+                    }
                     .Err(why) => { let _ = w.home.graph.misses(.Importable { from: .Threads { project: .None }, board: .None }, in_one(refusal(why))) }
                 }
             }
             if it is .Ok(held) {
+                if held.page is .Board(page) { w.home_board_prunes_task(page) }
                 if held.page is .Missions(page) { if held.read is .Missions(board) { w.home.screen.take_missions(board, page) }; return }
                 if held.page is .Inbox(_) && held.read != .Inbox(.None) { return }
                 if held.page is .Chat(_) && !(held.read is .Chat { before: .None, .. }) { return }
@@ -365,6 +402,14 @@ fn Window.home_takes(mut w: Window, came: Came) {
             }
         }
         _ => ()
+    }
+}
+
+priv fn Window.home_board_prunes_task(mut w: Window, page: data.BoardPage) {
+    if w.home.task is .Some(.Card(cid))
+        && (w.home.screen.picked_going == .Some(page.board.id) || w.work.screen.project == .Some(page.board.id))
+        && !page.cards.any({ c => c.id == cid }) {
+        w.close_home_task()
     }
 }
 
@@ -381,6 +426,10 @@ priv fn draw_home_going(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     let board_name = w.home.graph.board_name(board)
     let title = if board_name != "" { board_name.clone() } else { "Board" }
     v.col("going", ui.Box.fill()) { mut v =>
+        if w.home.task.is_some() {
+            draw_work_task(w, t, mut v)
+            return
+        }
         if w.home.chat is .Some(hc) {
             v.col("chat", ui.Box.fill()) { mut v =>
                 v.describe(0, "${hc.title} chat")
@@ -396,6 +445,11 @@ priv fn draw_home_going(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                     kit.icon_button(mut v, "close", "Close right panel", "xmark", kit.ButtonLook { tip: "Close panel" }, t, .HomeChat { what: .Close })
                 }
                 kit.rule(mut v, "rule", t)
+                if w.home_chat_card(hc) is .Some(row) && row.stuck is .Some(guard) {
+                    let busy = w.home.resetting is .Some((_, busy_card)) && busy_card == row.id
+                    v.key(.Enter, ui.Mods { cmd: true, shift: true }, .HomeChat { what: .ResetLoop })
+                    screens.sent.draw_loop_strip(mut v, guard, screens.sent.LoopStripLook { busy, disabled: busy || w.home.screen.apart != "" }, t, .HomeChat { what: .ResetLoop })
+                }
                 v.col("room", ui.Box.fill()) { mut v => draw_room(mut v, w, t) }
             }
             return
@@ -407,7 +461,7 @@ priv fn draw_home_going(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             }
             v.col("lead", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                 kit.one_line(mut v, "title", title, t.strong(mut v, .Body, .Text))
-                kit.one_line(mut v, "sub", "Agent Topology · click a node to open its chat", t.words(mut v, .Meta, .TextFaint))
+                kit.one_line(mut v, "sub", "Agent Topology · click a card or agent to open it", t.words(mut v, .Meta, .TextFaint))
             }
             kit.button(mut v, "open-board", "Open board", kit.ButtonLook { kind: .Bare, icon: "arrow.up.forward.square", tip: "Open $title board" }, t, .HomeChat { what: .OpenBoard })
             kit.icon_button(mut v, "close", "Close graph", "xmark", kit.ButtonLook { tip: "Close graph" }, t, .HomeChat { what: .Close })

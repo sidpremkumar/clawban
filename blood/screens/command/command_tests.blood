@@ -24,7 +24,7 @@ priv fn pull(n: u64, repo: str, title: str, head: Option<str>) -> data.Pull { da
 priv fn remembers(id: str, kind: data.MemoryKind, text: str, evidence: Option<data.EvidenceRef> = .None) -> data.MemoryEntry { data.MemoryEntry { id: id.clone(), kind, at: NOW, text: text.clone(), evidence: evidence.clone() } }
 priv fn ferry() -> base.Id<base.of.Card> { samples.id(0x72) }
 priv fn lamps() -> base.Id<base.of.Card> { samples.id(0x73) }
-priv fn beds() -> FlowPlace { .Work(.Mission { board: samples.beds_board(), mission: samples.id(0xE3) }) }
+priv fn beds() -> FlowPlace { .Mission { board: samples.beds_board(), mission: samples.id(0xE3) } }
 priv fn key(url: str) -> data.BarePrKey { data.BarePrKey.of(url) ?? data.BarePrKey { host: "", repo: "", number: 0 } }
 
 /// Harbour is in view. What other people wrote in it would like the bar to do things.
@@ -111,7 +111,7 @@ enum Want {
 priv fn cases() -> Vec<(str, Want)> {
     [
         // Go.
-        ("home", .At(.Home)), ("work", .At(.Work(.All))), ("go to reviews", .At(.Reviews(.None))), ("Settings", .At(.Setting(""))), ("harbour", .At(.Project(samples.pier())))
+        ("home", .At(.Home)), ("workshop", .At(.Workshop)), ("go to reviews", .At(.Reviews(.None))), ("Settings", .At(.Setting(""))), ("harbour", .At(.Project(samples.pier())))
         ("open Garden", .At(.Project(samples.beds_board()))), ("moor the ferry", .At(.Task(ferry(), .Task))), ("moor", .At(.Task(ferry(), .Task))), ("lamps", .At(.Task(lamps(), .Task))), ("chat moor the ferry", .At(.Task(ferry(), .Chat)))
         ("try rotate the lamps", .At(.Live(lamps(), ""))), ("water", .At(beds())), ("pr 84", .At(.Reviews(.Some(key(PULL_84))))), ("#38", .At(.Reviews(.Some(key("https://github.com/acme/garden/pull/38"))))), ("knows garden", .At(.Memory(samples.beds_board())))
         ("Hárbour", .At(.Project(samples.pier()))), ("the", .Which(5)), ("12", .Which(2)), ("zebra", .Nowhere)

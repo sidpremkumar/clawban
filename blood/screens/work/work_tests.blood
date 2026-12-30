@@ -286,6 +286,36 @@ test "a mission opens at its plan, where it is approved with the revision on scr
     assert b.does(.Do { act: .KeepPlanning, seen: .Some(1) }) == [data.Command.Mission(.SendBack { mission, plan_revision: .Some(1), note: .None })]
 }
 
+test "a mission's Plan tab in Work renders the shared synthesized plan graph and upgrades to a published canvas" {
+    let a = seated()
+    a.s.opens(beds())
+    let words = a.says()
+    assert words.contains("Plan graph")
+    let pages = a.s.pages.web()
+    assert pages.len() == 1
+    let html = a.s.pages.web_html(pages[0].slot)
+    assert html.contains("clawban.diagram") && html.contains("Lay the hoses") && html.contains("Set the timer")
+
+    // Clicking Open on the plan canvas card navigates to the mission's workbench.
+    let .Some(mrow) = a.s.open_mission() else { assert false; return }
+    a.s.outs = []
+    a.s.on(.PlanPage(screens.page.CardIn { key: data.plan_graph_key(mrow), what: .Open }), mut ui.Cmds.new<In>())
+    assert a.s.outs.any({ out => out is .Show(.Mission { board, mission }) && board == samples.beds_board() && mission == samples.id(0xE3) })
+
+    // When a published canvas is attached, Work reads it, renders it, and falls back to the graph on error.
+    let cid = base.TextId<base.of.Canvas> { text: "beds-work" }
+    let next = samples.flow().missions.clone()
+    next.missions[0].mission.canvas_id = .Some(cid.clone())
+    a.s.take(.Missions(samples.beds_board()), .Missions(next), 2)
+    assert a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 })
+    a.s.take(.Canvas { canvas: cid.clone(), minutes: 0 }, .Canvas(data.CanvasPage { canvas: data.Canvas { id: cid.clone(), title: "Work blueprint", updated_at: base.Moment { ms: 1 }, version: 1 }, html: "<p>Work Canvas</p>" }), 1)
+    let pub = a.s.pages.web()
+    assert pub.len() == 1 && a.s.pages.web_html(pub[0].slot).contains("<p>Work Canvas</p>")
+    a.s.misses(.Canvas { canvas: cid, minutes: 0 }, "gone")
+    let fb = a.s.pages.web()
+    assert fb.len() == 1 && a.s.pages.web_html(fb[0].slot).contains("clawban.diagram")
+}
+
 test "a press approves the plan that was on screen, also when another one came just before it" {
     let a = seated()
     a.s.opens(beds())
@@ -363,6 +393,21 @@ test "a check that nobody ran says so, and only one that was looked at failed" {
     a.s.opens(.Card(samples.id(30)))
     let words = a.says()
     assert words.contains("Checks of pull request #12") && words.contains("passed")
+    // Failed closing check with timed_out == .Some(true) maps to Proof.TimedOut ("timed out"), not Proof.Failed ("failed").
+    let m = seated()
+    let ms = samples.flow().missions
+    ms.missions[0].mission.phase = .Checks
+    ms.missions[0].mission.checks = [
+        json.keep(data.Check { kind: .Bugs, state: .Failed, summary: "No report in 20m", timed_out: .Some(true) })
+        json.keep(data.Check { kind: .Performance, state: .Failed, summary: "Found regression" })
+    ]
+    m.s.take(.Missions(samples.beds_board()), .Missions(ms), 1)
+    m.s.opens(beds())
+    m.s.tab = .Result
+    m.s.relist()
+    let mwords = m.says()
+    assert mwords.contains("Closing check: bugs") && mwords.contains("timed out")
+    assert mwords.contains("Closing check: performance") && mwords.contains("failed")
 }
 
 test "the changes are the pull request's files, or why they can't be read" {
@@ -512,4 +557,25 @@ test "with 300 cards 50 letters, 50 turns of the wheel and a new list are soon d
     a.is_busy()
     a.s.relist()
     assert std.perf.now_ns() - start < 1_000_000_000
+}
+
+test "a loop-paused card shows Reset Loop & Resume in Work's chat view and sends ResetLoop once" {
+    let a = seated()
+    let cid = lamps()
+    a.opens(cid, "flow-115", 5)
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW), summary: .Some("PR #12 checks failing") }
+    if a.s.card is .Some(raw) {
+        let page = raw.clone()
+        page.row.stuck = .Some(guard.clone())
+        if page.card.agent is .Some(kept) {
+            page.card.agent = .Some(json.keep(data.Agent { loop_guard: .Some(json.keep(guard)), ..kept.value.clone() }))
+        }
+        a.s.take(.Card(cid), .Card(page), 2)
+    }
+    let words = a.says()
+    assert words.contains("Loop paused") && words.contains("3x CI") && words.contains("PR #12 checks failing") && words.contains("Reset Loop & Resume")
+    assert a.does(.Do { act: .ResetLoop }) == [.Agent(.ResetLoop { card: cid })]
+    // Busy until response and page arrive.
+    assert a.does(.Do { act: .ResetLoop }).is_empty()
+    assert a.s.went(1, .Refused(data.Refused { why: "Could not reset." })) && a.says().contains("Could not reset.")
 }

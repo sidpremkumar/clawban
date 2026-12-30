@@ -1,0 +1,302 @@
+/// Durable `DurableDeferred` attention-gate store, authentication enforcement, and recipient sanitization.
+///
+/// Schema-1 Safety Boundary:
+/// Trial gates are strictly gated to throwaway folders (`CLAWBAN_S3_TRIAL=1` + throwaway path) so live user
+/// Schema-1 `clawban.bdb` databases NEVER receive `wf:` rows from S3 trials.
+namespace engine
+
+/// Env var enabling S3 throwaway trial workflow letters & gates.
+pub const S3_TRIAL_ENV: str = "CLAWBAN_S3_TRIAL"
+
+/// Returns true ONLY when `home` is a throwaway path (never the user's live `Application Support/Clawban` DB).
+pub fn is_throwaway_home(home: str) -> bool {
+    let trimmed = home.trim()
+    if trimmed.is_empty() { return false }
+    let lo = std.text.lower(trimmed)
+    if lo.contains("application support/clawban") { return false }
+    trimmed.starts_with("/tmp/") || trimmed.starts_with("/private/tmp/") || trimmed.starts_with("/var/folders/") || !trimmed.starts_with("/")
+}
+
+priv fn kind_from_tag(tag: str) -> data.AttentionGateKind {
+    match std.text.lower(tag.trim()) {
+        "plan_approval" => .PlanApproval
+        "amendment_approval" => .AmendmentApproval
+        "mission_question" => .MissionQuestion
+        "continue_wave" => .ContinueWave
+        _ => .TrialDecision
+    }
+}
+
+/// Restores persisted `wf:gate:` rows from `held` into `Owner.wf.gates` on startup (trial mode only).
+fn Owner.restore_gates_from_held(mut o: Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
+    if !o.wf.trial_enabled { return }
+    let docs: Vec<str> = Shared.with_mutex(held) { h =>
+        let out: Vec<str> = []
+        let keys = (try h.wf_keys("wf:gate:")).ok() ?? []
+        for k in keys {
+            if (try h.wf_inspect(k)).ok() is .Some(.Some(text)) { out.push(text) }
+        }
+        out
+    }
+    for text in docs {
+        let .Ok(doc) = try std.json.decode<redact.CleanGateDoc>(text) else { continue }
+        let .Some(board_id) = base.Id.parse<base.of.Board>(doc.board_id) else { continue }
+        let gate_ref = data.AttentionGate {
+            board: board_id
+            execution: doc.run_id.clone()
+            kind: kind_from_tag(doc.kind)
+            generation: doc.generation.clone() ?? "g1"
+            target: doc.target.clone() ?? doc.gate_id.clone()
+        }
+        let deferred = workflows.DeferredGate {
+            gate: gate_ref.clone()
+            title: doc.title.clone() ?? "Trial decision"
+            summary: doc.summary.clone() ?? ""
+            status: workflows.deferred_status_from_word(doc.status)
+            created_at_ms: doc.created_at_ms
+            deadline_utc_ms: doc.deadline_utc_ms
+            resolved_at_ms: doc.resolved_at_ms
+            resolved_change_id: doc.resolved_change_id.clone()
+            receipt_id: doc.receipt_id.clone()
+            successor_id: doc.successor_id.clone()
+        }
+        o.wf.gates.insert(gate_ref.gate_id(), deferred)
+    }
+}
+
+/// Projects open `DurableDeferred` gates into `BridgeRow`s for `Owner.paused_now()` -> `NeedsYou` / `Bridge` / `Dock`.
+fn Owner.open_gate_rows(o: Owner) -> Vec<data.BridgeRow> {
+    if !o.wf.trial_enabled || o.wf.gates.is_empty() { return [] }
+    let out: Vec<data.BridgeRow> = []
+    for g in o.wf.gates.values_view() {
+        if g.status != .Open { continue }
+        let .Some(board) = o.boards.value.board(g.gate.board) else { continue }
+        if board.completed_at.is_some() { continue }
+        out.push(data.BridgeRow {
+            blocking: true
+            board: board.id
+            board_name: board.name.clone()
+            since: .Some(base.Moment { ms: g.created_at_ms })
+            what: .Gate { gate: g.gate.clone(), title: g.title.clone(), summary: g.summary.clone() }
+        })
+    }
+    out.sort_by({ a, b =>
+        let ams = if a.since is .Some(t) { t.ms } else { 0i64 }
+        let bms = if b.since is .Some(t) { t.ms } else { 0i64 }
+        ams.cmp(bms)
+    })
+    out
+}
+
+/// Sanitizes `Read.Bridge` per recipient: non-App callers (such as the MCP server) NEVER receive raw
+/// `DurableDeferred` gate payloads or private local paths.
+pub fn sanitize_bridge_for(page: data.Page, program: Option<data.Program>) -> data.Page {
+    if program == .Some(.App) { return page.clone() }
+    let .Bridge(rows) = page else { return page.clone() }
+    let clean: Vec<data.BridgeRow> = []
+    for row in rows {
+        if row.what is .Gate { .. } { continue }
+        clean.push(row.clone())
+    }
+    .Bridge(clean)
+}
+
+/// Builds an opaque `CleanWorkflowBatch` for persisting a `DeferredGate` (plus receipt & successor op on resolution).
+priv fn gate_persist_batch(
+    g: workflows.DeferredGate
+    redactor: keys.Redactor
+    at: base.Moment
+    with_successor: bool
+) -> redact.CleanWorkflowBatch needs { outside.Hashes } {
+    let gid = g.gate.gate_id()
+    let rec = redact.clean_wf_gate(redact.RawWorkflowGate {
+        gate_id: gid.clone()
+        run_id: g.gate.execution.clone()
+        board_id: g.gate.board.text()
+        kind: g.gate.kind.tag()
+        status: g.status.word()
+        created_at_ms: g.created_at_ms
+        resolved_at_ms: g.resolved_at_ms
+        generation: .Some(g.gate.generation.clone())
+        target: .Some(g.gate.target.clone())
+        title: .Some(g.title.clone())
+        summary: .Some(g.summary.clone())
+        deadline_utc_ms: g.deadline_utc_ms
+        receipt_id: g.receipt_id.clone()
+        successor_id: g.successor_id.clone()
+        resolved_change_id: g.resolved_change_id.clone()
+        reserved: g.status.is_terminal()
+    }, redactor)
+    let batch = if g.status.is_terminal() { redact.CleanWorkflowBatch.of_reserved([rec]) } else { redact.CleanWorkflowBatch.of([rec]) }
+    if with_successor {
+        if g.successor_id is .Some(succ) {
+            batch.push(redact.clean_wf_op(redact.RawWorkflowOp {
+                op_id: succ.clone()
+                run_id: g.gate.execution.clone()
+                board_id: g.gate.board.text()
+                step: "gate_successor"
+                status: "completed"
+                attempt: 1u32
+                epoch: 1u64
+                updated_at_ms: at.ms
+                reserved: true
+            }, redactor))
+        }
+        if g.receipt_id is .Some(rcpt) {
+            let req_id: i64 = (data.plain_hash(rcpt) & 0x7fff_ffff_ffff_ffffu64).to_i64()
+            let exit_json = std.json.encode<GateReceiptPayload>(GateReceiptPayload {
+                gate_id: gid
+                generation: g.gate.generation.clone()
+                receipt_id: rcpt.clone()
+                status: g.status.word()
+                successor_id: g.successor_id.clone() ?? ""
+            })
+            batch.push(redact.clean_wf_exit(redact.RawWorkflowExit {
+                id: req_id
+                request_id: req_id
+                exit_json
+                recorded_at_ms: at.ms
+                epoch: 1u64
+                reserved: true
+            }, redactor))
+        }
+    }
+    batch
+}
+
+@derive(std.Json) priv struct GateReceiptPayload {
+    gate_id: str
+    generation: str
+    receipt_id: str
+    status: str
+    successor_id: str
+}
+
+/// Executes a `WorkflowCommand` against `Owner` with full auth, batching, throwaway-mode, and first-writer-wins enforcement.
+/// Returns `Ok(Answer)` or `Err(Refused)` (using `RefusedKind.Stale` on stale-generation / already-resolved races).
+/// Emits ZERO Captain turns (zero `Crew.Tell`, zero agent errands).
+pub fn Owner.act_workflow(
+    mut o: Owner
+    ask: data.Ask
+    program: Option<data.Program>
+    is_batched: bool
+    at: base.Moment
+) -> data.Answer needs { Rules, Saves, outside.Hashes } fails { data.Refused } {
+    if o.hushed() is .Some(why) { fail why }
+    let .Workflow(cmd) = ask.command else { fail data.Refused { why: "Not a workflow command." } }
+    if !o.wf.trial_enabled {
+        fail data.Refused { why: "Trial workflow commands require throwaway CLAWBAN_HOME and $S3_TRIAL_ENV=1." }
+    }
+    if program != .Some(.App) {
+        fail data.Refused { why: "Only Clawban's Mac app may run workflow gate commands." }
+    }
+    if ask.by != .User {
+        fail data.Refused { why: "Only the user may run workflow gate commands." }
+    }
+    if !(ask.origin is .UiGesture | .KeyboardShortcut) {
+        fail data.Refused { why: "Only your own press or shortcut resolves a decision gate." }
+    }
+    if is_batched {
+        fail data.Refused { why: "A decision gate must be resolved by itself, never inside a batch." }
+    }
+    match cmd {
+        .OpenTrialGate { board, execution, generation, target, title, summary, deadline_utc_ms } => {
+            if o.boards.value.board(board).is_none() {
+                fail data.Refused { why: "That board no longer exists.", kind: .Gone }
+            }
+            let gate_ref = data.AttentionGate {
+                board
+                execution: execution.clone()
+                kind: .TrialDecision
+                generation: generation.clone()
+                target: target.clone()
+            }
+            let gid = gate_ref.gate_id()
+            if o.wf.gates.get_view(gid) is .Some(existing) && existing.status == .Open {
+                return data.Answer { made: [], notes: ["gate:$gid", "gen:${existing.gate.generation}"] }
+            }
+            let opened = workflows.open_deferred(gate_ref, title, summary, at.ms, deadline_utc_ms)
+            let batch = gate_persist_batch(opened, o.redactor, at, false)
+            if o.commit_workflows(batch, at) is .Some(why) { fail why }
+            o.wf.gates.insert(gid.clone(), opened)
+            o.revision += 1
+            o.waits_at = .None
+            o.tell_waits()
+            data.Answer { made: [], notes: ["gate:$gid", "gen:$generation"] }
+        }
+        .BumpTrialGate { gate, new_generation } => {
+            let gid = gate.gate_id()
+            let .Some(cur) = o.wf.gates.lookup(gid) else {
+                fail data.Refused { why: workflows.STALE_GATE_REASON, kind: .Stale }
+            }
+            let (bumped, changed) = workflows.bump_deferred_generation(cur, new_generation)
+            if !changed {
+                fail data.Refused { why: workflows.STALE_GATE_REASON, kind: .Stale }
+            }
+            let batch = gate_persist_batch(bumped, o.redactor, at, false)
+            if o.commit_workflows(batch, at) is .Some(why) { fail why }
+            o.wf.gates.insert(gid.clone(), bumped)
+            o.revision += 1
+            o.waits_at = .None
+            o.tell_waits()
+            data.Answer { made: [], notes: ["gate:$gid", "gen:$new_generation"] }
+        }
+        .ResolveGate { gate, approved, note } => {
+            let gid = gate.gate_id()
+            let .Some(cur) = o.wf.gates.lookup(gid) else {
+                fail data.Refused { why: workflows.STALE_GATE_REASON, kind: .Stale }
+            }
+            let input = workflows.GateResolveInput {
+                gate: gate.clone()
+                approved
+                note: note.clone() ?? ""
+                change_id: ask.change.clone()
+                program
+                by: ask.by
+                origin: ask.origin
+                is_batched
+                at_ms: at.ms
+            }
+            match workflows.resolve_deferred(cur, input) {
+                .Unauthorized { reason } => fail data.Refused { why: reason }
+                .Stale { reason, .. } => fail data.Refused { why: reason, kind: .Stale }
+                .IdempotentReplay { receipt_id, successor_id } => {
+                    data.Answer { made: [], notes: ["receipt:$receipt_id", "successor:$successor_id"] }
+                }
+                .Won { next, receipt_id, successor_id } => {
+                    let batch = gate_persist_batch(next, o.redactor, at, true)
+                    if o.commit_workflows(batch, at) is .Some(why) { fail why }
+                    o.wf.gates.insert(gid.clone(), next)
+                    o.wf.gate_receipts_emitted += 1u64
+                    o.wf.gate_successors_emitted += 1u64
+                    o.revision += 1
+                    o.waits_at = .None
+                    o.tell_waits()
+                    data.Answer { made: [], notes: ["receipt:$receipt_id", "successor:$successor_id"] }
+                }
+            }
+        }
+    }
+}
+
+/// Evaluates any UTC deadlines on open trial gates, transitioning expired gates first-writer-wins.
+/// Performs ZERO writes when no gate deadline has elapsed (0 idle writes).
+fn Owner.expire_trial_gates(mut o: Owner, at: base.Moment) needs { Rules, Saves, outside.Hashes } {
+    if !o.wf.trial_enabled || o.wf.gates.is_empty() { return }
+    let expired: Vec<workflows.DeferredGate> = []
+    for g in o.wf.gates.values_view() {
+        let (next, changed) = workflows.timeout_deferred(g, at.ms)
+        if changed { expired.push(next) }
+    }
+    if expired.is_empty() { return }
+    let batch = redact.CleanWorkflowBatch.reserved_empty()
+    for next in expired {
+        for rec in gate_persist_batch(next, o.redactor, at, false).records() { batch.push(rec) }
+        o.wf.gates.insert(next.gate.gate_id(), next.clone())
+    }
+    if o.commit_workflows(batch, at).is_none() {
+        o.revision += 1
+        o.waits_at = .None
+        o.tell_waits()
+    }
+}

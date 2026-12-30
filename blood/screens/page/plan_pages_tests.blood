@@ -1,0 +1,44 @@
+/// Tests for `screens.page.PlanPages` shared plan-canvas sync, published upgrades, fallback, and retry.
+namespace screens.page
+
+priv fn mid(n: u64) -> base.Id<base.of.Mission> { base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0, lo: n } } }
+priv fn sid(n: u64) -> base.Id<base.of.Stage> { base.Id<base.of.Stage> { uuid: std.Uuid { hi: 0, lo: n } } }
+
+priv fn staged_row(canvas_id: Option<base.TextId<base.of.Canvas>> = .None) -> data.MissionRow {
+    let st = data.StageRow { tag: "S1", wave: 1, unblocked: true, stage: data.Stage { id: sid(1), title: "Lay cable", brief: "Power pier" } }
+    data.MissionRow { done: 0, mission: data.Mission { id: mid(1), title: "Light the pier", goal: "Light it", plan_revision: .Some(1), canvas_id: canvas_id.clone() }, stages: [st] }
+}
+
+test "PlanPages synthesizes a fallback graph, upgrades to a published canvas, falls back on failure, and retries on Again" {
+    let pp = PlanPages {}
+    let cards = Cards.new(100)
+    let row = staged_row()
+
+    // 1. No published canvas -> synthesized plan graph mounted immediately.
+    pp.sync(mut cards, [row.clone()])
+    let w1 = cards.web()
+    assert w1.len() == 1 && cards.web_html(w1[0].slot).contains("clawban.diagram") && cards.web_html(w1[0].slot).contains("Lay cable")
+    assert pp.wanted_canvas(row).is_none()
+
+    // 2. Published canvas attached -> wants Read.Canvas, then mounts published HTML once delivered.
+    let cid = base.TextId<base.of.Canvas> { text: "pier-v1" }
+    let with_cid = staged_row(.Some(cid.clone()))
+    assert pp.wanted_canvas(with_cid) == .Some(cid.clone()) && pp.key(with_cid) == .Some("canvas:pier-v1")
+    pp.sync(mut cards, [with_cid.clone()])
+    pp.take(mut cards, data.CanvasPage { canvas: data.Canvas { id: cid.clone(), title: "Pier map", updated_at: base.Moment { ms: 1 }, version: 1 }, html: "<p>Pier</p>" })
+    pp.sync(mut cards, [with_cid.clone()])
+    let w2 = cards.web()
+    assert w2.len() == 1 && cards.web_html(w2[0].slot).contains("<p>Pier</p>") && pp.title(with_cid) == "Pier map"
+
+    // 3. Failure falls back to synthesized graph (and duplicate failure returns false).
+    assert pp.canvas_failed(cid, "missing")
+    assert !pp.canvas_failed(cid, "missing")
+    assert pp.wanted_canvas(with_cid).is_none()
+    pp.sync(mut cards, [with_cid.clone()])
+    let w3 = cards.web()
+    assert w3.len() == 1 && cards.web_html(w3[0].slot).contains("clawban.diagram")
+
+    // 4. Again clears the recorded failure so the published canvas can be retried.
+    pp.on(mut cards, CardIn { key: "canvas:pier-v1", what: .Again })
+    assert pp.wanted_canvas(with_cid) == .Some(cid)
+}

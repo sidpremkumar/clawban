@@ -1,10 +1,22 @@
-/// Work in the window: it gets its pages while it shows, and what the user does there goes to the engine once. A project's columns are
-/// the board's own screen, so what they give out is done here as the board's is.
+/// The Work-like task and mission view in the window: opened full-pane over a board when a card is clicked,
+/// or inside Home's right panel when a card is focused from the Still Going graph.
 namespace mac
 
-/// What Work needs of the window besides its own state.
+/// Width threshold for side-by-side Chat + Details inside Home's right panel.
+const HOME_WORK_SPLIT: f32 = 640.0
+
+/// First WebView slot reserved for Work's embedded mission plan canvas cards (between HOME_PAGES and DRAWN_SLOT).
+const WORK_PAGES: u32 = 1_250_000
+
+/// What the Work-like task view needs of the window besides its own state.
 struct AtWork {
     screen: screens.work.Work
+    /// View id when drawn full-pane over a board.
+    board_at: ui.Id
+    /// View id when drawn inside Home's right panel.
+    home_at: ui.Id
+    /// Task or mission currently focused full-pane over the active board.
+    board_task: Option<screens.work.Subject> = .None
     /// By the number of a command here, the columns' own number for it.
     moved: Vec<(u64, u64)> = []
     /// Lists of labels that are being read, each by the number of its order.
@@ -12,12 +24,105 @@ struct AtWork {
     themed: u64 = 0
 }
 
-/// `at` is the scope of all screens.
-fn AtWork.new(at: ui.Id) -> AtWork {
+/// `at` is the scope of all screens, and `home_desk` is Home's right panel id.
+fn AtWork.new(at: ui.Id, home_desk: ui.Id) -> AtWork {
     let site = screens.board.Site { now: screens.board.Now { at: base.Moment { ms: 0 } }, theme: kit.Theme.new(.Dark) }
-    let screen = screens.work.Work.new(at.child("rest").child("middle").child("work").child("all"), ui.key("mac").child("work_over").child("all").child("columns").child("all"), site)
+    let board_at = at.child("rest").child("middle").child("work").child("all")
+    let home_at = home_desk.child("going").child("work").child("all")
+    let screen = screens.work.Work.new(board_at, ui.key("mac").child("work_over").child("all").child("columns").child("all"), site, WORK_PAGES)
     screen.columns.board.slot = TITLE_SLOT + 1
-    AtWork { screen: move screen }
+    AtWork { screen: move screen, board_at, home_at }
+}
+
+/// True when a board currently has a card or mission open in the Work-like view (even while Try It has the full window).
+fn Window.has_board_task(w: Window) -> bool {
+    w.side.on is .Board(_) && w.work.board_task.is_some() && !w.diagnosing.is_open() && !w.on_queue()
+}
+
+/// True when Home's right panel currently has a card or mission open in the Work-like view (even while Try It has the full window).
+fn Window.has_home_task(w: Window) -> bool {
+    w.side.on is .Home && w.home.screen.is_split() && w.home.screen.shows_going() && w.home.task.is_some() && !w.diagnosing.is_open()
+}
+
+/// True whenever a Work-like task view is active (including under full-window Try It).
+fn Window.has_work_page(w: Window) -> bool { w.has_board_task() || w.has_home_task() }
+
+/// True when a board currently has a card or mission drawn full-pane in the Work-like view.
+fn Window.shows_board_task(w: Window) -> bool { w.has_board_task() && !w.tryit.full }
+
+/// True when Home's right panel currently has a card or mission drawn in the Work-like view.
+fn Window.shows_home_task(w: Window) -> bool { w.has_home_task() && !w.tryit.full }
+
+/// True whenever the Work-like task view is drawn on screen (on a board or inside Home's right panel).
+fn Window.shows_work_page(w: Window) -> bool { w.shows_board_task() || w.shows_home_task() }
+
+/// Opens `subject` full-pane in the Work-like view over the current board.
+fn Window.open_board_task(mut w: Window, subject: screens.work.Subject) {
+    w.work.board_task = .Some(subject)
+    if w.card.on.is_some() { w.close_card() }
+    w.work.screen.project = match subject { .Mission { board, .. } => .Some(board), .Card(_) => w.on }
+    w.work.screen.opens(subject)
+}
+
+/// Closes the full-pane Work-like view on the current board (and any Card details drawer beside it).
+fn Window.close_board_task(mut w: Window) {
+    w.work.board_task = .None
+    if w.card.on.is_some() { w.close_card() }
+    if !w.shows_home_task() { w.work.screen.open = .None }
+}
+
+/// Opens `subject` inside Home's right panel in the Work-like view.
+fn Window.open_home_task(mut w: Window, board: base.Id<base.of.Board>, subject: screens.work.Subject) {
+    w.home.chat = .None
+    w.home.task = .Some(subject)
+    if w.card.on.is_some() { w.close_card() }
+    w.work.screen.project = .Some(board)
+    w.work.screen.opens(subject)
+}
+
+/// Closes the Work-like view inside Home's right panel (and any Card details drawer beside it).
+fn Window.close_home_task(mut w: Window) {
+    w.home.task = .None
+    if w.card.on.is_some() { w.close_card() }
+    if !w.shows_board_task() { w.work.screen.open = .None }
+}
+
+/// Navigates to `board` and opens `subject` full-pane over it.
+fn Window.open_subject_on_board(mut w: Window, board: base.Id<base.of.Board>, subject: screens.work.Subject) {
+    w.heads(.None)
+    w.side.on = .Board(board)
+    w.panel_comes(.Some(board))
+    w.open_board_task(subject)
+}
+
+/// Toggles the Card details side drawer for `card` beside the open Work-like view.
+fn Window.toggle_card_details(mut w: Window, card: base.Id<base.of.Card>) {
+    if w.card.on == .Some(card) { w.close_card() } else { w.open_card(card) }
+}
+
+/// Keeps `w.work.screen`'s active subject, view id, header buttons, and Back label in sync with the current route.
+fn Window.sync_work_view(mut w: Window) {
+    if w.has_home_task() && w.home.task is .Some(subject) {
+        w.work.screen.at = w.work.home_at
+        w.work.screen.back_label = "Back to graph"
+        w.work.screen.open_label = "Open on board"
+        w.work.screen.details_on = if subject is .Card(_) { .Some(w.card.on.is_some()) } else { .None }
+        w.work.screen.can_close = true
+        w.work.screen.project = w.home.screen.picked_going
+        if w.work.screen.open != .Some(subject) { w.work.screen.opens(subject) }
+    } else if w.has_board_task() && w.work.board_task is .Some(subject) {
+        w.work.screen.at = w.work.board_at
+        w.work.screen.back_label = "Back to board"
+        w.work.screen.open_label = ""
+        w.work.screen.details_on = if subject is .Card(_) { .Some(w.card.on.is_some()) } else { .None }
+        w.work.screen.can_close = false
+        w.work.screen.project = match subject { .Mission { board, .. } => .Some(board), .Card(_) => w.on }
+        if w.work.screen.open != .Some(subject) { w.work.screen.opens(subject) }
+    } else {
+        w.work.screen.at = w.work.board_at
+        w.work.screen.details_on = .None
+        w.work.screen.can_close = false
+    }
 }
 
 fn Mac.ask_work(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut Window, mut ui.Cmds<screens.work.In>|) {
@@ -27,57 +132,90 @@ priv fn Mac.ask_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.bo
     kit.hand_on(mut cmds, { move what => Msg.Work { what: .Board { what: move what } } }) { mut asked => act(mut a.window.work.screen.columns, mut asked) }
 }
 
-fn Mac.on_work(mut a: Mac, what: screens.work.In, mut cmds: ui.Cmds<Msg>) { a.ask_work(mut cmds) { mut w, mut asked => w.work.screen.on(what.clone(), mut asked) } }
+fn Mac.on_work(mut a: Mac, what: screens.work.In, mut cmds: ui.Cmds<Msg>) {
+    a.ask_work(mut cmds) { mut w, mut asked => w.work.screen.on(what.clone(), mut asked) }
+    if what is .Open(subject) {
+        if a.window.shows_home_task() {
+            a.window.home.task = .Some(subject)
+            if a.window.card.on.is_some() { a.window.close_card() }
+        } else if a.window.shows_board_task() {
+            a.window.work.board_task = .Some(subject)
+            if a.window.card.on.is_some() { a.window.close_card() }
+        }
+    }
+}
 
-/// After each message: Work learns the time and how things look, its columns their newest page, and what it wants is done.
+/// After each message: Work learns the time and how things look, and what it wants is done.
 fn Mac.heed_work(mut a: Mac, _msg: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = a.window.side.now
     a.window.work.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
     a.window.work.screen.look(now)
-    if a.window.side.on is .Work {
-        if a.window.work.themed != a.window.cards.themed {
-            a.window.work.themed = a.window.cards.themed
-            a.window.work.screen.columns.takes_theme(a.window.cards.screen.site.theme)
-        }
-        a.window.work.screen.columns.site.look = a.window.cards.look.clone()
-        a.window.work.screen.columns.board.less_motion = a.window.cards.screen.board.less_motion
-        a.window.work.screen.columns.can_sync = a.window.side.can_sync
-        a.window.work.screen.columns.runtime = a.window.cards.runtime
-        let clock = screens.board.Now { at: now, zone: a.window.cards.zone }
-        a.ask_work(mut cmds) { mut w, mut asked => w.work.screen.arrange(clock, mut asked) }
-    }
     for out in std.mem.replace(mut a.window.work.screen.outs, []) {
         match out {
             .Do { n, command } => {
                 a.window.act(command.clone())
                 a.window.owes(.Work, n)
             }
+            .Back => {
+                if a.window.shows_home_task() { a.window.close_home_task() }
+                else if a.window.shows_board_task() { a.window.close_board_task() }
+            }
+            .Close => {
+                a.window.close_home_task()
+                a.on_home(.CloseGoing, mut cmds)
+            }
+            .ToggleDetails(card) => a.window.toggle_card_details(card)
             .Show(place) => a.window.leaves_work(place)
             .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
             .Try(act) => a.on_tryit(act)
         }
     }
+    a.window.work.screen.pages.on_board(a.window.work.screen.open_board(), a.window.side.now, a.window.cards.zone)
+    let work_outs = std.mem.replace(mut a.window.work.screen.pages.outs, [])
+    a.window.work.screen.pages.outs = a.window.heed_page_outs(work_outs)
     a.window.heed_columns()
 }
 
 /// The app quits: a name that is typed in a column is kept.
 fn Mac.puts_down_columns(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.ask_columns(mut cmds) { mut s, mut asked => s.put_down(mut asked) }
+    a.window.work.screen.pages.on_board(a.window.work.screen.open_board(), a.window.side.now, a.window.cards.zone)
+    let work_outs = std.mem.replace(mut a.window.work.screen.pages.outs, [])
+    a.window.work.screen.pages.outs = a.window.heed_page_outs(work_outs)
     a.window.heed_columns()
 }
 
 priv fn Window.heed_columns(mut w: Window) { for out in std.mem.replace(mut w.work.screen.columns.outs, []) { w.heed_column(out) } }
 
 priv fn Window.leaves_work(mut w: Window, place: screens.work.Place) {
+    let from_home = w.shows_home_task()
     match place {
-        .Card(id) => w.heads(.Some(.Card(id)))
-        .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
+        .Card(id) => if from_home {
+            w.close_home_task()
+            w.heads(.Some(.Card(id)))
+        } else {
+            w.toggle_card_details(id)
+        }
+        .Chat(id) => if from_home {
+            w.close_home_task()
+            w.heads(.Some(.Card(id)), .Some(.Agent(id)))
+        } else {
+            w.close_board_task()
+            if w.page is .Some((bp, _)) && bp.cards.any({ c => c.id == id }) {
+                w.panel.open_agent(id)
+            } else {
+                w.heads(.Some(.Card(id)), .Some(.Agent(id)))
+            }
+        }
         // The workbench is a mission's home.
         .Mission { board, mission } => {
-            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
-            w.missions.to_bench = true
+            if from_home { w.close_home_task() } else { w.close_board_task() }
+            w.open_mission_bench(board, mission)
         }
-        .Captain(board) => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+        .Captain(board) => {
+            if from_home { w.close_home_task() } else { w.close_board_task() }
+            w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)))
+        }
         .Page { url } => w.open_web(url)
     }
 }
@@ -97,6 +235,7 @@ fn Window.heed_column(mut w: Window, out: screens.board.Out) {
         .Pull { url, on: .GitHub } => w.in_browser(url)
         .Pull { url, on: .Linear } => w.in_linear(url)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+        .ShowDone { is } => w.shows_done(is)
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Menu { of, x, y } => {
             let menu = w.work.screen.columns.menu(of, { move what => Msg.Work { what: .Board { what: move what } } }).clone()
@@ -131,14 +270,6 @@ fn Mac.work_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-fn draw_work(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    if !w.work.screen.shows_known() { return v.scope("work", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v => screens.work.draw(mut v, "all", w.work.screen, t) } }
-    v.col("known", ui.Box { h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
-        v.scope("work", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v => screens.work.draw_top(mut v, w.work.screen, t) }
-        draw_memory(w, t, mut v)
-    }
-}
-fn draw_work_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    v.scope("work_over", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v => screens.work.draw_over(mut v, "all", w.work.screen, t) }
-    if w.work.screen.shows_known() { draw_memory_over(w, t, mut v) }
+fn draw_work_task(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("work", { move what: screens.work.In => Msg.Work { what: move what } }) { mut v => screens.work.draw_task(mut v, "all", w.work.screen, t) }
 }

@@ -6,9 +6,11 @@
 # Waiting: a run of any workflow but this one that is queued, waiting, pending or requested, or one in progress with a job that is queued or
 # waits, as a check whose first job has no runner yet. A run that is only running isn't waiting: Release goes on beside it.
 # With --any, for the slow steps and the sanitizers, which give way to any other run: also one that is only running.
-# Usage: GH_TOKEN=.. GITHUB_REPOSITORY=.. GITHUB_RUN_ID=.. scripts/ci-gives-way.sh [--any] PID FILE
+# With --after SECONDS, for keeping that has its turn (ci-turn.sh): it looks at no run, and ends PID once these have passed, whoever waits or not.
+# Usage: GH_TOKEN=.. GITHUB_REPOSITORY=.. GITHUB_RUN_ID=.. scripts/ci-gives-way.sh [--any | --after SECONDS] PID FILE
 set -uo pipefail
-any=""; [ "${1:-}" != --any ] || { any=yes; shift; }
+any="" after=""
+case "${1:-}" in --any) any=yes; shift ;; --after) after="${2:?usage: ci-gives-way.sh --after SECONDS PID FILE}"; shift 2 ;; esac
 it="${1:?usage: ci-gives-way.sh [--any] PID FILE}" file="${2:?usage: ci-gives-way.sh [--any] PID FILE}" every="${EVERY:-20}"
 R="repos/$GITHUB_REPOSITORY"
 
@@ -28,6 +30,15 @@ waits() {
         esac
     done <<<"$runs"
 }
+
+while [ -n "$after" ] && kill -0 "$it" 2>/dev/null; do
+    if [ $SECONDS -ge "$after" ]; then
+        echo "its turn of $((after / 60)) minutes is over" >"$file"
+        kill -TERM "$it" 2>/dev/null
+        exit 0
+    fi
+    sleep "$every"
+done
 
 while kill -0 "$it" 2>/dev/null; do
     said="$(waits)"

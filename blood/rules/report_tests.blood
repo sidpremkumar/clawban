@@ -161,6 +161,33 @@ test "whoever wrote to the agent gets its answer, though its news goes to somebo
     }
 }
 
+test "what the user answered an agent reaches the captain, whoever has the card, once and only where there is one" {
+    let answered: data.Happening = .Answered { text: .Some("Use\nclay") }
+    // What the card and the board are like, what happened, and who hears of it.
+    let cases: Vec<(str, data.Happening, Vec<str>)> = [
+        ("", answered.clone(), ["minion", "captain"]), ("mission", answered.clone(), ["mission mate", "captain"]), ("no minion", answered.clone(), ["captain"])
+        ("no captain", answered.clone(), ["minion"]), ("hands-off", answered.clone(), []), ("", .Answered { text: .None }, ["minion", "captain"])
+        // Nobody asked for it, so it is the minion's alone.
+        ("", .UserWrote { text: "Use clay", via: .T3 }, ["minion"])
+    ]
+    for (like, what, who) in cases {
+        let w: data.Workspace = at_work(.Running)
+        match like {
+            "mission" => in_mission(mut w, .Build)
+            "no minion" => w.boards[0].value.minion = .None
+            "no captain" => w.boards[0].value.captain = .None
+            "hands-off" => w.cards[0].value.hands_off = .Some(true)
+            _ => {}
+        }
+        let lines: Vec<str> = hears(mut w, [what.clone()], .None)
+        std.test.assert_eq(like, [line.split(": ")[0].clone() for line in lines], who)
+        if lines.len() == 2 {
+            assert lines[1].contains("\"Water\"") && lines[1].contains("don't ask the user the same again")
+            assert lines[1].contains(if what == answered { "\"Use clay\"" } else { "`clawban_read_agent`" })
+        }
+    }
+}
+
 test "a pull request that somebody watches already isn't told twice" {
     let news: Vec<data.Happening> = [.PullChanged { pull: AT_SEVEN, title: "", change: .Approved }]
     // What the agent watches, who has asked to hear of it, whether the change is told, and whether the merge is.
@@ -191,7 +218,9 @@ test "with the user's words comes what the Inbox still asks about the card, and 
         if like == "nobody" { w.boards[0].value.captain = .None }
         if like == "hands-off, done" { w.boards[0].value.completed_at = .Some(NOW) }
         let lines: Vec<str> = hears(mut w, [if who.is_empty() { .Answered { text: .None } } else { said.clone() }], .None)
-        std.test.assert_eq(like, lines.len(), if who.is_empty() { 0 } else { 1 })
+        // The captain hears it as well where the minion has the card.
+        std.test.assert_eq(like, lines.len(), if who.is_empty() { 0 } else if like.is_empty() { 2 } else { 1 })
+        if like.is_empty() { assert lines[1].starts_with("captain: ") && lines[1].contains("\"Use clay\"") && lines[1].contains("don't ask the user the same again") }
         if !who.is_empty() {
             assert lines[0].starts_with("$who: ") && lines[0].contains("about this card: ib-1 [Decision] ${a_fence(now())?.inline("Pick")}. If what") && !lines[0].contains("ib-2") && !lines[0].contains("ib-3")
             assert lines[0].contains("This card isn't yours to steer") == !like.is_empty()

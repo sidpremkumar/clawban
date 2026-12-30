@@ -137,14 +137,15 @@ fn has_failed(row: data.BridgeRow) -> bool { row.what is .Card { row: card, .. }
 fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
     match row.what {
         .Card { row: card, .. } => card.waits_for()
-        .Inbox(item) => item.kind.name()
+        .Inbox { item, .. } => item.kind.name()
         .Question { mission, title, .. } => if s.mission_of(mission) is .Some(one) { "D${one.mission.next_decision_number()} · $title" } else { "Decision · $title" }
         .Continue { wave, stages, .. } => data.continues(wave, stages)
         .Approve { amendment, .. } => if amendment is .Some(seq) { "Approve Amendment #$seq" } else { "Approve the plan" }
-        .SendBack { .. } => data.PLAN_BLOCKED
+        .SendBack { blocked, .. } => if blocked { data.PLAN_BLOCKED } else { data.PLAN_NEEDS_WORK }
         .Seat { .. } => screens.sent.sort_of(row.what)
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
         .Review { .. } => "Review the pull request"
+        .Gate { .. } => "Decision gate"
     }
 }
 
@@ -212,13 +213,18 @@ priv fn draw_card(mut v: ui.View<In>, s: Bridge, key: str, card: data.CardRow, t
                 kit.flow(mut v, "line-$line", s.inside(), 6.0, widths) { mut v, i => draw_pull(mut v, card.pulls[line * 6 + i], t) }
             }
         }
-        let names: Vec<str> = if card.can_chat { ["Open Chat", "Open Card"] } else { ["Open Card"] }
+        let is_stuck = card.stuck.is_some() || (s.page_of(card.id) is .Some(cp) && cp.stuck().is_some())
+        let names: Vec<str> = []
+        if is_stuck { names.push("Reset Loop & Resume") }
+        if card.can_chat { names.push("Open Chat") }
+        names.push("Open Card")
         if !failed { names.push("Dismiss") }
-        let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
+        let widths: Vec<f32> = [kit.button_width(mut v, name, t, name == "Reset Loop & Resume") for name in names]
         let room = s.inside()
         kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
-            if i == 0 { kit.button(mut v, "main", names[0], kit.ButtonLook { kind: .Primary, room }, t, .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) })) }
-            else if names[i] != "Dismiss" { kit.button(mut v, "card", names[i], kit.ButtonLook { room }, t, .Show(.Card(card.id))) }
+            if names[i] == "Reset Loop & Resume" { kit.button(mut v, "reset", names[i], kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy: s.sent.is_busy(key), disabled: s.sent.is_busy(key), room, tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering" }, t, .Act { key: key.clone(), act: .ResetLoop }) }
+            else if names[i] == "Open Chat" { kit.button(mut v, "main", names[i], kit.ButtonLook { kind: if !is_stuck { .Primary } else { .Plain }, room }, t, .Show(.Chat(card.id))) }
+            else if names[i] == "Open Card" { kit.button(mut v, if !card.can_chat { "main" } else { "card" }, names[i], kit.ButtonLook { kind: if !is_stuck && !card.can_chat { .Primary } else { .Plain }, room }, t, .Show(.Card(card.id))) }
             else { kit.button(mut v, "dismiss", names[i], kit.ButtonLook { busy: s.sent.is_busy(key), room, tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
         }, .Whole)
         if s.sent.trouble_of(key) is .Some(it) {

@@ -1704,7 +1704,12 @@ test "a card's menu has what fits its agent, its issue, its pull requests and th
     assert menu_of(Card { dismissed: true, settled: .Some(true), ..at_rest_in(false) }).contains("Restore “Your Turn”")
     // Without an agent, one is offered where it would work.
     let bare = menu_of(Card { id: "x", title: "X", in_rex: true, agent: .None { can_start: true } })
-    assert bare.contains("Start Agent in Rex") && !bare.contains("Auto-move") && !bare.contains("Open Chat") && !bare.contains("Settle")
+    assert bare.contains("Start Agent in Rex") && !bare.contains("Auto-move") && !bare.contains("Open Chat") && !bare.contains("Settle") && !bare.contains("Reset Loop & Resume")
+    // A stuck card's context menu offers Reset Loop & Resume, disabled while already resetting.
+    let stuck = menu_of(Card { stuck: "Loop paused · 3x CI", ..at_rest_in(false) })
+    assert stuck.contains("\te\t\tReset Loop & Resume") && !t3.contains("Reset Loop & Resume")
+    let busy_stuck = menu_of(Card { stuck: "Loop paused · 3x CI", resetting: true, ..at_rest_in(false) })
+    assert busy_stuck.contains("\t\t\tReset Loop & Resume")
 }
 
 test "a column's menu brings sessions in from where the board's agents run, and gives back its usual colour" {
@@ -1822,4 +1827,52 @@ test "the two buttons in a card's corner are no wider than they look, and beside
     }
     // Nor does the button on the dot of a column lie over its header.
     assert r.rect(r.a.b.header_id(0).child("colour")).w < 20.0
+}
+
+test "a card can move to a hidden Done column from either menu or Mark as Done, and shows its stamp when the theme has one" {
+    let r = rig(cols([2, 1]))
+    r.a.b.around.columns = [
+        MoveColumn { id: "a", title: "Column a" }, MoveColumn { id: "b", title: "Column b" }
+        MoveColumn { id: "done-alt", title: "Archived Done", done: true }
+        MoveColumn { id: "done", title: "Done", done: true }
+        MoveColumn { id: "canceled", title: "Canceled" }
+    ]
+    r.a.b.around.done_column = .Some("done")
+    let at = Slot { col: 0, ix: 0 }
+    let card_menu = r.a.b.card_menu<In>(at, { what => what.clone() })
+    let move_menu = r.a.b.move_menu<In>(at, { what => what.clone() })
+    for words in ["Mark as Done", "Column a", "Column b", "Done", "Canceled"] { assert card_menu.lines().contains(words) }
+    for words in ["Column a", "Column b", "Done", "Canceled"] { assert move_menu.lines().contains(words) }
+    // "Mark as Done" is line 1 (after "Rename") and uses around.done_column when provided.
+    let .Some(mark_done) = shell.sent_by(card_menu, 1) else { assert false; return }
+    r.tell(mark_done)
+    assert r.ids(0) == "a1 " && r.outs() == [Out.Moved { card: "a0", column: "done", at: 0 }]
+    assert r.said() == "Moved Card a0 to Done.|"
+    r.stands_well()
+    // Unknown columns still do nothing.
+    r.tell(.Picked { id: "a1", what: .MoveTo { column: "gone" } })
+    assert r.outs().is_empty() && r.ids(0) == "a1 "
+    // Without around.columns, Mark as Done falls back to visible b.cols and is hidden on Done cards.
+    let todo_col = Column { id: "todo", title: "To Do", color: kit.white(0.5), cards: [Card { id: "t0", title: "T0" }] }
+    let done_col = Column { id: "done", title: "Done", color: kit.white(0.5), done: true, cards: [Card { id: "d0", title: "D0" }] }
+    let visible = rig([todo_col, done_col])
+    let vis_menu = visible.a.b.card_menu<In>(Slot { col: 0, ix: 0 }, { what => what.clone() })
+    assert vis_menu.lines().contains("Mark as Done")
+    let .Some(vis_done) = shell.sent_by(vis_menu, 1) else { assert false; return }
+    visible.tell(vis_done)
+    assert visible.outs() == [Out.Moved { card: "t0", column: "done", at: 1 }]
+    assert !visible.a.b.card_menu<In>(Slot { col: 1, ix: 0 }, { what => what.clone() }).lines().contains("Mark as Done")
+    // In a theme with moments, marking a card done via a hidden Done column stamps it before it leaves.
+    let blood = themed("blood", cols([2]))
+    blood.a.b.around.columns = [MoveColumn { id: "a", title: "Column a" }, MoveColumn { id: "done", title: "Done", done: true }]
+    blood.tell(.Picked { id: "a0", what: .MoveTo { column: "done" } })
+    assert blood.outs() == [Out.Moved { card: "a0", column: "done", at: 0 }]
+    blood.frames(1)
+    assert blood.a.b.cols[0].cards.len() == 2 && blood.has(.Stamp).0 == 1
+    // A second Mark as Done while the stamp is showing does not emit a duplicate move.
+    blood.tell(.Picked { id: "a0", what: .MoveTo { column: "done" } })
+    assert blood.outs().is_empty()
+    blood.frames(1, 1500)
+    blood.settle()
+    assert blood.ids(0) == "a1 " && blood.has(.Stamp).0 == 0
 }

@@ -1190,3 +1190,27 @@ test "several questions in the captain's chat each have a field, and go together
     r.input(.Key { key: .Enter })
     assert r.made.talks[0].requests.is_empty() && r.made.talks[0].items.len() == before + 1 && r.made.talks[0].items[before].text == "1. Oak, 2. Sunday"
 }
+
+test "a missing mission canvas on iOS Bridge falls back to the synthesized plan graph" {
+    let r = rig(.Inbox, 0, 393.0, 1600.0)
+    let board = ios.made_up.board_id(0)
+    let missing = base.TextId<base.of.Canvas> { text: "missing-ios-canvas" }
+    // Point mission 0 (in Approve phase with stages) at a canvas id that does not exist in r.made.canvases.
+    let mrow = r.made.missions[0].1.clone()
+    mrow.mission.phase = .Approve
+    mrow.mission.plan_revision = .Some(1)
+    mrow.mission.canvas_id = .Some(missing)
+    mrow.mission.questions = []
+    if mrow.stages.is_empty() {
+        mrow.stages = [data.StageRow { tag: "S1", wave: 1, unblocked: true, stage: data.Stage { id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 0, lo: 1 } }, title: "Wire dock", brief: "Connect power" } }]
+    }
+    r.made.missions = [(board, mrow.clone())]
+    r.made.items = []
+    r.made.changed(.Missions(board))
+    r.settle()
+    // First turn requests Read.Canvas (which fails into p.pages.unread); Phone.feed forwards to p.bridge.canvas_failed -> fallback graph renders.
+    let web = r.p.web()
+    assert web.len() == 1
+    let html = r.p.web_html(web[0].slot)
+    assert html.contains("clawban.diagram") && html.contains(mrow.stages[0].stage.title)
+}

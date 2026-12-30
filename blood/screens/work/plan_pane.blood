@@ -4,21 +4,21 @@ namespace screens.work
 /// One block of the half. The list draws only those in sight.
 @derive(Eq) enum Part {
     Try, Checks, Hooks, Stages(u32), Brief
-    Controls, Goal, Decided, Assumed, Changes, Text
+    Controls, Goal, Graph, Decided, Assumed, Changes, Text
     Pull(str), NoPull
 }
 
 fn part_key(part: Part) -> str {
     match part {
-        .Try => "try", .Checks => "checks", .Hooks => "hooks", .Stages(wave) => "wave-$wave", .Brief => "brief", .Controls => "controls", .Goal => "goal", .Decided => "decided", .Assumed => "assumed"
+        .Try => "try", .Checks => "checks", .Hooks => "hooks", .Stages(wave) => "wave-$wave", .Brief => "brief", .Controls => "controls", .Goal => "goal", .Graph => "graph", .Decided => "decided", .Assumed => "assumed"
         .Changes => "changes", .Text => "text", .Pull(url) => "pull-$url", .NoPull => "no-pull"
     }
 }
 
 /// How far something was tested. What nobody has looked at is `NotTested`, whatever else is known.
-@derive(Copy, Eq) pub enum Proof { Passed, Failed, Running, NotTested }
-fn Proof.word(p: Proof) -> str { match p { .Passed => "passed", .Failed => "failed", .Running => "running", .NotTested => "not tested" } }
-fn Proof.look(p: Proof) -> (str, kit.Tone) { match p { .Passed => ("checkmark.circle", .Green), .Failed => ("xmark.circle", .Red), .Running => ("clock", .Amber), .NotTested => ("circle.dashed", .TextFaint) } }
+@derive(Copy, Eq) pub enum Proof { Passed, Failed, TimedOut, Running, NotTested }
+fn Proof.word(p: Proof) -> str { match p { .Passed => "passed", .Failed => "failed", .TimedOut => "timed out", .Running => "running", .NotTested => "not tested" } }
+fn Proof.look(p: Proof) -> (str, kit.Tone) { match p { .Passed => ("checkmark.circle", .Green), .Failed => ("xmark.circle", .Red), .TimedOut => ("clock.badge.exclamationmark", .Amber), .Running => ("clock", .Amber), .NotTested => ("circle.dashed", .TextFaint) } }
 
 struct Tested { name: str, proof: Proof, note: str }
 
@@ -45,7 +45,7 @@ fn Work.tested(s: Work) -> Vec<Tested> {
     let (row, tag): (Option<data.MissionRow>, str) = if s.open_mission() is .Some(row) { (.Some(row), "") } else if s.open is .Some(.Card(id)) && s.stage_of(id) is .Some((row, tag)) { (.Some(row), tag) } else { (.None, "") }
     if row is .Some(it) {
         for one in it.mission.acceptance { if one.value.status != .Superseded && (tag == "" || one.value.stage_tag == tag) { out.push(Tested { name: "${one.value.id} ${one.value.text}", proof: proof_of_criterion(one.value), note: one.value.evidence.clone() ?? one.value.proof_signal.clone() }) } }
-        if tag == "" { for one in it.mission.checks { out.push(Tested { name: if one.value.kind is .Performance { "Closing check: performance" } else { "Closing check: bugs" }, proof: match one.value.state { .Pending => .NotTested, .Running => .Running, .Passed => .Passed, .Failed => .Failed }, note: one.value.summary.clone() }) } }
+        if tag == "" { for one in it.mission.checks { out.push(Tested { name: if one.value.kind is .Performance { "Closing check: performance" } else { "Closing check: bugs" }, proof: match one.value.state { .Pending => .NotTested, .Running => .Running, .Passed => .Passed, .Failed => if one.value.timed_out == .Some(true) { .TimedOut } else { .Failed } }, note: one.value.summary.clone() }) } }
     }
     out
 }
@@ -108,6 +108,7 @@ fn Work.all_parts(s: Work) -> Vec<Part> {
         .Changes => { for p in s.open_pulls() { if !out.contains(.Pull(p.url.clone())) { out.push(.Pull(p.url.clone())) } }; if out.is_empty() { out.push(.NoPull) } }
         .Plan => if s.open_mission() is .Some(row) {
             out.append_move([Part.Controls, .Goal])
+            if s.plan_canvas_key(row).is_some() { out.push(.Graph) }
             let last: u32 = 0
             for stage in row.stages { if stage.wave != last { last = stage.wave; if !out.contains(.Stages(last)) { out.push(.Stages(last)) } } }
             if !row.mission.decisions.is_empty() || !row.mission.questions.is_empty() { out.push(.Decided) }
@@ -146,6 +147,11 @@ priv fn draw_part(mut v: ui.View<In>, s: Work, part: Part, t: kit.Theme) {
     match part {
         .Controls => draw_controls(mut v, s, row, t)
         .Goal => section(mut v, "The goal", t) { mut v => v.text("goal", row.mission.goal, t.words(mut v, .Body, .Text)) }
+        .Graph => if s.plan_canvas_key(row) is .Some(pkey) {
+            v.scope("plan-canvas", { move what: screens.page.CardIn => In.PlanPage(move what) }) { mut v =>
+                screens.page.draw_card(mut v, "card", s.pages, pkey, t)
+            }
+        }
         .Stages(wave) => draw_wave(mut v, s, row, wave, t)
         .Decided => draw_decided(mut v, row, t)
         .Assumed => section(mut v, "Assumed, until you say otherwise", t) { mut v =>
@@ -243,7 +249,7 @@ priv fn draw_tested(mut v: ui.View<In>, key: str, it: Tested, t: kit.Theme) {
             v.text("name", it.name, t.words(mut v, .Body, .Text))
             if it.note != "" { v.text("note", base.first_chars(it.note, 200), t.words(mut v, .Meta, .TextDim)) }
         }
-        v.text("end", it.proof.word(), t.strong(mut v, .Meta, if it.proof == .Failed { .RedText } else { .TextDim }))
+        v.text("end", it.proof.word(), t.strong(mut v, .Meta, if it.proof == .Failed { .RedText } else if it.proof == .TimedOut { .AmberText } else { .TextDim }))
     }
 }
 

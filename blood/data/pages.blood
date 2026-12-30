@@ -379,6 +379,19 @@ pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.
 /// `skipped` agents are left alone, as they aren't done.
 @derive(std.Json, Copy, Eq) pub struct Closing { pub agents: u32 = 0, pub captain: bool = false, pub mates: u32 = 0, pub minion: bool = false, pub panes: u32 = 0, pub skipped: u32 = 0 }
 
+/// Compact summary of an open mission on a board, carried on `BoardRow` for the sidebar and Home.
+@derive(std.Json, Eq) pub struct BoardMission {
+    pub id: base.Id<base.of.Mission>
+    pub title: str
+    pub phase: Phase = .Proposed
+    pub cards: u32 = 0
+    pub done: u32 = 0
+    pub stages: u32 = 0
+    pub merged: u32 = 0
+    pub needs_user: bool = false
+    pub working: bool = false
+}
+
 @derive(std.Json, Eq) pub struct BoardRow {
     pub at_work: u32 = 0
     /// Only on `BoardsPage`, and empty when the board is completed.
@@ -391,6 +404,8 @@ pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.
     pub pull_chats: Vec<str> = []
     pub icon: Option<BoardIcon> = .None, pub id: base.Id<base.of.Board>
     pub linear: bool = false, pub name: str
+    /// Open missions on this board, in board order.
+    @std.Json(omit_empty: true) pub missions: Vec<BoardMission> = []
     /// What waits on the user whatever the time. Screens show `BoardRow.waiting`.
     pub needs_user: u32 = 0, pub open: u32 = 0
     /// Which of the two review boards it is, if either.
@@ -495,6 +510,7 @@ pub fn BoardPage.agent_over(page: BoardPage, row: CardRow, place: |base.Id<base.
 /// `card` is the one the item names, also when only a link in its text does. With `in_review` the captain has yet to see it.
 @derive(std.Json, Eq) pub struct InboxRow {
     pub board: base.Id<base.of.Board>, pub card: Option<base.Id<base.of.Card>> = .None, pub in_review: bool = false, pub item: InboxItem, pub needs_user: bool
+    @std.Json(omit_empty: true) pub stuck: Option<LoopGuard> = .None
 }
 
 /// One thing that waits on the user. They come in the order to take them: what holds up an agent or a mission, then finished
@@ -513,21 +529,31 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
 @derive(std.Json, Eq) pub enum Waits {
     /// `requests` are those of its agent that can be answered in place.
     Card { row: CardRow, requests: Vec<Request> }
-    Inbox(InboxItem)
+    Inbox { item: InboxItem, @std.Json(omit_empty: true) stuck: Option<LoopGuard> = .None }
     /// The mission's next question. `waiting` counts all its open ones.
     Question { mission: base.Id<base.of.Mission>, title: str, question: Question, waiting: u32 }
     /// The mission pauses until the user lets these stages start.
     Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
     /// A plan to read, by its revision, or that change of an approved one.
     Approve { mission: base.Id<base.of.Mission>, title: str, revision: u32, amendment: Option<u32> }
-    /// A plan that a review blocked, while nobody mends it. Only the user gets it going again.
-    SendBack { mission: base.Id<base.of.Mission>, title: str, revision: u32 }
+    /// A plan whose review returned Blocked or NeedsWork and whose lead has stopped. Only the user gets it going again.
+    SendBack { mission: base.Id<base.of.Mission>, title: str, revision: u32, blocked: bool = true }
     /// A board's captain, minion or mission mate waiting on user input in its own chat (e.g. AskUserQuestion / ask_question).
     Seat { seat: Seat, title: str, thread: base.TextId<base.of.Thread>, runtime: Runtime = .T3, says: Option<str> = .None, requests: Vec<Request> = [] }
     /// One or both closing sweeps timed out without reporting; only the user reruns them.
     Rerun { mission: base.Id<base.of.Mission>, title: str, round: u32, checks: Vec<CheckKind> }
+    /// A `DurableDeferred` attention gate resolved once by authenticated App+User press.
+    Gate { gate: AttentionGate, title: str, summary: str }
     /// A teammate's pull request.
     Review { url: str, title: str }
+}
+
+/// Mission id when `what` is a mission plan approval (not an amendment) or a blocked plan send-back.
+pub fn Waits.plan_mission_id(what: Waits) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .Approve { mission, amendment: .None, .. } | .SendBack { mission, .. } => .Some(mission)
+        _ => .None
+    }
 }
 
 /// Where a stage is, read off its card.

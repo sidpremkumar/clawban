@@ -1,19 +1,14 @@
 /// The top places of the sidebar, and the row that adds a project.
 namespace sidebar
 
-/// The agents that work now, on every board.
-pub fn Sidebar.running(s: Sidebar) -> u64 { s.page.agents.count({ card => card.group(s.now) is .Some(group) && group == .Running }) }
-
 fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
     let (name, icon, on): (str, str, On) = match r {
-        .Work => ("Work", "hammer", .Work)
         .Pulls => ("Reviews", "arrow.triangle.pull", .Pulls)
         .Workshop => ("Workshop", "wrench.and.screwdriver", .Workshop)
         _ => ("Home", "house", .Home)
     }
     // What waits on the user is amber, as beside each project, and those add up to Home's. What goes on without them is grey.
     let (waits, quiet, help): (u64, u64, str) = match r {
-        .Work => { let n = s.running(); (0, n, if n > 0 { "${kit.counted(n, "agent")} at work" } else { "Your projects and what their agents do" }) }
         .Pulls => (s.unlinked, if s.reviews > s.unlinked { s.reviews } else { 0 }, if s.reviews > 0 { "${kit.counted(s.reviews, "review")} waiting, ${s.unlinked} in no project" } else { "Pull requests to review" })
         .Workshop => {
             let total = s.workshop_live + s.workshop_booting

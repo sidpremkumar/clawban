@@ -37,14 +37,14 @@ test "how long ago, in words" {
     assert now.ago(now.at.plus(base.Span.hours(1))) == "now"
 }
 
-test "hidden columns never show, and closed ones only when asked for" {
+test "hidden columns never show, and closed ones do until the user puts them out of sight" {
     let p = page([row(21, 11, "Paint the pier"), row(22, 14, "Moor the ferry"), row(23, 15, "Out of sight")])
     p.board.columns.push(json.keep(data.Column { hidden: true, ..lane(15, "Ideas", .Backlog) }))
     let all = columns(p, site())
-    assert [c.title.clone() for c in all] == ["To Do", "Doing", "In Review"]
-    assert all[0].cards.len() == 1 && all[0].cards[0].title == "Paint the pier"
-    let done = columns(p, Site { shows_done: true, ..site() })
-    assert done.len() == 4 && done[3].done && done[3].cards.len() == 1
+    assert [c.title.clone() for c in all] == ["To Do", "Doing", "In Review", "Done"]
+    assert all[0].cards.len() == 1 && all[0].cards[0].title == "Paint the pier" && all[3].done && all[3].cards.len() == 1
+    let open = columns(p, Site { shows_done: false, ..site() })
+    assert [c.title.clone() for c in open] == ["To Do", "Doing", "In Review"]
 }
 
 priv fn first(p: data.BoardPage, s: Site) -> kit.Srgb { columns(p, s)[0].color }

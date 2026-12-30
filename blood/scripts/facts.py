@@ -171,8 +171,21 @@ def files():
 
 
 def folder_of(pid):
+    """The whole path of the folder it works in, or "" when that can't be told."""
     cwd = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], capture_output=True, text=True).stdout
-    return pathlib.PurePath(cwd.strip().splitlines()[-1]).name if cwd.strip() else ""
+    return cwd.strip().splitlines()[-1].removeprefix("n") if cwd.strip() else ""
+
+
+def is_ours(path, folder):
+    """Whether a measure.sh is the one of this repo, whatever checkout it is in: other projects on this Mac have scripts of that name, and nothing here
+    waits for those. FOLDER gives the folder it works in, for a path that doesn't tell. When that can't be told either, it counts as ours."""
+    ours = ("blood", "scripts", "measure", "measure.sh")
+    if not path.is_absolute():
+        at = folder()
+        if not at:
+            return path.parts == ours[-len(path.parts):]
+        path = pathlib.PurePath(os.path.normpath(pathlib.PurePath(at) / path))
+    return path.parts[-4:] == ours
 
 
 def running(listed, me, folder_of):
@@ -192,12 +205,14 @@ def running(listed, me, folder_of):
         if pid in ours or not script and not re.match(r"\S*/usage run ", command):
             continue
         path = pathlib.PurePath(script[1]) if script else None
+        if path and path.name == "measure.sh" and not is_ours(path, lambda: folder_of(pid)):
+            continue
         if not path or path.name == "measure.sh":
             # A try measures nothing that counts, so nothing has to wait for it.
             found |= set() if " --try" in command else {"a measurement"}
         elif path.name == "check.sh":
             # Others have that name too, so a path that doesn't tell needs the folder the script works in.
-            folder = path.parts[-3] if len(path.parts) > 2 else folder_of(pid)
+            folder = path.parts[-3] if len(path.parts) > 2 else pathlib.PurePath(folder_of(pid)).name
             found |= {"a Blood check"} if folder == "blood" else set()
     return found
 

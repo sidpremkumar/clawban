@@ -34,13 +34,7 @@ fn Window.go_direct(mut w: Window, to: Opens) {
 /// The user clicked on a macOS notification. Routes to Home (`⌘1`) with the matching item focused in Home's Power Inbox
 /// (or queued as pending focus until the next `NeedsYouPage` arrives).
 fn Window.go(mut w: Window, to: Opens) {
-    w.tryit.full = false
-    if w.diagnosing.is_open() { w.diagnosing.open.clear() }
-    if w.side.on is .Workshop && w.workshop.return_ctx.retracted {
-        w.side.hidden = !w.workshop.return_ctx.restore_sidebar
-        w.workshop.return_ctx.retracted = false
-        w.workshop.taking_over = .None
-    }
+    w.leave_special_views()
     w.heads(.None)
     w.side.on = .Home
     w.home.screen.look(w.side.now)
