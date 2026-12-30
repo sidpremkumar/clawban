@@ -18,6 +18,12 @@ priv fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
         for watch in board.value.watched_prs { if pulls.insert(data.pull_key(watch.value.url)) { old.pulls.push(data.pull_key(watch.value.url)) } }
         for (_, who) in boards.value.seats_on(board.value.id) { old.seats.push(who.thread_id.clone()) }
     }
+    // On restore or takeover, drop Durable authority, rotate epoch, and require explicit rearm.
+    for board in mut boards.value.boards {
+        if board.value.suspend_durable(at, "Restored from backup; rearm required.") {
+            old.durable_boards.push(board.value.id)
+        }
+    }
     for all in boards.value.missions.values() {
         for m in all {
             if m.value.phase is .Approve | .Build | .Checks { old.missions.push(m.value.id) }
@@ -92,6 +98,12 @@ priv fn do_with_before(mut boards: data.Workspace, act: data.BeforeAct, at: base
         }
         .ToLinear => { old.value.unsent = []; old.value.is_sent_to_linear = true; boards.before = .Some(old) }
         .Close => { old.value.is_closed = true; boards.before = .Some(old) }
+        .RearmDurable(board_id) => {
+            let i: u64 = boards.boards.find_index({ b => b.value.id == board_id }) ?? fail gone
+            if !boards.boards[i].value.rearm_durable() { fail gone }
+            old.value.durable_boards.retain({ id => id != board_id })
+            boards.before = .Some(old)
+        }
     }
 }
 

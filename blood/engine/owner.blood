@@ -151,12 +151,18 @@ pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after
 /// The commands work on a copy, which takes the place of the boards once it is on the disk. So a rule that traps, or a disk
 /// that is full, leaves nothing half done.
 pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
+    o.act_all_with_workflows(asks, redact.CleanWorkflowBatch.empty(), at)
+}
+
+/// Like [[Owner.act_all]], atomically committing `workflows` alongside any board changes (or as a workflow-only save
+/// even when the boards themselves did not change, closing the unchanged-board save bypass).
+pub fn Owner.act_all_with_workflows(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> Done needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return Done { answers: [.Err(why.clone()) for _ in asks], after: [] } }
     // Before anything looks at them: settings, and what was seen, are taken ahead of the rules.
-    if asks.any({ ask => only_proposed(ask).is_some() }) { return o.act_without_proposed(asks, at) }
+    if asks.any({ ask => only_proposed(ask).is_some() }) { return o.act_without_proposed_wf(asks, workflows, at) }
     let before: u64 = o.last()
     let topics: Vec<data.Topic> = o.see(asks)
-    let done: Done = o.act_on(asks, at)
+    let done: Done = o.act_on(asks, workflows, at)
     for topic in o.hear_requests(asks) { topics.push(topic.clone()) }
     // What was seen counts whatever became of the asks, and is said once.
     let told: Vec<data.Event> = o.news(o.name, before, true).events
@@ -165,10 +171,20 @@ pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
     done
 }
 
+/// Commits an opaque redacted workflow batch without mutating boards; invalidates Home cache and emits news.
+pub fn Owner.commit_workflows(mut o: Owner, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    if workflows.is_empty() { return .None }
+    match o.put_with_workflows(.None, workflows, at) {
+        .Installed => { o.tell_waits(); .None }
+        .ReconciledNew(why) => { o.tell_waits(); .Some(why) }
+        .Failed(why) => .Some(why)
+    }
+}
+
 /// The others are done as if those that were only proposed had never come.
-priv fn Owner.act_without_proposed(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
+priv fn Owner.act_without_proposed_wf(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> Done needs { Rules, Saves } {
     let rest: Vec<data.Ask> = asks.filter({ ask => only_proposed(ask).is_none() })
-    let done: Done = if rest.is_empty() { Done { answers: [], after: [] } } else { o.act_all(rest, at) }
+    let done: Done = if rest.is_empty() && workflows.is_empty() { Done { answers: [], after: [] } } else { o.act_all_with_workflows(rest, workflows, at) }
     let (answers, next): (Vec<Result<data.Answer, data.Refused>>, u64) = ([], 0)
     for ask in asks {
         if only_proposed(ask) is .Some(why) {
@@ -281,7 +297,13 @@ fn Owner.refuses(o: Owner, ask: data.Ask, at: base.Moment) -> Option<data.Refuse
     if unread.any({ one => one is .Some(said) && said.why == why.why }) { .None } else { .Some(why.clone()) }
 }
 
-priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
+priv enum PutOutcome {
+    Installed
+    ReconciledNew(data.Refused)
+    Failed(data.Refused)
+}
+
+priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> Done needs { Rules, Saves } {
     // A refusal by its place. One by a rule spoils the copy, for it may have changed a part before: then the rest is done anew
     // without it, so this goes round at most once for each ask.
     let refused: Map<u64, data.Refused> = Map.new()
@@ -317,23 +339,37 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
         o.leave_out(mut next.value)
         o.claim_deckhands(mut next, mut after, at)
         o.note_starts(mut next, after, asks, answers, at)
-        if next == o.boards {
+        let boards_changed: bool = next != o.boards
+        if !boards_changed && workflows.is_empty() {
             // What a rule left out it says also when that was all.
             let _ = moves.write(o.home)
             return Done { after: o.begin(move after, asks, mut answers, at), answers }
         }
-        for errand in without_card(o.boards.value, next.value) { after.push(errand.clone()) }
-        let failed: Option<data.Refused> = o.saves(moves, next, at)
-        if failed is .Some(why) {
-            let _ = moves.drop_pictures(o.home)
-            let none: Vec<Result<data.Answer, data.Refused>> = []
-            for i in 0..asks.len() { none.push(chosen.lookup(i) ?? .Err(refused.lookup(i) ?? why.clone())) }
-            o.follow_pushes(asks, none, [])
-            return Done { answers: none, after: [] }
+        if boards_changed {
+            for errand in without_card(o.boards.value, next.value) { after.push(errand.clone()) }
         }
-        o.pull_log.add(moves.told)
-        let _ = moves.write(o.home)
-        return Done { after: o.begin(move after, asks, mut answers, at), answers }
+        let outcome: PutOutcome = o.saves_with_workflows(moves, if boards_changed { .Some(next) } else { .None }, workflows, at)
+        match outcome {
+            .Failed(why) => {
+                let _ = moves.drop_pictures(o.home)
+                let none: Vec<Result<data.Answer, data.Refused>> = []
+                for i in 0..asks.len() { none.push(chosen.lookup(i) ?? .Err(refused.lookup(i) ?? why.clone())) }
+                o.follow_pushes(asks, none, [])
+                return Done { answers: none, after: [] }
+            }
+            .ReconciledNew(_) => {
+                // Disk already holds the new state (verified via freeze+reload+compare) and Owner installed it once (new/new).
+                // Suppress outside `after` errands so zero unconfirmed effects leak.
+                o.pull_log.add(moves.told)
+                let _ = moves.write(o.home)
+                return Done { after: [], answers }
+            }
+            .Installed => {
+                o.pull_log.add(moves.told)
+                let _ = moves.write(o.home)
+                return Done { after: o.begin(move after, asks, mut answers, at), answers }
+            }
+        }
     }
 }
 
@@ -350,51 +386,109 @@ priv fn without_card(old: data.Workspace, new: data.Workspace) -> Vec<Errand> {
 
 /// The files that belong to the change, then the boards. When one of them can't be saved, what was there before is there again.
 fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    match o.saves_with_workflows(moves, .Some(move next), redact.CleanWorkflowBatch.empty(), at) {
+        .Installed => .None
+        .ReconciledNew(why) => .Some(why)
+        .Failed(why) => .Some(why)
+    }
+}
+
+/// The files that belong to the change, then the boards + optional workflows. When one of them can't be saved, what was there before is there again.
+priv fn Owner.saves_with_workflows(mut o: Owner, moves: Moves, move next: Option<json.Kept<data.Workspace>>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> PutOutcome needs { Rules, Saves } {
     // Before the first file: `commit` would refuse it only after them.
-    if o.hushed() is .Some(why) { return .Some(why) }
-    if (try moves.save_pictures(o.home, next.value)) is .Err(why) { return .Some(why) }
-    let was: Vec<OldPage> = moves.save_pages(o.home, next.value) catch { why => return .Some(why) }
-    let failed: Option<data.Refused> = o.put(next, at)
-    if failed.is_some() { let _ = put_back(o.home, was) }
-    failed
+    if o.hushed() is .Some(why) { return .Failed(why) }
+    let was: Vec<OldPage> = []
+    if next is .Some(ref_next) {
+        if (try moves.save_pictures(o.home, ref_next.value)) is .Err(why) { return .Failed(why) }
+        was = moves.save_pages(o.home, ref_next.value) catch { why => return .Failed(why) }
+    }
+    let outcome: PutOutcome = o.put_with_workflows(move next, workflows, at)
+    if outcome is .Failed(_) { let _ = put_back(o.home, was) }
+    outcome
 }
 
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
 fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
-    let failed: Option<data.Refused> = o.put(next, at)
-    if failed.is_none() { o.tell_waits() }
-    failed
+    match o.put_with_workflows(.Some(move next), redact.CleanWorkflowBatch.empty(), at) {
+        .Installed => { o.tell_waits(); .None }
+        .ReconciledNew(why) => { o.tell_waits(); .Some(why) }
+        .Failed(why) => .Some(why)
+    }
 }
 
 /// [[Owner.commit]] without the sidebar, which [[Owner.act_all]] looks at once for all asks.
-priv fn Owner.put(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
-    if o.hushed() is .Some(why) { return .Some(why) }
+priv fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.Workspace>>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> PutOutcome needs { Rules, Saves } {
+    if o.hushed() is .Some(why) { return .Failed(why) }
+    let has_wf: bool = !workflows.is_empty()
+    let .Some(next) = move next_opt else {
+        // Workflow-only save (boards unchanged): persist atomically, invalidate Home cache, and emit news.
+        let saved: Result<SaveResult, data.Refused> = try Keeper.save_with_workflows(o.home, .None, workflows, [], .KeepPrior)
+        let res: SaveResult = match move saved {
+            .Ok(r) => r
+            .Err(why) => {
+                o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
+                o.tell([.Health])
+                return .Failed(why)
+            }
+        }
+        o.names_theirs(.Ok(res.theirs.clone()), at)
+        o.revision += 1
+        o.waits_at = .None
+        if res.fate is .ReconciledNew(why) {
+            o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
+            o.tell([.Boards, .Health])
+            return .ReconciledNew(why)
+        }
+        let _ = o.trouble.take()
+        o.tell([.Boards, .Health])
+        return .Installed
+    }
     note_removals(o.boards.value, mut next)
-    let rows: Vec<data.JournalEntry> = o.writes_rows(mut next.value, at)
-    let saved: Result<Option<str>, data.Refused> = try Keeper.save(o.home, next)
-    if saved is .Err(why) {
-        o.strikes_out(rows)
-        o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
-        o.tell([.Health])
-        return .Some(why.clone())
+    let rows: Vec<data.JournalEntry> = o.stage_rows(mut next.value, at)
+    let whole_rows: Vec<data.JournalEntry> = rows.filter({ row => !o.diary.torn.contains(row.board) })
+    let saved: Result<SaveResult, data.Refused> = try Keeper.save_with_workflows(o.home, .Some(next.clone()), workflows, whole_rows, .KeepPrior)
+    let res: SaveResult = match move saved {
+        .Ok(r) => r
+        .Err(why) => {
+            o.strikes_out(rows)
+            o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
+            o.tell([.Health])
+            return .Failed(why)
+        }
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
-    o.names_theirs(saved, at)
+    o.names_theirs(.Ok(res.theirs.clone()), at)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
         || last_sync(o.boards.value) != last_sync(next.value)
-    if !is_same_to_see(mut o.boards.value, mut next.value) {
+    if has_wf || !is_same_to_see(mut o.boards.value, mut next.value) {
         o.revision += 1
+        o.waits_at = .None
         o.keeps_places(next.value)
     }
     o.boards = next
     let is_forgotten: bool = o.forget_gone()
-    if o.trouble.take().is_some() || before != now || is_forgotten || is_shown { topics.push(.Health) }
-    o.follows(rows)
-    o.tell(topics)
-    remove_noted(mut o.boards, o.home)
-    .None
+    if has_wf && !topics.contains(.Boards) { topics.push(.Boards) }
+    match res.fate {
+        .Installed => {
+            if o.trouble.take().is_some() || before != now || is_forgotten || is_shown { topics.push(.Health) }
+            o.after_rows_saved(rows, res.journal_failed, at)
+            o.follows(rows)
+            o.tell(topics)
+            remove_noted(mut o.boards, o.home)
+            .Installed
+        }
+        .ReconciledNew(why) => {
+            o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
+            if !topics.contains(.Health) { topics.push(.Health) }
+            o.after_rows_saved(rows, res.journal_failed, at)
+            o.follows(rows)
+            o.tell(topics)
+            remove_noted(mut o.boards, o.home)
+            .ReconciledNew(why)
+        }
+    }
 }
 
 /// Has the user read, once, where [[Keeper.save]] says that boards of somebody else's are kept.

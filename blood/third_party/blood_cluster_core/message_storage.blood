@@ -1,0 +1,487 @@
+/// Stripped MIT unary `MessageStorage` contract and `MemoryMessageStorage` from `blood-cluster`
+/// (`45c995c583173b005fa36b573422cdba75f35926`).
+///
+/// Pure `caps: []` library: SHA-256 is injected via `outside.Hashes` (`CC_SHA256`), timestamps are
+/// explicit `now_ms: i64`, and zero standard crypto/pg/http/otel/tls/PubSubHub code is included.
+namespace blood_cluster_core
+
+pub const VERSION: str = "0.1.0-core"
+pub const EFFECT_CLUSTER_COMPAT: str = "4.2.1"
+
+pub const MSG_KIND_REQUEST: i32 = 0i32
+pub const MSG_KIND_INTERRUPT: i32 = 2i32
+pub const REPLY_KIND_WITH_EXIT: i32 = 0i32
+
+/// Lease window before a claimed unprocessed message may be reclaimed by another poll (10 minutes).
+pub const LEASE_TIMEOUT_MS: i64 = 600_000i64
+
+/// Effect Cluster Snowflake epoch: `2025-01-01T00:00:00.000Z` in Unix milliseconds.
+pub const SNOWFLAKE_EPOCH_MS: i64 = 1_735_689_600_000i64
+
+/// Error raised by `MessageStorage` backends.
+@derive(Eq, Show)
+pub enum StorageError {
+    Sql { message: str }
+    Decode { message: str }
+    QuotaExceeded { message: str }
+    Invalid { message: str }
+    Disconnected
+}
+
+/// Shard identifier (`group:id`), matching `effect/cluster/ShardId`.
+@derive(std.Json, Eq, Hash, Show)
+pub struct ShardId {
+    pub group: str
+    pub id: i32
+}
+
+pub fn ShardId.to_key(s: ShardId) -> str {
+    let id_i64 = s.id.to_i64()
+    "${s.group}:$id_i64"
+}
+
+pub fn ShardId.from_key(raw: str) -> ShardId fails { StorageError } {
+    let n = raw.len()
+    let found = false
+    let colon: u64 = 0u64
+    let i = n
+    while i > 0u64 {
+        i = i - 1u64
+        if raw.byte(i) == 58u8 {
+            colon = i
+            found = true
+            break
+        }
+    }
+    if !found {
+        fail .Decode { message: "expected group:id ShardId" }
+    }
+    let group_view: view str = raw[0u64..colon]
+    let id_view: view str = raw[(colon + 1u64)..n]
+    let id_val = try { std.num.parse_i32(id_view)? } catch {
+        std.Malformed { .. } => fail .Decode { message: "expected numeric shard id" }
+        std.Overflow { .. } => fail .Decode { message: "shard id overflow" }
+    }
+    ShardId { group: group_view.to_owned(), id: id_val }
+}
+
+/// Decoded parts of an Effect Cluster Snowflake ID.
+@derive(Copy, Eq, Show)
+pub struct SnowflakeParts {
+    pub timestamp_ms: i64
+    pub machine_id: i32
+    pub sequence: i32
+}
+
+/// Packs timestamp (Unix ms), machine_id (0..1023), and sequence (0..4095) into an Effect Snowflake.
+@overflow(wrap)
+pub fn make_snowflake(timestamp_ms: i64, machine_id: i32, sequence: i32) -> i64 {
+    let ts_part = (timestamp_ms - SNOWFLAKE_EPOCH_MS) << 22i64
+    let mid_part = (machine_id.to_i64() & 0x3ffi64) << 12i64
+    let seq_part = sequence.to_i64() & 0xfffi64
+    ts_part | mid_part | seq_part
+}
+
+/// Unpacks an Effect Snowflake into its timestamp (Unix ms), machine_id, and sequence.
+pub fn snowflake_parts(id: i64) -> SnowflakeParts {
+    let ts_ms = (id >> 22i64) + SNOWFLAKE_EPOCH_MS
+    let mid = ((id >> 12i64) & 0x3ffi64).to_i32()
+    let seq = (id & 0xfffi64).to_i32()
+    SnowflakeParts {
+        timestamp_ms: ts_ms
+        machine_id: mid
+        sequence: seq
+    }
+}
+
+/// Pure explicit-clock monotonic Snowflake generator (zero `std.sys.Clock`).
+@derive(Copy, Eq)
+pub struct SnowflakeCounter {
+    pub machine_id: i32
+    pub last_ts_ms: i64
+    pub sequence: i32
+}
+
+pub fn SnowflakeCounter.new(machine_id: i32) -> SnowflakeCounter {
+    SnowflakeCounter {
+        machine_id: machine_id & 0x3ffi32
+        last_ts_ms: SNOWFLAKE_EPOCH_MS
+        sequence: 0i32
+    }
+}
+
+/// Generates the next strictly monotonic Snowflake ID using explicit `now_ms`.
+pub fn SnowflakeCounter.next(mut c: SnowflakeCounter, now_ms: i64) -> i64 {
+    let ts = if now_ms > c.last_ts_ms { now_ms } else { c.last_ts_ms }
+    if ts == c.last_ts_ms {
+        c.sequence = c.sequence + 1i32
+        if c.sequence >= 4096i32 {
+            c.sequence = 0i32
+            ts = ts + 1i64
+        }
+    } else {
+        c.sequence = 0i32
+    }
+    c.last_ts_ms = ts
+    make_snowflake(ts, c.machine_id, c.sequence)
+}
+
+/// A persisted unary cluster envelope row.
+@derive(std.Json, Eq, Show)
+pub struct PersistedMessage {
+    pub id: i64
+    pub request_id: i64
+    pub shard_id: ShardId
+    pub entity_type: str
+    pub entity_id: str
+    pub kind: i32
+    pub tag: str
+    pub payload_json: str
+    pub headers_json: str
+    pub trace_id: Option<str> = .None
+    pub span_id: Option<str> = .None
+    pub sampled: Option<bool> = .None
+    pub reply_id: Option<i64> = .None
+}
+
+/// A persisted unary reply row (`WithExit` only; no streaming chunks).
+@derive(std.Json, Eq, Show)
+pub enum PersistedReply {
+    WithExit {
+        id: i64
+        request_id: i64
+        exit_json: str
+    }
+}
+
+/// Outcome of `MessageStorage.save_request`.
+@derive(Eq, Show)
+pub enum SaveRequestResult {
+    Success
+    Duplicate {
+        original_id: i64
+        last_reply: Option<PersistedReply>
+    }
+}
+
+/// Computes lowercase hex SHA-256 of `raw` via injected `outside.Hashes` (`CC_SHA256`).
+pub fn sha256_hex(raw: str) -> str needs { outside.Hashes } {
+    std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(raw)))
+}
+
+/// Computes `message_id` for a primary key, matching Effect 4.2.1 `SqlMessageStorage.messageIdForPrimaryKey`:
+/// plaintext when `<= 255` bytes, else lowercase 64-hex SHA-256 via `outside.Hashes`.
+pub fn message_id_for_primary_key(primary_key: str) -> str needs { outside.Hashes } {
+    if primary_key.len() <= 255u64 {
+        return primary_key.clone()
+    }
+    sha256_hex(primary_key)
+}
+
+/// Encodes an Effect 4.2.1 JSON `Exit.Success(value_json)`.
+pub fn json_exit_success(value_json: str) -> str {
+    "{\"_tag\":\"Success\",\"value\":$value_json}"
+}
+
+/// Encodes an Effect 4.2.1 JSON `Exit.Success(void)`.
+pub fn json_exit_void() -> str {
+    "{\"_tag\":\"Success\"}"
+}
+
+/// Encodes an Effect 4.2.1 JSON `Exit.Fail(error_json)`.
+pub fn json_exit_fail(error_json: str) -> str {
+    "{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":$error_json}]}"
+}
+
+/// Encodes an Effect 4.2.1 JSON `Exit.Die(message)`.
+pub fn json_exit_die(message: str) -> str {
+    "{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Die\",\"defect\":${std.json.encode(message)}}]}"
+}
+
+/// Shareable service abstracting unary `MessageStorage` persistence with explicit `now_ms: i64`.
+pub shareable service MessageStorage default MessageStorage.Null {
+    fn is_enabled() -> bool;
+    fn save_request(
+        msg: PersistedMessage
+        primary_key: Option<str>
+        deliver_at: Option<i64>
+    ) -> SaveRequestResult fails { StorageError };
+    fn save_reply(reply: PersistedReply) fails { StorageError };
+    fn unprocessed_messages(
+        shard_ids: Vec<ShardId>
+        now_ms: i64
+        limit: i32
+    ) -> Vec<PersistedMessage> fails { StorageError };
+    fn unprocessed_message_by_id(
+        id: i64
+        now_ms: i64
+    ) -> Option<PersistedMessage> fails { StorageError };
+    fn replies_for(request_ids: Vec<i64>) -> Vec<PersistedReply> fails { StorageError };
+    fn reset_shards(shard_ids: Vec<ShardId>) fails { StorageError };
+}
+
+/// No-op `MessageStorage` layer (default when durable workflows are inactive).
+pub layer MessageStorage.Null: MessageStorage {
+    fn is_enabled() -> bool { false }
+    fn save_request(
+        _msg: PersistedMessage
+        _primary_key: Option<str>
+        _deliver_at: Option<i64>
+    ) -> SaveRequestResult fails { StorageError } {
+        .Success
+    }
+    fn save_reply(_reply: PersistedReply) fails { StorageError } {}
+    fn unprocessed_messages(
+        _shard_ids: Vec<ShardId>
+        _now_ms: i64
+        _limit: i32
+    ) -> Vec<PersistedMessage> fails { StorageError } {
+        []
+    }
+    fn unprocessed_message_by_id(
+        _id: i64
+        _now_ms: i64
+    ) -> Option<PersistedMessage> fails { StorageError } {
+        .None
+    }
+    fn replies_for(_request_ids: Vec<i64>) -> Vec<PersistedReply> fails { StorageError } {
+        []
+    }
+    fn reset_shards(_shard_ids: Vec<ShardId>) fails { StorageError } {}
+}
+
+// ============================================================================
+// In-Memory Unary MessageStorage (duplicate-with-reply semantics for tests)
+// ============================================================================
+
+priv struct MemMsgRow {
+    msg: PersistedMessage
+    processed: bool
+    last_read: Option<i64>
+    deliver_at: Option<i64>
+    last_reply_id: Option<i64>
+}
+
+pub struct MemMessageStorageState {
+    rows: Map<i64, MemMsgRow>
+    order: Vec<i64>
+    by_message_id: Map<str, i64>
+    replies: Map<i64, PersistedReply>
+    replies_by_req: Map<i64, Vec<i64>>
+}
+
+pub linear struct MemoryMessageStorage {
+    pub inner: std.sync.Shared<std.sync.Mutex<MemMessageStorageState>>
+}
+
+pub fn MemoryMessageStorage.new() -> MemoryMessageStorage {
+    MemoryMessageStorage {
+        inner: std.sync.Shared.new_mutex(MemMessageStorageState {
+            rows: Map.new()
+            order: []
+            by_message_id: Map.new()
+            replies: Map.new()
+            replies_by_req: Map.new()
+        })
+    }
+}
+
+pub fn MemoryMessageStorage.share_inner(
+    s: MemoryMessageStorage
+) -> std.sync.Shared<std.sync.Mutex<MemMessageStorageState>> {
+    s.inner.share()
+}
+
+pub fn MemoryMessageStorage.release(move s: MemoryMessageStorage) {
+    let MemoryMessageStorage { inner } = move s
+    std.sync.Shared.release_mutex(move inner)
+}
+
+priv fn release_mem_msg_inner(move inner: std.sync.Shared<std.sync.Mutex<MemMessageStorageState>>) {
+    std.sync.Shared.release_mutex(move inner)
+}
+
+pub layer MemoryMessageStorageLayer(
+    move inner: std.sync.Shared<std.sync.Mutex<MemMessageStorageState>>
+): MessageStorage needs { outside.Hashes } {
+    defer release_mem_msg_inner(move inner)
+    fn is_enabled() -> bool { true }
+    fn save_request(
+        msg: PersistedMessage
+        primary_key: Option<str>
+        deliver_at: Option<i64>
+    ) -> SaveRequestResult fails { StorageError } {
+        let mid_opt: Option<str> = match primary_key {
+            .Some(pk) => .Some(message_id_for_primary_key(pk))
+            .None => .None
+        }
+        std.sync.Shared.with_mutex(inner) { mut st =>
+            if mid_opt is .Some(mid) {
+                if st.by_message_id.lookup(mid) is .Some(orig_id) {
+                    let last_rep: Option<PersistedReply> = match st.rows.get_view(orig_id) {
+                        .Some(r) => match r.last_reply_id {
+                            .Some(rid) => match st.replies.get_view(rid) {
+                                .Some(rep) => .Some(rep.to_owned())
+                                .None => .None
+                            }
+                            .None => .None
+                        }
+                        .None => .None
+                    }
+                    return .Duplicate { original_id: orig_id, last_reply: last_rep }
+                }
+                st.by_message_id.insert(mid, msg.id)
+            }
+            let id = msg.id
+            st.rows.insert(id, MemMsgRow {
+                msg: msg.clone()
+                processed: false
+                last_read: .None
+                deliver_at
+                last_reply_id: .None
+            })
+            st.order.push(id)
+            .Success
+        }
+    }
+    fn save_reply(reply: PersistedReply) fails { StorageError } {
+        let .WithExit { id: rep_id, request_id: req_id, .. } = reply
+        std.sync.Shared.with_mutex(inner) { mut st =>
+            if st.rows.remove(req_id) is .Some(row) {
+                st.rows.insert(req_id, MemMsgRow {
+                    msg: row.msg
+                    processed: true
+                    last_read: row.last_read
+                    deliver_at: row.deliver_at
+                    last_reply_id: .Some(rep_id)
+                })
+                st.replies.insert(rep_id, reply.clone())
+                let list = match st.replies_by_req.remove(req_id) {
+                    .Some(existing) => existing
+                    .None => []
+                }
+                list.push(rep_id)
+                st.replies_by_req.insert(req_id, list)
+            }
+        }
+    }
+    fn unprocessed_messages(
+        shard_ids: Vec<ShardId>
+        now_ms: i64
+        limit: i32
+    ) -> Vec<PersistedMessage> fails { StorageError } {
+        let shard_set: Set<str> = Set.new()
+        for sid in shard_ids {
+            let _ = shard_set.insert(sid.to_key())
+        }
+        let max_n = if limit <= 0i32 { 1024u64 } else { limit.to_u64() }
+        std.sync.Shared.with_mutex(inner) { mut st =>
+            let out: Vec<PersistedMessage> = []
+            for id in st.order.view_of() {
+                if out.len() >= max_n {
+                    break
+                }
+                let take = false
+                if st.rows.get_view(id) is .Some(row) {
+                    let due = match row.deliver_at {
+                        .Some(t) => t <= now_ms
+                        .None => true
+                    }
+                    let unread = match row.last_read {
+                        .Some(lr) => (now_ms - lr) >= LEASE_TIMEOUT_MS
+                        .None => true
+                    }
+                    if !row.processed && due && unread && shard_set.contains(row.msg.shard_id.to_key()) {
+                        take = true
+                    }
+                }
+                if take {
+                    if st.rows.remove(id) is .Some(row) {
+                        out.push(row.msg.clone())
+                        st.rows.insert(id, MemMsgRow {
+                            msg: row.msg
+                            processed: row.processed
+                            last_read: .Some(now_ms)
+                            deliver_at: row.deliver_at
+                            last_reply_id: row.last_reply_id
+                        })
+                    }
+                }
+            }
+            out
+        }
+    }
+    fn unprocessed_message_by_id(
+        id: i64
+        now_ms: i64
+    ) -> Option<PersistedMessage> fails { StorageError } {
+        std.sync.Shared.with_mutex(inner) { mut st =>
+            let take = false
+            if st.rows.get_view(id) is .Some(row) {
+                let due = match row.deliver_at {
+                    .Some(t) => t <= now_ms
+                    .None => true
+                }
+                if !row.processed && due {
+                    take = true
+                }
+            }
+            if take {
+                if st.rows.remove(id) is .Some(row) {
+                    let msg = row.msg.clone()
+                    st.rows.insert(id, MemMsgRow {
+                        msg: row.msg
+                        processed: row.processed
+                        last_read: .Some(now_ms)
+                        deliver_at: row.deliver_at
+                        last_reply_id: row.last_reply_id
+                    })
+                    return .Some(msg)
+                }
+            }
+            .None
+        }
+    }
+    fn replies_for(request_ids: Vec<i64>) -> Vec<PersistedReply> fails { StorageError } {
+        std.sync.Shared.with_mutex(inner) { st =>
+            let out: Vec<PersistedReply> = []
+            for req_id in request_ids {
+                if st.replies_by_req.get_view(req_id) is .Some(rids) {
+                    for rid in rids.view_of() {
+                        if st.replies.get_view(rid) is .Some(rep) {
+                            out.push(rep.to_owned())
+                        }
+                    }
+                }
+            }
+            out
+        }
+    }
+    fn reset_shards(shard_ids: Vec<ShardId>) fails { StorageError } {
+        let shard_set: Set<str> = Set.new()
+        for sid in shard_ids {
+            let _ = shard_set.insert(sid.to_key())
+        }
+        std.sync.Shared.with_mutex(inner) { mut st =>
+            for id in st.order.view_of() {
+                let should_reset = false
+                if st.rows.get_view(id) is .Some(row) {
+                    if !row.processed && shard_set.contains(row.msg.shard_id.to_key()) {
+                        should_reset = true
+                    }
+                }
+                if should_reset {
+                    if st.rows.remove(id) is .Some(row) {
+                        st.rows.insert(id, MemMsgRow {
+                            msg: row.msg
+                            processed: row.processed
+                            last_read: .None
+                            deliver_at: row.deliver_at
+                            last_reply_id: row.last_reply_id
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
