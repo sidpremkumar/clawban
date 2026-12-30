@@ -33,7 +33,8 @@ test "a plan is approved or sent back, a Continue goes, and finished work is mar
     let r = rig([])
     r.needs([plan(), go_on(), finished(5, "Weed the path", .Look), finished(7, "Paint the hull", .Review)])
     r.press("Approve plan")
-    r.press("Approve plan")
+    // In-flight primary button switches to disabled "Confirming…" and ignores a second press.
+    r.press(screens.sent.CONFIRMING.replace("…", "???"))
     assert r.sent() == [(.Mission(.Approve { mission: id(61), plan_revision: .Some(2), skip_review: false }), false)]
     r.press("Keep planning")
     // The first press still waits for the engine.
