@@ -112,9 +112,9 @@ lint() {
 shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
 names=() pids=()
 # step NAME COMMAND.. starts one; the results are read below, in this order.
-# Runs what it is given without the lock that `facts.py placed` left open: a test looks at what the programs it starts were given.
+# Runs what it is given without the lock that `facts.py placed` left open or CLAWBAN_CHECK_REACH: a test looks at what the programs it starts were given, and guard runs facts.chosen itself.
 # In a shell of its own, as bash would keep a copy of it for a function.
-own() { (exec 9>&-; "$@"); }
+own() { (exec 9>&-; unset CLAWBAN_CHECK_REACH; "$@"); }
 step() { local name="$1"; shift; timed "$name" own "$@" >"$logs/$name.log" 2>&1 & names+=("$name") pids+=($!); }
 # With --slow, the slow steps wait until all else is done ("after" of `facts.py chosen`, MOVED there): see below.
 after=" $(sed -n 's/^after //p' <<<"$chosen") " later=()
