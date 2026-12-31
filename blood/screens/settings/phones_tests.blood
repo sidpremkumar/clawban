@@ -1,0 +1,55 @@
+namespace screens.settings
+
+priv fn with_relays(relays: str) -> data.SettingsPage {
+    let settings = data.Settings {}
+    if relays != "" { settings.iphone = .Some(json.keep(data.SettingsIphone { relays: relays.clone() })) }
+    data.SettingsPage { settings }
+}
+
+test "relays are saved once they are whole, and each says whether it answers" {
+    let r = rig(1600.0)
+    r.page(with_relays(""))
+    r.go("iphone")
+    assert r.says().contains("Add a relay first") && r.outs() == ""
+    r.tell(.Relays { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "203.0.113" } } })
+    assert r.says().contains("203.0.113 isn't the address of a relay")
+    r.tell(.KeepRelays)
+    assert r.outs() == ""
+    r.tell(.Relays { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 9, caret: 9 }, text: ".7" } } })
+    r.press("Save")
+    assert r.outs() == "iphone.relays=\"203.0.113.7\" "
+    r.page(with_relays("203.0.113.7"))
+    assert r.says().contains("203.0.113.7:4500 doesn't answer") && !r.says().contains("Add a relay first")
+    r.a.s.show_phones(data.PhonesPage { relays: ["203.0.113.7:4500"] })
+    r.settle()
+    assert r.says().contains("203.0.113.7:4500 answers")
+}
+
+test "a phone is paired by its code and the user's yes, and can be removed" {
+    let r = rig(1600.0)
+    r.page(with_relays("203.0.113.7"))
+    r.go("iphone")
+    assert r.a.s.reads() == [data.Read.Phones]
+    r.press("Pair an iPhone…")
+    assert r.outs() == "{\"Phones\":{\"what\":\"Pair\"}} "
+    let code = data.PhoneCode { link: "clawban://link?x", rows: ["101", "011", "110"], until: base.Moment { ms: 0 } }
+    r.a.s.show_phones(data.PhonesPage { code: .Some(code) })
+    r.settle()
+    assert r.says().contains("Scan this") && !r.says().contains("Pair an iPhone")
+    r.press("Copy as Link")
+    assert r.outs() == "copied:clawban://link?x "
+    r.a.s.show_phones(data.PhonesPage { asks: .Some("Sid's iPhone") })
+    r.settle()
+    assert r.says().contains("wants to see your boards")
+    r.press("Allow")
+    assert r.outs() == "{\"Phones\":{\"what\":{\"Let\":{\"yes\":true}}}} "
+    r.a.s.show_phones(data.PhonesPage { phones: [data.PhoneRow { key: "aa", name: "Sid's iPhone", way: "Connected directly" }] })
+    r.settle()
+    assert r.says().contains("Connected directly")
+    r.press("Remove")
+    assert r.outs() == "{\"Phones\":{\"what\":{\"Remove\":{\"key\":\"aa\"}}}} "
+}
+
+test "dots of one kind beside each other are one box" {
+    assert runs("") == [] && runs("1") == [(0, 1, true)] && runs("0011101") == [(0, 2, false), (2, 3, true), (5, 1, false), (6, 1, true)]
+}

@@ -1,0 +1,20 @@
+# The trial app: how often a phone gets a direct way to a Mac. trial.sh builds it. Not Clawban, and never in TestFlight.
+name: LinkTrial
+options: { deploymentTarget: { iOS: "18.0" } }
+packages: { ClawbanLink: { path: .. } }
+settings: { base: { MARKETING_VERSION: 0.0.1, CURRENT_PROJECT_VERSION: 1, SWIFT_VERSION: "5.0" } }
+targets:
+  LinkTrial:
+    type: application
+    platform: iOS
+    sources: [App.swift]
+    dependencies: [{ package: ClawbanLink, product: ClawbanLink }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: dev.clawban.linktrial, TARGETED_DEVICE_FAMILY: "1", CODE_SIGN_STYLE: Automatic } }
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: Link Trial
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: Finds your Mac at home without a relay.
+        CFBundleURLTypes: [{ CFBundleURLName: link, CFBundleURLSchemes: [clawban-trial] }]

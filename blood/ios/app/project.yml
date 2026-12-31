@@ -11,16 +11,21 @@ settings:
     MARKETING_VERSION: 0.0.1
     CURRENT_PROJECT_VERSION: 1
     HEADER_SEARCH_PATHS: ["$(SRCROOT)/../../build/ios", "$(SRCROOT)/../../build/ios/blood-ui"]
+packages:
+  ClawbanLink: { path: ../../link }
 targets:
   ClawbanPhone:
     type: application
     platform: iOS
-    sources: [main.m, PhoneView.m, PhoneView.h, PageView.m, PageView.h, PublicFiles.c, { path: PrivacyInfo.xcprivacy, buildPhase: resources }, Assets.xcassets]
-    dependencies: [{ sdk: Metal.framework }, { sdk: QuartzCore.framework }, { sdk: CoreText.framework }, { sdk: CoreGraphics.framework }, { sdk: CoreVideo.framework }, { sdk: IOSurface.framework }, { sdk: ImageIO.framework }, { sdk: UniformTypeIdentifiers.framework }, { sdk: WebKit.framework }, { sdk: Network.framework }, { sdk: Security.framework }]
+    sources: [main.m, MacConnection.swift, PhoneView.m, PhoneView.h, PageView.m, PageView.h, PublicFiles.c, { path: PrivacyInfo.xcprivacy, buildPhase: resources }, Assets.xcassets]
+    dependencies: [{ package: ClawbanLink }, { sdk: Metal.framework }, { sdk: QuartzCore.framework }, { sdk: CoreText.framework }, { sdk: CoreGraphics.framework }, { sdk: CoreVideo.framework }, { sdk: IOSurface.framework }, { sdk: ImageIO.framework }, { sdk: UniformTypeIdentifiers.framework }, { sdk: WebKit.framework }, { sdk: Network.framework }, { sdk: Security.framework }]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.clawban.blood.phone
         DEAD_CODE_STRIPPING: YES
+        SWIFT_VERSION: "5.0"
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/PhoneView.h
         ENABLE_DEBUG_DYLIB: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -33,6 +38,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Clawban talks to your Mac directly when both are in the same network.
+        CFBundleURLTypes: [{ CFBundleURLName: dev.clawban.link, CFBundleURLSchemes: [clawban] }]
         LSApplicationCategoryType: public.app-category.productivity
         CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen: {}

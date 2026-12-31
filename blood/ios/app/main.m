@@ -1,5 +1,6 @@
 // Clawban for iPhone. When Blood fails, the app goes on with a fresh screen, and after the third time within a minute only when asked to.
 #import "PhoneView.h"
+#import "ClawbanPhone-Swift.h"
 #if DEBUG
 #import <mach/mach.h>
 #endif
@@ -66,8 +67,18 @@ void phoneFailed(PhoneView *view) {
     window.overrideUserInterfaceStyle = PhoneView.looks;
     // Behind the pages as they come and go.
     window.backgroundColor = PhoneView.ground;
+    MacConnection.shared.other = ^{ [Screen open]; };
     [Screen open];
     [window makeKeyAndVisible];
+    [self scene:scene openURLContexts:options.URLContexts];
+}
+/// The code on the Mac, which iOS's camera read.
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)all {
+    (void)scene;
+    UIWindow *shown = window;
+    NSString *link = all.anyObject.URL.absoluteString;
+    // The window has to stand first.
+    if (link) dispatch_async(dispatch_get_main_queue(), ^{ [MacConnection.shared asks:link over:shown.rootViewController]; });
 }
 @end
 

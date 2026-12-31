@@ -62,6 +62,7 @@ ABOUT = {
     "frame": ("scripts/frame_test.sh", "shell"),
     "drop": ("scripts/drop_test.sh", "shell"),
     "box": ("scripts/drive", "shell", "scripts/not-on-27.txt"),
+    "link": ("link",),
     "phone": ("ios/app", "scripts/ios", "../scripts/app-store.sh", "../scripts/testflight.sh"),
     "pack": ("pack", "scripts/pack", "data/engine.blood"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/check.sh"),
@@ -73,11 +74,11 @@ READS = {"scripts/drive": {"mac"}, "pack/info.sh": {"store"}, "scripts/workshop/
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
 # Of them, what is text: no test reads it, and no code is built from it, so that a change there leaves the tests to their cones (whole_why).
 TEXT = ("docs", "AGENTS.md", "PLAN.md")
-UNREAD = ("scripts", "pack", "..", *TEXT)
+UNREAD = ("scripts", "pack", "link", "..", *TEXT)
 # What isn't run on macOS 27 and later: STEP NAME, a line each.
 NOT_ON_27 = "scripts/not-on-27.txt"
-# What `check.sh --release` leaves out: the tests of the app, which a PR's check runs, the sanitizers, which main runs once a day, and the iPhone's scripts.
-NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "phone")
+# What `check.sh --release` leaves out: the tests of the app, which a PR's check runs, the sanitizers, which main runs once a day, the iPhone's scripts and the link to it.
+NOT_FOR_A_RELEASE = ("test", "asan", "ubsan", "phone", "link")
 # What only `check.sh --all` and `--sanitizers` run: next to the other steps these took half an hour more. For a pull request they are named, with the packages
 # they would have had.
 SANITIZERS = ("asan", "ubsan")
@@ -731,7 +732,7 @@ def chosen(*args):
         left |= {step: "--keep fills main's database: check, lint, the build and the tests" for step in run if step not in KEEPS}
         run = {step: names for step, names in run.items() if step in KEEPS}
     elif "--release" in args:
-        left |= {step: "the release job doesn't run it: a PR's check has the tests, the daily run the sanitizers" if step != "phone" else "a PR that changes the iPhone's scripts checks them" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
+        left |= {step: "the release job doesn't run it: a PR's check has the tests, the daily run the sanitizers" if step not in ("phone", "link") else "a PR that changes what it is about checks it" for step in NOT_FOR_A_RELEASE if run.pop(step, None) is not None}
         left |= {step: "main's run of the slow steps has it, after the release" for step in SLOW if run.pop(step, None) is not None}
     elif "--all" not in args:
         left |= {step: f"a pull request's check doesn't run the sanitizers, only --all does; for {' '.join(names) or 'all packages'}" for step in SANITIZERS if (names := run.pop(step, None)) is not None}

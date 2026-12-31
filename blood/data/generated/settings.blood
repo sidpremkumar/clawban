@@ -45,6 +45,11 @@ pub struct SettingsHex {
 }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsIphone {
+    pub relays: str = ""
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct SettingsLinear {
     pub team_keys: Vec<str> = []
 }
@@ -137,6 +142,7 @@ pub struct Settings {
     pub due_today: json.Kept<SettingsDueToday> = json.keep(SettingsDueToday {})
     pub grafana: json.Kept<SettingsGrafana> = json.keep(SettingsGrafana {})
     pub hex: json.Kept<SettingsHex> = json.keep(SettingsHex {})
+    @std.Json(omit_empty: true) pub iphone: Option<json.Kept<SettingsIphone>> = .None
     pub linear: json.Kept<SettingsLinear> = json.keep(SettingsLinear {})
     pub links: json.Kept<SettingsLinks> = json.keep(SettingsLinks {})
     pub missions: json.Kept<SettingsMissions> = json.keep(SettingsMissions {})

@@ -570,6 +570,20 @@ final class PhoneTests: XCTestCase {
         }
     }
 
+    /// Any web page can have such a link, so nothing is connected before the user says so.
+    func testALinkToAMacAsksFirst() {
+        open()
+        let (key, secret) = (String(repeating: "A", count: 43), String(repeating: "A", count: 22))
+        app.open(URL(string: "clawban://link?pk=\(key)&s=\(secret)&r=192.0.2.1:4500&n=Studio")!)
+        XCTAssertTrue(app.alerts["Connect to “Studio”?"].waitForExistence(timeout: 10))
+        keep("asks")
+        app.alerts.buttons["Cancel"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Switch board")).firstMatch.tap()
+        still(app.buttons["Settings"].firstMatch)
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["No Mac connected yet"].waitForExistence(timeout: 5))
+    }
+
     /// On its side the phone shows it beside the chat.
     func testOnItsSideTheCanvasIsBesideTheChat() {
         open()

@@ -1,0 +1,23 @@
+/// The phones: what `clawban-gate` says of them, and what the user wants of it. The gate has the keys and the list, and the engine only
+/// passes words between it and the window.
+namespace engine
+
+/// More than a user presses while the gate starts.
+const MOST_ORDERS: u64 = 32
+
+/// How the gate stands. It gets the relays of the settings, and each order once.
+fn Owner.gate_stands(mut o: Owner, page: data.PhonesPage) -> data.GateReply {
+    if page != o.phones {
+        o.phones = page.clone()
+        o.tell([.Phones])
+    }
+    let relays: Vec<str> = data.relay_list(o.settings.value.phone_relays())
+    data.GateReply { relays, orders: std.mem.take(mut o.phone_orders) }
+}
+
+/// The gate waits for this news. One that isn't there finds the order once it is.
+fn Owner.orders_gate(mut o: Owner, what: data.PhoneOrder) {
+    if o.phone_orders.len() >= MOST_ORDERS { let _ = o.phone_orders.try_remove(0) }
+    o.phone_orders.push(what.clone())
+    o.tell([.Phones])
+}

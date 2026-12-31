@@ -27,7 +27,7 @@ fn Phone.sheet_look(p: Phone, which: Sheet) -> kit.SheetLook {
     let r = p.room
     kit.SheetLook {
         title: which.title(), subtitle: if which is .Yard && p.board is .Some(page) { page.board.name.clone() } else { "" }, rises: .Some(p.moves.down.x)
-        h: t.scaled(match which { .Settings => 420.0, .Yard => 760.0, _ => 620.0 }), taken: ui.Insets { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+        h: t.scaled(match which { .Settings => 620.0, .Yard => 760.0, _ => 620.0 }), taken: ui.Insets { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
     }
 }
 
@@ -63,13 +63,7 @@ priv fn draw_settings(mut v: ui.View<In>, p: Phone) {
             kit.segmented(mut v, "pick", "Appearance", [LOOKS[0].1, LOOKS[1].1, LOOKS[2].1], chosen, t, { pick => In.Dress { looks: LOOKS[pick.ix].0 } }, std.num.max(p.listed - 2.0 * SIDE, 200.0), true)
             small(mut v, "says", "Automatic goes by your iPhone's own setting.", t.color(.TextDim), ui.FACE_REGULAR, t)
         }
-        v.col("mac", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            label(mut v, "name", "Your Mac", t.color(.TextFaint), t)
-            v.col("card", ui.Box { w: .Fill, gap: 4.0, style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, pad: ui.Insets.all(14.0) }) }) { mut v =>
-                v.text_box("title", "No Mac connected yet", .Fill, .Hug, t.strong(mut v, .Body, .Text))
-                v.text_box("words", "These are sample boards. Try anything: nothing here reaches your real work.", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
-            }
-        }
+        draw_mac(mut v, p)
     }
 }
 

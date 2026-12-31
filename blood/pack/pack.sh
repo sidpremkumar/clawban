@@ -1,5 +1,5 @@
 #!/bin/bash
-# Packs Clawban.app: the seven programs, its icon and its Info.plist, signed from the inside out with the hardened runtime, then looked over by
+# Packs Clawban.app: the eight programs, its icon and its Info.plist, signed from the inside out with the hardened runtime, then looked over by
 # check.sh. It opens nothing. Usage: pack.sh APP [--built FOLDER | --release]      pack.sh build/pack/Clawban.app
 # What it packs is the last commit, from a clean copy of it, so what isn't committed isn't in the app. --built takes the programs of a folder
 # instead, for tests: such an app says that its build is "dev", so it gets neither a certificate nor feeds.
@@ -64,8 +64,8 @@ team=none
 [[ "$team" =~ ^(none|[A-Z0-9]{10})$ && ( "$sign" = - || "$team" != none ) ]] || die "$team is no team"
 [ -z "$built" ] || [ "$sign" = - -a ${#feeds[@]} = 0 ] || die "--built is for tests, so not with a certificate or feeds"
 # <name in the bundle>:<program>. The older app looks for its update's program under this first name in small letters, agents' settings name
-# clawban-mcp and clawban-rex-hook, the engine finds clawban, clawban-mcp-server and clawban-workshop beside itself, and the app clawban-engine and clawban-guard.
-programs=(clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-guard:recover.beside clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook clawban-workshop:workshop.main)
+# clawban-mcp and clawban-rex-hook, the engine finds clawban, clawban-mcp-server, clawban-workshop and clawban-gate beside itself, and the app clawban-engine and clawban-guard.
+programs=(clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-guard:recover.beside clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook clawban-workshop:workshop.main clawban-gate:link)
 
 if [ -z "$built" ]; then
     blood="${BLOOD:-$HOME/.blood/bin/blood}" wanted="$(sed -n 's/^WANTED="\(.*\)"$/\1/p' "$root/scripts/check.sh")"
@@ -86,7 +86,10 @@ if [ -z "$built" ]; then
     sed -i '' "s/^$line\$/pub const BUILD: str = \"$version ($build)\"/" "$source/blood/data/engine.blood"
     # Blood clears its cache of packages by itself. What is there already isn't loaded again.
     (cd "$source/blood" && "$blood" pkg fetch >/dev/null) || die "the packages can't be fetched"
+    # The only one in Swift.
+    "$source/blood/link/build.sh" "$work/link" "$built/clawban-gate" || die "clawban-gate doesn't build"
     for one in "${programs[@]}"; do
+        [ "${one#*:}" != link ] || continue
         (cd "$source/blood" && nice "$blood" --db "$work/db" build "${one#*:}.main" -o "$built/${one%%:*}") || die "${one#*:} doesn't build"
     done
 fi

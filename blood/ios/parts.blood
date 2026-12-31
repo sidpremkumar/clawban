@@ -104,16 +104,16 @@ fn page_bar(mut v: ui.View<In>, title: str, move close: In, t: kit.Theme, more: 
 
 /// What went wrong last, or else that nobody answers.
 fn trouble(mut v: ui.View<In>, p: Phone, over: f32) {
-    let (why, tone): (str, kit.Tone) = if p.trouble != "" { (p.trouble.clone(), .RedText) } else if p.is_away { ("$AWAY This is how it was.", .AmberText) } else { return }
+    let (why, tone): (str, kit.Tone) = if p.trouble != "" { (p.trouble.clone(), .RedText) } else if p.is_away { ("${p.away()} This is how it was.", .AmberText) } else { return }
     v.row("trouble", ui.Box { w: .Fill, pad: ui.Insets.xy(SIDE, over) }) { mut v => sentence(mut v, "why", why, tone, p.bars(v.vp().h)) }
 }
-const AWAY: str = "Clawban doesn't answer."
+fn Phone.away(p: Phone) -> str { if p.mac.paired { "Your Mac doesn't answer." } else { "Clawban doesn't answer." } }
 
 /// The screen without a board: nobody answers, there is none yet, or it is still to come.
 priv fn no_board(mut v: ui.View<In>, p: Phone) {
     let t = p.bars(v.vp().h)
     let has_others = !p.boards.boards.is_empty()
-    let (why, title, says): (kit.Why, str, str) = if p.is_away { (.Failed, AWAY, "Your boards show as soon as it does.") }
+    let (why, title, says): (kit.Why, str, str) = if p.is_away { (.Failed, p.away(), "Your boards show as soon as it does.") }
         else if p.pages.find(.Boards).is_some() && !has_others { (.Empty, "No boards yet", "Boards you make on your Mac show up here.") }
         else { (.Loading, "Opening the board", "") }
     kit.empty_state(mut v, "none", why, "rectangle.split.3x1", title, says, t) { mut v => if has_others { kit.button(mut v, "boards", "Switch Board", kit.ButtonLook {}, t, .Sheet { which: .Some(.Boards) }) } }
@@ -121,7 +121,7 @@ priv fn no_board(mut v: ui.View<In>, p: Phone) {
 
 /// In place of what nobody answered for.
 fn not_read(mut v: ui.View<In>, p: Phone, what: str) {
-    v.col("away", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "none", .Failed, "", AWAY, "$what shows as soon as it does.", p.bars(v.vp().h)) { mut _v => } }
+    v.col("away", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "none", .Failed, "", p.away(), "$what shows as soon as it does.", p.bars(v.vp().h)) { mut _v => } }
 }
 
 /// The box a message is typed in, at the foot of a screen. UIKit's text view lies over its slot; Blood draws what it would say when empty.
@@ -149,6 +149,7 @@ fn composer(mut v: ui.View<In>, p: Phone, hint: str) {
 
 /// What the box is for, or why nobody would read it, which UIKit's text view says to VoiceOver.
 pub fn Phone.hint(p: Phone) -> str {
+    if p.mac.paired { return "You can only look from here for now" }
     if p.wall.is_some() { return p.tray.crew_hint(p.reader()) }
     if p.is_over && p.thread().is_some() { return "Ask for a change to this canvas" }
     if p.card is .Some(_) {
@@ -192,6 +193,9 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
                 else if p.card is .Some(_) && p.is_away {
                     page_bar(mut v, "Card", .Back, p.low) { mut _v => }
                     not_read(mut v, p, "The card")
+                } else if p.card is .Some(_) && p.mac.paired {
+                    page_bar(mut v, "Card", .Back, p.low) { mut _v => }
+                    v.col("coming", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "none", .Loading, "", "Opening the card", "", t) { mut _v => } }
                 } else if p.board is .Some(board) {
                     if !cramped { header(mut v, p, board, wide, rail) }
                     trouble(mut v, p, 8.0)

@@ -33,6 +33,8 @@ pub enum In {
     /// The canvas over everything or not, what is pressed in its place, and a copy of it for another app.
     Over { on: bool }, Canvas { what: kit.WebPress }, Share
     Sheet { which: Option<Sheet> }, Yard { what: screens.yard.In }, Found { what: kit.ScrollIn }, Search { what: kit.FieldIn }, Pick { board: base.Id<base.of.Board> }
+    /// In Settings: the code of the Mac, and its relays.
+    Code { what: kit.FieldIn }, Relays { what: kit.FieldIn }, Pair, KeepRelays, Forget
 }
 
 /// A card under the finger: how large it is, where in it the finger is, and where it would go now.
@@ -116,6 +118,13 @@ pub struct Phone {
     pub shares: bool = false
     /// Nobody answers. What is on the screen is from before.
     pub is_away: bool = false
+    /// The pages answer out of the phone's own copy, and the Mac hasn't been there for a while.
+    pub is_cut: bool = false
+    /// The user's Mac, and what they want done about it: `mac.blood`.
+    pub mac: Mac = Mac {}
+    pub wants: Vec<str> = []
+    code: ui.TextField = ui.TextField {}
+    relays: ui.TextField = ui.TextField {}
     /// How wide the list of the open sheet is.
     listed: f32 = 0.0
     /// Why the engine did something not, in its words.
@@ -364,7 +373,8 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
     let (changed, was_away) = (asked.len() > 0 || p.trouble != was || p.waiting() != waited, p.is_away)
     // The boards say which one is first, and that one's page whose chat is next: each round reads what the one before found.
     for _ in 0..3 {
-        p.is_away = !p.hear()
+        let hears = p.hear()
+        p.is_away = !hears || p.is_cut
         if p.is_away != was_away { changed = true }
         // Without an answer what was read before still goes where it is wanted now.
         let fed = p.feed()
@@ -372,7 +382,7 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
         p.heed_pages()
         let hung = p.hang()
         if took || fed || drawn || hung { changed = true } else { break }
-        if p.is_away { break }
+        if !hears { break }
     }
     if refused && answers.any({ one => p.is_answered(one) }) { p.trouble = ANSWERED }
     // The chat may be another one by news alone, and nobody gets words that were for somebody else.
@@ -407,7 +417,7 @@ priv fn Phone.feed(mut p: Phone) -> bool {
     for held in to_bridge { p.bridge.take(held.page, mut ui.Cmds.new<screens.bridge.In>()) }
     let failed_canvas = false
     for gone in p.pages.unread {
-        if gone.read is .Canvas { canvas, .. } && needs.contains(gone.read) {
+        if gone.read is .Canvas { canvas, .. } && needs.contains(gone.read) && !(gone.why.kind is .Away) {
             if p.bridge.canvas_failed(canvas, "${gone.why.why} ${gone.why.quoted}".trim().clone()) { failed_canvas = true }
         }
     }
@@ -457,7 +467,7 @@ priv fn Phone.take(mut p: Phone) -> bool {
     if p.card is .Some(card) {
         // A link knows the card and not its board, and may be to one that is gone.
         if open is .Some(page) && p.on != .Some(page.row.board) { p.on = .Some(page.row.board); p.filter = .None; return true }
-        if p.pages.unread.find({ u => u.read == .Card(card) }) is .Some(gone) { p.card = .None; p.moved(); p.trouble = gone.why.why.clone(); return true }
+        if p.pages.unread.find({ u => u.read == .Card(card) && !(u.why.kind is .Away) }) is .Some(gone) { p.card = .None; p.moved(); p.trouble = gone.why.why.clone(); return true }
     }
     let talked = p.show_talk()
     if p.thread() is .Some(of) {
@@ -712,7 +722,13 @@ fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             p.sheet = which
             p.search = ui.TextField {}
             p.found = kit.Scroll.new([GUESS])
+            p.opens_mac()
         }
+        .Code { what } => if what is .Submit { p.pairs() } else if move what is .Change { change } { let _ = p.code.apply_change(change) }
+        .Relays { what } => if what is .Submit { p.keeps_relays() } else if move what is .Change { change } { let _ = p.relays.apply_change(change) }
+        .Pair => p.pairs()
+        .KeepRelays => p.keeps_relays()
+        .Forget => p.wants.push("forget")
         .Yard { what } => p.in_yard(move what, mut cmds)
         .Found { what } => p.found.on(what, mut cmds, { w => In.Found { what: w } })
         .Search { what } => if move what is .Change { change } { let _ = p.search.apply_change(change) }

@@ -1,0 +1,112 @@
+/// The phone over its copy, and a Mac that plays the made-up boards.
+namespace ios.far
+
+priv const NOW: base.Moment = base.Moment { ms: 1_773_489_600_000 }
+priv struct Rig { p: ios.Phone, f: Far, mac: ios.made_up.MadeUp, now: base.Moment = NOW }
+
+priv fn rig(path: str) -> Rig needs { std.sys.Fs } {
+    let r = Rig { p: ios.Phone.new(ui.key(ios.ROOT)), f: Far.open(path), mac: ios.made_up.MadeUp.new() }
+    r.p.mac = ios.Mac { paired: true, name: "Studio" }
+    r.mac.begin(NOW)
+    r
+}
+
+/// Answers what is asked, and says how many questions that were.
+priv fn Rig.answers(mut r: Rig) -> u64 needs { std.sys.Fs, std.sys.Random } {
+    let n = 0u64
+    for _ in 0..12 {
+        let _ = r.f.turn(mut r.p, r.now)
+        let all = std.mem.take(mut r.f.out)
+        if all.is_empty() { break }
+        for line in all {
+            let space: u64 = line.find(" ") ?? 0
+            let Asks { call, .. } = std.json.decode<Asks>(line[space + 1..].clone()) ?? continue
+            let reply: data.Reply = match call {
+                .News { engine, wait_ms, .. } => {
+                    if wait_ms > 0 { continue }
+                    .News(data.News { engine: "mac", last: 7, missed: engine != "mac", events: [] })
+                }
+                .Read(what) => { n += 1; match (try r.mac.read(what)) { .Ok(page) => .Page(page), .Err(_) => .Refused(data.Refused { why: "It is gone.", kind: .Gone }) } }
+                _ => { assert false; continue }
+            }
+            r.f.hear(mut r.p, "${line[..space].clone()} ${std.json.encode<Says>(Says { v: 1, reply })}", r.now)
+        }
+    }
+    n
+}
+
+test "what the Mac said is there at once the next time, also without the Mac" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "copy")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let r = rig(dir.path())
+        // Nothing yet, and nobody says that something is gone.
+        let _ = r.f.turn(mut r.p, r.now)
+        assert r.p.board is .None && r.p.trouble == "" && !r.p.is_away && r.f.out.is_empty()
+        r.f.linked(true, r.now)
+        assert r.answers() > 3
+        let .Some(board) = r.p.board.clone() else { assert false; return }
+        assert !r.p.is_away && !r.p.missions.is_empty()
+        r.f.save()
+
+        let again = rig(dir.path())
+        let _ = again.f.turn(mut again.p, again.now)
+        assert again.p.board == .Some(board.clone()) && again.f.out.is_empty() && !again.p.is_away
+        // It says so once the Mac hasn't been there for a while.
+        again.f.linked(false, again.now)
+        assert again.f.due(again.p.shown()) == .Some(again.now.plus(PATIENCE))
+        again.now = again.now.plus(PATIENCE)
+        let _ = again.f.turn(mut again.p, again.now)
+        assert again.p.is_away && again.p.board == .Some(board)
+        again.f.linked(true, again.now)
+        let _ = again.answers()
+        assert !again.p.is_away
+    }
+}
+
+test "news has what it changed asked for once more, and nothing else" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "copy")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let r = rig(dir.path())
+        r.f.linked(true, r.now)
+        let _ = r.answers()
+        assert r.answers() == 0
+        let waits: Vec<Asked> = [Asked { number: a.number, read: a.read.clone() } for a in r.f.asked]
+        assert waits.len() == 1 && waits[0].read is .None
+        let news = data.News { engine: "mac", last: 9, events: [.Changed(.Boards)] }
+        r.f.hear(mut r.p, "${waits[0].number} ${std.json.encode<Says>(Says { v: 1, reply: .News(news) })}", r.now)
+        // `.Boards` is in the list of boards and in the Inbox.
+        let n = r.answers()
+        assert n > 0 && n < 5
+        // A chat is looked at again after a while.
+        r.now = r.now.plus(CHAT_AGAIN)
+        assert r.answers() == 1
+    }
+}
+
+test "a phone only looks, and what nobody can answer now is asked again" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "copy")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let r = rig(dir.path())
+        r.f.linked(true, r.now)
+        let _ = r.f.turn(mut r.p, r.now)
+        assert r.f.out.len() == 1 && r.f.out[0].starts_with("1 {\"v\":1,\"call\":{\"News\"")
+        r.f.out = []
+        // As `Asked.swift` writes it.
+        let away = "{\"v\":1,\"reply\":{\"Refused\":{\"0\":{\"why\":\"Clawban doesn't answer on your Mac.\",\"kind\":\"Away\"}}}}"
+        assert (try std.json.decode<Says>(away)).is_ok()
+        r.f.hear(mut r.p, "1 $away", r.now)
+        let _ = r.f.turn(mut r.p, r.now)
+        assert r.f.out.is_empty() && r.f.due(r.p.shown()) == .Some(r.now.plus(AGAIN))
+        r.now = r.now.plus(AGAIN)
+        assert r.answers() > 3
+        // Lines that make no sense do nothing.
+        for bad in ["", "x", "99 {}", "a b"] { r.f.hear(mut r.p, bad, r.now) }
+        r.p.todo.push((.Card(.MarkRead { card: .None }), .Phone))
+        let _ = r.f.turn(mut r.p, r.now)
+        assert r.p.trouble == ONLY_LOOKS
+        for line in r.f.out { assert !line.contains("\"Act\"") }
+    }
+}

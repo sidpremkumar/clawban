@@ -1,0 +1,33 @@
+namespace data
+
+test "relays are read as the user may type them" {
+    assert relays_of("") == .Ok([]) && relays_of(" \n ") == .Ok([])
+    assert relays_of("203.0.113.7") == .Ok(["203.0.113.7:4500"])
+    assert relays_of("203.0.113.7:4500, 198.51.100.2:9\n203.0.113.7") == .Ok(["203.0.113.7:4500", "198.51.100.2:9"])
+    for bad in ["relay.example.com", "203.0.113", "203.0.113.256", "203.0.113.7:", "203.0.113.7:0", "203.0.113.7:70000", "203.0.113.07", "1.2.3.4:5:6", "http://1.2.3.4"] {
+        assert relays_of("203.0.113.7, $bad") is .Err(why) && why.contains(bad)
+    }
+    assert relays_of("1.1.1.1 1.1.1.2 1.1.1.3 1.1.1.4 1.1.1.5 1.1.1.6 1.1.1.7 1.1.1.8 1.1.1.9") is .Err(_)
+}
+
+test "a phone looks at what its app shows, and can do nothing" {
+    let board: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }
+    let thread: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t" }
+    let may: Vec<Read> = [.Boards, .Board(board), .Inbox(.None), .Missions(board), .Bridge, .NeedsYou, .Chat { thread, most: 5, before: .None }]
+    for what in may { assert Call.Read(what.clone()).may_come_from(.Some(.Gate)) }
+    let never: Vec<Read> = [
+        .Settings, .Phones, .Search("w"), .SearchThreads("w"), .Sessions("w"), .Names { board }, .Health, .Before, .Debug(board), .Workshop, .Journal, .Memory(board), .Looking, .Pushes { board }
+        .Sources(.Repo { folder: "/" }), .Usage, .Connections
+    ]
+    for what in never { std.test.assert_eq(std.json.encode<Read>(what), Call.Read(what.clone()).may_come_from(.Some(.Gate)), false) }
+    for by in [Caller.User, .Agent, .Clawban] {
+        for command in [Command.App(.Phones { what: .Pair }), .App(.Set { key: "iphone.relays", value: "\"\"" }), .Card(.MarkRead { card: .None })] {
+            assert !Call.Act(Ask { change: "a", by, command: command.clone() }).may_come_from(.Some(.Gate))
+        }
+    }
+    for call in [Call.Quit, .WatchChats { threads: [] }, .Workshop(.PollOrders)] { assert !call.may_come_from(.Some(.Gate)) }
+    // How the phones stand only the gate says, and only the app hears the code.
+    let stands: Call = .Gate(.Stands(PhonesPage {}))
+    assert stands.may_come_from(.Some(.Gate)) && !stands.may_come_from(.Some(.App)) && !stands.may_come_from(.Some(.Server)) && !stands.may_come_from(.Some(.Workshop)) && !stands.may_come_from(.None)
+    assert Call.Read(.Phones).may_come_from(.Some(.App)) && !Call.Read(.Phones).may_come_from(.Some(.Server)) && !Call.Read(.Phones).may_come_from(.Some(.Workshop))
+}

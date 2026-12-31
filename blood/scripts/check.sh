@@ -200,6 +200,9 @@ for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/facts.py beside scripts/drive/box_tests.sh
 phone() { scripts/ios/files_tests.sh && scripts/ios/upload_tests.sh && scripts/ios/app_store_tests.sh; }
 some phone phone
+# The way to the iPhone, in Swift: its own tests, between two ends on this Mac. link/check.sh has it with a real engine, by hand.
+link() { python3 -m py_compile link/relay/relay.py && swift test --package-path link --scratch-path build/link/test; }
+some link beside link
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
 for name in engine mcp workshop recover build; do if runs $name; then built+=($name); fi; done

@@ -9,6 +9,8 @@ const PREFS_SLOTS: u32 = 100
 /// Which of its boxes that slot is, if it is one of them.
 fn prefs_box(slot: u32) -> Option<u64> { if slot >= PREFS_SLOT && slot < PREFS_SLOT + PREFS_SLOTS { .Some((slot - PREFS_SLOT).to_u64()) } else { .None } }
 priv const LINEAR_KEYS: str = "https://linear.app/settings/account/security"
+/// How to set up a relay: docs/relay.md.
+priv const RELAY_GUIDE: str = "https://github.com/sidpremkumar/clawban/blob/main/docs/relay.md"
 priv const HEX_SITE: str = "https://anoma.ly/hex/blood/"
 priv const PREFS_WIDE: f32 = 760.0
 priv const PREFS_HIGH: f32 = 620.0
@@ -180,6 +182,7 @@ fn Window.heed_prefs(mut w: Window) {
             }
             .Wish(.PickRepo) => w.ask_folder(.Settings)
             .Wish(.LinearKeys) => w.open_web(LINEAR_KEYS)
+            .Wish(.RelayGuide) => w.open_web(RELAY_GUIDE)
             .Wish(.HexSite) => w.open_web(HEX_SITE)
             .Wish(.AskAlerts) => w.prefs.does.push(.Ask)
             .Wish(.OpenAlerts) => w.prefs.does.push(.Open)

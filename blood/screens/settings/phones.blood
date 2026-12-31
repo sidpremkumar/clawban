@@ -1,0 +1,128 @@
+/// Clawban on the user's iPhone: the relays it goes through, pairing one, and which there are. What the page says of them is
+/// `clawban-gate`'s, and comes with `Read.Phones`.
+namespace screens.settings
+
+const RELAYS: str = "iphone.relays"
+
+struct Phones {
+    relays: ui.TextField = ui.TextField {}
+    /// What was typed isn't saved.
+    typed: bool = false
+    page: data.PhonesPage = data.PhonesPage {}
+}
+
+pub fn Screen.show_phones(mut s: Screen, page: data.PhonesPage) { s.phones.page = page.clone() }
+
+fn Screen.fill_relays(mut s: Screen) {
+    if !s.phones.typed && s.phones.relays.value != s.text(RELAYS) { s.phones.relays.set(s.text(RELAYS)) }
+}
+
+fn Screen.type_relays(mut s: Screen, move what: kit.FieldIn) {
+    match move what {
+        .Change { change } => {
+            let _ = s.phones.relays.apply_change(change)
+            s.phones.typed = s.phones.relays.value != s.text(RELAYS)
+        }
+        .Submit => s.keep_relays()
+        _ => ()
+    }
+}
+
+/// Not while it is typed: half an address is none.
+fn Screen.keep_relays(mut s: Screen) {
+    let typed = s.phones.relays.value.trim().clone()
+    if !s.phones.typed || data.relays_of(typed) is .Err(_) { return }
+    s.phones.typed = false
+    s.phones.relays.set(typed)
+    s.set(RELAYS, std.json.encode<str>(typed))
+}
+
+fn Screen.order_phone(mut s: Screen, what: data.PhoneOrder) { s.outs.push(.Do(.App(.Phones { what: what.clone() }))) }
+
+fn draw_relays(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
+    let typed = s.phones.relays.value
+    let bad: Option<str> = if data.relays_of(typed) is .Err(why) { .Some(why) } else { .None }
+    v.text("name", title, t.words(mut v, .Body, .TextDim))
+    v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        kit.field(mut v, "control", title, s.phones.relays, kit.FieldLook { hint: "203.0.113.7:4500", role: .Mono, all_keys: true, invalid: bad.is_some() }, t, { move what => In.Relays { what: move what } })
+        kit.button(mut v, "save", "Save", kit.ButtonLook { disabled: !s.phones.typed || bad.is_some() }, t, .KeepRelays)
+    }
+    if bad is .Some(why) { draw_said(mut v, "bad", why, true, t) }
+    if !s.phones.typed {
+        for one in data.relay_list(s.text(RELAYS)) {
+            if s.phones.page.relays.contains(one) { draw_mark(mut v, one, "checkmark.circle.fill", "$one answers", .Green, t) } else { draw_warning(mut v, one, "$one doesn't answer", t) }
+        }
+    }
+    v.row("help", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.text("note", "Your own small servers, with commas between them. Your iPhone takes the nearest, and leaves it for a direct way when there is one.", t.words(mut v, .Meta, .TextFaint))
+        kit.button(mut v, "guide", "Set One Up…", kit.ButtonLook { kind: .Plain }, t, .Wish(.RelayGuide))
+    }
+}
+
+fn draw_phones(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let page: view data.PhonesPage = s.phones.page
+    kit.rule(mut v, "above", t)
+    if page.trouble != "" { draw_said(mut v, "trouble", page.trouble, true, t) }
+    if page.asks is .Some(name) {
+        v.text("asks", "“$name” wants to see your boards.", t.strong(mut v, .Body, .Text))
+        buttons(mut v, "answer") { mut v =>
+            kit.button(mut v, "allow", "Allow", kit.ButtonLook { kind: .Primary }, t, .Phone { what: .Let { yes: true } })
+            kit.button(mut v, "refuse", "Don't Allow", kit.ButtonLook {}, t, .Phone { what: .Let { yes: false } })
+        }
+    } else if page.code is .Some(code) {
+        v.text("scan", "Scan this with your iPhone's camera. It opens Clawban there, and this Mac asks you before it lets the phone in.", t.words(mut v, .Body, .Text))
+        draw_scan(mut v, code.rows)
+        buttons(mut v, "pairing") { mut v =>
+            kit.button(mut v, "copy", "Copy as Link", kit.ButtonLook {}, t, .Copy { text: code.link.clone() })
+            kit.button(mut v, "end", "Cancel", kit.ButtonLook {}, t, .Phone { what: .EndPair })
+        }
+    } else {
+        let has_relay = s.text(RELAYS) != ""
+        if !has_relay { v.text("first", "Add a relay first. Your iPhone finds this Mac through it.", t.words(mut v, .Body, .TextDim)) }
+        buttons(mut v, "start") { mut v => kit.button(mut v, "pair", "Pair an iPhone…", kit.ButtonLook { kind: if page.phones.is_empty() { .Primary } else { .Plain }, disabled: !has_relay }, t, .Phone { what: .Pair }) }
+    }
+    if page.phones.is_empty() { return }
+    kit.rule(mut v, "line", t)
+    for one in page.phones {
+        v.row(one.key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            kit.symbol(mut v, "icon", "iphone", t.icon(.Body), t.color(if one.way == "" { .TextFaint } else { .Green }))
+            v.col("is", ui.Box { gap: 1.0 }) { mut v =>
+                v.text("name", if one.name == "" { "iPhone" } else { one.name }, t.words(mut v, .Body, .Text))
+                v.text("way", if one.way == "" { "Not connected" } else { one.way }, t.words(mut v, .Meta, .TextDim))
+            }
+            v.space()
+            kit.button(mut v, "remove", "Remove", kit.ButtonLook { tint: .Some(t.shade(.RedText)) }, t, .Phone { what: .Remove { key: one.key.clone() } })
+        }
+    }
+}
+
+/// Dark on white in every theme, or a camera may not read it. Dots of one kind beside each other are one box.
+priv fn draw_scan(mut v: ui.View<In>, rows: Vec<str>) {
+    let dark = v.style(ui.Style { bg: .Some(kit.black(1.0).color()) })
+    v.col("code", ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(kit.white(1.0).color()), radius: kit.RADIUS_MD, clip_children: true }) }) { mut v =>
+        v.label("The code to scan")
+        for y in 0..rows.len() {
+            v.row("row-$y", ui.Box { w: .Hug, h: kit.pt(DOT) }) { mut v =>
+                for (from, len, is_dark) in runs(rows[y]) {
+                    let w = kit.pt(DOT * len.to_f32())
+                    v.rect("at-$from", if is_dark { ui.Box { w, h: .Fill, style: dark } } else { ui.Box { w, h: .Fill } })
+                }
+            }
+        }
+    }
+}
+priv const DOT: f32 = 4.0
+
+/// From where, how many, and whether they are dark.
+fn runs(row: str) -> Vec<(u64, u64, bool)> {
+    let out: Vec<(u64, u64, bool)> = []
+    let from: u64 = 0
+    let bytes: Vec<u8> = std.bytes.of_str(row)
+    for i in 0..bytes.len() {
+        if i + 1 == bytes.len() || bytes[i + 1] != bytes[from] {
+            out.push((from, i + 1 - from, bytes[from] == '1'))
+            from = i + 1
+        }
+    }
+    out
+}

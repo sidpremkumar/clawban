@@ -1,0 +1,249 @@
+/// The boards of the user's Mac, answered out of the copy of them that this iPhone keeps: `data.Engine` for `Phone`, which waits for nobody.
+/// What is on screen is asked for behind it, in lines that `Link.swift` takes to `clawban-gate` and back: docs/ios-connection.md.
+namespace ios.far
+
+/// What comes back, as `engine/serve.blood` writes it.
+@derive(std.Json) priv struct Says { v: u32, reply: data.Reply }
+@derive(std.Json) priv struct Asks { v: u32, call: data.Call }
+/// A file of the copy.
+@derive(std.Json) priv struct Saved { read: data.Read, page: data.Page }
+
+/// A page as it came last. `why` when the engine refused it. `is_new`: it came over this connection, and no news made it old since.
+priv struct Copy { read: data.Read, page: Option<data.Page>, why: Option<data.Refused> = .None, is_new: bool = false, unsaved: bool = false, at: base.Moment = base.Moment { ms: 0 } }
+/// A question on its way. No `read` is the one for news.
+priv struct Asked { number: u64, read: Option<data.Read> }
+
+pub struct Far {
+    path: str = ""
+    priv folder: Option<files.Folder> = .None
+    priv copies: Vec<Copy> = []
+    /// What the screen asked for and memory hasn't, and what the folder hasn't either.
+    priv wanted: Vec<data.Read> = [], priv nowhere: Vec<data.Read> = []
+    priv asked: Vec<Asked> = []
+    priv number: u64 = 0
+    /// Lines for the Mac, `<number> <line>`.
+    pub out: Vec<str> = []
+    pub is_on: bool = false
+    /// Since when it isn't, and when to ask again whoever said that they can't answer now.
+    priv off_at: Option<base.Moment> = .None
+    priv again_at: Option<base.Moment> = .None
+    /// The engine's news: whose, up to where, and whether the first ones came over this connection.
+    priv engine: str = "", priv after: u64 = 0, priv hears: bool = false
+    priv save_at: Option<base.Moment> = .None
+}
+
+/// The gate takes 16 at once, and one is the wait for news.
+priv const MOST_AT_ONCE: u64 = 12
+priv const WAIT_MS: u64 = 25_000
+/// So long nobody says that the Mac isn't there: a phone that wakes up finds it within a second or two.
+pub const PATIENCE: base.Span = base.Span { ms: 6_000 }
+priv const AGAIN: base.Span = base.Span { ms: 3_000 }
+/// A chat on screen is asked for anew after this, for the engine has no news of each word in it unless the Mac shows it too.
+priv const CHAT_AGAIN: base.Span = base.Span { ms: 4_000 }
+/// Agents at work change a page every second, and the drive needn't see each.
+priv const SAVE_AFTER: base.Span = base.Span { ms: 5_000 }
+priv const MOST_FILES: u64 = 400
+priv const MOST_BYTES: u64 = 16_000_000
+priv const MOST_COPIES: u64 = 60
+priv const COMING: str = "It isn't on this iPhone yet."
+pub const ONLY_LOOKS: str = "You can only look from your iPhone for now. Do it on your Mac."
+
+/// `path` is a folder for the copy alone.
+pub fn Far.open(path: str) -> Far needs { std.sys.Fs } {
+    let f = Far { path: path.clone(), folder: try { .Some(files.Folder.open(path)?) } catch { files.Failed { .. } => .None } }
+    // It is only a copy: too many are cut down without a look at which, and come again when they are wanted.
+    if f.folder is .Some(folder) {
+        let _ = (try folder.clear_leftovers()).is_ok()
+        let names: Vec<str> = try { [e.name.clone() for e in std.sys.Fs.list(path)? if e.name.ends_with(".json")] } catch { std.sys.IoError { .. } => [] }
+        let first: str = file_of(.Boards)
+        for i in MOST_FILES..std.num.max(names.len(), MOST_FILES) { if names[i] != first { let _ = (try folder.remove(names[i])).is_ok() } }
+    }
+    f
+}
+
+priv fn file_of(what: data.Read) -> str { "${std.hash.xxh64(std.bytes.of_str(std.json.encode<data.Read>(what)), 0)}.json" }
+
+/// The connection is there, or gone.
+pub fn Far.linked(mut f: Far, on: bool, now: base.Moment) {
+    if on == f.is_on && !(f.off_at is .None && !on) { return }
+    f.is_on = on
+    f.off_at = if on { .None } else { .Some(now) }
+    f.again_at = .None
+    f.asked = []
+    f.out = []
+    f.hears = false
+    for c in mut f.copies { c.is_new = false }
+}
+
+/// Whether the user is to hear that what they see is old.
+pub fn Far.is_cut(f: Far, now: base.Moment) -> bool { if f.off_at is .Some(at) { now.ms >= at.ms + PATIENCE.ms } else { false } }
+
+/// Lets the phone have its turn, reads from the folder what it misses, and asks the Mac for the rest. True when something on screen changed.
+pub fn Far.turn(mut f: Far, mut p: ios.Phone, now: base.Moment) -> bool needs { std.sys.Fs, std.sys.Random } {
+    let changed = false
+    p.is_cut = f.is_cut(now)
+    for _ in 0..4 {
+        let at = std.hot.box_new<Far>(std.mem.replace(mut f, Far {}))
+        if (provide { Copied(at) } { p.turn(now) }) { changed = true }
+        if std.hot.try_box_take<Far>(at) is .Some(back) {
+            f = move back
+            std.hot.box_put<Far>(at, Far {})
+        }
+        let _ = std.hot.try_box_drop<Far>(at)
+        let found = false
+        for what in std.mem.take(mut f.wanted) {
+            if f.load(what) is .Some(page) {
+                f.copies.push(Copy { read: what.clone(), page: .Some(page) })
+                p.pages.again(what)
+                found = true
+            } else { f.nowhere.push(what.clone()) }
+        }
+        if !found { break }
+    }
+    let shown = p.shown()
+    f.forget(shown)
+    f.asks(shown, now)
+    if f.save_at is .Some(at) && now.ms >= at.ms { f.save() }
+    changed
+}
+
+priv fn Far.load(f: Far, what: data.Read) -> Option<data.Page> needs { std.sys.Fs } {
+    let folder = f.folder?
+    let bytes: Vec<u8> = try { folder.load(file_of(what), MOST_BYTES)? } catch { files.Failed { .. } => .None }?
+    let saved: Saved = std.json.decode<Saved>(std.text.from_utf8_lossy(bytes)) ?? return .None
+    if saved.read == what { .Some(saved.page) } else { .None }
+}
+
+/// What changed goes to the folder. While the phone is locked it can't, and the next time tries again.
+pub fn Far.save(mut f: Far) needs { std.sys.Fs, std.sys.Random } {
+    f.save_at = .None
+    let .Some(folder) = f.folder.clone() else { return }
+    for c in mut f.copies {
+        if !c.unsaved { continue }
+        let name = file_of(c.read)
+        if c.page is .Some(page) {
+            let text = std.json.encode<Saved>(Saved { read: c.read.clone(), page: page.clone() })
+            if (try folder.save(name, std.bytes.of_str(text), .Ordered)).is_ok() { c.unsaved = false }
+        } else if (try folder.remove(name)).is_ok() { c.unsaved = false }
+    }
+}
+
+/// Of the pages that aren't on screen only the last ones stay in memory, and those that the folder hasn't.
+priv fn Far.forget(mut f: Far, shown: Vec<data.Read>) {
+    f.nowhere.retain({ one => shown.contains(one) })
+    let extra = f.copies.len() - std.num.min(f.copies.len(), MOST_COPIES)
+    if extra == 0 { return }
+    let old: Vec<data.Read> = []
+    for c in f.copies { if old.len() < extra && !c.unsaved && !shown.contains(c.read) { old.push(c.read.clone()) } }
+    f.copies.retain({ c => !old.contains(c.read) })
+}
+
+priv fn newest_chat(what: data.Read) -> bool { what is .Chat { before: .None, .. } }
+
+priv fn Far.asks(mut f: Far, shown: Vec<data.Read>, now: base.Moment) {
+    if !f.is_on { return }
+    if f.again_at is .Some(at) { if now.ms < at.ms { return } }
+    f.again_at = .None
+    // The news first: what changes while the pages are on their way is in the next.
+    if !f.asked.any({ a => a.read is .None }) { f.ask(.None, .News { engine: f.engine.clone(), after: f.after, wait_ms: if f.hears { WAIT_MS } else { 0 } }) }
+    if !f.hears { return }
+    for what in shown {
+        if f.asked.len() >= MOST_AT_ONCE { return }
+        if f.asked.any({ a => a.read == .Some(what.clone()) }) { continue }
+        let is_new = false
+        for c in f.copies { if c.read == what { is_new = c.is_new && !(newest_chat(what) && now.ms >= c.at.ms + CHAT_AGAIN.ms) } }
+        if !is_new { f.ask(.Some(what.clone()), .Read(what.clone())) }
+    }
+}
+
+priv fn Far.ask(mut f: Far, read: Option<data.Read>, call: data.Call) {
+    f.number += 1
+    f.asked.push(Asked { number: f.number, read: read.clone() })
+    f.out.push("${f.number} ${std.json.encode<Asks>(Asks { v: 1, call: call.clone() })}")
+}
+
+priv const TOO_NEW: str = "Your Mac has a newer Clawban than this iPhone. Update Clawban here."
+
+/// A line of the Mac's. The page it has is on screen after the next `turn`.
+pub fn Far.hear(mut f: Far, mut p: ios.Phone, line: str, now: base.Moment) {
+    let space: u64 = line.find(" ") ?? return
+    let number: u64 = try { std.num.parse_u64(line[..space])? } catch { std.Malformed { .. } | std.Overflow { .. } => return }
+    let i: u64 = f.asked.view_of().find_index({ a => a.number == number }) ?? return
+    let one = f.asked.try_remove(i) ?? return
+    let reply: data.Reply = if (try std.json.decode<Says>(line[space + 1..].clone())) is .Ok(says) { says.reply } else { .Refused(data.Refused { why: TOO_NEW }) }
+    // Whoever is in between can't reach the engine now. What was there stays, and somebody asks again.
+    if reply is .Refused(why) && (why.kind is .Away || one.read is .None) {
+        f.again_at = .Some(now.plus(AGAIN))
+        return
+    }
+    let .Some(what) = one.read else {
+        if reply is .News(news) { f.heeds(news) }
+        return
+    }
+    let came = match reply {
+        .Page(page) => Copy { read: what.clone(), page: .Some(page), is_new: true, at: now }
+        .Refused(why) => Copy { read: what.clone(), page: .None, why: .Some(why), is_new: true, at: now }
+        _ => return
+    }
+    f.nowhere.retain({ r => r != what })
+    let same = false
+    for c in mut f.copies {
+        if c.read == what && c.page == came.page && c.why == came.why {
+            c.is_new = true
+            c.at = now
+            same = true
+        }
+    }
+    if same { return }
+    came.unsaved = true
+    f.copies.retain({ c => c.read != what })
+    f.copies.push(came)
+    if f.save_at is .None { f.save_at = .Some(now.plus(SAVE_AFTER)) }
+    p.pages.again(what)
+}
+
+priv fn Far.heeds(mut f: Far, news: data.News) {
+    for c in mut f.copies {
+        if news.missed { c.is_new = false }
+        for event in news.events { if event is .Changed(topic) && c.read.shows(topic) { c.is_new = false } }
+    }
+    f.engine = news.engine.clone()
+    f.after = news.last
+    f.hears = true
+}
+
+/// When it needs a turn though nothing happens.
+pub fn Far.due(f: Far, shown: Vec<data.Read>) -> Option<base.Moment> {
+    let next: Option<base.Moment> = f.save_at
+    let sooner = [f.again_at, if f.off_at is .Some(at) { .Some(at.plus(PATIENCE)) } else { .None }]
+    for one in sooner { if one is .Some(at) && !(next is .Some(now) && now.ms <= at.ms) { next = .Some(at) } }
+    if f.is_on { for c in f.copies { if newest_chat(c.read) && c.is_new && shown.contains(c.read) { let at = c.at.plus(CHAT_AGAIN); if !(next is .Some(now) && now.ms <= at.ms) { next = .Some(at) } } } }
+    next
+}
+
+priv fn borrowed(at: u64) -> Far fails { data.Gone } { std.hot.try_box_take<Far>(at).ok_or(data.Gone { may_have_acted: false })? }
+
+/// The engine, as far as this iPhone knows it.
+layer Copied(at: u64): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let _ = ask
+        fail data.Refused { why: ONLY_LOOKS }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        let f = borrowed(at)?
+        defer { std.hot.box_put<Far>(at, move f) }
+        for c in f.copies {
+            if c.read == what {
+                if c.page is .Some(page) { return page.clone() }
+                if c.why is .Some(why) { fail why.clone() }
+            }
+        }
+        if !f.nowhere.contains(what) && !f.wanted.contains(what) { f.wanted.push(what.clone()) }
+        fail data.Refused { why: COMING, kind: .Away }
+    }
+    /// What comes from the Mac is given to the pages by `hear`.
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        let _ = (after, wait_ms)
+        data.News { engine: "copy", last: 0, missed: engine != "copy", events: [] }
+    }
+}

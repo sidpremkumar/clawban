@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs pack/publish.sh and pack/promote.sh in a made-up repo: with a stand-in for gh that keeps "releases" in a folder, an origin on this Mac, a key
-# made for the run, seven programs that do nothing and a certificate that nobody has. The scripts are the real ones, but for three lines: the
+# made for the run, eight programs that do nothing and a certificate that nobody has. The scripts are the real ones, but for three lines: the
 # id is com.example.clawban, an app signed ad hoc counts as one of the team ABCDE12345, and what an update's signature needs is only that id.
 # Nothing is started, and nothing leaves this Mac. Usage: publish_tests.sh
 set -uo pipefail
@@ -23,6 +23,8 @@ once() { [ "$(grep -cF -- "$2" "$R/blood/pack/$1")" = 1 ] && OLD="$2" NEW="$3" p
 once pack.sh "    id=com.sidpremkumar.clawban" "    id=com.example.clawban"
 once pack.sh 'anchor apple generic and identifier \"$id\" and certificate 1[field.1.2.840.113635.100.6.2.1] exists and certificate leaf[field.1.2.840.113635.100.6.1.12] exists and certificate leaf[subject.OU] = \"${PACK_TEAM:-}\"' 'identifier \"$id\"'
 once check.sh "*adhoc*) whose=none" "*adhoc*) whose=$TEAM"
+# clawban-gate is in Swift, and has a script that builds it.
+mkdir "$R/blood/link" && printf '#!/bin/bash\ncp %q "$2"\n' "$T/program" >"$R/blood/link/build.sh" && chmod +x "$R/blood/link/build.sh" || exit 1
 echo build/ >"$R/blood/.gitignore"; echo 'pub const BUILD: str = "dev"' >"$R/blood/data/engine.blood"
 new_key() { head -c 32 /dev/urandom | base64 >"$1"; }
 new_key "$B/key"; new_key "$B/other"

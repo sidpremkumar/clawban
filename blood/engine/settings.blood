@@ -188,6 +188,7 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
         if is_there { text = json.put(text, at.start, at.end, value) }
         std.json.decode<json.Kept<data.Settings>>(text)?
     } catch { std.json.Bad { .. } => fail bad }
+    if data.relays_of(next.value.phone_relays()) is .Err(why) { fail data.Refused { why, quoted: key.clone() } }
     if !are_packs(next.value.skills_now()) { fail bad }
     if !is_review_valid(next.value.review.value) { fail bad }
     if next.value.personas_now().items is .Some(list) {
@@ -195,6 +196,7 @@ fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> jso
     }
     // As it was before anybody changed it, so that the file is what the older app writes too.
     if next.value.voice == .Some(json.keep(data.SettingsVoice {})) { next.value.voice = .None }
+    if next.value.iphone == .Some(json.keep(data.SettingsIphone {})) { next.value.iphone = .None }
     if next.value.skills == .Some(json.keep(data.SettingsSkills {})) { next.value.skills = .None }
     if next.value.personas == .Some(json.keep(data.SettingsPersonas {})) { next.value.personas = .None }
     next
@@ -325,6 +327,6 @@ fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fai
     match what {
         .RexHook { cli, on } => outside.RexHooks.set_hook(cli, on)?
         .Clove { folder, on } => outside.Repos.set_clove(folder, on)?
-        .Set { .. } | .Persona(_) | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .SummarizePull { .. } | .FetchIcon { .. } | .Dictate { .. } | .Voice { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+        .Set { .. } | .Persona(_) | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .SummarizePull { .. } | .FetchIcon { .. } | .Dictate { .. } | .Voice { .. } | .Phones { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }

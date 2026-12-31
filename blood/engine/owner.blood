@@ -131,6 +131,9 @@ pub struct Owner {
     is_seen: bool = false
     /// In-memory Workshop supervision and world state (never saved to `clawban.bdb`).
     pub workshop: WorkshopState = WorkshopState {}
+    /// The phones as the gate said they are, and what the user wants of it. In memory only: `gate.blood`.
+    phones: data.PhonesPage = data.PhonesPage {}
+    phone_orders: Vec<data.PhoneOrder> = []
     /// In-memory S3 workflow host for trial durable letters and `DurableDeferred` gates.
     pub wf: WorkflowHost = WorkflowHost {}
     /// S4 governed PR URLs (normalized via `data.pull_key`) where `--admin` merge and custom `zsh -lc` actions are blocked.
@@ -288,7 +291,7 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             // The only ones: another place on the screen, and pages read anew or in chunks.
             .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } => .None
             .SetSecret { .. } | .SignIn | .EndSignIn | .ConnectT3 | .ConfirmGrafana { .. } => .Some("Only your own press touches a key or a sign-in.")
-            .Set { .. } | .Persona(_) | .Recheck { .. } | .T3 { .. } | .Look { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .SummarizePull { .. } | .FetchIcon { .. } => .Some(A_HAND)
+            .Phones { .. } | .Set { .. } | .Persona(_) | .Recheck { .. } | .T3 { .. } | .Look { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .SummarizePull { .. } | .FetchIcon { .. } => .Some(A_HAND)
         }
         .Journal(what) => match what { .MarkSeen { .. } => .Some(A_HAND) }
         .PaperCut(_) => .Some(A_HAND)
@@ -1129,6 +1132,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .SearchThreads(_) => return o.found_threads(what)?
         .Settings => return .Settings(o.settings_page())
         .Usage => return .Own(.Usage(o.usage.clone()))
+        .Phones => return .Own(.Phones(o.phones.clone()))
         .Spent => return .Own(.Spent(o.spent.page(o.boards.value)))
         .Hooks { board, card } => {
             let .Some(input) = hook_input_for(o.boards.value, o.settings.value, board, card) else { fail not_there(.Gone) }
