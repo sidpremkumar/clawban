@@ -208,7 +208,15 @@ priv fn Step.poll(mut step: Step, mut m: data.Mission) needs { outside.Hashes } 
     if m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none() { step.ask_review(m) }
     if m.phase == .Checks {
         if m.check_requested_at.is_none() { step.ask_checks(mut m) }
-        else { let _ = expire_overdue_checks(mut m, step.now.seen.at) }
+        else {
+            let _ = expire_overdue_checks(mut m, step.now.seen.at)
+            if should_auto_rerun(m, step.site) {
+                let by: data.RunBy = runner(step.board)
+                restart_checks(mut m, step.site, by, step.now.seen.at)
+                step.tell(m, auto_reran(m, by))
+                step.ask_checks(mut m)
+            }
+        }
     }
 }
 

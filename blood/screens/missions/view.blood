@@ -4,6 +4,8 @@ namespace screens.missions
 const SIDE: f32 = 12.0
 /// What the bars over a mission, some lines of the chat under it and the box to write in need, however low the window is.
 priv const CHAT_LEAST: f32 = 410.0
+/// Beside all of it. A phone has the margin of its other bars.
+fn edge(t: kit.Theme) -> f32 { if t.device is .IPhone { kit.SPACE_XL } else { SIDE } }
 /// In a narrower panel the canvas's button is an icon, to leave the title some room.
 priv const ROOMY: f32 = 460.0
 
@@ -12,14 +14,14 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     if s.is_at_bench && s.on is .Some(id) && s.row(id) is .Some(r) { return draw_rail(mut v, key, s, r, t) }
     v.col(key, ui.Box { style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.describe(0, "Missions")
-        if s.has_tabs && s.tabs.len() > 1 { draw_tabs(mut v, s, t) }
+        if s.shows_tabs() { draw_tabs(mut v, s, t) }
         let on: Option<u64> = if s.on is .Some(id) { s.row(id) } else { .None }
         if on is .Some(i) { draw_header(mut v, s, s.rows[i], t) }
         if s.parts.len() == 0 { return }
         let whole = if s.room > 0.0 { s.room } else { v.vp().h }
         // A plan is there to read while the minion does, too.
         let asks = if on is .Some(i) { s.rows[i].mission.phase == .Approve || s.rows[i].mission.questions.len() > 0 } else { s.parts.any({ part => part is .Waits(_) | .Asks(_) }) }
-        let most = std.num.max(whole * (if asks && !s.chat_asks { 0.54 } else { 0.34 }), 140.0)
+        let most = std.num.max(whole * (if (asks || (s.asks_in_tray && s.on is .Some(id) && s.has_details(id))) && !s.chat_asks { 0.54 } else { 0.34 }), 140.0)
         // A phone gives the chat its own room.
         if t.device is .Mac { most = std.num.min(most, std.num.max(whole - t.scaled(CHAT_LEAST), 140.0)) }
         if s.most > 0.0 { most = std.num.min(most, s.most) }
@@ -45,20 +47,20 @@ priv fn draw_rail(mut v: ui.View<In>, key: str, s: Screen, r: u64, t: kit.Theme)
 priv fn draw_parts(mut v: ui.View<In>, s: Screen, on: Option<u64>, t: kit.Theme) {
     kit.scroll(mut v, "mission", if on is .Some(_) { "Mission" } else { "Missions that wait on you" }, s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, i =>
         match s.parts[i] {
-            .Now => part(mut v, "now", { mut v => if on is .Some(r) { draw_now(mut v, s, s.rows[r], t) } }, 8.0)
-            .Overview => part(mut v, "overview") { mut v => if on is .Some(r) { draw_overview(mut v, s, s.rows[r], t) } }
-            .Plan => part(mut v, "plan") { mut v => if on is .Some(r) { draw_plan(mut v, s, s.rows[r], t) } }
-            .Build => part(mut v, "build") { mut v => if on is .Some(r) { draw_build(mut v, s, s.rows[r], t) } }
-            .Checks => part(mut v, "checks") { mut v => if on is .Some(r) { draw_checks(mut v, s, s.rows[r], t) } }
-            .Asks(id) => part(mut v, "asks-${id.text()}", { mut v => if s.row(id) is .Some(r) { draw_asks(mut v, s, s.rows[r].mission, t) } }, 10.0)
-            .Waits(id) => part(mut v, "waits-${id.text()}", { mut v => if s.row(id) is .Some(r) { draw_waits(mut v, s, s.rows[r], t) } }, 10.0)
-            .Proposal(id) => part(mut v, id.text(), { mut v => if s.row(id) is .Some(r) { draw_proposal(mut v, s, s.rows[r].mission, t) } }, 10.0)
+            .Now => part(mut v, t, "now", { mut v => if on is .Some(r) { draw_now(mut v, s, s.rows[r], t) } }, 8.0)
+            .Overview => part(mut v, t, "overview") { mut v => if on is .Some(r) { draw_overview(mut v, s, s.rows[r], t) } }
+            .Plan => part(mut v, t, "plan") { mut v => if on is .Some(r) { draw_plan(mut v, s, s.rows[r], t) } }
+            .Build => part(mut v, t, "build") { mut v => if on is .Some(r) { draw_build(mut v, s, s.rows[r], t) } }
+            .Checks => part(mut v, t, "checks") { mut v => if on is .Some(r) { draw_checks(mut v, s, s.rows[r], t) } }
+            .Asks(id) => part(mut v, t, "asks-${id.text()}", { mut v => if s.row(id) is .Some(r) { draw_asks(mut v, s, s.rows[r].mission, t) } }, 10.0)
+            .Waits(id) => part(mut v, t, "waits-${id.text()}", { mut v => if s.row(id) is .Some(r) { draw_waits(mut v, s, s.rows[r], t) } }, 10.0)
+            .Proposal(id) => part(mut v, t, id.text(), { mut v => if s.row(id) is .Some(r) { draw_proposal(mut v, s, s.rows[r].mission, t) } }, 10.0)
         }
     }
 }
 
 @inline
-priv fn part(mut v: ui.View<In>, key: str, body: |mut ui.View<In>| -> (), top: f32 = 2.0) { v.col(key, ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, top, bottom: 12.0 - top } }) { mut v => body(mut v) } }
+priv fn part(mut v: ui.View<In>, t: kit.Theme, key: str, body: |mut ui.View<In>| -> (), top: f32 = 2.0) { v.col(key, ui.Box { pad: ui.Insets { left: edge(t), right: edge(t), top, bottom: 12.0 - top } }) { mut v => body(mut v) } }
 
 /// Something that is pressed and drawn by its own hand: `face` lies over the button and says nothing to a screen reader.
 @inline
@@ -66,7 +68,15 @@ fn pressed(mut v: ui.View<In>, key: str, label: str, tip: str, flags: u8, w: ui.
     v.stack(key, ui.Box { w, min_h: std.num.max(t.scaled(22.0), t.touch()) }) { mut v =>
         let clear = ui.Color.clear()
         let hover: Option<ui.Color> = .Some(look.hover_bg ?? t.wash(0.05))
-        v.button_box("press", label, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(look.bg ?? clear), hover_bg: hover, pressed_bg: hover, radius: kit.RADIUS_MD, focus_for: v.scope_id().child("press"), ..look }), move msg)
+        let paint = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(look.bg ?? clear), hover_bg: hover, pressed_bg: hover, radius: kit.RADIUS_MD, focus_for: v.scope_id().child("press"), ..look }
+        if t.is_slim() {
+            v.col("paint", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, (t.touch() - t.drawn()) / 2.0) }) { mut v =>
+                v.decorative()
+                v.rect("part", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { inherit_hover: true, ..paint }) })
+            }
+            paint = ui.Style { bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), border: .Some(clear), focus_for: ui.NO_KEY, ..paint }
+        }
+        v.button_box("press", label, .Fill, .Fill, v.style(paint), move msg)
         if flags != 0 || tip != "" { v.describe(flags, tip) }
         if menu is .Some(mission) { hears_menu(mut v, mission) }
         kit.tip(mut v, tip)
@@ -155,7 +165,7 @@ fn act_button(mut v: ui.View<In>, key: str, words: str, move look: kit.ButtonLoo
 }
 
 priv fn draw_tabs(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
-    v.col("tabs", ui.Box { h: kit.pt(std.num.max(t.scaled(34.0), t.touch() + 8.0)) }) { mut v =>
+    v.col("tabs", ui.Box { h: kit.pt(std.num.max(t.scaled(34.0), t.touch())), pad: ui.Insets { right: s.tabs_end, ..ui.Insets.zero() } }) { mut v =>
         kit.scroll(mut v, "missions", "Missions", s.tabs, kit.ScrollLook {}, t, { what => In.Tabs { what } }) { mut v, i =>
             // The board's own comes first, then those that have begun.
             let begun: Vec<u64> = []
@@ -168,7 +178,7 @@ priv fn draw_tabs(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
 
 priv fn draw_tab(mut v: ui.View<In>, s: Screen, at: Option<u64>, t: kit.Theme) {
     let id: Option<base.Id<base.of.Mission>> = if at is .Some(r) { .Some(s.rows[r].mission.id) } else { .None }
-    let title = if at is .Some(r) { s.rows[r].mission.title.clone() } else { "Board" }
+    let title = if at is .Some(r) { s.rows[r].mission.title.clone() } else if t.device is .IPhone { "All" } else { "Board" }
     let asks = at is .Some(r) && s.rows[r].mission.questions.len() > 0
     let done = if at is .Some(r) && s.rows[r].cards > 0 { "${s.rows[r].done}/${s.rows[r].cards}" } else { "" }
     let on = s.on == id
@@ -177,12 +187,18 @@ priv fn draw_tab(mut v: ui.View<In>, s: Screen, at: Option<u64>, t: kit.Theme) {
     // The list takes a new tab for narrower than it is, and its name would wrap.
     let badge = if asks { "asks" } else { done.clone() }
     let wide = v.measure_text(title, t.font_in(.Meta, ui.FACE_SEMIBOLD)) + 14.0 + (if at is .Some(_) { 11.0 } else { 0.0 }) + (if badge != "" { v.measure_text(badge, t.font(.Micro)) + 6.0 } else { 0.0 })
-    let lead = if at is .None { SIDE } else { 0.0 }
+    // The gaps beside the room that "All" has at both sides.
+    if at is .None && t.touch() > 0.0 { wide += 10.0 }
+    wide = std.num.max(wide, t.touch())
+    let lead = if at is .None { edge(t) } else { 0.0 }
     v.row(key, ui.Box { w: kit.pt(lead + wide + 6.0), min_w: lead + wide + 6.0, h: .Fill, align: .Center, pad: ui.Insets { left: lead, right: 6.0 } }) { mut v =>
         let look = ui.Style { border_w: 1.0, border: .Some(if on { t.color(.SelectionBorder) } else { ui.Color.clear() }), bg: if on { .Some(t.color(.SelectionFill)) } else { .None }, hover_bg: if on { .Some(t.color(.SelectionFill)) } else { .None } }
-        pressed(mut v, "tab", spoken, if id is .Some(_) { "⌘-click to mention this mission in the chat" } else { "" }, ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), kit.pt(wide), look, t, .Tab { mission: id }, { mut v =>
+        pressed(mut v, "tab", spoken, if id is .Some(_) && t.device is .Mac { "⌘-click to mention this mission in the chat" } else { "" }, ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), kit.pt(wide), look, t, .Tab { mission: id }, { mut v =>
             if at is .Some(_) { kit.dot(mut v, "dot", 6.0, t.color(if asks { t.asking_tone() } else { .Green })) }
+            // "All" is narrower than a finger.
+            if at is .None && t.touch() > 0.0 { v.space() }
             v.text("name", title, if on { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, .TextDim) })
+            if at is .None && t.touch() > 0.0 { v.space() }
             if badge != "" { v.text("badge", badge, t.words(mut v, .Micro, if asks { t.asking_tone(.AmberText) } else { .TextDim })) }
         }, id)
     }
@@ -207,7 +223,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
     // The workbench has its name over the plan, and its visual pipeline right below this bar.
     let parts: Vec<(HeadPart, f32)> = if s.is_at_bench { [] } else { [(.Name, name)] }
     let (mate, does) = mate_words(row, s.bench.mate)
-    let mate_busy = row.in_review() || s.bench.mate.works || s.bench.mate.sends
+    let mate_busy = row.in_review() || (row.is_fixing() && s.now(row).is_busy) || s.bench.mate.works || s.bench.mate.sends
     if s.is_at_bench {
         parts.push((.Mate, kit.badge_width(mut v, mate, t, .Pill, mate_busy)))
     } else if n > 0 { parts.push((.Needs, kit.badge_width(mut v, needs, t) + 12.0)) }
@@ -221,9 +237,9 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
         parts.push((.Menu, t.icon_button()))
     }
     let widths: Vec<f32> = [part.1 for part in parts]
-    v.col("header", ui.Box { pad: ui.Insets.xy(SIDE - 6.0, 6.0) }) { mut v =>
+    v.col("header", ui.Box { pad: ui.Insets.xy(edge(t) - 6.0, if t.is_slim() { 0.0 } else { 6.0 }) }) { mut v =>
         v.describe(0, "Mission: ${m.title}")
-        kit.flow(mut v, "parts", s.wide - 2.0 * (SIDE - 6.0), 7.0, widths, { mut v, i => match parts[i].0 {
+        kit.flow(mut v, "parts", s.wide - 2.0 * (edge(t) - 6.0), 7.0, widths, { mut v, i => match parts[i].0 {
             .Mate => kit.badge(mut v, "mate", mate, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(does ?? t.asking_tone())), busy: if mate_busy { .Some(.Accent) } else { .None }, tip: if row.in_review() { "The minion is running the 5-lens plan review" } else { "What you lock goes to the mission's mate" } }, t)
             .Name => { pressed(mut v, "fold", "$phase: ${m.title}", if s.folded { "Show the mission" } else { "Fold the mission away" }, if s.folded { 0u8 } else { ui.EXPANDED }, .Fill, ui.Style {}, t, .Fold) { mut v =>
                 kit.symbol(mut v, "arrow", if s.folded { "chevron.right" } else { "chevron.down" }, t.icon(.Micro), t.color(.TextFaint))
@@ -261,7 +277,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
             .Menu => draw_header_menu(mut v, row, id, t)
         } }, if s.is_at_bench { .Apart } else { .Middle })
     }
-    if s.own_at(id) is .Some(i) && s.own[i].refused != "" { v.col("said", ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, bottom: 6.0 } }) { mut v => draw_refused(mut v, s, id, t) } }
+    if s.own_at(id) is .Some(i) && s.own[i].refused != "" { v.col("said", ui.Box { pad: ui.Insets { left: edge(t), right: edge(t), bottom: 6.0 } }) { mut v => draw_refused(mut v, s, id, t) } }
 }
 
 priv fn draw_header_filter(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mission>, t: kit.Theme) {
@@ -272,7 +288,9 @@ priv fn draw_header_filter(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mi
 
 priv fn draw_header_menu(mut v: ui.View<In>, row: data.MissionRow, id: base.Id<base.of.Mission>, t: kit.Theme) {
     let from = v.scope_id().child("menu").child("press")
-    let tip = if offers(row, .ApproveAnyway) { "Settings, approve anyway, mark as done, cancel" } else { "Settings, mark as done, cancel" }
+    let tip = if offers(row, .ApproveAnyway) { "Settings, approve anyway, mark as done, cancel" }
+        else if offers(row, .Rerun) || offers(row, .FinishAnyway) { "Settings, run checks again, finish anyway, mark as done, cancel" }
+        else { "Settings, mark as done, cancel" }
     kit.icon_button(mut v, "menu", "Mission actions", "ellipsis", kit.ButtonLook { tip }, t, .Menu { mission: id, from })
 }
 
@@ -333,10 +351,12 @@ priv fn draw_proposal(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.The
 priv fn draw_overview(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
     let m: view data.Mission = row.mission
     let id = m.id
-    let open = s.own_at(id) is .Some(i) && s.own[i].details
+    let open = s.has_details(id)
+    let words = details_words(m)
+    if m.phase == .Build && s.keeps_stages(row) { words = "Details · ${kit.counted(row.stages.len(), "stage")}${words.replace("Details", "")}" }
     v.col("goal", ui.Box { gap: 6.0 }) { mut v =>
         lines(mut v, "goal", m.goal, if open { 0 } else { 2 }, .Meta, t)
-        kit.fold(mut v, "details", details_words(m), open, t, .Details { mission: id }) { _ => () }
+        kit.fold(mut v, "details", words, open, t, .Details { mission: id }) { _ => () }
         if !open { return }
         small(mut v, "how", how_it_runs(m), .TextFaint, t)
         draw_linear(mut v, s, m, s.inside() + 24.0, t)

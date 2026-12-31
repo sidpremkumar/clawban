@@ -103,7 +103,13 @@ priv fn leads_to(step: data.NextStep, mut row: data.MissionRow) {
         .KeepPlanning => { row.next = [.SendBack]; row.verdict = .Some(.Blocked) }
         .TakeChange { .. } => samples.change(mut row)
         .Look { .. } => row.next = [.MarkDone]
-        .Rerun => samples.closing(mut row)
+        .Rerun => {
+            samples.closing(mut row)
+            row.mission.checks = [
+                json.keep(data.Check { kind: .Performance, state: .Passed, by: .Some(.Minion), summary: "Fast." })
+                json.keep(data.Check { kind: .Bugs, state: .Failed, by: .Some(.Minion), timed_out: .Some(true), summary: "Timed out after 20 minutes." })
+            ]
+        }
         .MarkDone => {
             samples.closing(mut row)
             row.mission.checks = [json.keep(data.Check { kind: .Bugs, state: .Passed }), json.keep(data.Check { kind: .Performance, state: .Passed })]
@@ -241,6 +247,10 @@ test "how far a mission is and what its mate does are in a few words" {
     assert row.in_review() && mate_words(row, idle).0 == "Minion · reviewing" && mate_words(row, idle).1 == .Some(.Accent)
     row.next = [.Approve, .SendBack]
     assert row_phase_label(row) == "Approve" && steps_of(row, true) == "✓ Plan › ✓ Review › ● Approve › Build › Checks"
+    let fixing = row.clone()
+    samples.closing(mut fixing)
+    assert row_phase_label(fixing) == "Fixing" && steps_of(fixing, true) == "✓ Plan › ✓ Review › ✓ Approve › ✓ Build › ✓ Checks › ● Fixing"
+    assert mate_words(fixing, Mate {}).0 == "Mate · fixing"
     assert mate_words(row, idle).0 == "Mate · approve" && mate_words(row, idle).1.is_none()
     let blocked = row.clone()
     blocked.next = [.SendBack]

@@ -1,7 +1,7 @@
 # What was built, and what is open
 
-Every feature of the app that was listed while it was built, with who built it and how far it is. **As of 27 December 2026, 22 lines are not done**: those
-that say "not begun" or "in part". Each says what it waits for. Ten are trials by hand on a Mac, and five are the iPhone's. [Sign-off](sign-off.md) names what they
+Every feature of the app that was listed while it was built, with who built it and how far it is. **As of 30 December 2026, 21 lines are not done**: those
+that say "not begun" or "in part". Each says what it waits for. Ten are trials by hand on a Mac, and four are the iPhone's. [Sign-off](sign-off.md) names what they
 leave unproven. [Step 12](../PLAN.md#12-qa) asked that every line says "merged", or one of the words for what won't be built.
 
 - **State** is one of: not begun, being built, in PR #n, merged, in part with what is missing, overtaken, or not built or not covered with the reason, once that is decided. The PR that brings a feature changes its line; a line is never taken out.
@@ -321,7 +321,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asked that every line says "merged",
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | merged | 40 / 50 |
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | merged | – |
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start; a damaged one is said once and kept | 9 | 6b | merged | – |
-| On the iPhone what a board's Inbox and its agents ask is answered in the tray over the captain's chat | 9 | 6b | merged | – |
+| On the iPhone what a board's Inbox, its agents and its missions ask is answered in the tray over the captain's chat, which has the rest of the screen | 9 | 6b | merged | – |
 | The iPhone has the message board of a board's Inbox, with a text box of UIKit's (B) | 9 | 6b | merged | – |
 | The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | merged | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | merged | – |
@@ -340,7 +340,14 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asked that every line says "merged",
 | On the iPhone canvas pages stay offline, and open links only on a click (A) | 9 | 3c | merged | 35 / 10 |
 | The iPhone app uses only functions from Apple's headers, and has its icon and all that Apple asks for in the build | 9 | 3c | merged | 85 / 95 |
 | The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A, waits for the connection to a Mac, below | – |
-| An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B, waits for somebody to take it | – |
+| An item of the iPhone's Inbox says its question once, and a card whose agent is done is a row, as in the captain's chat | 9 | Open | merged | – |
+| On the iPhone a finger from the left edge goes one step back: out of a sheet, the canvas, the message board, a card or a mission | 9 | Open | merged | – |
+| After a swipe the iPhone's board comes to rest with a column at the edge | 9 | Open | merged | – |
+| On the iPhone what waits for something turns, as on the Mac: Core Animation turns it where Blood keeps its place | 9 | Open | merged | – |
+| On the iPhone the board's name and the three places share one bar, controls are painted less high than the 44 points a finger presses, and Settings is at the foot of the boards | 9 | Open | merged | – |
+| The iPhone has the Shipping Yard: what is next on a board, its chats, missions and agents, in a sheet over the captain's chat that a finger from the left edge brings too | 9 | Open | merged | – |
+| On the iPhone a mission names over its box the cards that wait for the user, each a way to its chat | 9 | Open | merged | – |
+| A card on the iPhone and its chat are one page, and a mission's stages are among its details, so that its chat has the room | 9 | Open | merged | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A, waits for Sid, as [sign-off](sign-off.md#the-lines-that-were-left-on-the-builds-lists) says | – |
 | The iPhone app is built with Xcode 27.1 or later, so that it reaches under the clock at the right, and is looked at there with a live activity running | 9 | Open | not begun: A, waits for Xcode 27.1 and a trial by hand | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | in part: build 1.0.11 (4816) went to App Store Connect on 25 December 2026 ([run](https://github.com/sidpremkumar/clawban/actions/runs/51859643711)). A: waits for a trial on a real phone | – |
@@ -427,6 +434,7 @@ leave unproven. [Step 12](../PLAN.md#12-qa) asked that every line says "merged",
 | Missions, short first: long texts show their first sentence with "Show all", amendments, escapes and more than three criteria stand behind a one-line sum, and what waits for the user (amendments, a plan's approval, Continue, questions) comes before the rest, amendments in the timeline card. A long question in the Mac's chat scrolls over its answer field, and the missions give a chat that asks more room | F | Missions | covered: `screens.missions` + `chat` (`sync_tests.blood`) | – |
 | Pull request merge queues across the app: PRs already in a merge queue no longer fire "PR ready for review" notifications, drop out of Needs You (Home, Bridge, Reviews, Dock), To Review, and Mission "waits for you", show "Queued" / "In merge queue" across board cards, Card, Work, Missions, Home, Reviews, and iPhone, and branches with a merge queue enabled (`isMergeQueueEnabled`) offer "Add to Merge Queue" (running `gh pr merge` without a strategy flag and marking the PR queued locally instead of merged, while admin bypass still merges directly) | 8 | Open | covered: `data` + `github` + `monitor` + `rules` + `engine` + `board` + `screens.home` + `screens.review` + `screens.card` + `screens.work` + `screens.command` + `ios` | – |
 | Home Inbox Live Thread First & exact board chat routing: Needs-You items with a live agent or coordinator chat open straight into `DeskTab.Thread` (full scrollable `chat.Screen` above a collapsible, T3-style pinned answer/action bar with `Steer in chat`, `Dismiss`, `Discuss with captain`, `o` open shortcut, and `700pt` split threshold); Overview renders Markdown Inbox details with horizontal code scroll & Copy, embedded `InboxItem.html` pages, full agent messages even alongside question forms, and mission amendment details; jumping out from Home/Search/Bridge carries the item id and card so Inbox opens beside the right agent or minion chat (with `Inbox.reveal`), Captain clears stale `left.mission`, MissionMate unfolds its chat, and Gate opens Inbox beside Captain | F | Flow Overhaul | covered: `screens.home` + `screens.inbox` + `screens.sent` + `mac` | – |
+| Paper Cuts MCP tools & two-pane Triage Desk (`screens.papercuts`): agents log project or Clawban friction via `clawban_report_papercut` (auto-filled board/project/mission/card/role/thread context, behavioral 4-tier severity `blocked \| misled \| slowed \| annoyed`, secret redaction before truncation, deduplication by distinct threads, and automatic reopening on recurrence), query with `clawban_list_papercuts`, and resolve/plan with `clawban_resolve_papercut` (dismissal restricted to user/interactive callers); persisted under `store.PAPERCUTS` in `clawban.bdb` and surfaced in a two-pane Paper Cuts triage desk in the sidebar, `⌘K`, Board menu, and `clawban_navigate` with 1-click Create Card (`local_only`, auto-tracking Planned → Fixed on merge/Done), Resolve, Won't fix, Undo (`⌘Z`), and privacy-safe Copy | F | Open | covered: `data` + `engine` + `tables` + `mcp` + `mcp.tools` + `sidebar` + `screens.papercuts` + `screens.command` + `mac` | – |
 
 ## Known limits
 

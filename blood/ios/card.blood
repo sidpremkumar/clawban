@@ -1,16 +1,15 @@
-/// One card: where it is, its pull request, whether it is to be reviewed, and under that the chat with its agent.
+/// One card: where it is, its pull request, whether it is to be reviewed, and under that the chat with its agent, all on one page.
 namespace ios
 
-priv const AROUND: f32 = 18.0
-/// The most of the screen that what is over the chat takes. The finger scrolls the rest of it.
+/// The most of the screen that the card takes over a chat without a message. The finger scrolls the rest of it.
 priv const ABOUT_MOST: f32 = 0.4
 
 fn body_id(at: ui.Id) -> ui.Id { captain_id(at).child("over").child("body") }
 
-/// The rows over the chat: what the card is, what it wants if anything, and the chat's title.
+/// What stands over the messages: what the card is, what it wants if anything, and the chat's title.
 @derive(Copy) priv enum Part { About, Review, Title }
 
-priv fn wants_review(row: data.CardRow, now: base.Moment) -> bool { row.asks(now) == .Some(.Review) && !data.all_open_queued(row.pulls) }
+fn wants_review(row: data.CardRow, now: base.Moment) -> bool { row.asks(now) == .Some(.Review) && !data.all_open_queued(row.pulls) }
 
 priv fn Phone.parts(p: Phone) -> Vec<Part> {
     let .Some(page) = p.open else { return [] }
@@ -26,7 +25,12 @@ fn Phone.fit_body(mut p: Phone) {
     p.body.refill(sizes, row)
 }
 
-/// After a layout: how much of the card there is room for over the chat and what its agent asks. For true it is laid out again.
+/// Before a layout: the card stands over its chat's first message and scrolls with it. How high it is shows once it is drawn.
+fn Phone.heads_talk(mut p: Phone) { if p.talk.head() == 0.0 { p.talk.set_head(if p.card.is_some() { GUESS } else { OVER_CHAT }) } }
+/// Between the missions and the first message under them.
+priv const OVER_CHAT: f32 = 8.0
+
+/// After a layout: how high the card is over the chat, and while that is empty how much of it there is room for. For true it is laid out again.
 fn Phone.measured_card(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
     let at = captain_id(p.at)
     let taken = p.room.top + high(w, at.child("bar")) + high(w, at.child("trouble")) + high(w, at.child("foot"))
@@ -34,38 +38,36 @@ fn Phone.measured_card(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
     let again = most != p.over || p.high != main.h
     p.over = most
     p.high = main.h
+    if p.talk.head_id() is .Some(id) && w.rect_of(id) is .Some(head) && head.h > 0.0 && head.h != p.talk.head() {
+        p.talk.set_head(head.h)
+        again = true
+    }
     p.asks.measured(w, asks_id(p.at)) || again
 }
 
 /// `cramped`: the keyboard leaves room for nothing but the chat.
 fn draw_card(mut v: ui.View<In>, p: Phone, page: data.CardPage, cramped: bool) {
     let t = p.t
-    let parts = p.parts()
     // The chat stands where Captain's does, so it is the same one to the finger and to VoiceOver.
     v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v => v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if p.room.right < RAIL && !cramped {
-            v.row("bar", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(12.0, 4.0) }) }) { mut v =>
+            v.row("bar", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(SIDE, 0.0) }) }) { mut v =>
                 kit.button(mut v, "back", "Back", kit.ButtonLook { icon: "chevron.left" }, p.low, .Back)
                 v.space()
-                if wants_review(page.row, p.now) { kit.button(mut v, "approve", "Approve", kit.ButtonLook { icon: "checkmark.circle", tint: .Some(t.shade(.Green)) }, p.low, .Approve) }
+                // Both stay while the rest scrolls: which card it is, and what it waits for.
+                if page.row.issue is .Some(issue) { kit.button(mut v, "top", issue, kit.ButtonLook { kind: .Bare }, p.low, .Top) }
+                if wants_review(page.row, p.now) {
+                    v.space()
+                    kit.button(mut v, "approve", "Approve", kit.ButtonLook { icon: "checkmark", kind: .Primary, tint: .Some(t.shade(.Green)) }, p.low, .Approve)
+                }
             }
             kit.rule(mut v, "rule", t)
         }
-        if !cramped {
+        // Without a message there is no list that it could be in.
+        if !cramped && (p.thread().is_none() || p.talk.talks[p.talk.now].is_empty()) {
             v.col("over", ui.Box { w: .Fill, h: kit.pt(std.num.min(p.body.total(), p.over)) }) { mut v =>
                 kit.scroll(mut v, "body", "Card ${page.row.issue ?? page.row.title}", p.body, kit.ScrollLook {}, t, { what => In.Body { what } }) { mut v, i =>
-                    v.col("part-$i", ui.Box { w: .Fill, pad: ui.Insets { left: AROUND, right: AROUND, top: if i == 0 { 12.0 } else { 0.0 }, bottom: 12.0 } }) { mut v =>
-                        if i >= parts.len() { return }
-                        match parts[i] {
-                            .About => about(mut v, p, page)
-                            .Review => panel(mut v, "Ready for review", soft(.Accent).color(), .Accent, t) { mut v =>
-                                sentence(mut v, "words", page.row.says ?? "", .Text, t)
-                                kit.button(mut v, "merge", "Approve & merge", kit.ButtonLook { icon: "checkmark", kind: .Primary, tint: .Some(t.shade(.Green)) }, t, .Approve)
-                                v.text_box("hint", "Want changes? Tell the agent below.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
-                            }
-                            .Title => label(mut v, "title", "Chat with the agent on ${page.row.issue ?? page.row.title}", t.color(.TextFaint), t)
-                        }
-                    }
+                    v.col("part-$i", ui.Box { w: .Fill, pad: ui.Insets { left: SIDE, right: SIDE } }) { mut v => v.scope("in", { move it: chat.In => In.Talk { it: move it } }) { mut v => draw_part(mut v, p, page, i) } }
                 }
             }
             kit.rule(mut v, "under", t)
@@ -76,9 +78,31 @@ fn draw_card(mut v: ui.View<In>, p: Phone, page: data.CardPage, cramped: bool) {
     } }
 }
 
+/// All of the card, over the first message of its chat.
+fn Phone.draw_head(p: Phone, mut v: ui.View<chat.In>) {
+    let .Some(page) = p.open else { return }
+    for i in 0..p.parts().len() { draw_part(mut v, p, page, i) }
+}
+
+priv fn draw_part(mut v: ui.View<chat.In>, p: Phone, page: data.CardPage, i: u64) {
+    let t = p.t
+    let parts = p.parts()
+    if i >= parts.len() { return }
+    v.col("card-$i", ui.Box { w: .Fill, pad: ui.Insets { top: if i == 0 { 12.0 } else { 0.0 }, bottom: 12.0 } }) { mut v =>
+        match parts[i] {
+            .About => about(mut v, p, page)
+            .Review => panel(mut v, "Ready for review", soft(.Accent).color(), .Accent, t) { mut v =>
+                sentence(mut v, "words", page.row.says ?? "", .Text, t)
+                v.text_box("hint", "Want changes? Tell the agent below.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
+            }
+            .Title => label(mut v, "title", "Chat with the agent on ${page.row.issue ?? page.row.title}", t.color(.TextFaint), t)
+        }
+    }
+}
+
 /// A part of the screen that wants something from the user.
 @inline
-priv fn panel(mut v: ui.View<In>, title: str, ink: ui.Color, tint: kit.Tone, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+priv fn panel(mut v: ui.View<chat.In>, title: str, ink: ui.Color, tint: kit.Tone, t: kit.Theme, body: |mut ui.View<chat.In>| -> ()) {
     let c = t.shade(tint)
     let look = ui.Style { bg: .Some(t.laid(c, 0.07)), border_w: 1.0, border: .Some(t.laid(c, 0.35)), radius: kit.RADIUS_LG, pad: ui.Insets.all(14.0) }
     v.col("panel", ui.Box { w: .Fill, gap: 10.0, style: v.style(look) }) { mut v =>
@@ -87,7 +111,7 @@ priv fn panel(mut v: ui.View<In>, title: str, ink: ui.Color, tint: kit.Tone, t: 
     }
 }
 
-priv fn about(mut v: ui.View<In>, p: Phone, page: data.CardPage) {
+priv fn about(mut v: ui.View<chat.In>, p: Phone, page: data.CardPage) {
     let t = p.t
     let row = page.row
     v.col("about", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
@@ -96,7 +120,7 @@ priv fn about(mut v: ui.View<In>, p: Phone, page: data.CardPage) {
             let stage = ""
             for i in 0..m.stages.len() { if m.stages[i].stage.card_id == .Some(row.id) { stage = " · stage ${i + 1} of ${m.stages.len()}" } }
             let ink = soft(.Purple).color()
-            tap(mut v, "mission", "Mission ${m.mission.title}$stage", .Fill, ui.Box { min_h: t.touch(), gap: 5.0, align: .Center }, t, .OpenMission { mission: m.mission.id }) { mut v =>
+            tap(mut v, "mission", "Mission ${m.mission.title}$stage", .Fill, ui.Box { min_h: t.touch(), gap: 5.0, align: .Center }, t, .Open { url: kit.text.AppLink.new(.Mission, m.mission.id.text()).url() }) { mut v =>
                 kit.symbol(mut v, "icon", "scope", t.icon(.Micro), ink)
                 v.text_box("title", "${m.mission.title}$stage", .Fill, .Hug, v.style(ui.Style { font: t.font_in(.Meta, ui.FACE_SEMIBOLD), color: .Some(ink) }))
             }
@@ -110,7 +134,7 @@ priv fn about(mut v: ui.View<In>, p: Phone, page: data.CardPage) {
 }
 
 /// Its column, priority and what runs it.
-priv fn chips(mut v: ui.View<In>, p: Phone, row: data.CardRow) {
+priv fn chips(mut v: ui.View<chat.In>, p: Phone, row: data.CardRow) {
     let t = p.t
     let words: [str; 4] = ["Urgent", "High", "Medium", "Low"]
     let all: Vec<(str, str, kit.Srgb)> = []
@@ -118,5 +142,5 @@ priv fn chips(mut v: ui.View<In>, p: Phone, row: data.CardRow) {
     if row.priority > 0 { all.push((words[std.num.min(row.priority.to_u64(), 4) - 1].clone(), "flag.fill", t.shade(.RedText))) }
     all.push((runs_in(row), "terminal", soft(.Accent)))
     let widths: Vec<f32> = [kit.badge_width(mut v, one.0, t, .Pill, one.1 != "") for one in all]
-    kit.flow(mut v, "chips", p.wide - 2.0 * AROUND, 8.0, widths) { mut v, i => kit.badge(mut v, "chip-$i", all[i].0, kit.BadgeLook { icon: all[i].1.clone(), tint: .Some(all[i].2) }, t) }
+    kit.flow(mut v, "chips", p.wide - 2.0 * SIDE, 8.0, widths) { mut v, i => kit.badge(mut v, "chip-$i", all[i].0, kit.BadgeLook { icon: all[i].1.clone(), tint: .Some(all[i].2) }, t) }
 }

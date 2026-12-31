@@ -471,15 +471,11 @@ captain only; Checks phase only): with just `mission` it returns everything the
 sweeps need, then once per check with `check`, `result` (pass or fail),
 `summary` and `findings`. The captain hears each result a minion records. When both
 pass the mission is done and the captain is told once to say so in the chat; the
-tab goes away, so that message is the user's confirmation. A failed check tells
-the captain to propose fixes to the user: fix work is new cards the captain adds with
-`clawban_add_cards` and attaches with `clawban_update_mission` add_cards, and
-merging them is the user's call. The Checks card shows each check's state
-(Running…, PASS, FAIL), summary, findings and who ran it. **Run checks again**
-(after fix cards merge) clears both results and sends the request again;
-**Finish anyway** (shown only while a check failed or is unfinished, with a
-confirmation) closes the mission and tells the captain, which confirms it to the
-user. The Screens menu also has one in Checks (stages merged, performance
+tab goes away, so that message is the user's confirmation. A failed check tells the captain to start fixing right away: fix work is new cards the captain adds with
+`clawban_add_cards`, attaches with `clawban_update_mission` add_cards, and starts with `clawban_start_agent`, while
+merging them stays the user's call. The Checks card shows each check's state
+(Running…, PASS, FAIL, TIMED OUT), summary, findings and who ran it, and shows an in-progress Fixing banner (plus any attached fix cards) while findings are being fixed. Once every fix card merges, Clawban automatically clears both results and starts a fresh sweep round. **Run checks again** and **Finish anyway** (with a
+confirmation) live in the header's **Mission actions** menu; **Run checks again** also appears on the card when a sweep times out after 20 minutes. The Screens menu also has one in Checks (stages merged, performance
 passed with two findings, bug sweep failed with three).
 
 **Board filter and Shipping Yard.** In a mission's header in the captain panel, **Show on

@@ -13,6 +13,8 @@ namespace mcp.tools
     /// Only for whoever reviews the plan: what the verdict has to cover.
     @std.Json(omit_empty: true) expected_lenses: Option<Vec<data.Lens>> = .None
     @std.Json(omit_empty: true) stages: Vec<StageInfo>
+    /// Attached non-stage fix cards and their PRs, populated for closing checks.
+    @std.Json(omit_empty: true) fix_cards: Vec<FixCardInfo> = []
     /// A question came up in the build, so it is being planned again.
     @std.Json(omit_empty: true) replanning: Option<bool>
     @std.Json(omit_empty: true) check_round: Option<u32> = .None
@@ -35,6 +37,10 @@ namespace mcp.tools
     check: data.CheckKind, means: str
     @std.Json(omit_empty: true) round: Option<u32> = .None
     @std.Json(omit_empty: true) request_id: Option<str> = .None
+}
+
+@derive(std.Json) struct FixCardInfo {
+    card: str, title: str, prs: Vec<PullInfo>
 }
 
 @derive(std.Json) struct StageInfo {
@@ -181,6 +187,14 @@ fn build_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
         info.stages[i].card_title = .Some(card.title.clone())
         if card.agent is .Some(agent) { info.stages[i].prs = .Some([pull_info(pull.value) for pull in agent.value.pull_requests]) }
     }
+    let stage_ids: Vec<base.Id<base.of.Card>> = []
+    for st in row.stages { if st.stage.card_id is .Some(cid) { stage_ids.push(cid) } }
+    let extras: Vec<data.Card> = [c.clone() for c in cards if !c.pending_archive && c.mission_id == .Some(row.mission.id) && !stage_ids.contains(c.id)]
+    extras.sort_by { a, b => a.id.text().cmp(b.id.text()) }
+    info.fix_cards = [FixCardInfo {
+        card: c.id.text(), title: c.title.clone()
+        prs: if c.agent is .Some(agent) { [pull_info(pull.value) for pull in agent.value.pull_requests] } else { [] }
+    } for c in extras]
     info
 }
 

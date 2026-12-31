@@ -3,9 +3,10 @@
 namespace mcp
 
 /// Prose from outside wherever it stands.
-const PROSE: [str; 22] = [
+const PROSE: [str; 25] = [
     "notes", "description", "detail", "failure", "last_failure_signature", "text", "question", "answer", "reply", "why", "sync_error", "pr_label_error"
     "post_error", "goal", "plan", "brief", "reason", "limit_reason", "proof_signal", "replacement_text", "evidence", "pr_markdown"
+    "suggested_fix", "workaround", "resolution_note"
 ]
 /// Lists, however deep, whose every text is prose. The last three are what a query found; a board's columns are no texts, so their names
 /// stay.
@@ -21,7 +22,7 @@ priv fn is_prose(key: str, under: str, text: str) -> bool {
         "proof" => text != "missing"
         "summary" => has(PROSE_SUMMARIES, under)
         "label" => under == "options" || under == "checkpoint" || under == "checkpoints"
-        "title" => under == "other_requests" || under == "pull"
+        "title" => under == "other_requests" || under == "pull" || under == "papercut" || under == "papercuts"
         _ => has(PROSE, key)
     }
 }

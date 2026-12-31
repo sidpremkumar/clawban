@@ -89,9 +89,9 @@ priv fn draw_place(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.T
             kit.symbol(mut v, "arrows", "chevron.up.chevron.down", t.icon(.Micro), t.color(.TextDim))
         }
         let (phase_word, pill_tone, pill_busy): (str, kit.Tone, Option<kit.Tone>) = if row.in_review() { ("Review", .Accent, .Some(.Accent)) }
-            else if now.who is .You { (m.phase_label(), t.asking_tone(), .None) }
-            else if now.is_busy { (m.phase_label(), .Accent, .Some(.Accent)) }
-            else { (m.phase_label(), .Green, .None) }
+            else if now.who is .You { (row_phase_label(row), t.asking_tone(), .None) }
+            else if now.is_busy { (row_phase_label(row), .Accent, .Some(.Accent)) }
+            else { (row_phase_label(row), .Green, .None) }
         kit.badge(mut v, "phase", phase_word, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(pill_tone)), busy: pill_busy, tip: now.title.clone() }, t)
     }
 }

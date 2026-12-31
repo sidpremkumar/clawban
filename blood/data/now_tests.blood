@@ -77,7 +77,8 @@ priv fn states() -> Vec<State> {
         State { name: "checks to come", row: asking, title: "The closing checks are starting", who: .Minion }
         State { name: "checks run", row: checked([.Passed, .Running], [.Rerun, .FinishAnyway]), title: "The minion runs the closing checks", who: .Minion }
         State { name: "checks run by the mate", row: checked([.Running, .Running], [.Rerun, .FinishAnyway]), page: .Some(board_with(false)), title: "The mate runs the closing checks", who: .Mate }
-        State { name: "a check failed", row: checked([.Passed, .Failed], [.Rerun, .FinishAnyway]), title: "A closing check found something", who: .You, next: .Some(.Rerun) }
+        State { name: "a check failed, mate fixing", row: checked([.Passed, .Failed], [.Rerun, .FinishAnyway]), lead: .Works, title: "Fixing what the checks found", who: .Mate }
+        State { name: "a check failed, mate stopped", row: checked([.Passed, .Failed], [.Rerun, .FinishAnyway]), title: "Fixes need a word from you", who: .You, next: .Some(.Talk) }
         State { name: "checks passed", row: checked([.Passed, .Passed], [.Rerun, .MarkDone]), title: "The closing checks passed", who: .You, next: .Some(.MarkDone) }
         State { name: "done", row: row_in(.Done, [.Reopen]), title: "Done", who: .Nobody }
         State { name: "cancelled", row: row_in(.Cancelled), title: "Cancelled", who: .Nobody }
@@ -165,5 +166,46 @@ test "timed-out closing checks surface timed-out rerun copy instead of hard-fail
         json.keep(Check { kind: .Bugs, state: .Failed, timed_out: .Some(true), summary: "Timed out after 20 minutes." })
     ]
     let now = row.now(board_with(true), .Rests)
+    assert !row.is_fixing() && row.phase_label() == "Checks" && row.mission.phase_label() == "Checks"
     assert now.title == "A closing check timed out" && now.who == .You && now.next == .Some(.Rerun) && !now.about.contains("proposed as new cards") && now.about.contains("Run the checks again")
+}
+
+test "hard-failed closing checks enter Fixing state across mate, fix agents, fix PRs, and merge queue" {
+    let row = checked([.Passed, .Failed], [.Rerun, .FinishAnyway])
+    assert row.is_fixing() && row.phase_label() == "Fixing" && row.mission.phase_label() == "Fixing"
+
+    // Mate working or unknown (before seat loads): fixing in progress, no rerun CTA.
+    let mate_fixing = row.now(board_with(true), .Works)
+    assert mate_fixing.title == "Fixing what the checks found" && mate_fixing.who == .Mate && mate_fixing.is_busy && mate_fixing.next.is_none()
+    let unknown_fixing = row.now(board_with(true), .Unknown)
+    assert unknown_fixing.title == "Fixing what the checks found" && unknown_fixing.who == .Mate && unknown_fixing.is_busy && unknown_fixing.next.is_none()
+
+    // Attached fix card with active agent -> Agents fixing in progress.
+    let page = board_with(true)
+    let fix_id = one_of<base.of.Card>(99)
+    page.cards.push(CardRow {
+        board: one_of<base.of.Board>(1), column: one_of<base.of.Column>(1), id: fix_id, mission: .Some(row.mission.id)
+        order: json.Order { value: 9.0 }, title: "Fix cache race", agent: .Some(.Running)
+    })
+    let agent_fixing = row.now(page, .Rests)
+    assert agent_fixing.title == "Fixing what the checks found" && agent_fixing.who == .Agents && agent_fixing.is_busy && agent_fixing.next.is_none()
+
+    // Fix card with green open PR -> waits for user to merge (Look), NOT Rerun.
+    let fix_pull = Pull { checks: .Passing, number: 55, review: .None, state: .Open, title: "Fix cache race", url: "https://example.com/pull/55" }
+    page.cards[page.cards.len() - 1].agent = .Some(.Completed)
+    page.cards[page.cards.len() - 1].pulls = [fix_pull.clone()]
+    let pr_waiting = row.now(page, .Rests)
+    assert pr_waiting.title == "A fix pull request waits for you" && pr_waiting.who == .You && !pr_waiting.is_busy && pr_waiting.next == .Some(.Look { pulls: [WaitingPull { stage: "Fix", stage_title: "Fix cache race", number: 55, title: "Fix cache race", url: "https://example.com/pull/55", checks: .Passing }] })
+    assert row.waiting_pulls(page).len() == 1 && row.waiting_pulls(page)[0].number == 55
+
+    // Fix PR in merge queue -> busy waiting on GitHub, not on user.
+    page.cards[page.cards.len() - 1].pulls[0].queued = true
+    let pr_queued = row.now(page, .Rests)
+    assert pr_queued.title == "A fix pull request is in the merge queue" && pr_queued.who == .Nobody && pr_queued.is_busy && pr_queued.next.is_none()
+
+    // Fix PR with pending checks -> Agents working on it.
+    page.cards[page.cards.len() - 1].pulls[0].queued = false
+    page.cards[page.cards.len() - 1].pulls[0].checks = .Pending
+    let pr_unready = row.now(page, .Rests)
+    assert pr_unready.title == "A fix pull request isn't ready yet" && pr_unready.who == .Agents && pr_unready.is_busy && pr_unready.next.is_none()
 }

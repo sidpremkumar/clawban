@@ -133,8 +133,13 @@ pub struct Screen {
     pub most: f32 = 0.0
     /// The agent of the chat under it asks something there, so that the chat needs the room.
     pub chat_asks: bool = false
+    /// What the missions ask stands in the inbox's tray, over the box of the board's captain, and the board's tab leaves the room to the
+    /// chat, as on the phone. A board without a captain has no tray.
+    pub asks_in_tray: bool = false
     /// The Shipping Yard lists the missions itself.
     pub has_tabs: bool = true
+    /// What whoever shows it has at the end of the tabs, which leave that free.
+    pub tabs_end: f32 = 0.0
     /// The mission on show has the workbench, so its blueprint is beside it.
     pub is_at_bench: bool = false
     bench: Bench
@@ -182,7 +187,7 @@ pub struct Screen {
 }
 
 /// The room in a card, 0 before the first layout.
-fn Screen.inside(s: Screen) -> f32 { std.num.max(s.wide - 48.0, 0.0) }
+fn Screen.inside(s: Screen) -> f32 { std.num.max(s.wide - (if s.asks_in_tray { 56.0 } else { 48.0 }), 0.0) }
 /// Too narrow, for text of this size, to have a sentence beside a stage's number and its state.
 fn Screen.is_tight(s: Screen, t: kit.Theme) -> bool { s.wide > 0.0 && s.inside() < t.scaled(250.0) }
 fn is_tight_in(room: f32, t: kit.Theme) -> bool { room > 0.0 && room < t.scaled(250.0) }
@@ -270,10 +275,14 @@ fn Screen.has_peek(s: Screen, id: base.Id<base.of.Mission>, what: Peek) -> bool 
         .Decision(number) => s.is_at_bench && m.decisions.any({ one => one.value.number == number })
         .Assumed => s.is_at_bench && m.agent_defaults.len() > 0
         .Settings => is_started(m)
-        .Pulls => m.phase == .Build && s.board is .Some(page) && !s.rows[r].waiting_pulls(page).is_empty()
+        .Pulls => (m.phase is .Build | .Checks) && s.board is .Some(page) && !s.rows[r].waiting_pulls(page).is_empty()
     }
 }
 fn Screen.shows_plan(s: Screen) -> bool { s.on is .Some(id) && !s.is_folded() && s.has_plan(id) }
+
+/// On a phone the stages are among the details, to leave the chat its room, unless one of them waits for the user.
+fn Screen.keeps_stages(s: Screen, row: data.MissionRow) -> bool { s.asks_in_tray && continue_of(row).is_none() && pending(row.mission) == 0 }
+fn Screen.has_details(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.own_at(id) is .Some(i) && s.own[i].details }
 
 /// The rows under the header. What is at the top of the view stays there while it is one of them.
 fn Screen.arrange(mut s: Screen) {
@@ -290,12 +299,17 @@ fn Screen.arrange(mut s: Screen) {
         } } else if !s.folded {
             // What the user has to do goes first. A question says itself what goes on, and its options have to be in view for the number keys.
             if s.row(id) is .Some(r) { parts.push(if s.rows[r].mission.questions.is_empty() { .Now } else { .Asks(id) }) }
-            if s.row(id) is .Some(r) { match s.rows[r].mission.phase { .Approve => parts.push(.Plan), .Build => parts.push(.Build), .Checks => parts.push(.Checks), _ => () } }
+            let among = s.row(id) is .Some(r) && s.rows[r].mission.phase == .Build && s.keeps_stages(s.rows[r])
+            if s.row(id) is .Some(r) && !among { match s.rows[r].mission.phase { .Approve => parts.push(.Plan), .Build => parts.push(.Build), .Checks => parts.push(.Checks), _ => () } }
             parts.push(.Overview)
+            // They open under what opens them.
+            if among && s.has_details(id) { parts.push(.Build) }
         }
         .None => {
-            for r in s.rows { if r.mission.questions.len() > 0 { parts.push(.Asks(r.mission.id)) } }
-            for r in s.rows { if continue_of(r).is_some() { parts.push(.Waits(r.mission.id)) } }
+            if !(s.asks_in_tray && s.board is .Some(page) && page.board.captain.is_some()) {
+                for r in s.rows { if r.mission.questions.len() > 0 { parts.push(.Asks(r.mission.id)) } }
+                for r in s.rows { if continue_of(r).is_some() { parts.push(.Waits(r.mission.id)) } }
+            }
             for r in s.rows { if r.mission.phase == .Proposed { parts.push(.Proposal(r.mission.id)) } }
         }
     }
@@ -374,7 +388,7 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
 
 /// Whether the page offers it at all, though it may have to wait.
 fn offers(row: data.MissionRow, act: Act) -> bool {
-    row.next.any({ press => match press { .Approve => act == .Approve, .ApproveAnyway => act == .ApproveAnyway, .FinishAnyway => act == .FinishAnyway, _ => false } })
+    row.next.any({ press => match press { .Approve => act == .Approve, .ApproveAnyway => act == .ApproveAnyway, .Rerun => act == .Rerun, .FinishAnyway => act == .FinishAnyway, _ => false } })
 }
 
 fn Screen.most(s: Screen) -> u64 { data.stages_at_once(s.at_once) }
@@ -568,11 +582,19 @@ priv fn Screen.peek(mut s: Screen, what: Peek, from: ui.Id, mut cmds: ui.Cmds<In
 }
 
 /// What a line of a mission's own menu does.
-@derive(Copy, Eq) enum Does { Settings, Ask(Act) }
+@derive(Copy, Eq) enum Does { Settings, Act(Act), Ask(Act) }
 fn Screen.menu(s: Screen, id: base.Id<base.of.Mission>) -> Vec<(kit.MenuItem, Does)> {
     let out: Vec<(kit.MenuItem, Does)> = [(kit.MenuItem { label: "Mission settings…" }, Does.Settings)]
-    if s.row(id) is .Some(r) && offers(s.rows[r], .ApproveAnyway) {
-        out.push((kit.MenuItem { label: "Approve anyway…", disabled: !s.may(id, .ApproveAnyway) }, .Ask(.ApproveAnyway)))
+    if s.row(id) is .Some(r) {
+        if offers(s.rows[r], .ApproveAnyway) {
+            out.push((kit.MenuItem { label: "Approve anyway…", disabled: !s.may(id, .ApproveAnyway) }, .Ask(.ApproveAnyway)))
+        }
+        if offers(s.rows[r], .Rerun) {
+            out.push((kit.MenuItem { label: "Run checks again", disabled: !s.may(id, .Rerun) }, .Act(.Rerun)))
+        }
+        if offers(s.rows[r], .FinishAnyway) {
+            out.push((kit.MenuItem { label: "Finish anyway…", disabled: !s.may(id, .FinishAnyway) }, .Ask(.FinishAnyway)))
+        }
     }
     out.push((kit.MenuItem { label: "Mark as done…", disabled: !s.may(id, .MarkDone) }, .Ask(.MarkDone)))
     out.push((kit.MenuItem { label: "Cancel mission…", kind: .Danger, group: true, disabled: !s.may(id, .Cancel) }, .Ask(.Cancel)))
@@ -595,6 +617,7 @@ fn Screen.places(s: Screen) -> Vec<(kit.MenuItem, Goes)> {
 
 fn Screen.sheet_id(s: Screen) -> ui.Id { kit.panel_id(s.above) }
 fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("body").child("mission") }
+pub fn Screen.shows_tabs(s: Screen) -> bool { s.has_tabs && s.tabs.len() > 1 }
 fn Screen.tabs_id(s: Screen) -> ui.Id { s.at.child("tabs").child("missions") }
 
 /// The window calls it when it is no longer in front: a key that is let go then is never heard of.
@@ -660,6 +683,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let from = s.layers.open[0].from
             if s.over is .Some(.Menu(mission)) { match s.menu(mission)[ix].1 {
                 .Settings => { if s.on != .Some(mission) { s.open(.Some(mission)) }; if s.folded { s.fold(false) }; s.peek(.Settings, from, mut cmds) }
+                .Act(act) => { s.layers.on(.Close, mut cmds); s.over = .None; s.act(mission, act) }
                 .Ask(act) => s.ask(mission, act, from, mut cmds)
             } } else if s.over is .Some(.Switch) {
                 let to = s.places()[ix].1
@@ -688,7 +712,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let open = s.lens(mission, review)
             s.own[i].picked = .Some(Picked { lens: if open == .Some(lens) { .None } else { .Some(lens) }, of: review.clone() })
         }
-        .Details { mission } => if s.own_at(mission) is .Some(i) { s.own[i].details = !s.own[i].details }
+        .Details { mission } => if s.own_at(mission) is .Some(i) { s.own[i].details = !s.own[i].details; s.arrange() }
         .Whole { mission } => if s.own_at(mission) is .Some(i) { s.own[i].whole = !s.own[i].whole }
         .Scoping { mission } => if s.own_at(mission) is .Some(i) { s.own[i].scoping_open = !s.own[i].scoping_open }
         .StageDetails { mission } => if s.own_at(mission) is .Some(i) { s.own[i].stage_details = !s.own[i].stage_details }

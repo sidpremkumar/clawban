@@ -1,0 +1,138 @@
+/// Tests for the Paper Cuts two-pane triage desk: grouping, filtering, keyboard triage,
+/// promotion to card, resolve/dismiss sheet, undo, narrow single-pane mode, and copy redaction.
+namespace screens.papercuts
+
+const NOW: base.Moment = base.Moment { ms: 1_772_400_000_000 }
+priv fn bid(lo: u64) -> base.Id<base.of.Board> { base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo } } }
+
+priv fn sample_page() -> data.PaperCutsPage {
+    let c1: data.PaperCut = data.PaperCut {
+        id: "pc-1", scope: .Clawban, category: .Bug, severity: .Blocked
+        title: "Sheet swallows Escape", detail: "Escape closed both sheet and screen."
+        suggested_fix: "Handle Escape inside sheet layer.", hits: 4, threads: 3, seen_keys: ["t:1", "t:2", "t:3"]
+        source: data.PaperCutSource { board: .Some(bid(1)), board_name: "Garden", project: "/work/garden", role: "captain" }
+        first_at: NOW, last_at: NOW, reopened: true, reopen_reason: "Came back"
+    }
+    let c2: data.PaperCut = data.PaperCut {
+        id: "pc-2", scope: .Project, category: .Tooling, severity: .Misled
+        title: "Test runner prints 0 failed on crash", detail: "Exited 0 despite trap."
+        hits: 2, threads: 2, seen_keys: ["t:1", "t:2"]
+        source: data.PaperCutSource { board: .Some(bid(1)), board_name: "Garden", project: "/work/garden", role: "card" }
+        first_at: NOW, last_at: NOW
+    }
+    let c3: data.PaperCut = data.PaperCut {
+        id: "pc-3", scope: .Project, category: .Docs, severity: .Annoyed
+        title: "Old flag in readme", detail: "Flag was removed."
+        hits: 1, threads: 1, seen_keys: ["t:9"]
+        source: data.PaperCutSource { board: .Some(bid(2)), board_name: "House", project: "/work/house", role: "card" }
+        first_at: NOW, last_at: NOW
+    }
+    data.PaperCutsPage {
+        rows: [
+            data.PaperCutRow { cut: c1, status: .Open, board_exists: true }
+            data.PaperCutRow { cut: c2, status: .Open, board_exists: true }
+            data.PaperCutRow { cut: c3, status: .Resolved, board_exists: true }
+        ]
+        open_count: 2, clawban_open: 1, project_open: 1
+    }
+}
+
+priv fn make_screen() -> Screen {
+    let s: Screen = Screen.new(ui.key("win").child("papercuts"), ui.key("win").child("over"))
+    s.show(.Some(sample_page()), [BoardOption { id: bid(1), name: "Garden" }, BoardOption { id: bid(2), name: "House" }], NOW, "")
+    s
+}
+
+struct TestHost { s: Screen }
+impl ui.App<In> for TestHost {
+    fn draw(a: Self, mut v: ui.View<In>) {
+        let t = kit.Theme.new(.Dark)
+        v.stack("win", ui.Box.fill()) { mut v => draw(mut v, "papercuts", a.s, t); draw_over(mut v, "over", a.s, t) }
+    }
+    fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
+}
+
+test "groups active paper cuts into CAME BACK and BLOCKED & MISLED and filters by scope and search" {
+    let s: Screen = make_screen()
+    let cmds: ui.Cmds<In> = ui.Cmds.new<In>()
+    assert s.visible_ids == ["pc-1", "pc-2"] && s.picked == "pc-1"
+    assert s.lines[0] == .Heading(.CameBack, 1) && s.lines[2] == .Heading(.Urgent, 1)
+
+    // Switch scope to Clawban.
+    s.on(.Scope { what: kit.Pick { ix: 1, focus: .None } }, mut cmds)
+    assert s.visible_ids == ["pc-1"]
+
+    // Switch scope to Projects.
+    s.on(.Scope { what: kit.Pick { ix: 2, focus: .None } }, mut cmds)
+    assert s.visible_ids == ["pc-2"]
+
+    // Switch status to Closed to view pc-3.
+    s.on(.Scope { what: kit.Pick { ix: 0, focus: .None } }, mut cmds)
+    s.on(.StatusMenu { what: .Pick { ix: 3 } }, mut cmds)
+    assert s.visible_ids == ["pc-3"] && s.picked == "pc-3"
+}
+
+test "keyboard step, promote default, resolve sheet submit, undo close, and privacy-safe copy" {
+    let s: Screen = make_screen()
+    let cmds: ui.Cmds<In> = ui.Cmds.new<In>()
+    s.on(.Step { down: true }, mut cmds)
+    assert s.picked == "pc-2"
+
+    // Promoting a project cut uses its source board directly.
+    s.on(.PromoteDefault { id: "pc-2" }, mut cmds)
+    assert s.outs.len() == 1 && s.outs[0] is .Do { command: .PaperCut(.Promote { id: "pc-2", board }), .. } && board == bid(1)
+    s.outs.clear()
+    assert !s.went(s.busy_n, .None)
+
+    // Open Resolve sheet, submit, verify command + selection advance + undo via Reopen.
+    s.on(.Select { id: "pc-1" }, mut cmds)
+    s.on(.OpenCloseSheet { id: "pc-1", mode: .Resolve }, mut cmds)
+    assert s.closing.is_some()
+    s.on(.CloseNote { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: "Fixed in PR #99" } } }, mut cmds)
+    let saved: str = s.unsent()
+    assert !saved.is_empty() && saved.contains("pc-1") && saved.contains("Fixed in PR #99")
+    let restored: Screen = Screen.new(ui.key("win").child("papercuts"), ui.key("win").child("over"))
+    restored.bring_back(saved)
+    assert restored.closing is .Some(sh) && sh.id == "pc-1" && sh.mode == .Resolve && sh.note.value == "Fixed in PR #99"
+    // Hydrates cut title once the page arrives after restore.
+    restored.show(.Some(sample_page()), [BoardOption { id: bid(1), name: "Garden" }], NOW, "")
+    assert restored.closing is .Some(sh2) && sh2.title == "Sheet swallows Escape"
+
+    s.on(.SubmitClose, mut cmds)
+    assert s.closing.is_none() && s.last_closed_id == .Some("pc-1") && s.picked == "pc-2"
+    assert s.outs.len() == 1 && s.outs[0] is .Do { command: .PaperCut(.Resolve { id: "pc-1", status: .Resolved, note: "Fixed in PR #99", .. }), .. }
+    s.outs.clear()
+    assert s.went(s.busy_n, .Some("engine error")) && s.trouble == "engine error"
+    assert !s.went(s.busy_n, .None) && s.trouble.is_empty()
+
+    s.on(.UndoClose, mut cmds)
+    assert s.outs.len() == 1 && s.outs[0] is .Do { command: .PaperCut(.Reopen { id: "pc-1" }), .. }
+    s.outs.clear()
+    assert !s.went(s.busy_n, .None)
+
+    // Copy on a clawban-scope cut omits private board/project names.
+    s.on(.Select { id: "pc-1" }, mut cmds)
+    s.on(.CopySelected, mut cmds)
+    assert s.outs.any({ out => out is .Copy { text } && text.contains("Sheet swallows Escape") && !text.contains("Garden") && !text.contains("/work/garden") })
+}
+
+test "narrow viewport toggles between queue and detail with Back button and renders cleanly headless" {
+    let s: Screen = make_screen()
+    s.width = 580.0
+    assert !s.is_split()
+    let cmds: ui.Cmds<In> = ui.Cmds.new<In>()
+    s.on(.Select { id: "pc-2" }, mut cmds)
+    assert s.narrow_detail
+    s.on(.BackToList, mut cmds)
+    assert !s.narrow_detail
+
+    // Headless render test on wide desktop width.
+    s.width = 1000.0
+    let host: TestHost = TestHost { s }
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 800.0), ui.Window.headless(.Dark))
+    scene.prefer(.Instant)
+    scene.invalidate()
+    let _ = scene.step_outline(host, mut sh, ui.OutlineText {})
+    let spoken: str = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert spoken.contains("Paper Cuts") && spoken.contains("Sheet swallows Escape") && spoken.contains("What happened")
+}

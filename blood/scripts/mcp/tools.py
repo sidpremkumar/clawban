@@ -223,7 +223,7 @@ def lists_the_tools(c):
             status == 200
             and in_order(said["tools"][:55]) == in_order(TOOLS)
             and [t["name"][:17] for t in said["tools"][55:61]] == ["clawban_workshop_"] * 6
-            and [t["name"] for t in said["tools"][61:]] == ["clawban_usage", "clawban_ui_checkpoint", "clawban_hooks", "clawban_navigate", "clawban_personas", "clawban_tell_captain"]
+            and [t["name"] for t in said["tools"][61:]] == ["clawban_usage", "clawban_ui_checkpoint", "clawban_hooks", "clawban_navigate", "clawban_personas", "clawban_tell_captain", "clawban_report_papercut", "clawban_list_papercuts", "clawban_resolve_papercut"]
         )
     assert len(ASKED) == 55 and {f"clawban_{tool}" for tool in ASKED} == {t["name"] for t in TOOLS}
 
@@ -367,6 +367,21 @@ def lets_the_crew_talk(c):
         assert not is_error and words in text, (who, tool, text)
 
 
+def records_paper_cuts(c):
+    text, is_error = c.call("captain", "clawban_report_papercut", {
+        "scope": "project", "category": "tooling", "severity": "slowed",
+        "title": "Build script drops cache", "detail": "Rebuilds every module on a whitespace edit.",
+    })
+    assert not is_error and "pc-1" in text, text
+    text, is_error = c.call("user", "clawban_list_papercuts", {"scope": "project"})
+    assert not is_error and "pc-1" in text and "Build script drops cache" in text, text
+    # A board agent cannot dismiss a paper cut; resolving with a note succeeds.
+    text, is_error = c.call("captain", "clawban_resolve_papercut", {"id": "pc-1", "status": "dismissed"})
+    assert is_error and "user" in text.lower(), text
+    text, is_error = c.call("captain", "clawban_resolve_papercut", {"id": "pc-1", "status": "resolved", "note": "Fixed cache key."})
+    assert not is_error and "pc-1" in text, text
+
+
 def logs_each_refusal(c):
     # A busy Mac takes longer: it goes on as long as new lines come, for a minute at most.
     end, had, log = time.monotonic() + 60, time.monotonic(), c.log()
@@ -394,7 +409,7 @@ def main():
         for check in lists_the_tools, lets_in_nobody_else, knows_a_pane_by_its_token, gives_each_role_its_tools, keeps_each_on_its_board:
             check(c)
         assert c.house() == house, "somebody changed another board"
-        for check in reads_no_chat_of_others, keeps_what_is_the_users, lets_the_crew_talk, answers_everything, logs_each_refusal:
+        for check in reads_no_chat_of_others, keeps_what_is_the_users, lets_the_crew_talk, records_paper_cuts, answers_everything, logs_each_refusal:
             check(c)
     print(f"ok    the {len(TOOLS)} tools through the real server, in {time.monotonic() - began:.1f} s")
 

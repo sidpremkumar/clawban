@@ -550,25 +550,37 @@ test "a change to an approved plan is the user's, one by one, and nothing presse
 test "the closing checks run again, or the user finishes without them after a question" {
     let r = rig()
     samples.closing(mut r.page.missions[1])
+    r.board.cards.push(data.CardRow {
+        board: samples.id(9), column: samples.id(8), id: samples.id(39), mission: .Some(samples.id(2))
+        order: json.Order { value: 9.0 }, title: "Order the hooks", agent: .Some(.Running)
+    })
     r.news()
     r.press("Sort the ropes, cards done")
-    for words in ["Run by the minion", "Performance sweep: FAIL", "Finding a rope takes a minute.", "The hooks aren't in order.", "Bug sweep: Running…", "A check failed: the mate proposes fixes as new cards."] { if !r.shows(words) { assert words == "is on screen" } }
+    for words in ["Run by the minion", "Performance sweep: FAIL", "Finding a rope takes a minute.", "The hooks aren't in order.", "Bug sweep: Running…", "Fixing findings in progress", "Closing checks rerun automatically once fix PRs merge.", "Order the hooks", "Agent working"] { if !r.shows(words) { assert words == "is on screen" } }
+    // Neither Run checks again nor Finish anyway is a button on the Checks card during fixing.
+    assert r.find("Run checks again").is_none() && r.find("Finish anyway").is_none()
     let _ = r.outs()
-    r.press("Run checks again")
+
+    // Both live in the Mission actions menu (same place as Approve anyway).
+    r.press("Mission actions")
+    assert r.shows("Run checks again") && r.shows("Finish anyway…")
     r.press("Run checks again")
     assert r.outs() == "rerun"
     r.a.s.answered(samples.id(2), "")
-    // Not again before the mate has the request.
+
+    // Not again before the mate has the request; Finish anyway still asks via Mission actions.
     r.page.missions[1].next = [.FinishAnyway, .Cancel(data.CancelPreview {})]
     r.news()
-    r.press("Run checks again")
-    r.press("Finish anyway")
+    r.press("Mission actions")
+    assert !r.shows("Run checks again") && r.shows("Finish anyway…")
+    r.press("Finish anyway…")
     assert r.outs() == "" && r.shows("Finish \"Sort the ropes\" without every check passing?") && r.shows("Nothing is merged.")
     r.key(.Escape)
     assert r.a.s.over is .None && r.outs() == ""
     r.a.s.on(.Act { mission: samples.id(2), act: .FinishAnyway }, mut ui.Cmds.new<In>())
     assert r.outs() == ""
-    r.press("Finish anyway")
+    r.press("Mission actions")
+    r.press("Finish anyway…")
     r.a.s.on(.Yes, mut ui.Cmds.new<In>())
     assert r.outs() == "finish"
 }
@@ -657,7 +669,7 @@ test "a number that is held answers no second question, one out of view has none
 
 test "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" {
     for (at, wanted) in [
-        ("build", "Board|Build: Sort the ropes|Approve amendment 2|Reject|ALL OF AMENDMENT 2|Plan amended|S1 proof stale|#12|AMENDMENTS (1)|ESCAPES (1)|Continue to Wave 2"), ("checks", "Run checks again|Finish anyway|Mission actions")
+        ("build", "Board|Build: Sort the ropes|Approve amendment 2|Reject|ALL OF AMENDMENT 2|Plan amended|S1 proof stale|#12|AMENDMENTS (1)|ESCAPES (1)|Continue to Wave 2"), ("checks", "Fixing: Sort the ropes|Mission actions")
         ("folded", "Build: Sort the ropes|Continue W2|Show on board"), ("board", "Board|Continue to Wave 2|Run to the end|Start planning|Not now")
     ] {
         let r = rig()
@@ -857,7 +869,7 @@ test "NeedsWork plan keeps Keep planning primary and demotes Approve out of prim
         json.keep(data.Check { kind: .Bugs, state: .Failed, timed_out: .Some(true), summary: "Timed out after 20 minutes." })
     ]
     r.news()
-    assert r.shows("TIMED OUT") && r.shows("timed out before reporting") && !r.shows("proposes fixes as new cards")
+    assert r.shows("TIMED OUT") && r.shows("timed out before reporting") && !r.find("Run checks again").is_none() && r.find("Finish anyway").is_none() && !r.shows("proposes fixes as new cards")
 }
 
 test "a long text is there by its first sentence, and all of it after a press" {

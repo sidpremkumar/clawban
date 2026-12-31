@@ -19,6 +19,8 @@ namespace data
     NeedsYou
     /// What was decided and learned, the newest first: `Own.Journal`.
     Journal
+    /// Agent-reported paper cuts across all boards and Clawban itself: `Own.PaperCuts`.
+    PaperCuts
     /// What Workshop remembers for a board: `Own.Memory`.
     Memory(base.Id<base.of.Board>)
     /// The pull requests of a board's cards, or those of a review board.
@@ -132,7 +134,7 @@ namespace data
     Hooks(EffectiveHooks)
     Importable(Vec<Importable>)
     IssueAt(IssueAt)
-    Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage)
+    Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage), PaperCuts(PaperCutsPage)
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
     Usage(UsageSnapshot), Spent(SpentPage)
@@ -332,6 +334,11 @@ pub fn CardRow.asks(row: CardRow, at: base.Moment) -> Option<Needs> { if row.is_
 /// Whether its agent's pull requests are merged. `pulls` alone can't tell: one that nobody could read yet isn't in it.
 pub fn CardRow.is_merged(row: CardRow) -> bool { row.says == .Some(MERGED) }
 
+/// Whether this card is in a Done column, marked merged, or has merged PR(s) with none still open.
+pub fn CardRow.is_done_or_merged(row: CardRow, done_cols: [base.Id<base.of.Column>]) -> bool {
+    done_cols.any({ id => id == row.column }) || row.is_merged() || (!row.pulls.is_empty() && row.pulls.all({ p => p.state is .Merged | .Closed }) && row.pulls.any({ p => p.state == .Merged }))
+}
+
 /// What it waits for in a few words, once it does: what its agent said, or that it is the user's turn.
 pub fn CardRow.waits_for(row: CardRow) -> str {
     match row.needs { .Some(.Answer) => row.says.clone() ?? "Agent waiting", .Some(.Failed) => row.says.clone() ?? "Agent failed", _ => "Agent finished, your turn" }
@@ -393,7 +400,11 @@ pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.
     pub merged: u32 = 0
     pub needs_user: bool = false
     pub working: bool = false
+    pub is_fixing: bool = false
 }
+
+/// The phase as the user sees it for a compact board-level mission summary.
+pub fn BoardMission.phase_label(m: BoardMission) -> str { if m.is_fixing { "Fixing" } else { m.phase.label() } }
 
 @derive(std.Json, Eq) pub struct BoardRow {
     pub at_work: u32 = 0
@@ -443,6 +454,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub suggested: Vec<Named> = [], pub starts: Vec<BoardStart> = []
     /// The Harbour Master, if one was started, and the board in whose project a new one would work: none when no board has a project in T3 Code.
     pub harbour: Option<Harbour> = .None, pub harbour_home: Option<base.Id<base.of.Board>> = .None
+    /// Untriaged open paper cuts across all boards and Clawban itself, for the quiet sidebar count.
+    pub open_paper_cuts: u32 = 0
 }
 
 /// What a new board of a Linear project starts with: the team and the workspace of the newest board on one of the project's teams, or its first

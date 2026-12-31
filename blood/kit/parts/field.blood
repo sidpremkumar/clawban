@@ -55,13 +55,15 @@ pub fn field<Msg: std.Clone>(
     let id = v.scope_id().child(key).child("text")
     // One sign for the keyboard: Blood's ring, or the line that glows.
     let glows = t.traits.bloom && !look.disabled
-    let style = v.style(ui.Style {
+    let paint = ui.Style {
         focus_for: if glows { ui.NO_KEY } else { id }, font, color: .Some(ink), caret_ink: .Some(t.color(.Accent)), pad: ui.Insets.xy(SPACE_MD, spare)
         radius: RADIUS_MD, bg: .Some(t.color(.Canvas)), hover_bg: .Some(t.color(.Canvas)), pressed_bg: .Some(t.color(.Canvas))
         border_w: 1.0, border: .Some(edge), pressed_border: .Some(if look.invalid { edge } else { t.color(t.focused()) })
         opacity: if look.disabled { t.unusable() } else { 1.0 }
-    })
+    }
+    let style = v.style(if t.is_slim() { over_paint(paint) } else { paint })
     v.stack(key, ui.Box { h: pt(h) }) { mut v =>
+        if t.is_slim() { painted(mut v, paint, if glows { ui.NO_KEY } else { id }, .Fill, t) }
         let spec = ui.FieldSpec { h: pt(h), style }
         let stars = if look.secret { starred(f) } else { ui.TextField {} }
         v.text_field("text", look.hint, if look.secret { stars } else { f }, spec, { move change =>

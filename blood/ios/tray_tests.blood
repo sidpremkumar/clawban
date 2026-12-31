@@ -162,3 +162,48 @@ test "the page of an item stands in the tray, and leads to the web only while th
         r.settle()
     }
 }
+
+test "what a mission asks stands in the tray, so that the chat has most of the captain's screen, and is answered there" {
+    let r = rig()
+    let (talk, tray) = (r.w.rect_of(captain_id(r.p.at).child("talk").child("chat")) ?? ui.Rect.zero(), r.w.rect_of(tray_id(r.p.at)) ?? ui.Rect.zero())
+    assert r.says("Inbox: 1 agent waiting · 3 to settle") && tray.h < 60.0 && talk.h > 852.0 * 0.45
+    // Nothing is pinned over the chat but the tabs of the missions.
+    let missions = captain_id(r.p.at).child("top").child("missions").child("all")
+    assert r.button_in(missions, "Whole screen") is .None && (r.w.rect_of(missions) ?? ui.Rect.zero()).h < 60.0
+    // Over the keyboard the chat still has more room than all that stands under it.
+    let _ = r.p.set_room(Room { top: 59.0, bottom: 336.0, typing: true })
+    r.settle()
+    assert (r.w.rect_of(captain_id(r.p.at).child("talk").child("chat")) ?? ui.Rect.zero()).h > 150.0
+    let q = rig(.Captain, 0, 393.0, 3000.0)
+    let waited = q.p.waiting()
+    assert q.press_there("Inbox: 1 agent waiting") && q.press_there("Whole screen")
+    assert q.p.waiting() == waited - 1 && q.p.trouble == "" && q.says("Inbox: 1 agent waiting · 2 to settle")
+    // Finished work is put away there, too.
+    assert q.press_there("Reviewed") && q.p.waiting() == waited - 2 && q.p.trouble == ""
+}
+
+test "the open tray folds when the keyboard comes for the captain's box, can be opened again over it, and stays for a field of its own" {
+    let up = Room { top: 59.0, bottom: 336.0, typing: true }
+    let r = rig()
+    assert r.press_there("Inbox: 1 agent waiting") && r.p.tray_open
+    let _ = r.p.types(r.w)
+    let _ = r.p.set_room(up)
+    r.settle()
+    assert !r.p.tray_open && (r.w.rect_of(captain_id(r.p.at).child("talk").child("chat")) ?? ui.Rect.zero()).h > 150.0
+    assert r.press_there("Inbox: 1 agent waiting") && r.p.tray_open
+    let q = rig()
+    assert q.press_there("Inbox: 1 agent waiting")
+    let _ = q.goes_in()
+    let _ = q.p.types(q.w)
+    let _ = q.p.set_room(up)
+    q.settle()
+    assert q.p.tray_open
+}
+
+test "a board without a captain has no tray, so a mission's question stays over the chat" {
+    let r = rig()
+    r.made.boards[0].board.captain = .None
+    r.made.changed(.Board(ios.made_up.board_id(0)))
+    r.settle()
+    assert !r.says("Inbox: ") && r.button_in(captain_id(r.p.at).child("top").child("missions").child("all"), "Whole screen").is_some()
+}

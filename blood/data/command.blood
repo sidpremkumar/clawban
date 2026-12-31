@@ -14,6 +14,7 @@ pub enum NavigateTarget {
     Reviews { @std.Json(omit_empty: true) pr: Option<BarePrKey> = .None }
     Workshop { @std.Json(omit_empty: true) repo: Option<str> = .None, @std.Json(omit_empty: true) world: Option<WorldId> = .None }
     Memory { @std.Json(omit_empty: true) board: Option<base.Id<base.of.Board>> = .None }
+    PaperCuts { @std.Json(omit_empty: true) board: Option<base.Id<base.of.Board>> = .None, @std.Json(omit_empty: true) id: Option<str> = .None }
     Settings { @std.Json(omit_empty: true) section: Option<str> = .None }
 }
 
@@ -48,6 +49,8 @@ pub enum NavigateTarget {
     Pull(PullCommand)
     App(AppCommand)
     Journal(JournalCommand)
+    /// Agent-reported paper cuts and triage actions.
+    PaperCut(PaperCutCommand)
     /// Durable workflow gate and trial commands (App + User + UiGesture/KeyboardShortcut only).
     Workflow(WorkflowCommand)
     /// Only from the engine's own watchers.
@@ -80,7 +83,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         // The user's words stay in their box until GitHub has them.
         .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
         // The sync makes a ticket later, and the card shows it.
-        .Card(_) | .Mission(_) | .Inbox(_) | .Journal(_) | .Workflow(_) | .Noticed(_) => false
+        .Card(_) | .Mission(_) | .Inbox(_) | .Journal(_) | .PaperCut(_) | .Workflow(_) | .Noticed(_) => false
     }
 }
 

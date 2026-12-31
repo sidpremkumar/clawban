@@ -36,9 +36,9 @@ fn ButtonLook.paint(b: ButtonLook, kind: Kind, t: Theme) -> Paint {
 }
 
 /// Declares the part that is pressed. Blood itself keeps the pointer and Tab from one that is described as disabled.
-priv fn pressed<Msg>(mut v: ui.View<Msg>, label: str, w: ui.Sizing, h: ui.Sizing, style: ui.Style, b: ButtonLook, move msg: Msg) {
+priv fn pressed<Msg>(mut v: ui.View<Msg>, label: str, w: ui.Sizing, h: ui.Sizing, style: ui.Style, b: ButtonLook, move msg: Msg, slim: bool = false) {
     let id = v.scope_id().child("press")
-    v.button_box("press", label, w, h, v.style(style.with_focus_for(id)), move msg)
+    v.button_box("press", label, w, h, v.style(if slim { over_paint(style) } else { style.with_focus_for(id) }), move msg)
     let flags = (if b.usable() { 0u8 } else { ui.DISABLED }) | (if b.on is .Some(true) { ui.CHECKED } else { 0u8 })
     let says = if b.busy { "busy" } else { b.tip.clone() }
     if flags != 0 || says != "" { v.describe(flags, says) }
@@ -75,7 +75,9 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: ButtonLook, t: 
         let pad = ui.Insets { left: side + lead, right: side + trail }
         // A finger needs a least width; the text's own is what `.Hug` would take.
         let w: ui.Sizing = if wide < t.touch() + 4.0 { pt(std.num.max(wide, t.touch())) } else { .Hug }
-        pressed(mut v, label, w, pt(h), p.style(font, pad, b.opacity(t)), b, move msg)
+        let look = p.style(font, pad, b.opacity(t))
+        if t.is_slim() { painted(mut v, look, v.scope_id().child("press"), .Fill, t) }
+        pressed(mut v, label, w, pt(h), look, b, move msg, t.is_slim())
         rim(mut v, b, t)
         if lead + trail > 0.0 {
             v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side }, style: v.style(ui.Style { opacity: b.opacity(t) }) }) { mut v =>
@@ -96,7 +98,9 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, name: str, icon: str, b: 
     let size = t.icon(.Meta)
     let opacity = b.opacity(t)
     v.stack(key, ui.Box { w: pt(side), h: pt(side) }) { mut v =>
-        pressed(mut v, name, .Fill, pt(side), p.style(ui.Font.sized(HIDDEN_PT, 0), ui.Insets.zero(), opacity), b, move msg)
+        let look = p.style(ui.Font.sized(HIDDEN_PT, 0), ui.Insets.zero(), opacity)
+        if t.is_slim() { painted(mut v, look, v.scope_id().child("press"), pt(t.drawn()), t) }
+        pressed(mut v, name, .Fill, pt(side), look, b, move msg, t.is_slim())
         let ink = v.style(ui.Style { color: .Some(p.ink), hover_color: .Some(p.hover_ink), inherit_hover: true, opacity, pressed_opacity: .Some(opacity * PRESSED) })
         v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()

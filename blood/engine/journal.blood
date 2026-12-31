@@ -119,6 +119,7 @@ fn Owner.tell_waits(mut o: Owner) needs { Rules } {
         if o.sidebar is .Some(.Boards(it)) {
             let page: data.BoardsPage = it.clone()
             o.waits.counts_into(mut page)
+            page.open_paper_cuts = o.open_paper_cuts_count()
             o.sidebar = .Some(.Boards(page))
         }
         if o.waits != was && o.waits_at.is_some() {
