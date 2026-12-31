@@ -412,16 +412,21 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
         let opted_in: Vec<base.Id<base.of.Board>> = []
         let rolled_back: Vec<base.Id<base.of.Board>> = []
         let rearmed: Vec<base.Id<base.of.Board>> = []
+        let ks_cleared: bool = false
         let next_owner_epoch: u64 = o.wf.owner_epoch
         if boards_changed {
             let cutover_err: Option<data.Refused> = try {
+                let any_ks_now = next.value.boards.any({ b => b.value.kill_switch_state().tripped })
                 for bi in 0..next.value.boards.len() {
                     let new_b: data.Board = next.value.boards[bi].value.clone()
                     let old_opt = o.boards.value.board(new_b.id)
                     let was_durable = if old_opt is .Some(ob) { ob.is_durable() } else { false }
                     let was_active = if old_opt is .Some(ob) { ob.is_durable_active() } else { false }
+                    let was_ks = if old_opt is .Some(ob) { ob.kill_switch_state().tripped } else { false }
                     let now_durable = new_b.is_durable()
                     let now_active = new_b.is_durable_active()
+                    let now_ks = new_b.kill_switch_state().tripped
+                    if was_ks && !now_ks && !any_ks_now { ks_cleared = true }
                     if !was_durable && now_durable {
                         let blockers = o.legacy_drain_blockers(new_b.id)
                         if !blockers.is_empty() {
@@ -447,20 +452,23 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                             updated.value.epoch = next_owner_epoch
                             next.value.boards[bi].value.workflow = .Some(updated)
                         }
+                        prune_before_hold(mut next.value, new_b.id)
                         if o.wf_persistence_enabled() {
                             let rb = Keeper.plan_rollback(o.home, new_b.id, next_owner_epoch, at.ms, o.redactor)?
                             for rec in rb.records() { cutover_wf.push(rec) }
                         }
                         rolled_back.push(new_b.id)
                     } else if was_durable && !was_active && now_durable && now_active {
+                        prune_before_hold(mut next.value, new_b.id)
                         next_owner_epoch = std.num.max<u64>(next_owner_epoch, new_b.workflow_epoch()) + 1u64
                         rearmed.push(new_b.id)
                     }
                 }
                 if !opted_in.is_empty() || !rolled_back.is_empty() || (!rearmed.is_empty() && o.wf_persistence_enabled()) {
-                    let meta_ver: u32 = if (cutover_reset is .UpgradeToSchema2) || o.wf.schema >= store.DB_SCHEMA_DURABLE { 2u32 } else { 1u32 }
-                    let still_paused = next.value.boards.any({ b => b.value.is_durable() && !b.value.is_durable_active() })
-                    cutover_wf.push(redact.clean_wf_meta(meta_ver, next_owner_epoch, 1u64, still_paused, .None))
+                    cutover_wf.push(o.wf_meta_record(next.value, next_owner_epoch, cutover_reset is .UpgradeToSchema2))
+                }
+                if ks_cleared && (o.wf_persistence_enabled() || (cutover_reset is .UpgradeToSchema2)) {
+                    if redact.clean_wf_delete("wf:op:d2-kill-switch") is .Some(del) { cutover_wf.push(del) }
                 }
                 .None
             } catch { why => .Some(why) }
@@ -482,7 +490,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                 return Done { answers: none, after: [] }
             }
             .ReconciledNew(_) => {
-                o.apply_cutover_memory(cutover_reset, opted_in, rolled_back, rearmed, next_owner_epoch)
+                o.apply_cutover_memory(cutover_reset, opted_in, rolled_back, rearmed, next_owner_epoch, ks_cleared)
                 // Disk already holds the new state (verified via freeze+reload+compare) and Owner installed it once (new/new).
                 // Suppress outside `after` errands so zero unconfirmed effects leak.
                 o.pull_log.add(moves.told)
@@ -490,7 +498,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                 return Done { after: [], answers }
             }
             .Installed => {
-                o.apply_cutover_memory(cutover_reset, opted_in, rolled_back, rearmed, next_owner_epoch)
+                o.apply_cutover_memory(cutover_reset, opted_in, rolled_back, rearmed, next_owner_epoch, ks_cleared)
                 o.pull_log.add(moves.told)
                 let _ = moves.write(o.home)
                 return Done { after: o.begin(move after, asks, mut answers, at), answers }
@@ -506,6 +514,7 @@ priv fn Owner.apply_cutover_memory(
     rolled_back: Vec<base.Id<base.of.Board>>
     rearmed: Vec<base.Id<base.of.Board>>
     next_owner_epoch: u64
+    ks_cleared: bool
 ) {
     if reset is .UpgradeToSchema2 { o.wf.schema = store.DB_SCHEMA_DURABLE }
     if !opted_in.is_empty() {
@@ -519,7 +528,7 @@ priv fn Owner.apply_cutover_memory(
         o.wf.owner_epoch = next_owner_epoch
         for bid in rearmed { o.wf.stopped_boards.retain({ id => id != bid }) }
     }
-    o.sync_board_workflow_state()
+    o.sync_board_workflow_state(ks_cleared)
 }
 
 /// The tokens of agents in Rex whose card was deleted, by whatever command, or is being deleted. With a board go those of all on it anyway.

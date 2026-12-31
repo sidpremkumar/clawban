@@ -322,9 +322,42 @@ fn Agents.edits(a: Agents, was: data.Board, settings: data.Settings) -> Vec<data
 }
 
 /// The board's agents work elsewhere now, by another hand. What the user changed here stays.
+/// Preserves D2 auto-merge / kill-switch fields on `d.was.workflow` managed by `Draft.follow_hooks`.
 fn Draft.follow_agents(mut d: Draft, now: data.Board, settings: data.Settings) {
     let was = d.was.clone()
-    if now.t3 == was.t3 && now.rex == was.rex && now.models == was.models && now.auto_settle_on_done == was.auto_settle_on_done && now.auto_pull_todo == was.auto_pull_todo && now.workflow == was.workflow { return }
+    let wf_runtime_changed = now.workflow_mode() != was.workflow_mode()
+        || now.workflow_epoch() != was.workflow_epoch()
+        || now.is_durable_active() != was.is_durable_active()
+        || now.is_durable_stopped() != was.is_durable_stopped()
+    if now.t3 == was.t3 && now.rex == was.rex && now.models == was.models && now.auto_settle_on_done == was.auto_settle_on_done && now.auto_pull_todo == was.auto_pull_todo && !wf_runtime_changed { return }
+    // Always sync live workflow status/epoch/authority (e.g. Stop/Rearm clicked in sheet) without clobbering D2 fields.
+    if wf_runtime_changed {
+        let mode_untouched = d.agents.workflow_mode == was.workflow_mode()
+        if mode_untouched { d.agents.workflow_mode = now.workflow_mode() }
+        let merged = d.was.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
+        if now.workflow is .Some(nwf) {
+            if mode_untouched { merged.value.mode = nwf.value.mode }
+            merged.value.authority = nwf.value.authority
+            merged.value.epoch = nwf.value.epoch
+            merged.value.stopped = nwf.value.stopped
+            merged.value.stopped_at = nwf.value.stopped_at
+            merged.value.stopped_reason = nwf.value.stopped_reason.clone()
+            merged.value.suspended_at = nwf.value.suspended_at
+            merged.value.suspended_reason = nwf.value.suspended_reason.clone()
+            d.was.workflow = .Some(merged)
+        } else {
+            if mode_untouched { merged.value.mode = .Legacy }
+            merged.value.authority = .Active
+            merged.value.epoch = 0u64
+            merged.value.stopped = false
+            merged.value.stopped_at = .None
+            merged.value.stopped_reason = .None
+            merged.value.suspended_at = .None
+            merged.value.suspended_reason = .None
+            d.was.workflow = .Some(merged)
+        }
+    }
+    if now.t3 == was.t3 && now.rex == was.rex && now.models == was.models && now.auto_settle_on_done == was.auto_settle_on_done && now.auto_pull_todo == was.auto_pull_todo { return }
     if !d.agents.edits(was, settings).is_empty() { return }
     let new = Agents.of(now)
     if !new.on { new.runtime = d.agents.runtime }
@@ -343,7 +376,6 @@ fn Draft.follow_agents(mut d: Draft, now: data.Board, settings: data.Settings) {
     d.was.models = now.models.clone()
     d.was.auto_settle_on_done = now.auto_settle_on_done
     d.was.auto_pull_todo = now.auto_pull_todo
-    d.was.workflow = now.workflow.clone()
 }
 
 /// Whether anybody works on the board, whom another runtime wouldn't reach.

@@ -460,7 +460,10 @@ test "D4 Schema-2 cutover: untouched Legacy stays Schema 1, verified_backup veri
                 run_id: "run-active-1", board_id: board_id.text(), kind: "mission_wave", status: "running", epoch: 2u64, created_at_ms: WF_NOW_MS, updated_at_ms: WF_NOW_MS
             }, redactor)
             redact.clean_wf_gate(redact.RawWorkflowGate {
-                gate_id: "gate-open-1", run_id: "run-active-1", board_id: board_id.text(), kind: "trial_decision", status: "open", created_at_ms: WF_NOW_MS
+                gate_id: "gate-open-1", run_id: "run-active-1", board_id: board_id.text(), kind: "trial_decision", status: "open"
+                title: .Some("Approve ${"X".repeat(240)}"), summary: .Some("Details ${"Y".repeat(560)}")
+                created_at_ms: WF_NOW_MS, deadline_utc_ms: .Some(WF_NOW_MS + 90_000i64)
+                receipt_id: .Some("rcpt-open-1"), successor_id: .Some("succ-open-1"), resolved_change_id: .Some("chg-open-1")
             }, redactor)
             redact.clean_wf_due(WF_NOW_MS + 1_000i64, 1u64, 9001i64, "run-active-1", 2u64, redactor)
             redact.clean_wf_exit(redact.RawWorkflowExit { id: 9001i64, request_id: 9001i64, exit_json: "{\"ok\":true}", recorded_at_ms: WF_NOW_MS, epoch: 2u64 }, redactor)
@@ -481,7 +484,17 @@ test "D4 Schema-2 cutover: untouched Legacy stays Schema 1, verified_backup veri
         assert h.db_schema() == DB_SCHEMA_DURABLE
         let run_raw = h.wf_inspect("wf:run:run-active-1")? ?? ""
         let gate_raw = h.wf_inspect("wf:gate:gate-open-1")? ?? ""
-        assert run_raw.contains("\"status\":\"canceled\"") && gate_raw.contains("\"status\":\"canceled\"")
+        let run_doc: redact.CleanRunDoc = std.json.decode<redact.CleanRunDoc>(run_raw)?
+        let gate_doc: redact.CleanGateDoc = std.json.decode<redact.CleanGateDoc>(gate_raw)?
+        assert run_doc.status == "canceled"
+        assert gate_doc.status == "canceled"
+        let gt = gate_doc.title ?? ""
+        let gs = gate_doc.summary ?? ""
+        assert !gt.is_empty() && gt.len() <= 200u64 && !gs.is_empty() && gs.len() <= 500u64
+        assert gate_doc.deadline_utc_ms == .Some(WF_NOW_MS + 90_000i64)
+        assert gate_doc.receipt_id == .Some("rcpt-open-1")
+        assert gate_doc.successor_id == .Some("succ-open-1")
+        assert gate_doc.resolved_change_id == .Some("chg-open-1")
         assert h.wf_keys("wf:due:")?.is_empty()
         assert h.wf_inspect("wf:exit:9001")?.is_some()
         assert h.wf_inspect("wf:proof:proof-1")?.is_some()

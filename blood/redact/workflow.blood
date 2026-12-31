@@ -292,16 +292,16 @@ pub struct RawWorkflowProof {
     pub reserved: bool = false
 }
 
-@derive(std.Json, Eq) priv struct CleanRunDoc {
-    run_id: str
-    board_id: str
-    kind: str
-    status: str
-    epoch: u64
-    created_at_ms: i64
-    updated_at_ms: i64
-    @std.Json(omit_empty: true) due_at_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) terminal_at_ms: Option<i64> = .None
+@derive(std.Json, Eq) pub struct CleanRunDoc {
+    pub run_id: str
+    pub board_id: str
+    pub kind: str
+    pub status: str
+    pub epoch: u64
+    pub created_at_ms: i64
+    pub updated_at_ms: i64
+    @std.Json(omit_empty: true) pub due_at_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub terminal_at_ms: Option<i64> = .None
 }
 
 @derive(std.Json, Eq) priv struct CleanMsgDoc {
@@ -397,9 +397,7 @@ pub struct RawWorkflowProof {
     @std.Json(omit_empty: true) restored_at_ms: Option<i64> = .None
 }
 
-/// Constructs an opaque redacted `wf:run:<id>` record.
-pub fn clean_wf_run(raw: RawWorkflowRun, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
-    let key = wf_scoped_key("wf:run:", raw.run_id)
+priv fn build_wf_run_record(key: str, raw: RawWorkflowRun, redactor: keys.Redactor) -> CleanWorkflowRecord {
     let status = clean_wf_status(raw.status)
     let terminal = is_terminal_status(status)
     let term_at: Option<i64> = if terminal { if raw.terminal_at_ms is .Some(t) { .Some(t) } else { .Some(raw.updated_at_ms) } } else { .None }
@@ -415,12 +413,17 @@ pub fn clean_wf_run(raw: RawWorkflowRun, redactor: keys.Redactor) -> CleanWorkfl
         terminal_at_ms: term_at
     }
     CleanWorkflowRecord {
-        key
+        key: key.clone()
         payload: .Some(Clean { json: std.json.encode<CleanRunDoc>(doc) })
         reserved: raw.reserved || terminal
         is_terminal: terminal
         terminal_at_ms: term_at
     }
+}
+
+/// Constructs an opaque redacted `wf:run:<id>` record.
+pub fn clean_wf_run(raw: RawWorkflowRun, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
+    build_wf_run_record(wf_scoped_key("wf:run:", raw.run_id), raw, redactor)
 }
 
 /// Constructs an opaque redacted `wf:msg:<id>` record (secrets & PII stripped from payload/headers).
@@ -519,9 +522,7 @@ pub fn clean_wf_due(when_ms: i64, seq: u64, msg_id: i64, run_id: str, epoch: u64
     }
 }
 
-/// Constructs an opaque redacted `wf:gate:<id>` record.
-pub fn clean_wf_gate(raw: RawWorkflowGate, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
-    let key = wf_scoped_key("wf:gate:", raw.gate_id)
+priv fn build_wf_gate_record(key: str, raw: RawWorkflowGate, redactor: keys.Redactor) -> CleanWorkflowRecord {
     let status = clean_wf_status(raw.status)
     let terminal = is_terminal_status(status)
     let doc = CleanGateDoc {
@@ -542,7 +543,7 @@ pub fn clean_wf_gate(raw: RawWorkflowGate, redactor: keys.Redactor) -> CleanWork
         resolved_change_id: raw.resolved_change_id.clone().map({ move v => clean_short_token(v, 128u64, "", redactor) })
     }
     CleanWorkflowRecord {
-        key
+        key: key.clone()
         payload: .Some(Clean { json: std.json.encode<CleanGateDoc>(doc) })
         reserved: raw.reserved || terminal
         is_terminal: terminal
@@ -550,9 +551,12 @@ pub fn clean_wf_gate(raw: RawWorkflowGate, redactor: keys.Redactor) -> CleanWork
     }
 }
 
-/// Constructs an opaque redacted `wf:op:<id>` record.
-pub fn clean_wf_op(raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
-    let key = wf_scoped_key("wf:op:", raw.op_id)
+/// Constructs an opaque redacted `wf:gate:<id>` record.
+pub fn clean_wf_gate(raw: RawWorkflowGate, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
+    build_wf_gate_record(wf_scoped_key("wf:gate:", raw.gate_id), raw, redactor)
+}
+
+priv fn build_wf_op_record(key: str, raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflowRecord {
     let status = clean_wf_status(raw.status)
     let terminal = is_terminal_status(status)
     let clean_payload: Option<str> = raw.payload_json.clone().map({ move p => clean_json_payload(p, redactor, "{}") })
@@ -568,12 +572,17 @@ pub fn clean_wf_op(raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflow
         payload_json: clean_payload
     }
     CleanWorkflowRecord {
-        key
+        key: key.clone()
         payload: .Some(Clean { json: std.json.encode<CleanOpDoc>(doc) })
         reserved: raw.reserved || terminal
         is_terminal: terminal
         terminal_at_ms: if terminal { .Some(raw.updated_at_ms) } else { .None }
     }
+}
+
+/// Constructs an opaque redacted `wf:op:<id>` record.
+pub fn clean_wf_op(raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
+    build_wf_op_record(wf_scoped_key("wf:op:", raw.op_id), raw, redactor)
 }
 
 /// Constructs an opaque redacted `wf:proof:<id>` record (hex digest + allowlisted status only).
@@ -624,49 +633,23 @@ pub fn clean_wf_delete(key: str) -> Option<CleanWorkflowRecord> {
 /// Cancels an already-validated existing `wf:run:` key without requiring `outside.Hashes`.
 pub fn clean_wf_cancel_run(existing_key: str, raw: RawWorkflowRun, redactor: keys.Redactor) -> Option<CleanWorkflowRecord> {
     if !existing_key.starts_with("wf:run:") || !is_valid_wf_key(existing_key) { return .None }
-    let doc = CleanRunDoc {
-        run_id: clean_short_token(raw.run_id, 128u64, "run", redactor)
-        board_id: clean_short_token(raw.board_id, 64u64, "board", redactor)
-        kind: clean_short_token(raw.kind, 64u64, "workflow", redactor)
+    .Some(build_wf_run_record(existing_key, RawWorkflowRun {
         status: "canceled"
-        epoch: raw.epoch
-        created_at_ms: raw.created_at_ms
-        updated_at_ms: raw.updated_at_ms
         due_at_ms: .None
         terminal_at_ms: .Some(raw.updated_at_ms)
-    }
-    .Some(CleanWorkflowRecord {
-        key: existing_key.clone()
-        payload: .Some(Clean { json: std.json.encode<CleanRunDoc>(doc) })
         reserved: true
-        is_terminal: true
-        terminal_at_ms: .Some(raw.updated_at_ms)
-    })
+        ..raw.clone()
+    }, redactor))
 }
 
 /// Cancels an already-validated existing `wf:gate:` key without requiring `outside.Hashes`.
 pub fn clean_wf_cancel_gate(existing_key: str, raw: RawWorkflowGate, redactor: keys.Redactor) -> Option<CleanWorkflowRecord> {
     if !existing_key.starts_with("wf:gate:") || !is_valid_wf_key(existing_key) { return .None }
-    let doc = CleanGateDoc {
-        gate_id: clean_short_token(raw.gate_id, 128u64, "gate", redactor)
-        run_id: clean_short_token(raw.run_id, 128u64, "run", redactor)
-        board_id: clean_short_token(raw.board_id, 64u64, "board", redactor)
-        kind: clean_short_token(raw.kind, 64u64, "gate", redactor)
+    .Some(build_wf_gate_record(existing_key, RawWorkflowGate {
         status: "canceled"
-        created_at_ms: raw.created_at_ms
-        resolved_at_ms: raw.resolved_at_ms
-        generation: raw.generation.clone().map({ move v => clean_short_token(v, 64u64, "g1", redactor) })
-        target: raw.target.clone().map({ move v => clean_short_token(v, 128u64, "target", redactor) })
-        title: raw.title.clone().map({ move v => base.first_chars(strip_secrets_and_pii(v.trim(), redactor), 160u64) })
-        summary: raw.summary.clone().map({ move v => base.first_chars(strip_secrets_and_pii(v.trim(), redactor), 320u64) })
-    }
-    .Some(CleanWorkflowRecord {
-        key: existing_key.clone()
-        payload: .Some(Clean { json: std.json.encode<CleanGateDoc>(doc) })
         reserved: true
-        is_terminal: true
-        terminal_at_ms: raw.resolved_at_ms
-    })
+        ..raw.clone()
+    }, redactor))
 }
 
 /// Constructs a reserved rollback audit `wf:op:rollback-<board>-e<epoch>` record without requiring `outside.Hashes`.
@@ -675,7 +658,7 @@ pub fn clean_wf_rollback_op(board_id: str, next_epoch: u64, at_ms: i64, redactor
     let op_id = "rollback-$bid-e$next_epoch"
     let key = "wf:op:$op_id"
     if !is_valid_wf_key(key) { return .None }
-    let doc = CleanOpDoc {
+    .Some(build_wf_op_record(key, RawWorkflowOp {
         op_id
         run_id: "board-$bid"
         board_id: bid
@@ -685,12 +668,6 @@ pub fn clean_wf_rollback_op(board_id: str, next_epoch: u64, at_ms: i64, redactor
         epoch: next_epoch
         updated_at_ms: at_ms
         payload_json: .None
-    }
-    .Some(CleanWorkflowRecord {
-        key
-        payload: .Some(Clean { json: std.json.encode<CleanOpDoc>(doc) })
         reserved: true
-        is_terminal: true
-        terminal_at_ms: .Some(at_ms)
-    })
+    }, redactor))
 }

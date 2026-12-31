@@ -263,9 +263,10 @@ test "StopDurable fences immediately even on disk-full, restore holds with recon
                 redact.clean_wf_proof(redact.RawWorkflowProof { proof_id: "rb-proof-1", run_id: "rb-run-1", board_id: CUT_BOARD.text(), digest: "0123456789abcdef", status: "succeeded", recorded_at_ms: AT.ms, reserved: true }, o.redactor)
             ])
             let _ = o.act_all_with_workflows([], seed_wf, AT)
-            let _ = o.act_all([user_ask("open-g1", .Workflow(.OpenTrialGate {
+            o.wf.trial_enabled = true
+            let _ = o.act_workflow(data.Ask { change: "open-g1", by: .User, origin: .UiGesture, command: .Workflow(.OpenTrialGate {
                 board: CUT_BOARD, execution: "rb-run-1", generation: "g1", target: "t1", title: "Approve?", summary: "Summary", deadline_utc_ms: .None
-            }))], AT)
+            }) }, .Some(.App), false, AT)?
             let epoch_before_rb = o.wf.owner_epoch
             let rb_ans = o.rollback_durable_board(CUT_BOARD, AT)?
             assert rb_ans.notes[0].contains("Schema 2")
@@ -280,6 +281,123 @@ test "StopDurable fences immediately even on disk-full, restore holds with recon
             assert o.open_gate_rows().is_empty()
             assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
             assert Shared.with_mutex(held) { mut h => h.probe_schema1_open() } is .Err(.Newer)
+        }
+    } }
+}
+
+test "multi-board partial rollback and rearm keep wf:meta restored_from_backup aligned and avoid duplicate rollback batch writes" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-multi-hold")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let board_b = CUT_LEGACY
+            let o: Owner = Owner.start("s5-mh", place, held, seen(), cutover_workspace(AT))?
+            // Opt both boards into Durable and open a trial gate on CUT_BOARD.
+            let opt = o.act_all([
+                user_ask("opt-a", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))
+                user_ask("opt-b", .Board(.Edit { board: board_b, edits: [.WorkflowMode(.Durable)] }))
+            ], AT)
+            assert opt.answers[0].is_ok() && opt.answers[1].is_ok()
+            o.wf.trial_enabled = true
+            let _ = o.act_workflow(data.Ask { change: "g-a", by: .User, origin: .UiGesture, command: .Workflow(.OpenTrialGate {
+                board: CUT_BOARD, execution: "exec-a", generation: "g1", target: "t1", title: "Gate A", summary: "Wait", deadline_utc_ms: .None
+            }) }, .Some(.App), false, AT)?
+
+            // Suspend BOTH boards as if restored from backup (before.durable_boards = [CUT_BOARD, board_b]).
+            let susp: json.Kept<data.Workspace> = o.boards.clone()
+            for bi in 0..susp.value.boards.len() {
+                susp.value.boards[bi].value.suspend_durable(AT, "Backup restored")
+            }
+            susp.value.before = .Some(json.keep(data.Before {
+                since: AT, durable_boards: [CUT_BOARD, board_b]
+            }))
+            let _ = o.put_with_workflows(.Some(susp), redact.CleanWorkflowBatch.of_reserved([
+                redact.clean_wf_meta(2u32, o.wf.owner_epoch + 1u64, 1u64, true, .Some(AT.ms))
+            ]), AT)
+
+            // 1. Inspect rollback batch for CUT_BOARD: MUST contain zero duplicate keys (no double rollback-op or double gate-cancel).
+            let rb_preview = o.build_rollback_batch(o.boards.value, CUT_BOARD, o.wf.owner_epoch + 1u64, AT)?
+            let seen_keys: Vec<str> = []
+            let rollback_ops: u64 = 0u64
+            let gate_writes: u64 = 0u64
+            for rec in rb_preview.records() {
+                assert !seen_keys.contains(rec.key())
+                seen_keys.push(rec.key())
+                if rec.key().starts_with("wf:op:rollback-") { rollback_ops += 1u64 }
+                if rec.key().starts_with("wf:gate:") { gate_writes += 1u64 }
+            }
+            assert rollback_ops == 1u64 && gate_writes == 1u64
+
+            // 2. Roll back ONLY CUT_BOARD via rollback_durable_board -> board_b is still paused,
+            //    so wf:meta.restored_from_backup MUST remain true and before.durable_boards MUST retain board_b!
+            let _ = o.rollback_durable_board(CUT_BOARD, AT)?
+            let meta_after_a = Shared.with_mutex(held) { h => try h.wf_inspect("wf:meta") }? ?? ""
+            assert meta_after_a.contains("\"restored_from_backup\":true")
+            assert o.boards.value.before is .Some(bf) && bf.value.durable_boards == [board_b]
+            assert o.before_page().holds.len() == 1u64 && o.before_page().holds[0].board == board_b
+
+            // 3. Rearm board_b -> no paused Durable boards remain, so wf:meta.restored_from_backup becomes false
+            //    and before.durable_boards is now empty.
+            let _ = o.rearm_durable_board(board_b, AT)?
+            let meta_after_b = Shared.with_mutex(held) { h => try h.wf_inspect("wf:meta") }? ?? ""
+            assert meta_after_b.contains("\"restored_from_backup\":false")
+            assert o.boards.value.before is .Some(bf2) && bf2.value.durable_boards.is_empty()
+            assert o.before_page().holds.is_empty()
+        }
+    } }
+}
+
+test "D2 auto-merge policy clear and kill-switch auto-trip/reset stay synced across Owner, board.workflow, and restart" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-d2-sync")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-d2", place, held, seen(), cutover_workspace(AT))?
+
+            // 1. Opt CUT_BOARD into Durable + D2 auto-merge for org/repo-clear.
+            let policy = data.RepoAutoMergePolicy { repo: "org/repo-clear", opt_in: true, allow_trivial: true, allow_low: false, merge_method: .Rebase }
+            let r1 = o.act_all([
+                user_ask("d2-on", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable), .AutoMerge(.Some(policy.clone()))] }))
+            ], AT)
+            assert r1.answers[0].is_ok()
+            assert o.automerge_policies.lookup("org/repo-clear") == .Some(policy)
+
+            // 2. Saving .AutoMerge(.None) MUST clear org/repo-clear from o.automerge_policies immediately!
+            let r2 = o.act_all([
+                user_ask("d2-off", .Board(.Edit { board: CUT_BOARD, edits: [.AutoMerge(.None)] }))
+            ], AT)
+            assert r2.answers[0].is_ok()
+            assert o.automerge_policies.lookup("org/repo-clear").is_none()
+
+            // 3. Automatic revert trip via Owner.trip_automerge_kill_switch MUST update BOTH o.automerge_kill_switch
+            //    AND board.workflow.kill_switch (so Board Settings shows it immediately) + persist wf:op:d2-kill-switch!
+            o.trip_automerge_kill_switch(CUT_BOARD, "https://github.com/org/repo-clear/pull/99", "Reverted PR #98", AT)
+            assert o.automerge_kill_switch.tripped
+            assert o.boards.value.board(CUT_BOARD) is .Some(b_tripped) && b_tripped.kill_switch_state().tripped
+            assert Shared.with_mutex(held) { h => try h.wf_inspect("wf:op:d2-kill-switch") }?.is_some()
+
+            // 4. Clearing kill-switch in Board Settings MUST clear o.automerge_kill_switch, board.workflow.kill_switch,
+            //    AND delete wf:op:d2-kill-switch so a fresh Owner.start stays un-tripped!
+            let r3 = o.act_all([
+                user_ask("ks-reset", .Board(.Edit { board: CUT_BOARD, edits: [.AutoMergeKillSwitch { tripped: false, reason: .None }] }))
+            ], AT)
+            assert r3.answers[0].is_ok()
+            assert !o.automerge_kill_switch.tripped
+            assert o.boards.value.board(CUT_BOARD) is .Some(b_cleared) && !b_cleared.kill_switch_state().tripped
+            assert Shared.with_mutex(held) { h => try h.wf_inspect("wf:op:d2-kill-switch") }?.is_none()
+
+            // 5. Restart Owner against the same store and verify kill-switch remains cleared.
+            let opened = Shared.with_mutex(held) { mut h => h.open() }
+            let .Boards(reloaded) = opened else { assert false; return }
+            let o2: Owner = Owner.start("s5-d2-restart", place, held, seen(), reloaded.value)?
+            assert !o2.automerge_kill_switch.tripped
+            assert o2.automerge_policies.lookup("org/repo-clear").is_none()
         }
     } }
 }

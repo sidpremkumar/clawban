@@ -51,6 +51,10 @@ pub struct WorkflowHost {
     pub owner_epoch: u64 = 1u64
     /// Immediate in-memory stop fence per board (populated BEFORE disk write so Stop wins even on disk-full).
     pub stopped_boards: Vec<base.Id<base.of.Board>> = []
+    /// Repos currently mirrored into `Owner.automerge_policies` from per-board settings (cleared on `.AutoMerge(.None)` or repo change).
+    pub mirrored_am_repos: Vec<str> = []
+    /// Whether `Owner.automerge_kill_switch` was mirrored as tripped from board settings.
+    pub mirrored_ks_tripped: bool = false
     /// Scheduling state for active durable letters, keyed by `data.Letter.id`.
     pub letters: Map<str, workflows.LetterState> = Map.new()
     /// Active and terminal `DurableDeferred` gates, keyed by `AttentionGate.gate_id()`.
@@ -108,7 +112,12 @@ pub fn Owner.is_durable_fenced_board(o: Owner, board_id: base.Id<base.of.Board>)
 }
 
 /// Mirrors per-board `BoardWorkflowConfig` stop fences and D2 auto-merge / kill-switch settings into `Owner`.
-pub fn Owner.sync_board_workflow_state(mut o: Owner) {
+/// Rebuilds board-mirrored `automerge_policies` (clearing removed/disabled repos) and clears `automerge_kill_switch`
+/// when board settings reset a previously tripped kill-switch.
+pub fn Owner.sync_board_workflow_state(mut o: Owner, ks_explicitly_cleared: bool = false) {
+    for old_repo in std.mem.replace(mut o.wf.mirrored_am_repos, []) {
+        let _ = o.automerge_policies.remove(old_repo)
+    }
     let any_board_ks: Option<data.AutoMergeKillSwitch> = .None
     for kept in o.boards.value.boards {
         let b: view data.Board = kept.value
@@ -118,14 +127,35 @@ pub fn Owner.sync_board_workflow_state(mut o: Owner) {
             o.wf.stopped_boards.retain({ id => id != b.id })
         }
         if b.auto_merge_policy() is .Some(policy) {
-            o.automerge_policies.insert(policy.repo.clone(), policy)
+            o.automerge_policies.insert(policy.repo.clone(), policy.clone())
+            if !o.wf.mirrored_am_repos.contains(policy.repo) { o.wf.mirrored_am_repos.push(policy.repo) }
         }
         let ks = b.kill_switch_state()
         if ks.tripped { any_board_ks = .Some(ks) }
     }
-    if any_board_ks is .Some(ks) && !o.automerge_kill_switch.tripped {
+    if any_board_ks is .Some(ks) {
         o.automerge_kill_switch = ks
+        o.wf.mirrored_ks_tripped = true
+    } else if ks_explicitly_cleared || o.wf.mirrored_ks_tripped {
+        o.automerge_kill_switch = data.AutoMergeKillSwitch {}
+        o.wf.mirrored_ks_tripped = false
     }
+}
+
+/// Removes `board_id` from `boards.before.durable_boards` when a board is rearmed or rolled back.
+fn prune_before_hold(mut boards: data.Workspace, board_id: base.Id<base.of.Board>) {
+    if boards.before.clone() is .Some(old) {
+        old.value.durable_boards.retain({ id => id != board_id })
+        boards.before = .Some(old)
+    }
+}
+
+/// Builds the reserved `wf:meta` record with `restored_from_backup` derived from whether ANY Durable board
+/// in `next_ws` remains suspended/paused (never hardcoded `false`).
+fn Owner.wf_meta_record(o: Owner, next_ws: data.Workspace, next_epoch: u64, upgrading_to_s2: bool = false) -> redact.CleanWorkflowRecord {
+    let meta_ver: u32 = if upgrading_to_s2 || o.wf.schema >= store.DB_SCHEMA_DURABLE { 2u32 } else { 1u32 }
+    let still_paused = next_ws.boards.any({ b => b.value.is_durable() && !b.value.is_durable_active() })
+    redact.clean_wf_meta(meta_ver, next_epoch, 1u64, still_paused, .None)
 }
 
 /// Lists concrete drain blockers that prevent `board_id` from opting into `.Durable` mode.
@@ -240,7 +270,7 @@ pub fn Owner.stop_durable_board(mut o: Owner, board_id: base.Id<base.of.Board>, 
     }
     let wf_batch = if o.wf_persistence_enabled() {
         redact.CleanWorkflowBatch.of_reserved([
-            redact.clean_wf_meta(if o.wf.schema >= store.DB_SCHEMA_DURABLE { 2u32 } else { 1u32 }, o.wf.owner_epoch, 1u64, false, .None)
+            o.wf_meta_record(next.value, o.wf.owner_epoch)
             redact.clean_wf_op(redact.RawWorkflowOp {
                 op_id: "stop-${board_id.text()}-e${o.wf.owner_epoch}"
                 run_id: "board-${board_id.text()}"
@@ -276,14 +306,13 @@ pub fn Owner.stop_durable_board(mut o: Owner, board_id: base.Id<base.of.Board>, 
 
 /// Rolls a Durable board back to `.Legacy`: cancels/drains open runs & due entries, retains receipts (`wf:exit:` / `wf:proof:`),
 /// bumps `owner_epoch`, stops durable scheduling on that board, and keeps `About.schema = 2`.
-pub fn Owner.rollback_durable_board(mut o: Owner, board_id: base.Id<base.of.Board>, at: base.Moment) -> data.Answer needs { Rules, Saves, outside.Hashes } fails { data.Refused } {
+pub fn Owner.rollback_durable_board(mut o: Owner, board_id: base.Id<base.of.Board>, at: base.Moment) -> data.Answer needs { Rules, Saves } fails { data.Refused } {
     if o.hushed() is .Some(why) { fail why }
     let idx = o.boards.value.boards.find_index({ b => b.value.id == board_id }) ?? fail data.Refused { why: "That board no longer exists.", kind: .Gone }
     if !o.boards.value.boards[idx].value.is_durable() {
         return data.Answer { made: [], notes: ["Board is already in Legacy mode."] }
     }
     let next_epoch = std.num.max<u64>(o.wf.owner_epoch, o.boards.value.boards[idx].value.workflow_epoch()) + 1u64
-    let wf_batch = o.build_rollback_batch(board_id, next_epoch, at)?
     let next: json.Kept<data.Workspace> = o.boards.clone()
     let wf_cfg: json.Kept<data.BoardWorkflowConfig> = next.value.boards[idx].value.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
     wf_cfg.value.mode = .Legacy
@@ -295,10 +324,8 @@ pub fn Owner.rollback_durable_board(mut o: Owner, board_id: base.Id<base.of.Boar
     wf_cfg.value.suspended_at = .None
     wf_cfg.value.suspended_reason = .None
     next.value.boards[idx].value.workflow = .Some(wf_cfg)
-    if next.value.before.clone() is .Some(old) {
-        old.value.durable_boards.retain({ id => id != board_id })
-        next.value.before = .Some(old)
-    }
+    prune_before_hold(mut next.value, board_id)
+    let wf_batch = o.build_rollback_batch(next.value, board_id, next_epoch, at)?
     match o.put_with_workflows(.Some(next), wf_batch, at) {
         .Installed | .ReconciledNew(_) => {
             o.finish_rollback_memory(board_id, next_epoch)
@@ -310,39 +337,13 @@ pub fn Owner.rollback_durable_board(mut o: Owner, board_id: base.Id<base.of.Boar
     }
 }
 
-/// Builds the reserved `wf:` rollback batch (cancels open runs/gates/due rows, bumps `wf:meta` epoch, preserves all `wf:exit:` & `wf:proof:` receipts).
-fn Owner.build_rollback_batch(o: Owner, board_id: base.Id<base.of.Board>, next_epoch: u64, at: base.Moment) -> redact.CleanWorkflowBatch needs { Keeper, outside.Hashes } fails { data.Refused } {
+/// Builds the reserved `wf:` rollback batch via `Keeper.plan_rollback` (which cancels open `wf:run:`/`wf:gate:` rows,
+/// removes pending `wf:due:`, writes the single `wf:op:rollback-*` audit row, and retains `wf:exit:`/`wf:proof:` receipts)
+/// plus the shared `wf:meta` update reflecting whether any other Durable board remains paused.
+fn Owner.build_rollback_batch(o: Owner, next_ws: data.Workspace, board_id: base.Id<base.of.Board>, next_epoch: u64, at: base.Moment) -> redact.CleanWorkflowBatch needs { Keeper } fails { data.Refused } {
     if !o.wf_persistence_enabled() { return redact.CleanWorkflowBatch.empty() }
     let batch = Keeper.plan_rollback(o.home, board_id, next_epoch, at.ms, o.redactor)?
-    batch.push(redact.clean_wf_meta(if o.wf.schema >= store.DB_SCHEMA_DURABLE { 2u32 } else { 1u32 }, next_epoch, 1u64, false, .None))
-    batch.push(redact.clean_wf_op(redact.RawWorkflowOp {
-        op_id: "rollback-${board_id.text()}-e$next_epoch"
-        run_id: "board-${board_id.text()}"
-        board_id: board_id.text()
-        step: "rollback_legacy"
-        status: "canceled"
-        attempt: 1u32
-        epoch: next_epoch
-        updated_at_ms: at.ms
-        reserved: true
-    }, o.redactor))
-    for g in o.wf.gates.values_view() {
-        if g.gate.board != board_id || g.status != .Open { continue }
-        batch.push(redact.clean_wf_gate(redact.RawWorkflowGate {
-            gate_id: g.gate.gate_id()
-            run_id: g.gate.execution.clone()
-            board_id: board_id.text()
-            kind: g.gate.kind.tag()
-            status: "canceled"
-            created_at_ms: g.created_at_ms
-            resolved_at_ms: .Some(at.ms)
-            generation: .Some(g.gate.generation.clone())
-            target: .Some(g.gate.target.clone())
-            title: .Some(g.title.clone())
-            summary: .Some(g.summary.clone())
-            reserved: true
-        }, o.redactor))
-    }
+    batch.push(o.wf_meta_record(next_ws, next_epoch))
     batch
 }
 
@@ -366,16 +367,10 @@ pub fn Owner.rearm_durable_board(mut o: Owner, board_id: base.Id<base.of.Board>,
     if !next.value.boards[idx].value.rearm_durable() {
         fail data.Refused { why: "That board is not paused." }
     }
-    if next.value.before.clone() is .Some(old) {
-        old.value.durable_boards.retain({ id => id != board_id })
-        next.value.before = .Some(old)
-    }
+    prune_before_hold(mut next.value, board_id)
     let next_epoch = std.num.max<u64>(o.wf.owner_epoch, next.value.boards[idx].value.workflow_epoch()) + 1u64
-    let still_paused = next.value.boards.any({ b => b.value.is_durable() && !b.value.is_durable_active() })
     let wf_batch = if o.wf_persistence_enabled() {
-        redact.CleanWorkflowBatch.of_reserved([
-            redact.clean_wf_meta(if o.wf.schema >= store.DB_SCHEMA_DURABLE { 2u32 } else { 1u32 }, next_epoch, 1u64, still_paused, .None)
-        ])
+        redact.CleanWorkflowBatch.of_reserved([o.wf_meta_record(next.value, next_epoch)])
     } else { redact.CleanWorkflowBatch.empty() }
     match o.put_with_workflows(.Some(next), wf_batch, at) {
         .Installed => {

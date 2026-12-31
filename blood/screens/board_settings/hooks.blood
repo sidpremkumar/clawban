@@ -171,6 +171,51 @@ fn HooksDraft.d2_edits(d: HooksDraft, was: data.Board) -> Vec<data.BoardEdit> {
     out
 }
 
+/// Follows live updates to `board.workflow`'s D2 auto-merge policy & kill-switch while Board Settings is open
+/// without clobbering unsaved user edits or emitting stale `.AutoMerge` / `.AutoMergeKillSwitch` edits on Save.
+fn Draft.follow_hooks(mut d: Draft, now: data.Board) {
+    let had_policy = d.was.auto_merge_policy()
+    let now_policy = now.auto_merge_policy()
+    let had_ks_state = d.was.kill_switch_state()
+    let now_ks_state = now.kill_switch_state()
+    if had_policy == now_policy && had_ks_state == now_ks_state { return }
+    let draft_policy: Option<data.RepoAutoMergePolicy> = if d.hooks.auto_merge_opt_in {
+        .Some(data.RepoAutoMergePolicy {
+            repo: d.hooks.auto_merge_repo.value.trim().clone()
+            opt_in: true
+            allow_trivial: d.hooks.auto_merge_trivial
+            allow_low: d.hooks.auto_merge_low
+            merge_method: d.hooks.auto_merge_method
+        })
+    } else { .None }
+    let policy_untouched = draft_policy == had_policy
+    let ks_untouched = d.hooks.kill_switch_tripped == had_ks_state.tripped
+    if policy_untouched && had_policy != now_policy {
+        if now_policy is .Some(p) {
+            d.hooks.auto_merge_opt_in = p.opt_in
+            d.hooks.auto_merge_repo.set(p.repo)
+            d.hooks.auto_merge_method = p.merge_method
+            d.hooks.auto_merge_trivial = p.allow_trivial
+            d.hooks.auto_merge_low = p.allow_low
+        } else {
+            d.hooks.auto_merge_opt_in = false
+            d.hooks.auto_merge_repo = ui.TextField {}
+            d.hooks.auto_merge_method = .Squash
+            d.hooks.auto_merge_trivial = true
+            d.hooks.auto_merge_low = true
+        }
+        let wf = d.was.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
+        wf.value.auto_merge = now_policy.map({ move p => json.keep(move p) })
+        d.was.workflow = .Some(wf)
+    }
+    if ks_untouched && had_ks_state != now_ks_state {
+        d.hooks.kill_switch_tripped = now_ks_state.tripped
+        let wf = d.was.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
+        wf.value.kill_switch = if now.workflow is .Some(nwf) { nwf.value.kill_switch.clone() } else { .None }
+        d.was.workflow = .Some(wf)
+    }
+}
+
 /// Live preview of effective hooks while editing board overrides in the sheet.
 fn Screen.effective_hooks(s: Screen) -> data.EffectiveHooks {
     let base_trust = s.draft.hooks.active_trust(s.hooks, s.settings, s.draft.was)
