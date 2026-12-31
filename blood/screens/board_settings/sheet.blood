@@ -10,6 +10,8 @@ const SYMBOLS: [str; 22] = [
 @derive(Eq) pub enum Out {
     /// For the engine. Its answer goes to `answered`, or to the user when the sheet is gone by then.
     Do(data.Command)
+    /// Immediate Durable workflow control (Stop / Rearm) that stays inside the sheet and shows inline errors on failure.
+    WorkflowAction(data.Command)
     /// Also for the engine. Its answer goes to `heard`.
     Ask(data.Source)
     /// Also for the engine. Its answer goes to `labelling`, and later `Event.PullsLabelled` of the board to `labelled`.
@@ -44,7 +46,11 @@ pub enum FreshIn { Kind { pick: kit.Pick }, Day { what: kit.FieldIn }, Overdue, 
 pub enum AgentsIn {
     On, Runtime { pick: kit.Pick }, Switch { yes: bool }, Again, Worktrees, Base { what: kit.FieldIn }, Moves, ToReview, Settles, AutoPull, Clove, InT3, Steps, Cleans
     Model { role: Role, what: kit.FieldIn }, Starts
+    WorkflowMode { pick: kit.Pick }, StopDurable, RearmDurable
 }
+
+/// Pending Schema-2 cutover or rollback confirmation shown in a `kit.question` dialog before saving.
+@derive(Copy, Eq) enum WorkflowConfirm { OptInDurable, RollbackToLegacy }
 
 pub enum In {
     Agents { what: AgentsIn }
@@ -84,12 +90,13 @@ pub enum In {
     Settings
     Worktrees { from: ui.Id }
     Delete
+    ConfirmWorkflow { yes: bool }
     Save
     Close
 }
 
 /// The groups of the page, from the top.
-@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Hooks, Captain, Missions, Columns, Deckhands, Shared, Worktrees, Delete }
+@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Workflow, Review, Hooks, AutoMerge, Captain, Missions, Columns, Deckhands, Shared, Worktrees, Delete }
 
 pub struct Screen {
     /// The id of its view, which `draw` gets the last part of as its key, and that of `draw_over`.
@@ -126,6 +133,8 @@ pub struct Screen {
     no_repo: str = ""
     /// Why it wasn't saved.
     refused: str = ""
+    /// Pending Schema-2 opt-in or rollback confirmation dialog (`kit.question`).
+    confirm_workflow: Option<WorkflowConfirm> = .None
     list: kit.Scroll
     layers: kit.Layers = kit.Layers.new()
     menu: Option<Menu> = .None
@@ -185,7 +194,7 @@ pub fn Screen.fill(mut s: Screen, project: str, page: data.BoardsPage) {
 fn Screen.lay(mut s: Screen) {
     let sizes: Vec<f32> = [120.0 for _ in s.parts()]
     s.list = kit.Scroll.new(sizes)
-    s.list.peek = 0.8
+    s.list.peek = 1.0
 }
 
 /// Whether Linear is connected, as often as the app hears of it.
@@ -285,7 +294,7 @@ pub fn Screen.crew(s: Screen, board: base.Id<base.of.Board>) -> Vec<data.Command
 }
 
 /// Whether a menu is open, which Escape closes before anything else: `In.Shut`.
-pub fn Screen.has_menu(s: Screen) -> bool { s.menu is .Some(_) || s.tags.from is .Some(_) }
+pub fn Screen.has_menu(s: Screen) -> bool { s.menu is .Some(_) || s.tags.from is .Some(_) || s.confirm_workflow is .Some(_) }
 
 /// The box again in the theme's colours and size.
 pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
@@ -295,7 +304,7 @@ pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
 
 fn Screen.parts(s: Screen) -> Vec<Part> {
     if s.fresh is .Some(f) { return match f.kind { .Chores => [.Kind, .General, .Columns, .Agents, .Captain, .Review], .Linear => [.Kind, .Linear, .General, .Agents, .Captain, .Review], .Day => [.Kind, .Day, .General, .Agents, .Captain, .Review] } }
-    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Hooks, .Captain, .Missions, .Columns, .Deckhands, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Hooks, .Captain, .Missions, .Columns, .Deckhands, .Shared, .Worktrees, .Delete] }
+    if s.draft.is_linear() { [.General, .Linear, .Agents, .Workflow, .Review, .AutoMerge, .Hooks, .Captain, .Missions, .Columns, .Deckhands, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Workflow, .Review, .AutoMerge, .Hooks, .Captain, .Missions, .Columns, .Deckhands, .Shared, .Worktrees, .Delete] }
 }
 
 /// Takes the page. What the user typed stays, and what they didn't touch isn't sent. While it is saved nothing is taken, as the board
@@ -304,6 +313,7 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64) {
     if s.saving || s.revision == revision { return }
     s.revision = revision
     s.draft.follow(page.board)
+    s.draft.follow_hooks(page.board)
     s.draft.follow_agents(page.board, s.settings)
     s.follow_labels(page.board)
     s.draft.follow_hands(page.board)
@@ -376,7 +386,13 @@ fn Screen.order(mut s: Screen) {
     for order in s.text.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
 }
 
+/// How an immediate Stop/Rearm workflow action answered: keeps the sheet open and surfaces errors inline.
+pub fn Screen.workflow_answered(mut s: Screen, why: str) {
+    s.refused = why.clone()
+}
+
 /// Sends what makes the board so, unless that is on its way or something is missing.
+/// Transitions into `.Durable` or rolling back from `.Durable` prompt via `kit.question` with explicit D4 Schema-2 copy first.
 pub fn Screen.save(mut s: Screen) {
     if s.saving || s.wrong() != "" { return }
     if s.fresh is .Some(f) {
@@ -384,6 +400,23 @@ pub fn Screen.save(mut s: Screen) {
         s.refused = ""
         return s.outs.push(.Do(f.command(s.draft, s.text.text, s.settings)))
     }
+    let was_mode = s.draft.was.workflow_mode()
+    let now_mode = s.draft.agents.workflow_mode
+    if s.confirm_workflow is .None {
+        if was_mode != .Durable && now_mode == .Durable {
+            s.confirm_workflow = .Some(.OptInDurable)
+            return
+        }
+        if was_mode == .Durable && now_mode != .Durable {
+            s.confirm_workflow = .Some(.RollbackToLegacy)
+            return
+        }
+    }
+    s.confirm_workflow = .None
+    s.commit_save()
+}
+
+priv fn Screen.commit_save(mut s: Screen) {
     let parts = s.draft.changes(s.text.text, s.settings, s.hooks)
     let all: Vec<data.Command> = if parts.len() > 0 { [.Board(.Together(parts))] } else { [] }
     if s.draft.agents.clove_command() is .Some(clove) { all.push(clove) }
@@ -505,7 +538,15 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
                 .None => ()
             }
         }
-        .Shut => if s.menu is .Some(_) { s.shut(mut cmds) } else { s.leave_labels(mut cmds) }
+        .Shut => if s.confirm_workflow is .Some(_) { s.confirm_workflow = .None } else if s.menu is .Some(_) { s.shut(mut cmds) } else { s.leave_labels(mut cmds) }
+        .ConfirmWorkflow { yes } => {
+            if yes && s.confirm_workflow is .Some(_) {
+                s.confirm_workflow = .None
+                s.commit_save()
+            } else {
+                s.confirm_workflow = .None
+            }
+        }
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
         .Settings => s.outs.push(.Settings)
         .Web { url } => s.outs.push(.Web { url })
@@ -553,6 +594,18 @@ priv fn Screen.on_agents(mut s: Screen, move what: AgentsIn, mut cmds: ui.Cmds<I
         .Base { what: .Submit } | .Model { what: .Submit, .. } => return s.save()
         .Base { .. } | .Model { .. } => ()
         .Starts => s.draft.agents.starts = !s.draft.agents.starts
+        .WorkflowMode { pick } => {
+            s.draft.agents.workflow_mode = match pick.ix { 1 => .Shadow, 2 => .Durable, _ => .Legacy }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .StopDurable => {
+            s.refused = ""
+            s.outs.push(.WorkflowAction(.Workflow(.StopDurable { board: s.draft.was.id, reason: "Stopped in Board Settings." })))
+        }
+        .RearmDurable => {
+            s.refused = ""
+            s.outs.push(.WorkflowAction(.Workflow(.RearmDurable { board: s.draft.was.id })))
+        }
     }
     s.ask()
 }

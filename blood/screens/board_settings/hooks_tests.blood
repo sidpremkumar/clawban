@@ -84,3 +84,88 @@ test "board settings blocks saving invalid budgets or untrusted/shell-injected c
     r.tell(.Save)
     assert r.outs().is_empty()
 }
+
+test "board settings D2 auto-merge defaults OFF, validates repo name, and persists opt-in policy and kill-switch" {
+    let r = rig(chores())
+    r.go(.AutoMerge)
+    assert !r.a.s.draft.hooks.auto_merge_opt_in && !r.a.s.draft.hooks.kill_switch_tripped
+    assert r.says().contains("Default OFF")
+
+    // Opting in without a repo blocks save fail-closed.
+    r.tell(.Hooks { what: .AutoMergeOptIn })
+    assert r.a.s.wrong().contains("repository")
+    r.tell(.Save)
+    assert r.outs().is_empty()
+
+    // Providing owner/repo, choosing Rebase, and tripping the kill-switch emits both BoardEdits cleanly.
+    r.tell(.Hooks { what: .AutoMergeRepo { what: field_type("acme/app") } })
+    r.tell(.Hooks { what: .AutoMergeMethod { pick: kit.Pick { ix: 2, focus: .None } } })
+    r.tell(.Hooks { what: .AutoMergeLow })
+    r.tell(.Hooks { what: .KillSwitch })
+    assert r.a.s.wrong() == "" && r.says().contains("Kill-switch tripped")
+    r.tell(.Save)
+    let raw_outs = std.mem.replace(mut r.a.s.outs, [])
+    assert raw_outs.len() == 1
+    let .Do(.Board(.Together(cmds))) = raw_outs[0].clone() else { assert false; return }
+    assert cmds == [.Edit {
+        board: id(1)
+        edits: [
+            .AutoMerge(.Some(data.RepoAutoMergePolicy { repo: "acme/app", opt_in: true, allow_trivial: true, allow_low: false, merge_method: .Rebase }))
+            .AutoMergeKillSwitch { tripped: true, reason: .Some("Tripped in Board Settings.") }
+        ]
+    }]
+}
+
+test "live board.workflow updates while Board Settings is open sync via follow_hooks and never emit stale D2 edits on Save" {
+    let base_page = chores()
+    let r = rig(base_page.clone())
+    r.go(.AutoMerge)
+    assert !r.a.s.draft.hooks.auto_merge_opt_in && !r.a.s.draft.hooks.kill_switch_tripped
+
+    // Simulate an external auto-revert tripping kill_switch + another window opting into D2 + StopDurable while the sheet is open.
+    let live_page = base_page.clone()
+    let live_policy = data.RepoAutoMergePolicy { repo: "acme/live", opt_in: true, allow_trivial: true, allow_low: false, merge_method: .Merge }
+    live_page.board.workflow = .Some(json.keep(data.BoardWorkflowConfig {
+        mode: .Durable
+        authority: .Active
+        epoch: 4u64
+        stopped: true
+        stopped_reason: .Some("Emergency stop")
+        auto_merge: .Some(json.keep(live_policy.clone()))
+        kill_switch: .Some(json.keep(data.AutoMergeKillSwitch { tripped: true, reason: .Some("Auto-tripped on revert") }))
+    }))
+    r.a.s.show(live_page, 2u64)
+
+    // Untouched D2 controls MUST reflect the live board state immediately!
+    assert r.a.s.draft.hooks.auto_merge_opt_in
+    assert r.a.s.draft.hooks.auto_merge_repo.value == "acme/live"
+    assert r.a.s.draft.hooks.auto_merge_method == .Merge
+    assert !r.a.s.draft.hooks.auto_merge_low
+    assert r.a.s.draft.hooks.kill_switch_tripped
+    assert !r.a.s.is_changed()
+
+    // Editing an unrelated field (board name) and saving MUST emit ONLY .Name — ZERO stale .AutoMerge / .AutoMergeKillSwitch edits!
+    r.go(.General)
+    r.tell(.Name { what: field_type("2") })
+    r.tell(.Save)
+    let raw_outs = std.mem.replace(mut r.a.s.outs, [])
+    assert raw_outs.len() == 1
+    let .Do(.Board(.Together(cmds))) = raw_outs[0].clone() else { assert false; return }
+    assert cmds == [.Edit { board: id(1), edits: [.Name("2Chores")] }]
+
+    // If the user explicitly toggles the kill-switch OFF and a live update changes auto_merge, the user's unsaved kill-switch toggle is preserved.
+    let r2 = rig(live_page.clone())
+    r2.go(.AutoMerge)
+    r2.tell(.Hooks { what: .KillSwitch })
+    assert !r2.a.s.draft.hooks.kill_switch_tripped
+    let live2 = live_page
+    if live2.board.workflow is .Some(wf) {
+        let updated = wf.clone()
+        updated.value.auto_merge = .None
+        live2.board.workflow = .Some(updated)
+    }
+    r2.a.s.show(live2, 3u64)
+    assert !r2.a.s.draft.hooks.auto_merge_opt_in
+    assert !r2.a.s.draft.hooks.kill_switch_tripped
+    assert r2.a.s.draft.hooks.d2_edits(r2.a.s.draft.was) == [.AutoMergeKillSwitch { tripped: false, reason: .None }]
+}

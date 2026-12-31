@@ -87,3 +87,4 @@ Different from the Rust app, and meant to be:
   a branch or a commit that neither the remote nor the project has", "what the project still has may go with a clone, and is asked for again right before the removal". By the
   user's own command: `engine/main/settling_tests.blood` "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost (timed)".
 - Each reason why a worktree stays is given; that a dry run holds everything back: "in a dry run no worktree is made or removed, and no t3.json is changed".
+- Post-restore recovery-hold reconciliation (`BeforePage.holds`) surfaces per-board active worktree counts alongside active threads, outbox, PRs, and Workshop ops before Durable rearm: `engine/cutover_tests.blood` "StopDurable fences immediately even on disk-full, restore holds with reconciled counts + Keep Paused + Rearm error/success, and RollbackDurable keeps Schema 2 and receipts".

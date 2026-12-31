@@ -158,6 +158,12 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     Review(bool)
     /// Per-board lifecycle hook overrides (review flavor, token budget, UI verify recipe, repo trust). The user's alone.
     LifecycleHooks(Option<LifecycleHooks>)
+    /// Per-board workflow execution mode (`.Legacy | .Shadow | .Durable`). The user's alone.
+    WorkflowMode(WorkflowMode)
+    /// Per-board D2 opt-in auto-merge policy (strictly default OFF). The user's alone.
+    AutoMerge(Option<RepoAutoMergePolicy>)
+    /// Per-board D2 auto-merge kill-switch (trip / clear). The user's alone.
+    AutoMergeKillSwitch { tripped: bool, reason: Option<str> = .None }
     /// Changes nothing. The whole edit is refused when these aren't the board's any more: whoever read them would write over the user's.
     Still { t3: Option<T3Workspace>, models: Option<ByRole<T3Model>> }
 }
@@ -848,4 +854,10 @@ pub struct BarReply {
     }
     /// Advances a throwaway trial gate's generation to exercise stale-generation refusal in live-app proof.
     BumpTrialGate { gate: AttentionGate, new_generation: str }
+    /// Immediately fences and persists a stop on a Durable board (wins immediately even on disk-full).
+    StopDurable { board: base.Id<base.of.Board>, reason: str }
+    /// Rolls a Durable board back to `.Legacy`: drains/cancels open runs, retains receipts, bumps epoch, keeps Schema 2.
+    RollbackDurable { board: base.Id<base.of.Board> }
+    /// Explicitly rearms a suspended/stopped Durable board, rotating `owner_epoch`.
+    RearmDurable { board: base.Id<base.of.Board> }
 }

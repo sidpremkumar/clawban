@@ -214,3 +214,70 @@ test "multiple failed messages offer bulk retry, bulk clear, show all, and keep 
     assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.DropLetters { letters: ["l3", "l4"] })]
     assert !r.says(m4.text)
 }
+
+test "post-restore recovery-hold banner opens Review & Rearm kit.sheet, surfaces rearm errors inline, and supports Keep Paused" {
+    let r = rig()
+    r.page(boards(2))
+    let hold1 = data.RecoveryHoldBoard {
+        board: number(1)
+        board_name: "Pier"
+        epoch: 3u64
+        active_threads: 2u32
+        worktrees: 1u32
+        outbox: 1u32
+        prs: 2u32
+        workshop_ops: 1u32
+        reason: "Backup restored; rearm required."
+        stopped: false
+    }
+    let hold2 = data.RecoveryHoldBoard {
+        board: number(2)
+        board_name: "Harbour"
+        epoch: 4u64
+        active_threads: 1u32
+        worktrees: 0u32
+        outbox: 0u32
+        prs: 1u32
+        workshop_ops: 0u32
+        reason: "Stopped by user."
+        stopped: true
+    }
+    let page = data.BeforePage { holds: [hold1.clone(), hold2.clone()] }
+    r.came(older_page(1, page))
+
+    // Amber top banner shows exact count and both CTAs.
+    assert r.says("Backup restored — Durable workflows on 2 board(s) are paused for safety.")
+    assert r.says("Review & Rearm…") && r.says("Keep Paused")
+
+    // Pressing "Review & Rearm…" opens the kit.sheet with reconciled counts.
+    r.press("Review & Rearm…")
+    assert r.a.window.rearm.open
+    assert r.says("Review & Rearm Durable Workflows")
+    assert r.says("Active threads: 2") && r.says("Worktrees: 1") && r.says("Outbox: 1") && r.says("PRs: 2") && r.says("Workshop ops: 1")
+    assert r.says("Confirm Rearm")
+
+    // Confirm Rearm sends RearmAllDurable; if commit fails, sheet stays open with clear inline error!
+    let _ = r.commands()
+    r.press("Confirm Rearm")
+    let sent = r.commands()
+    assert sent.len() == 1u64 && sent[0].1 == data.Command.Crew(.FromBefore(.RearmAllDurable))
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full." }) })
+    assert r.a.window.rearm.open && !r.a.window.rearm.busy
+    assert r.says("Rearm failed: The disk is full.")
+
+    // Retrying Confirm Rearm and succeeding clears the error; updated BeforePage with 0 holds closes sheet & banner.
+    r.press("Confirm Rearm")
+    let sent2 = r.commands()
+    assert sent2.len() == 1u64 && sent2[0].1 == data.Command.Crew(.FromBefore(.RearmAllDurable))
+    r.came(.Ended { n: sent2[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    r.came(older_page(2, data.BeforePage {}))
+    assert !r.a.window.rearm.open && !r.says("Backup restored — Durable workflows")
+
+    // Keep Paused dismisses the banner while sending FromBefore(.KeepPaused) so boards remain suspended.
+    r.came(older_page(3, page))
+    assert r.says("Backup restored — Durable workflows on 2 board(s) are paused for safety.")
+    let _ = r.commands()
+    r.press("Keep Paused")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.FromBefore(.KeepPaused))]
+    assert !r.says("Backup restored — Durable workflows")
+}

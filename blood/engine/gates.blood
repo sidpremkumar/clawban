@@ -27,9 +27,9 @@ priv fn kind_from_tag(tag: str) -> data.AttentionGateKind {
     }
 }
 
-/// Restores persisted `wf:gate:` rows from `held` into `Owner.wf.gates` on startup (trial mode only).
+/// Restores persisted `wf:gate:` rows from `held` into `Owner.wf.gates` on startup (Schema-2 or trial mode).
 fn Owner.restore_gates_from_held(mut o: Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
-    if !o.wf.trial_enabled { return }
+    if !o.wf_persistence_enabled() { return }
     let docs: Vec<str> = Shared.with_mutex(held) { h =>
         let out: Vec<str> = []
         let keys = (try h.wf_keys("wf:gate:")).ok() ?? []
@@ -66,7 +66,7 @@ fn Owner.restore_gates_from_held(mut o: Owner, held: Shared<std.sync.Mutex<store
 
 /// Projects open `DurableDeferred` gates into `BridgeRow`s for `Owner.paused_now()` -> `NeedsYou` / `Bridge` / `Dock`.
 fn Owner.open_gate_rows(o: Owner) -> Vec<data.BridgeRow> {
-    if !o.wf.trial_enabled || o.wf.gates.is_empty() { return [] }
+    if !o.wf_persistence_enabled() || o.wf.gates.is_empty() { return [] }
     let out: Vec<data.BridgeRow> = []
     for g in o.wf.gates.values_view() {
         if g.status != .Open { continue }
@@ -184,9 +184,6 @@ pub fn Owner.act_workflow(
 ) -> data.Answer needs { Rules, Saves, outside.Hashes } fails { data.Refused } {
     if o.hushed() is .Some(why) { fail why }
     let .Workflow(cmd) = ask.command else { fail data.Refused { why: "Not a workflow command." } }
-    if !o.wf.trial_enabled {
-        fail data.Refused { why: "Trial workflow commands require throwaway CLAWBAN_HOME and $S3_TRIAL_ENV=1." }
-    }
     if program != .Some(.App) {
         fail data.Refused { why: "Only Clawban's Mac app may run workflow gate commands." }
     }
@@ -200,6 +197,22 @@ pub fn Owner.act_workflow(
         fail data.Refused { why: "A decision gate must be resolved by itself, never inside a batch." }
     }
     match cmd {
+        .StopDurable { board, reason } => return o.stop_durable_board(board, reason, at)?
+        .RollbackDurable { board } => return o.rollback_durable_board(board, at)?
+        .RearmDurable { board } => return o.rearm_durable_board(board, at)?
+        .OpenTrialGate { .. } | .BumpTrialGate { .. } => {
+            if !o.wf.trial_enabled {
+                fail data.Refused { why: "Trial workflow commands require throwaway CLAWBAN_HOME and $S3_TRIAL_ENV=1." }
+            }
+        }
+        .ResolveGate { .. } => {
+            if !o.wf_persistence_enabled() {
+                fail data.Refused { why: "Trial workflow commands require throwaway CLAWBAN_HOME and $S3_TRIAL_ENV=1." }
+            }
+        }
+    }
+    match cmd {
+        .StopDurable { .. } | .RollbackDurable { .. } | .RearmDurable { .. } => data.Answer { made: [], notes: [] }
         .OpenTrialGate { board, execution, generation, target, title, summary, deadline_utc_ms } => {
             if o.boards.value.board(board).is_none() {
                 fail data.Refused { why: "That board no longer exists.", kind: .Gone }
@@ -279,10 +292,10 @@ pub fn Owner.act_workflow(
     }
 }
 
-/// Evaluates any UTC deadlines on open trial gates, transitioning expired gates first-writer-wins.
+/// Evaluates any UTC deadlines on open gates, transitioning expired gates first-writer-wins.
 /// Performs ZERO writes when no gate deadline has elapsed (0 idle writes).
 fn Owner.expire_trial_gates(mut o: Owner, at: base.Moment) needs { Rules, Saves, outside.Hashes } {
-    if !o.wf.trial_enabled || o.wf.gates.is_empty() { return }
+    if !o.wf_persistence_enabled() || o.wf.gates.is_empty() { return }
     let expired: Vec<workflows.DeferredGate> = []
     for g in o.wf.gates.values_view() {
         let (next, changed) = workflows.timeout_deferred(g, at.ms)

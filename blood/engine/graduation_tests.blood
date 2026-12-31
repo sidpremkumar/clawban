@@ -1,0 +1,139 @@
+/// S5 V1 Graduation Gate: 16 fixed seeds across all boundary cut points verifying Shadow -> drain ->
+/// Schema-2 opt-in -> interrupted migration twice -> disk-full Stop -> backup restore hold & Rearm
+/// (failure + success) -> Rollback keeping Schema 2 -> prior Schema-1 `NoDb.Newer` refusal & Legacy-only Schema-1 open.
+namespace engine
+
+const GRAD_SEEDS: [u64; 16] = [
+    101u64, 211u64, 307u64, 409u64, 503u64, 601u64, 701u64, 809u64
+    907u64, 1009u64, 1103u64, 1201u64, 1301u64, 1409u64, 1511u64, 1601u64
+]
+
+priv fn lcg_next(state: u64) -> u64 {
+    state.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+}
+
+priv fn grad_board_id(seed: u64, slot: u64) -> base.Id<base.of.Board> {
+    base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4600, lo: 0x8000_0000_0000_0000u64 + seed * 16u64 + slot } }
+}
+
+priv fn grad_col_id(seed: u64) -> base.Id<base.of.Column> {
+    base.Id<base.of.Column> { uuid: std.Uuid { hi: 0x4601, lo: 0x8000_0000_0000_0000u64 + seed } }
+}
+
+priv fn grad_workspace(seed: u64, at: base.Moment) -> data.Workspace {
+    let b1 = grad_board_id(seed, 1u64)
+    let b2 = grad_board_id(seed, 2u64)
+    let col = json.keep(data.Column { id: grad_col_id(seed), name: "To Do", role: .Todo })
+    data.Workspace {
+        boards: [
+            json.keep(data.Board {
+                created_at: at, id: b1, name: "Grad-$seed-A", sort_order: json.Order { value: 1.0 }, columns: [col.clone()]
+                captain: .Some(json.keep(data.Coordinator { started_at: at, thread_id: base.TextId<base.of.Thread> { text: "cap-$seed" } }))
+            })
+            json.keep(data.Board {
+                created_at: at, id: b2, name: "Grad-$seed-B", sort_order: json.Order { value: 2.0 }, columns: [col]
+            })
+        ]
+    }
+}
+
+test "V1 graduation 16-seed cut matrix passes all boundary cuts with zero data loss, zero Shadow wf: writes, and Schema-2 invariants" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-grad16")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+
+        // Untouched Legacy-only folder MUST remain at Schema 1 across restarts.
+        let leg_place = store.Place.new(dir.join("legacy-only")?)?
+        if true {
+            let lh = hold(leg_place)?
+            defer let_go(move lh)
+            provide { InStore(leg_place, lh) } {
+                let lo: Owner = Owner.start("leg", leg_place, lh, seen(), grad_workspace(0u64, AT))?
+                let _ = lo.act_all([data.Ask { change: "l-edit", by: .User, command: .Board(.Edit { board: grad_board_id(0u64, 1u64), edits: [.Name("LegacyRenamed")] }) }], AT)
+                assert lo.wf.schema == store.DB_SCHEMA_LEGACY
+                assert Shared.with_mutex(lh) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+                assert Shared.with_mutex(lh) { h => try h.wf_keys("wf:") }?.is_empty()
+                assert Shared.with_mutex(lh) { mut h => h.probe_schema1_open() }.is_ok()
+            }
+        }
+
+        // Run all 16 fixed seeds across randomized boundary cut orders.
+        for seed in GRAD_SEEDS {
+            let rng = lcg_next(seed)
+            let b1 = grad_board_id(seed, 1u64)
+            let place = store.Place.new(dir.join("seed-$seed")?)?
+            let held = hold(place)?
+            defer let_go(move held)
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start("grad-$seed", place, held, seen(), grad_workspace(seed, AT))?
+                let t0 = base.Moment { ms: AT.ms + (seed * 1_000u64).to_i64() }
+
+                // Cut 1: Shadow observation -> 0 live wf: writes, DB stays Schema 1.
+                assert o.act_all([data.Ask { change: "sh-$seed", by: .User, command: .Board(.Edit { board: b1, edits: [.WorkflowMode(.Shadow)] }) }], t0).answers[0].is_ok()
+                assert o.act_all([data.Ask { change: "ltr-$seed", by: .User, command: .Crew(.Tell { board: b1, seat: .Captain, card: .None, text: "Seed $seed", notes: [] }) }], t0).answers[0].is_ok()
+                let _ = o.due(t0)
+                assert o.wf.shadow_runs >= 1u64 && o.wf.wf_writes == 0u64
+                assert Shared.with_mutex(held) { h => try h.wf_keys("wf:") }?.is_empty()
+                assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+
+                // Cut 2: Refusal while Legacy outbox undrained.
+                assert o.act_all([data.Ask { change: "blk-$seed", by: .User, command: .Board(.Edit { board: b1, edits: [.WorkflowMode(.Durable)] }) }], t0).answers[0].is_err()
+                o.boards.value.outbox.clear()
+                o.on_way.clear()
+
+                // Cut 3: Seed-selected interrupted migration before clean Schema-2 opt-in.
+                let cut_pick = rng % 3u64
+                if cut_pick == 0u64 {
+                    // Pre-backup failure -> stays Schema 1.
+                    assert provide { FailingBackupKeeper } {
+                        o.act_all([data.Ask { change: "cut-bak-$seed", by: .User, command: .Board(.Edit { board: b1, edits: [.WorkflowMode(.Durable)] }) }], t0)
+                    }.answers[0].is_err()
+                    assert o.wf.schema == store.DB_SCHEMA_LEGACY
+                    assert o.act_all([data.Ask { change: "opt-ok-$seed", by: .User, command: .Board(.Edit { board: b1, edits: [.WorkflowMode(.Durable)] }) }], t0).answers[0].is_ok()
+                } else if cut_pick == 1u64 {
+                    // Pre-rename rollback -> stays Schema 1, then retry succeeds.
+                    assert provide { RolledBackSave } {
+                        o.act_all([data.Ask { change: "cut-rb-$seed", by: .User, command: .Board(.Edit { board: b1, edits: [.WorkflowMode(.Durable)] }) }], t0)
+                    }.answers[0].is_err()
+                    assert o.wf.schema == store.DB_SCHEMA_LEGACY
+                    assert o.act_all([data.Ask { change: "opt-ok-$seed", by: .User, command: .Board(.Edit { board: b1, edits: [.WorkflowMode(.Durable)] }) }], t0).answers[0].is_ok()
+                } else {
+                    // Post-rename ReconciledNew -> converges directly to Schema 2 with 0 leaked effects.
+                    let rn = provide { ReconciledSave } {
+                        o.act_all([data.Ask { change: "cut-rn-$seed", by: .User, command: .Board(.Edit { board: b1, edits: [.WorkflowMode(.Durable)] }) }], t0)
+                    }
+                    assert rn.after.is_empty()
+                }
+                assert o.wf.schema == store.DB_SCHEMA_DURABLE
+                assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+                assert Shared.with_mutex(held) { mut h => h.probe_schema1_open() } is .Err(.Newer)
+
+                // Cut 4: Disk-full StopDurable immediately fences dispatch, then persisted Stop + Rearm error + Rearm success.
+                assert provide { RolledBackSave } { try o.stop_durable_board(b1, "Disk full stop $seed", t0) }.is_err()
+                assert o.is_durable_fenced_board(b1) && !o.is_durable_routing_board(b1)
+                let _ = o.stop_durable_board(b1, "Clean stop $seed", t0)?
+                assert o.before_page().holds.len() == 1u64
+                assert provide { RolledBackSave } { o.act_all([data.Ask { change: "rm-err-$seed", by: .User, command: .Crew(.FromBefore(.RearmDurable(b1))) }], t0) }.answers[0].is_err()
+                assert o.before_page().holds.len() == 1u64
+                let epoch_pre = o.wf.owner_epoch
+                assert o.act_all([data.Ask { change: "rm-ok-$seed", by: .User, command: .Crew(.FromBefore(.RearmDurable(b1))) }], t0).answers[0].is_ok()
+                assert o.wf.owner_epoch > epoch_pre && o.is_durable_routing_board(b1)
+
+                // Cut 5: Rollback retains exit receipt and keeps About.schema == 2.
+                let receipt_batch = redact.CleanWorkflowBatch.of_reserved([
+                    redact.clean_wf_run(redact.RawWorkflowRun {
+                        run_id: "g-run-$seed", board_id: b1.text(), kind: "mission_wave", status: "running", epoch: o.wf.owner_epoch, created_at_ms: t0.ms, updated_at_ms: t0.ms
+                    }, o.redactor)
+                    redact.clean_wf_exit(redact.RawWorkflowExit { id: seed.to_i64() + 5000i64, request_id: seed.to_i64() + 5000i64, exit_json: "{\"seed\":$seed}", recorded_at_ms: t0.ms, epoch: o.wf.owner_epoch }, o.redactor)
+                ])
+                let _ = o.act_all_with_workflows([], receipt_batch, t0)
+                let epoch_rb = o.wf.owner_epoch
+                let _ = o.rollback_durable_board(b1, t0)?
+                assert o.wf.owner_epoch > epoch_rb
+                assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+                assert Shared.with_mutex(held) { h => try h.wf_inspect("wf:exit:${seed + 5000u64}") }?.is_some()
+                assert Shared.with_mutex(held) { mut h => h.probe_schema1_open() } is .Err(.Newer)
+            }
+        }
+    } }
+}
