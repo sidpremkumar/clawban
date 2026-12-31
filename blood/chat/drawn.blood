@@ -57,16 +57,26 @@ pub fn Talk.linking(c: Talk) -> Vec<(str, str)> {
     out
 }
 
-/// Makes room under these messages, and under no others.
-pub fn Talk.hang(mut c: Talk, live: Vec<str>) {
-    if live == c.live { return }
-    let was = std.mem.replace(mut c.live, live.clone())
+/// Makes room under these messages, and under no others. `below` has the links, by their message, whose card or mission stands there.
+pub fn Talk.hang(mut c: Talk, live: Vec<str>, below: Vec<(str, Vec<str>)> = []) {
+    if live == c.live && below == c.below { return }
+    let (was, had) = (std.mem.replace(mut c.live, live.clone()), std.mem.replace(mut c.below, below.clone()))
     for i in 0..c.items.len() {
         let id = c.items[i].id.clone()
-        if was.contains(id) == live.contains(id) { continue }
-        let _ = c.drawn.remove(id)
+        let same = was.contains(id) == live.contains(id)
+        if same && had.find({ one => one.0 == id }) == below.find({ one => one.0 == id }) { continue }
+        if !same { let _ = c.drawn.remove(id) }
         c.touch(i)
     }
+}
+
+/// A paragraph of bare links and nothing else, each to what stands under the message anyway. It isn't shown. Copying the message still
+/// has it.
+fn Talk.is_below(c: Talk, seq: u64, block: kit.text.Block) -> bool {
+    let .Paragraph { text } = block else { return false }
+    let .Some(one) = c.below.find({ one => one.0 == c.item(seq).id }) else { return false }
+    let words = [w.to_owned() for w in std.text.split_views(text, "\n") if !w.trim_view().is_empty()]
+    !words.is_empty() && words.all({ w => kit.text.AppLink.parse(w.trim()) is .Some(link) && one.1.contains(link.url()) && !w.trim().contains(" ") })
 }
 
 /// Room `h` for what was drawn, under what is there.
@@ -87,7 +97,7 @@ fn Talk.drawings(c: Talk) -> Vec<Drawing> {
     let out: Vec<Drawing> = []
     for n in c.near {
         let .Some(at) = n.drawn else { continue }
-        let top = c.scroll.top(c.row_of(n.row.seq)) + at.y - c.scroll.offset()
+        let top = c.top(c.row_of(n.row.seq)) + at.y - c.scroll.offset()
         let item = c.item(n.row.seq)
         if top < c.scroll.view() && top + at.h > 0.0 && c.drew(item) is .Some(what) { out.push(Drawing { item: item.id.clone(), what }) }
     }

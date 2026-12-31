@@ -91,8 +91,8 @@ fn high(w: ui.Scene<In>, id: ui.Id) -> f32 { (w.rect_of(id) ?? ui.Rect.zero()).h
 /// After a layout: how far the missions may go, and what the chat found. For true it is laid out again.
 fn Phone.measured_talk(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
     let (main_at, at) = (main_id(p.at), captain_id(p.at))
-    let all = at.child("missions").child("all")
-    let taken = p.room.top + high(w, main_at.child("header")) + high(w, main_at.child("trouble")) + high(w, at.child("foot")) + high(w, tray_id(p.at)) + high(w, all) - high(w, all.child("body"))
+    let all = at.child("top").child("missions").child("all")
+    let taken = p.room.top + high(w, main_at.child("header")) + high(w, main_at.child("trouble")) + high(w, at.child("foot")) + high(w, tray_id(p.at)) + high(w, at.child("waiting")) + high(w, all) - high(w, all.child("body"))
     let most = std.num.max(main.h - taken - (if p.talk.talks[p.talk.now].is_empty() { EMPTY_LEAST } else { CHAT_LEAST }), MISSIONS_LEAST).round()
     let again = most != p.crew.most || p.high != main.h
     p.crew.most = most
@@ -108,6 +108,7 @@ pub fn Phone.prepare(mut p: Phone, window: ui.Size, measure: |str, ui.Font| -> f
     if p.wall.is_some() { return p.tray.prepare(all, 0.0, p.t, measure, stops) }
     if p.card.is_none() { p.tray.prepare(0.0, if p.is_with_captain() { room } else { 0.0 }, p.bars(window.h), measure, stops) }
     if p.talk.talks[p.talk.now].key == "" { return }
+    p.heads_talk()
     p.talk.prepare(room, p.t, measure, stops)
     p.heed_talk()
 }
@@ -158,10 +159,18 @@ fn draw_captain(mut v: ui.View<In>, p: Phone, cramped: bool) {
     // What is typed in the tray has all of the room over the keyboard.
     if p.types_there && p.room.typing { return draw_tray(mut v, p, true) }
     let in_missions = !p.types_live && p.field != ui.Id.none() && !p.talk.own_fields().contains(p.field) && !p.types_there
-    if (!cramped && !(p.types_live && p.room.typing)) || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) } }
+    if (!cramped && !(p.types_live && p.room.typing)) || in_missions {
+        // The rail has them where there is one.
+        let has_ways = p.room.right < RAIL
+        if has_ways && !p.crew.shows_tabs() { draw_ways(mut v, p) }
+        v.stack("top", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) }
+            if has_ways && p.crew.shows_tabs() { draw_ways(mut v, p) }
+        }
+    }
     draw_chat(mut v, p, p.hint())
     if cramped && in_missions { return }
-    if !cramped && !p.types_live { draw_tray(mut v, p, false) }
+    if !cramped && !p.types_live { draw_tray(mut v, p, false); draw_waiting(mut v, p) }
     draw_foot(mut v, p)
 }
 
@@ -173,7 +182,7 @@ fn draw_chat(mut v: ui.View<In>, p: Phone, none: str) {
     if c.is_empty() && c.unread == "" && p.room.typing { return v.rect("nothing", ui.Box { w: .Fill, h: .Fill }) }
     if p.thread().is_none() {
         v.col("nobody", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "chat", .Empty, "bubble.left", none, "", t) { mut _ => {} } }
-    } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut v, item => p.draw_live(item, mut v) }) } }
+    } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut v, item => if item == "" { p.draw_head(mut v) } else { p.draw_live(item, mut v) } }) } }
 }
 
 /// What the chat's agent asks, or the box to write to it.

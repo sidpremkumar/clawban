@@ -18,6 +18,9 @@ typedef struct { End from, to; float x, y, w, h; } Chosen;
 _Static_assert(sizeof(Chosen) == 10 * sizeof(float), "CHOSEN_FLOATS in ios/host.blood");
 typedef struct { float x, y, w, h, shown, size, high; } Field;
 _Static_assert(sizeof(Field) == 7 * sizeof(float), "FIELD_FLOATS in ios/host.blood");
+typedef struct { float x, y, w, h, clipX, clipY, clipW, clipH, red, green, blue, alpha; } Spin;
+_Static_assert(sizeof(Spin) == 12 * sizeof(float), "SPIN_FLOATS in ios/host.blood");
+enum { MostSpins = 32 };
 typedef struct { float slot, version, zoom, clear, scrolls, shows, x, y, w, h, clipX, clipY, clipW, clipH; } Page;
 _Static_assert(sizeof(Page) == 14 * sizeof(float), "PAGE_FLOATS in ios/host.blood");
 // The Inbox has six at most, and the canvas is one more.
@@ -247,11 +250,16 @@ static BOOL called(void (^call)(void)) {
     UITouch *_finger;
     UIPanGestureRecognizer *_pan;
     UILongPressGestureRecognizer *_rest;
+    /// From the left edge, one step back.
+    UIScreenEdgePanGestureRecognizer *_edge;
     BOOL _holds;
     /// Whether a scroll goes across, where it was, and its speed once the finger is off, in points a second.
     BOOL _across;
     CGPoint _from;
     CGFloat _was, _speed;
+    /// The board's columns go on to where one of them is at the edge, and have so far to go.
+    BOOL _lands;
+    CGFloat _left;
     CFTimeInterval _wentAt;
 
     /// What is selected in the chat: its handles, the one at the start first, its menu, and what the menu mustn't cover.
@@ -274,6 +282,8 @@ static BOOL called(void (^call)(void)) {
     BOOL _island;
 #endif
 
+    /// What turns while something works, each in a layer that cuts it off where its list ends.
+    UIView *_spins;
     /// The web pages by their slots, and what they did while the app slept.
     NSMutableDictionary<NSNumber *, PageView *> *_pages;
     NSMutableArray<NSArray *> *_missed;
@@ -295,13 +305,18 @@ static BOOL called(void (^call)(void)) {
     _rest.minimumPressDuration = 0.35;
     // A press goes on under a resting finger unless a card is picked up.
     _rest.cancelsTouchesInView = NO;
-    for (UIGestureRecognizer *one in @[_pan, _rest]) {
+    _edge = [[UIScreenEdgePanGestureRecognizer alloc] initWithTarget:self action:@selector(edged)];
+    _edge.edges = UIRectEdgeLeft;
+    for (UIGestureRecognizer *one in @[_pan, _rest, _edge]) {
         one.delegate = self;
         one.delaysTouchesEnded = NO;
         [self addGestureRecognizer:one];
     }
     _pages = [NSMutableDictionary dictionary];
     _missed = [NSMutableArray array];
+    _spins = [UIView new];
+    _spins.userInteractionEnabled = NO;
+    [self addSubview:_spins];
 
     _text = [Box new];
     _text.delegate = self;
@@ -438,7 +453,7 @@ static BOOL called(void (^call)(void)) {
     [UIView performWithoutAnimation:^{ [self place:field refills:refills]; }];
     // The keyboard waits for the finger: it may only scroll.
     if (!_finger || _keys.isFirstResponder) [self type:(wants & Types) != 0 secret:(wants & Secret) != 0 other:(wants & Other) != 0];
-    if (![self placePages]) return;
+    if (![self placePages] || ![self placeSpins]) return;
     if (wants & Link) [self openLinks];
     if (wants & Tells) [self tellPages];
     if (wants & Shares) [self share];
@@ -576,7 +591,8 @@ static BOOL called(void (^call)(void)) {
     _from = [touches.anyObject locationInView:self];
     if (_speed) {
         // A tap on a list that still moves stops it, and presses nothing. Beside it every tap counts.
-        _speed = 0;
+        // Columns on their way to the edge get there, unless a finger moves them.
+        if (!_lands) _speed = 0;
         __block BOOL stops = YES;
         [self ran:^(uint64_t h) { stops = phone_stops(h, (float)self->_from.x, (float)self->_from.y); }];
         if (stops) return;
@@ -607,11 +623,19 @@ static BOOL called(void (^call)(void)) {
     [self send:UI_EV_BLUR mods:0 a:0 b:0];
 }
 
-- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)one { return one != _pan || !_holds; }
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)one {
+    if (one != _edge) return one != _pan || !_holds;
+    __block BOOL goes = NO;
+    if (!_holds) [self ran:^(uint64_t h) { goes = phone_has_edge(h); }];
+    return goes;
+}
+/// Lists and web pages wait for it. It is none at once, unless the finger starts at the edge.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)one shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other { return one == _edge && other != _rest; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)one shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
     return (one == _pan && other == _rest) || (one == _rest && other == _pan);
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)one shouldReceiveTouch:(UITouch *)touch {
+    if (one == _edge) return ![touch.view isKindOfClass:Grip.class];
     if ([touch.view isDescendantOfView:_text] || [touch.view isKindOfClass:Grip.class]) return NO;
     for (PageView *page in _pages.allValues) {
         if (![touch.view isDescendantOfView:page]) continue;
@@ -638,13 +662,22 @@ static BOOL called(void (^call)(void)) {
     }
 }
 
+- (void)edged {
+    if (_edge.state != UIGestureRecognizerStateChanged || [_edge translationInView:self].x < 50) return;
+    // Once for each finger.
+    _edge.enabled = NO;
+    _edge.enabled = YES;
+    _speed = 0;
+    [self turn:^uint32_t(uint64_t h) { return phone_edge(h, now()); }];
+}
+
 - (void)panned {
     CGPoint gone = [_pan translationInView:self], speed = [_pan velocityInView:self];
     if (_pan.state == UIGestureRecognizerStateBegan) {
         // UIKit counts from here, where the finger has already gone a little.
         CGPoint at = [_pan locationInView:self];
         _across = fabs(at.x - _from.x) > fabs(at.y - _from.y);
-        _was = 0;
+        _was = _speed = 0;
         if (!_across && at.y > _from.y) { [_text resignFirstResponder]; [_keys resignFirstResponder]; }
         // Blood scrolls what is under the place it last heard of.
         [self send:Move at:_from];
@@ -655,6 +688,13 @@ static BOOL called(void (^call)(void)) {
     if (_pan.state != UIGestureRecognizerStateEnded) return;
     _speed = _across ? speed.x : speed.y;
     if (fabs(_speed) < 60) _speed = 0;
+    _lands = NO;
+    if (_across) {
+        __block float left = NAN;
+        CGFloat gone = _speed;
+        [self ran:^(uint64_t h) { left = phone_lands(h, (float)gone); }];
+        if (!isnan(left)) { _lands = YES; _left = left; _speed = left; }
+    }
     _wentAt = CACurrentMediaTime();
     _link.paused = !_speed && _link.paused;
 }
@@ -664,6 +704,13 @@ static BOOL called(void (^call)(void)) {
 - (void)glide {
     CFTimeInterval at = CACurrentMediaTime(), gone = MIN(at - _wentAt, 0.1);
     _wentAt = at;
+    if (_lands) {
+        CGFloat part = fabs(_left) < 0.5 ? _left : _left * (1 - exp(-12 * gone));
+        _left -= part;
+        if (!_left) _speed = 0;
+        [self scroll:part];
+        return;
+    }
     CGFloat by = _speed * gone;
     _speed *= pow(UIScrollViewDecelerationRateNormal, gone * 1000);
     if (fabs(_speed) < 20) _speed = 0;
@@ -836,6 +883,51 @@ static BOOL called(void (^call)(void)) {
 // MARK: Web pages
 
 /// Opens, loads, moves and closes them as Blood has them now, over what Blood draws and under the text box. False once Blood failed.
+/// The same arc at the same pace as the Mac's, in shell/native/moving.m.
+- (CALayer *)spin {
+    CAShapeLayer *arc = [CAShapeLayer layer];
+    arc.fillColor = nil;
+    arc.lineWidth = 1.5;
+    arc.lineCap = kCALineCapRound;
+    arc.contentsScale = self.traitCollection.displayScale;
+    CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+    turn.fromValue = @0;
+    turn.toValue = @(2 * M_PI);
+    turn.duration = 0.9;
+    turn.repeatCount = HUGE_VALF;
+    // It goes on after the app was in the background.
+    turn.removedOnCompletion = NO;
+    [arc addAnimation:turn forKey:@"turn"];
+    CALayer *cut = [CALayer layer];
+    cut.masksToBounds = YES;
+    [cut addSublayer:arc];
+    return cut;
+}
+- (BOOL)placeSpins {
+    Spin all[MostSpins], *into = all;
+    __block uint32_t count = 0;
+    if (![self ran:^(uint64_t h) { count = phone_spins(h, (float *)into, sizeof all / (sizeof(float))); }]) return NO;
+    [CATransaction begin];
+    CATransaction.disableActions = YES;
+    while (_spins.layer.sublayers.count > count) [_spins.layer.sublayers.lastObject removeFromSuperlayer];
+    while (_spins.layer.sublayers.count < count) [_spins.layer addSublayer:[self spin]];
+    for (uint32_t i = 0; i < count; i++) {
+        Spin at = all[i];
+        CALayer *cut = _spins.layer.sublayers[i];
+        CAShapeLayer *arc = (CAShapeLayer *)cut.sublayers[0];
+        cut.frame = CGRectMake(at.clipX, at.clipY, at.clipW, at.clipH);
+        CGRect box = CGRectMake(0, 0, at.w, at.h);
+        if (!CGRectEqualToRect(arc.bounds, box)) {
+            arc.bounds = box;
+            arc.path = [UIBezierPath bezierPathWithArcCenter:CGPointMake(at.w / 2, at.h / 2) radius:MAX(MIN(at.w, at.h) - arc.lineWidth, 0) / 2 startAngle:0.24 * M_PI endAngle:1.56 * M_PI clockwise:YES].CGPath;
+        }
+        arc.position = CGPointMake(at.x + at.w / 2 - at.clipX, at.y + at.h / 2 - at.clipY);
+        arc.strokeColor = [UIColor colorWithRed:at.red green:at.green blue:at.blue alpha:at.alpha].CGColor;
+    }
+    [CATransaction commit];
+    return YES;
+}
+
 - (BOOL)placePages {
     Page all[MostPages];
     Page *into = all;

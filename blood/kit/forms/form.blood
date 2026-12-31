@@ -175,7 +175,8 @@ priv fn own_words<Msg: std.Clone>(mut v: ui.View<Msg>, label: str, words: ui.Tex
 /// `label` names the field for a screen reader.
 pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui.TextField, f: FormLook, t: Theme, send: |move FormIn| -> Msg from {}) {
     let off = f.disabled || f.busy
-    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+    // What a finger can press beside the painted part is the gap.
+    v.col(key, ui.Box { gap: if t.is_slim() { 0.0 } else { 6.0 } }) { mut v =>
         for of in 0..std.num.max(f.parts.len(), 1) {
             if of < f.parts.len() { v.text_box("part-$of", "${of + 1}. ${f.parts[of].text}${if f.parts[of].many { " Pick one or more." } else { "" }}", .Fill, .Hug, t.strong(mut v, .Body, .Text)) }
             for i in 0..f.choices.len() { if f.parts.is_empty() || f.choices[i].of == of { option(mut v, i, f.choices[i], f.lit && !off && i < 4, off, if f.many || !f.parts.is_empty() { .Some(f.picked.contains(i)) } else { .None }, f.room, t, send(.Pick { ix: i })) } }
@@ -204,7 +205,13 @@ priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, c: Choice, lit: bool, off: boo
         let label = "${c.title}${if c.detail == "" { "" } else { ", ${c.detail}" }}${if c.recommended { ", recommended" } else { "" }}"
         let over = t.color(.SelectionFill)
         let look = ui.Style { bg: .Some(if on == .Some(true) { over } else { t.color(.Card) }), hover_bg: .Some(over), pressed_bg: .Some(over), border_w: 1.0, border: .Some(t.color(if on == .Some(true) { .SelectionBorder } else { .HairlineStrong })), hover_border: .Some(t.color(.SelectionBorder)), radius: RADIUS_LG, focus_for: v.scope_id().child("press"), ..unseen() }
-        v.button_box("press", label, .Fill, .Fill, v.style(look), move msg)
+        if t.is_slim() {
+            v.col("paint", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 3.0) }) { mut v =>
+                v.decorative()
+                v.rect("face", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { inherit_hover: true, ..look }) })
+            }
+        }
+        v.button_box("press", label, .Fill, .Fill, v.style(if t.is_slim() { over_paint(look) } else { look }), move msg)
         v.describe((if off { ui.DISABLED } else { 0u8 }) | (if on is .Some(_) { ui.SELECTABLE } else { 0u8 }) | (if on == .Some(true) { ui.SELECTED } else { 0u8 }), "")
         // One line stands in the middle of a row that is as high as a finger needs.
         let above = std.num.max(8.0, (t.touch() - t.font(.Body).effective_pt() * LINE) / 2.0)
