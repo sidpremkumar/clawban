@@ -936,3 +936,105 @@ test "Suspended and stopped_boards fences block gates, deckhands, and in-flight 
         }
     } }
 }
+
+test "expire_trial_gates backs off not_before on save failure so next_workflow_wait_ms never busy-spins, and Won evicts from wf.gates" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-gate-backoff")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-gb", place, held, seen(), cutover_workspace(AT), false, .Throwaway)?
+            let opt = o.act_all([user_ask("opt-gb", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert opt.answers[0].is_ok()
+
+            // 1. Open an already-due gate, fail expire_trial_gates under RolledBackSave -> not_before backs off 10s
+            //    and next_workflow_wait_ms returns 10_000ms (NOT 0ms busy-spin!).
+            let _ = o.act_workflow(data.Ask { change: "og-exp", by: .User, origin: .UiGesture, command: .Workflow(.OpenTrialGate {
+                board: CUT_BOARD, execution: "exec-exp", generation: "g1", target: "t-exp"
+                title: "Expiring gate", summary: "Due now", deadline_utc_ms: .Some(AT.ms)
+            }) }, .Some(.App), false, AT)?
+            let clk0 = workflows.ClockReading { mono_ms: 1_000i64, utc_ms: AT.ms }
+            assert o.next_workflow_wait_ms(clk0) == .Some(0u64)
+
+            provide { RolledBackSave } { o.expire_trial_gates(AT) }
+            assert o.wf.gates.len() == 1u64
+            assert o.not_before == AT.plus(base.Span.seconds(10))
+            assert o.next_workflow_wait_ms(clk0) == .Some(10_000u64)
+
+            // Before not_before elapses, expire_trial_gates is a no-op; once 10s elapses, it commits cleanly!
+            o.expire_trial_gates(AT.plus(base.Span.seconds(5)))
+            assert o.wf.gates.len() == 1u64
+            o.expire_trial_gates(AT.plus(base.Span.seconds(10)))
+            assert o.wf.gates.is_empty()
+            assert o.next_workflow_wait_ms(workflows.ClockReading { mono_ms: 11_000i64, utc_ms: AT.ms + 10_000i64 }).is_none()
+
+            // 2. Resolving a gate (.Won) evicts it from o.wf.gates (strictly O(open gates) memory),
+            //    while same-change replay still succeeds via O(1) wf_inspect + resolve_deferred!
+            let g_won = data.AttentionGate { board: CUT_BOARD, execution: "exec-won", kind: .TrialDecision, generation: "g1", target: "t-won" }
+            let _ = o.act_workflow(data.Ask { change: "og-won", by: .User, origin: .UiGesture, command: .Workflow(.OpenTrialGate {
+                board: CUT_BOARD, execution: "exec-won", generation: "g1", target: "t-won"
+                title: "Resolve me", summary: "Evict after Won", deadline_utc_ms: .None
+            }) }, .Some(.App), false, AT)?
+            assert o.wf.gates.len() == 1u64
+            let res1 = o.act_workflow(data.Ask { change: "res-won-1", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate {
+                gate: g_won.clone(), approved: true, note: .None
+            }) }, .Some(.App), false, AT)?
+            assert o.wf.gates.is_empty()
+            let replay = o.act_workflow(data.Ask { change: "res-won-1", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate {
+                gate: g_won.clone(), approved: true, note: .None
+            }) }, .Some(.App), false, AT)?
+            assert replay == res1
+            let dup = try o.act_workflow(data.Ask { change: "res-won-2", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate {
+                gate: g_won, approved: true, note: .None
+            }) }, .Some(.App), false, AT)
+            assert dup is .Err(e) && e.kind == .Stale
+        }
+    } }
+}
+
+test "stopped and suspended Durable boards fence Owner.lend, non-user Crew.Start in Owner.chair, and non-user Agent.Start in Owner.ready" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-dispatch-fence")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let ws = cutover_workspace(AT)
+            ws.boards[0].value.minion = .None
+            ws.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "proj-1" }, project_title: "Harbor", workspace_root: "/tmp/repo-harbor" }))
+            ws.cards.push(json.keep(data.Card {
+                board_id: CUT_BOARD, column_id: CUT_COL, created_at: AT, id: CUT_CARD, notes: "", sort_order: json.Order { value: 1.0 }, title: "Fence start", updated_at: AT
+            }))
+            let o: Owner = Owner.start("s5-df", place, held, seen(), ws)?
+            let opt = o.act_all([user_ask("opt-df", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert opt.answers[0].is_ok()
+            let sitter = crew.Sitter { board: CUT_BOARD, seat: .Captain, thread: base.TextId<base.of.Thread> { text: "cap-harbor" } }
+            let start_minion = data.Command.Crew(.Start { board: CUT_BOARD, seat: .Minion, how: data.Start {} })
+
+            // 1. Disk-full in-memory stop fence blocks lend, non-user chair, and non-user ready, while allowing user ready!
+            assert provide { RolledBackSave } { try o.stop_durable_board(CUT_BOARD, "Emergency stop", AT) }.is_err()
+            assert o.grant(.Hold { who: sitter.clone(), leaves: false }, AT) is .Not(why) && why.fault == .NotReady
+            assert o.chair(start_minion, AT)? is .NotNeeded
+            assert (try o.ready(CUT_CARD, data.Start {}, false, .None)) is .Err(why) && why.why.contains("paused")
+            assert (try o.ready(CUT_CARD, data.Start {}, true, .None)).is_ok()
+
+            // 2. Persisted Suspended hold (authority == .Suspended) also blocks lend, non-user chair, and non-user ready!
+            let _ = o.rearm_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(1)))?
+            let susp: json.Kept<data.Workspace> = o.boards.clone()
+            let _ = susp.value.boards[0].value.suspend_durable(AT.plus(base.Span.seconds(2)), "Restored from backup")
+            assert o.commit(susp, AT.plus(base.Span.seconds(2))).is_none()
+            assert o.grant(.Hold { who: sitter.clone(), leaves: false }, AT.plus(base.Span.seconds(2))) is .Not(why) && why.fault == .NotReady
+            assert o.chair(start_minion, AT.plus(base.Span.seconds(2)))? is .NotNeeded
+            assert (try o.ready(CUT_CARD, data.Start {}, false, .None)) is .Err(why) && why.why.contains("paused")
+
+            // 3. After explicit rearm, lend, chair, and non-user ready all work again!
+            let _ = o.rearm_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(3)))?
+            assert o.grant(.Hold { who: sitter, leaves: false }, AT.plus(base.Span.seconds(3))) is .Sits(_)
+            assert o.chair(start_minion, AT.plus(base.Span.seconds(3)))? is .Free { .. }
+            assert (try o.ready(CUT_CARD, data.Start {}, false, .None)).is_ok()
+        }
+    } }
+}

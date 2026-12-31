@@ -27,6 +27,30 @@ priv fn kind_from_tag(tag: str) -> data.AttentionGateKind {
     }
 }
 
+/// Decodes a persisted `CleanGateDoc` into an in-memory `DeferredGate`.
+priv fn deferred_from_doc(doc: redact.CleanGateDoc) -> Option<workflows.DeferredGate> {
+    let board_id = base.Id.parse<base.of.Board>(doc.board_id)?
+    let gate_ref = data.AttentionGate {
+        board: board_id
+        execution: doc.run_id.clone()
+        kind: kind_from_tag(doc.kind)
+        generation: doc.generation.clone() ?? "g1"
+        target: doc.target.clone() ?? doc.gate_id.clone()
+    }
+    .Some(workflows.DeferredGate {
+        gate: gate_ref
+        title: doc.title.clone() ?? "Trial decision"
+        summary: doc.summary.clone() ?? ""
+        status: workflows.deferred_status_from_word(doc.status)
+        created_at_ms: doc.created_at_ms
+        deadline_utc_ms: doc.deadline_utc_ms
+        resolved_at_ms: doc.resolved_at_ms
+        resolved_change_id: doc.resolved_change_id.clone()
+        receipt_id: doc.receipt_id.clone()
+        successor_id: doc.successor_id.clone()
+    })
+}
+
 /// Restores only open persisted `wf:gate:` rows from `held` into `Owner.wf.gates` on startup (Schema-2 or trial mode),
 /// skipping historical terminal gates so startup stays O(open gates).
 fn Owner.restore_gates_from_held(mut o: Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
@@ -45,27 +69,9 @@ fn Owner.restore_gates_from_held(mut o: Owner, held: Shared<std.sync.Mutex<store
         out
     }
     for doc in docs {
-        let .Some(board_id) = base.Id.parse<base.of.Board>(doc.board_id) else { continue }
-        let gate_ref = data.AttentionGate {
-            board: board_id
-            execution: doc.run_id.clone()
-            kind: kind_from_tag(doc.kind)
-            generation: doc.generation.clone() ?? "g1"
-            target: doc.target.clone() ?? doc.gate_id.clone()
+        if deferred_from_doc(doc) is .Some(deferred) {
+            o.wf.gates.insert(deferred.gate.gate_id(), deferred)
         }
-        let deferred = workflows.DeferredGate {
-            gate: gate_ref.clone()
-            title: doc.title.clone() ?? "Trial decision"
-            summary: doc.summary.clone() ?? ""
-            status: workflows.deferred_status_from_word(doc.status)
-            created_at_ms: doc.created_at_ms
-            deadline_utc_ms: doc.deadline_utc_ms
-            resolved_at_ms: doc.resolved_at_ms
-            resolved_change_id: doc.resolved_change_id.clone()
-            receipt_id: doc.receipt_id.clone()
-            successor_id: doc.successor_id.clone()
-        }
-        o.wf.gates.insert(gate_ref.gate_id(), deferred)
     }
 }
 
@@ -272,25 +278,19 @@ pub fn Owner.act_workflow(
                 fail data.Refused { why: "This board's durable workflows are paused. Rearm the board before resolving its decision gates." }
             }
             let gid = gate.gate_id()
-            let .Some(cur) = o.wf.gates.lookup(gid) else {
-                // Terminal gates are skipped on boot for O(open gates) startup; do a single O(1) point lookup
-                // on cache miss so post-crash idempotent replay with the same `change_id` still succeeds.
-                if (try Keeper.wf_inspect(o.home, "wf:gate:$gid")).ok() is .Some(.Some(text)) {
-                    if (try std.json.decode<redact.CleanGateDoc>(text)) is .Ok(doc) {
-                        let same_target = doc.board_id == gate.board.text()
-                            && doc.run_id == gate.execution
-                            && kind_from_tag(doc.kind) == gate.kind
-                            && (doc.target ?? doc.gate_id) == gate.target
-                        if same_target
-                            && workflows.deferred_status_from_word(doc.status).is_terminal()
-                            && doc.resolved_change_id == .Some(ask.change.clone())
-                            && doc.receipt_id is .Some(rcpt)
-                            && doc.successor_id is .Some(succ) {
-                            return data.Answer { made: [], notes: ["receipt:$rcpt", "successor:$succ"] }
-                        }
+            let cur: workflows.DeferredGate = match o.wf.gates.lookup(gid) {
+                .Some(found) => found
+                .None => {
+                    // Terminal gates are skipped on boot and evicted on resolution so memory stays O(open gates);
+                    // do a single O(1) point lookup on cache miss and run it through `workflows.resolve_deferred`.
+                    let .Some(text) = (try Keeper.wf_inspect(o.home, "wf:gate:$gid")).ok() ?? .None else {
+                        fail data.Refused { why: workflows.STALE_GATE_REASON, kind: .Stale }
                     }
+                    let .Ok(doc) = try std.json.decode<redact.CleanGateDoc>(text) else {
+                        fail data.Refused { why: workflows.STALE_GATE_REASON, kind: .Stale }
+                    }
+                    deferred_from_doc(doc) ?? fail data.Refused { why: workflows.STALE_GATE_REASON, kind: .Stale }
                 }
-                fail data.Refused { why: workflows.STALE_GATE_REASON, kind: .Stale }
             }
             if o.is_durable_fenced_board(cur.gate.board) {
                 fail data.Refused { why: "This board's durable workflows are paused. Rearm the board before resolving its decision gates." }
@@ -315,7 +315,7 @@ pub fn Owner.act_workflow(
                 .Won { next, receipt_id, successor_id } => {
                     let batch = gate_persist_batch(next, o.redactor, at, true)
                     if o.commit_workflows(batch, at) is .Some(why) { fail why }
-                    o.wf.gates.insert(gid.clone(), next)
+                    let _ = o.wf.gates.remove(gid)
                     o.wf.gate_receipts_emitted += 1u64
                     o.wf.gate_successors_emitted += 1u64
                     o.revision += 1
@@ -329,9 +329,10 @@ pub fn Owner.act_workflow(
 }
 
 /// Evaluates any UTC deadlines on open gates for active (unfenced) boards, transitioning expired gates first-writer-wins.
-/// Performs ZERO writes when no unfenced gate deadline has elapsed (0 idle writes).
+/// Performs ZERO writes when no unfenced gate deadline has elapsed (0 idle writes), and backs off `o.not_before` on
+/// save failure so an elapsed gate never triggers a `Poll.wait(0)` busy-spin.
 fn Owner.expire_trial_gates(mut o: Owner, at: base.Moment) needs { Rules, Saves, outside.Hashes } {
-    if !o.wf_persistence_enabled() || o.wf.gates.is_empty() { return }
+    if o.is_quiet || !o.wf_persistence_enabled() || o.wf.gates.is_empty() || o.hushed().is_some() || at.ms < o.not_before.ms { return }
     let expired: Vec<workflows.DeferredGate> = []
     for g in o.wf.gates.values_view() {
         if o.is_durable_fenced_board(g.gate.board) { continue }
@@ -348,5 +349,7 @@ fn Owner.expire_trial_gates(mut o: Owner, at: base.Moment) needs { Rules, Saves,
         o.revision += 1
         o.waits_at = .None
         o.tell_waits()
+    } else {
+        o.not_before = at.plus(base.Span.seconds(10))
     }
 }

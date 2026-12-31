@@ -571,13 +571,7 @@ fn Owner.apply_cutover_memory(
     }
     for bid in rolled_back { o.finish_rollback_memory(bid, next_owner_epoch) }
     if !rearmed.is_empty() {
-        o.wf.owner_epoch = next_owner_epoch
-        for bid in rearmed {
-            o.wf.stopped_boards.retain({ id => id != bid })
-            let drop_stale: Vec<str> = [k.clone() for (k, st) in o.wf.letters.entries() if st.board_id == bid && !o.wf.in_flight.contains(k)]
-            for k in drop_stale { let _ = o.wf.letters.remove(k) }
-        }
-        o.wf.outbox_dirty = true
+        for bid in rearmed { o.finish_rearm_memory(bid, next_owner_epoch) }
         o.tell([.Health])
     }
     o.sync_board_workflow_state(ks_cleared)

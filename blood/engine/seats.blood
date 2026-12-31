@@ -17,6 +17,8 @@ struct Begun {
     board: base.Id<base.of.Board>, seat: data.Seat
     /// Somebody asked for it: it is no rule's own start.
     is_asked: bool
+    /// True when the user explicitly pressed Start (never background/rule or agent-requested starts).
+    by_user: bool = false
     ended: Option<data.Trouble> = .None
 }
 
@@ -80,7 +82,7 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
             let is_asked: bool = asked.contains((board, seat))
             if o.holds_off(board, seat, asks, at) { continue }
             o.starts.retain({ s => s.board != board || s.seat != seat })
-            o.starts.push(Begun { board, seat, is_asked })
+            o.starts.push(Begun { board, seat, is_asked, by_user: errand.by_user })
             o.tell([.Board(board), .Health])
         }
         if chat_for(errand.command) is .Some(one) {
@@ -228,6 +230,8 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
     if command is .Crew(.Start { how: wanted, .. }) {
         // Somebody may have come since the rules looked.
         let is_asked: bool = o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked })
+        let by_user: bool = o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked && s.by_user })
+        if !by_user && o.is_durable_fenced_board(board) { return .NotNeeded }
         if was.is_some() && !wanted.replace { return if is_asked { .Asked("Somebody has that seat by now. Nothing was started.") } else { .NotNeeded } }
         if !is_asked {
             if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && m.phase.is_open()) { return .NotNeeded }

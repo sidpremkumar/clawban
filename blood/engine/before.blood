@@ -130,20 +130,25 @@ priv fn Owner.recovery_holds(o: Owner) -> Vec<data.RecoveryHoldBoard> {
     out
 }
 
+/// Rearms a persisted paused/stopped Durable board, or rotates epoch to clear an in-memory-only stop fence.
+priv fn rearm_board_or_stopped(mut board: data.Board, stopped_boards: [base.Id<base.of.Board>]) -> bool {
+    if board.rearm_durable() { return true }
+    if !(stopped_boards.any({ id => id == board.id }) && board.is_durable()) { return false }
+    if board.workflow is .Some(wf) {
+        let updated = wf.clone()
+        updated.value.epoch += 1u64
+        board.workflow = .Some(updated)
+    }
+    true
+}
+
 /// The user's word on one of them.
 priv fn do_with_before(mut boards: data.Workspace, act: data.BeforeAct, at: base.Moment, stopped_boards: [base.Id<base.of.Board>] = []) fails { data.Refused } {
     let gone: data.Refused = data.Refused { why: "That doesn't wait any more." }
     match act {
         .RearmDurable(board_id) => {
             let i: u64 = boards.boards.find_index({ b => b.value.id == board_id }) ?? fail gone
-            if !boards.boards[i].value.rearm_durable() {
-                if !(stopped_boards.any({ id => id == board_id }) && boards.boards[i].value.is_durable()) { fail gone }
-                if boards.boards[i].value.workflow is .Some(wf) {
-                    let updated = wf.clone()
-                    updated.value.epoch += 1u64
-                    boards.boards[i].value.workflow = .Some(updated)
-                }
-            }
+            if !rearm_board_or_stopped(mut boards.boards[i].value, stopped_boards) { fail gone }
             if boards.before.clone() is .Some(old) {
                 old.value.durable_boards.retain({ id => id != board_id })
                 boards.before = .Some(old)
@@ -153,16 +158,7 @@ priv fn do_with_before(mut boards: data.Workspace, act: data.BeforeAct, at: base
         .RearmAllDurable => {
             let any_rearmed: bool = false
             for i in 0..boards.boards.len() {
-                if boards.boards[i].value.rearm_durable() {
-                    any_rearmed = true
-                } else if stopped_boards.any({ id => id == boards.boards[i].value.id }) && boards.boards[i].value.is_durable() {
-                    if boards.boards[i].value.workflow is .Some(wf) {
-                        let updated = wf.clone()
-                        updated.value.epoch += 1u64
-                        boards.boards[i].value.workflow = .Some(updated)
-                    }
-                    any_rearmed = true
-                }
+                if rearm_board_or_stopped(mut boards.boards[i].value, stopped_boards) { any_rearmed = true }
             }
             if !any_rearmed { fail gone }
             if boards.before.clone() is .Some(old) {
