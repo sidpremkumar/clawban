@@ -7,11 +7,29 @@ priv fn verified_ok() -> VerificationOutcome {
 }
 
 priv fn opt_in_policy() -> data.RepoAutoMergePolicy {
-    data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true, allow_trivial: true, allow_low: true, merge_method: .Squash }
+    data.RepoAutoMergePolicy {
+        repo: "acme/lab"
+        opt_in: true
+        allow_trivial: true
+        allow_low: true
+        merge_method: .Squash
+        allowed_globs: ["docs/**", "src/ui/*.css"]
+        max_files: 5u32
+        max_loc: 100u32
+    }
 }
 
 priv fn pr_in(risk: data.AutoMergeRisk) -> AutoMergePullInput {
-    AutoMergePullInput { pr_url: "https://github.com/acme/lab/pull/42", repo: "acme/lab", pr_number: 42u64, base_sha: S4_BASE, head_sha: S4_HEAD, risk }
+    AutoMergePullInput {
+        pr_url: "https://github.com/acme/lab/pull/42"
+        repo: "acme/lab"
+        pr_number: 42u64
+        base_sha: S4_BASE
+        head_sha: S4_HEAD
+        risk
+        diff_files: [DiffFileEntry { path: "docs/guide.md", added: 8u32, removed: 2u32 }]
+        expected_target_digest: S4_DIGEST
+    }
 }
 
 test "D2 auto-merge requires opt-in, Trivial/Low risk, strict:true checks or Merge Queue, and fails closed on 403/404/missing strict/kill-switch" {
@@ -95,7 +113,94 @@ test "prepaid wf: budget reservation pauses on ProviderQuota.resets_at, resumes 
     let done = settle_budget_reservation(reservation, .Some(12_000u64), .Some(24u64))
     assert done.settled && done.final_tokens == .Some(12_000u64) && done.final_cost_cents == .Some(24u64)
 
-    // Host post-run write-scope verifier rejects out-of-scope edits.
+    // Host post-run write-scope verifier rejects out-of-scope edits, directory-prefix boundary bypasses, and traversal.
     assert verify_write_scope(["blood/workflows/gates.blood"], ["blood/workflows/"], .None).is_ok()
     assert verify_write_scope(["blood/workflows/gates.blood", "README.md"], ["blood/workflows/"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+    assert verify_write_scope(["src/ui/button.ts"], ["src/ui"], .None).is_ok()
+    assert verify_write_scope(["././src/ui//button.ts"], ["src/ui"], .None).is_ok()
+    assert verify_write_scope(["src/ui_admin/foo.ts"], ["src/ui"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+    assert verify_write_scope(["src/ui/../../secret.txt"], ["src/ui"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+    assert verify_write_scope(["../etc/passwd"], ["src/ui"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+    assert verify_write_scope(["/etc/passwd"], ["src/ui"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+    assert verify_write_scope(["src/ui"], ["src/ui/"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+}
+
+test "D2 auto-merge enforces narrow glob allowlist, file/LOC caps, sensitive paths, and exact target_digest/repo pins" {
+    let clean_ks = data.AutoMergeKillSwitch {}
+    let mq_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", merge_queue_active: true }
+
+    // 1. Out-of-allowlist file (and out-of-allowlist rename source) fails closed!
+    let out_of_scope = AutoMergePullInput { diff_files: [DiffFileEntry { path: "src/backend/api.ts", added: 2u32, removed: 1u32 }], ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, out_of_scope, verified_ok()) is .AutoMergeWithheld { code: "ERR_PATH_OUTSIDE_ALLOWLIST", .. }
+    let bad_rename = AutoMergePullInput { diff_files: [DiffFileEntry { path: "docs/moved.md", previous_path: .Some("src/core/engine.ts"), added: 1u32, removed: 0u32 }], ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, bad_rename, verified_ok()) is .AutoMergeWithheld { code: "ERR_PATH_OUTSIDE_ALLOWLIST", .. }
+    // Prefix boundary: docs_private/a.md must never match docs/**!
+    let boundary_pr = AutoMergePullInput { diff_files: [DiffFileEntry { path: "docs_private/a.md", added: 1u32, removed: 0u32 }], ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, boundary_pr, verified_ok()) is .AutoMergeWithheld { code: "ERR_PATH_OUTSIDE_ALLOWLIST", .. }
+
+    // 2. Empty allowlist and overly broad catch-all globs fail closed!
+    let no_globs = data.RepoAutoMergePolicy { allowed_globs: [], ..opt_in_policy() }
+    assert evaluate_automerge(no_globs, clean_ks, mq_prot, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_ALLOWLIST_MISSING", .. }
+    for broad in ["*", "**", "**/*"] {
+        let broad_pol = data.RepoAutoMergePolicy { allowed_globs: [broad.clone()], ..opt_in_policy() }
+        assert evaluate_automerge(broad_pol, clean_ks, mq_prot, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_ALLOWLIST_TOO_BROAD", .. }
+    }
+
+    // 3. Missing diff_files, max_files cap, and max_loc cap fail closed!
+    let no_diff = AutoMergePullInput { diff_files: [], ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, no_diff, verified_ok()) is .AutoMergeWithheld { code: "ERR_DIFF_MISSING", .. }
+    let too_many_files = AutoMergePullInput {
+        diff_files: [
+            DiffFileEntry { path: "docs/f0.md", added: 1u32, removed: 0u32 }
+            DiffFileEntry { path: "docs/f1.md", added: 1u32, removed: 0u32 }
+            DiffFileEntry { path: "docs/f2.md", added: 1u32, removed: 0u32 }
+            DiffFileEntry { path: "docs/f3.md", added: 1u32, removed: 0u32 }
+            DiffFileEntry { path: "docs/f4.md", added: 1u32, removed: 0u32 }
+            DiffFileEntry { path: "docs/f5.md", added: 1u32, removed: 0u32 }
+        ]
+        ..pr_in(.Trivial)
+    }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, too_many_files, verified_ok()) is .AutoMergeWithheld { code: "ERR_MAX_FILES_EXCEEDED", .. }
+    let too_many_loc = AutoMergePullInput {
+        diff_files: [DiffFileEntry { path: "docs/big.md", added: 80u32, removed: 25u32 }]
+        ..pr_in(.Trivial)
+    }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, too_many_loc, verified_ok()) is .AutoMergeWithheld { code: "ERR_MAX_LOC_EXCEEDED", .. }
+
+    // 4. Forbidden sensitive paths (auth, migrations, workflows, secrets, CI) ALWAYS fail closed even if inside allowed_globs!
+    let wide_ui_pol = data.RepoAutoMergePolicy {
+        allowed_globs: ["src/**", "db/**", ".github/**", "config/**", ".circleci/**", ".clawban/**", "docs/**"]
+        forbidden_globs: ["docs/billing/**"]
+        ..opt_in_policy()
+    }
+    for bad_path in [
+        "src/auth/login.ts"
+        "db/migrations/001_init.sql"
+        ".github/workflows/release.yml"
+        "config/secrets.yaml"
+        "config/.env.production"
+        ".circleci/config.yml"
+        ".clawban/hooks.json"
+        "docs/billing/stripe.md"
+    ] {
+        let sens_pr = AutoMergePullInput { diff_files: [DiffFileEntry { path: bad_path.clone(), added: 2u32, removed: 0u32 }], ..pr_in(.Trivial) }
+        assert evaluate_automerge(wide_ui_pol, clean_ks, mq_prot, sens_pr, verified_ok()) is .AutoMergeWithheld { code: "ERR_FORBIDDEN_SENSITIVE_PATH", .. }
+    }
+
+    // 5. Stale / missing verification.target_digest and mismatched repo pins fail closed!
+    let stale_ver = VerificationOutcome.Verified { target_digest: "9".repeat(64), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, pr_in(.Trivial), stale_ver) is .AutoMergeWithheld { code: "ERR_TARGET_DIGEST_MISMATCH", .. }
+    let missing_exp = AutoMergePullInput { expected_target_digest: "", ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, missing_exp, verified_ok()) is .AutoMergeWithheld { code: "ERR_TARGET_DIGEST_MISMATCH", .. }
+
+    let wrong_policy_repo = data.RepoAutoMergePolicy { repo: "acme/other", ..opt_in_policy() }
+    assert evaluate_automerge(wrong_policy_repo, clean_ks, mq_prot, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_REPO_PIN_MISMATCH", .. }
+    let wrong_prot_repo = data.BranchProtectionStatus { repo: "acme/other", branch: "main", merge_queue_active: true }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, wrong_prot_repo, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_REPO_PIN_MISMATCH", .. }
+    let wrong_url = AutoMergePullInput { pr_url: "https://github.com/acme/evil/pull/42", ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, wrong_url, verified_ok()) is .AutoMergeWithheld { code: "ERR_REPO_PIN_MISMATCH", .. }
+
+    // 6. All-zero SHAs fail closed!
+    let zero_sha_pr = AutoMergePullInput { head_sha: "0".repeat(40), ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, zero_sha_pr, verified_ok()) is .AutoMergeWithheld { code: "ERR_SHA_NOT_40HEX", .. }
 }

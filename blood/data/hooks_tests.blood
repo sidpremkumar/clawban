@@ -138,3 +138,41 @@ test "peer auth allows reading hooks from MCP server but restricts editing lifec
     assert !Call.Act(Ask { change: "c", by: .Captain { board: bid }, command: edit }).may_come_from(.Some(.Server))
 }
 
+test "verify_frozen_base_hooks normalizes repeated ./ and //, rejects .. traversal, and compares case-insensitively on APFS" {
+    let base_sha = "1".repeat(40)
+    let script_sha = "a".repeat(64)
+    let frozen = FrozenBaseHooks {
+        base_sha
+        repo_trust: .Trusted
+        hooks: .Some(LifecycleHooks {
+            ui_verify: .Some(json.keep(UiVerifyHook { command: .Some("python3 ././scripts//verify_hook.sh --strict") }))
+        })
+        pinned_scripts: [HookScriptPin { path: "scripts/verify_hook.sh", sha256: script_sha }]
+    }
+
+    // Clean unrelated change passes.
+    assert (try verify_frozen_base_hooks(frozen, ["src/app.ts"])).is_ok()
+
+    // Repeated ./, collapsed //, and APFS case variants MUST be caught!
+    for tampered in [
+        "././scripts/verify_hook.sh"
+        "scripts//verify_hook.sh"
+        "scripts/./verify_hook.sh"
+        "Scripts/Verify_Hook.sh"
+        "././Scripts//VERIFY_HOOK.SH"
+    ] {
+        let res = try verify_frozen_base_hooks(frozen, [tampered.clone()])
+        assert res is .Err(why) && why.why.contains("ERR_BRANCH_EDITED_CHECKER")
+    }
+
+    // APFS case and ./ variants on .clawban/hooks.json MUST be caught!
+    for bad_hook in ["././.clawban/hooks.json", ".CLAWBAN/Hooks.JSON", ".clawban//hooks.json"] {
+        let res = try verify_frozen_base_hooks(frozen, [bad_hook.clone()])
+        assert res is .Err(why) && why.why.contains("ERR_BASE_HOOK_MODIFIED")
+    }
+
+    // Traversal and absolute paths MUST fail closed!
+    assert (try verify_frozen_base_hooks(frozen, ["scripts/../scripts/verify_hook.sh"])) is .Err(why) && why.why.contains("ERR_HOOK_PATH_TRAVERSAL")
+    assert (try verify_frozen_base_hooks(frozen, ["/scripts/verify_hook.sh"])) is .Err(why) && why.why.contains("ERR_HOOK_PATH_INVALID")
+}
+

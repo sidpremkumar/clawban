@@ -67,14 +67,141 @@ pub struct AutoMergePullInput {
     pub risk: data.AutoMergeRisk = .Low
     pub is_draft: bool = false
     pub has_conflicts: bool = false
+    /// Complete PR diff files (including rename `previous_path`s and added/removed LOC) for D2 allowlist/cap/sensitive checks.
+    pub diff_files: Vec<DiffFileEntry> = []
+    /// Exact 64-hex `target_digest(target)` of the current PR target; must match `VerificationOutcome.Verified.target_digest`.
+    pub expected_target_digest: str = ""
+}
+
+/// Normalizes a repo-relative path strictly fail-closed: rejects leading `/`, `..` segments, NUL, and backslashes,
+/// strips repeated `./`, and collapses `//`.
+priv fn normalize_rel_path(raw: str) -> Result<str, str> {
+    let s = raw.trim()
+    if s.is_empty() { return .Ok("") }
+    if s.contains("\0") || s.contains("\\") {
+        return .Err("invalid path character in '$raw'")
+    }
+    if s.starts_with("/") {
+        return .Err("absolute path '$raw' is not allowed")
+    }
+    let segs: Vec<str> = []
+    for part in s.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            return .Err("path traversal '..' in '$raw' is not allowed")
+        }
+        segs.push(part.clone())
+    }
+    .Ok(std.text.join(segs, "/"))
+}
+
+/// Matches a single path segment against a glob segment containing `*` and `?` (case-insensitive for safety).
+priv fn match_glob_segment(pat: str, text: str) -> bool {
+    let p = std.bytes.of_str(std.text.lower(pat))
+    let t = std.bytes.of_str(std.text.lower(text))
+    let (pi, ti): (u64, u64) = (0, 0)
+    let star_pi: Option<u64> = .None
+    let star_ti: u64 = 0
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1
+            ti += 1
+        } else if pi < p.len() && p[pi] == '*' {
+            star_pi = .Some(pi)
+            star_ti = ti
+            pi += 1
+        } else if star_pi is .Some(sp) {
+            pi = sp + 1
+            star_ti += 1
+            ti = star_ti
+        } else {
+            return false
+        }
+    }
+    while pi < p.len() && p[pi] == '*' { pi += 1 }
+    pi == p.len()
+}
+
+/// Matches normalized path segments against normalized glob segments (`**` matches zero or more whole segments).
+priv fn match_glob_segments(p_segs: [str], p_idx: u64, t_segs: [str], t_idx: u64) -> bool {
+    if p_idx == p_segs.len() { return t_idx == t_segs.len() }
+    if p_segs[p_idx] == "**" {
+        if match_glob_segments(p_segs, p_idx + 1, t_segs, t_idx) { return true }
+        if t_idx < t_segs.len() {
+            return match_glob_segments(p_segs, p_idx, t_segs, t_idx + 1)
+        }
+        return false
+    }
+    if t_idx == t_segs.len() { return false }
+    if !match_glob_segment(p_segs[p_idx], t_segs[t_idx]) { return false }
+    match_glob_segments(p_segs, p_idx + 1, t_segs, t_idx + 1)
+}
+
+/// Matches a normalized repo-relative path against a normalized glob pattern with strict directory boundaries.
+priv fn glob_matches_path(glob_norm: str, path_norm: str) -> bool {
+    if glob_norm.is_empty() || path_norm.is_empty() { return false }
+    let p_segs: Vec<str> = [s.clone() for s in glob_norm.split("/") if !s.is_empty()]
+    let t_segs: Vec<str> = [s.clone() for s in path_norm.split("/") if !s.is_empty()]
+    if p_segs.is_empty() || t_segs.is_empty() { return false }
+    match_glob_segments(p_segs, 0, t_segs, 0)
+}
+
+/// Returns true when a glob pattern is overly broad (matches all files, e.g. `*`, `**`, `**/*`).
+priv fn is_catchall_glob(glob_norm: str) -> bool {
+    if glob_norm.is_empty() { return true }
+    let segs: Vec<str> = [s.clone() for s in glob_norm.split("/") if !s.is_empty()]
+    if segs.is_empty() { return true }
+    segs.all({ s => s == "*" || s == "**" })
+}
+
+/// Built-in D2 forbidden sensitive-path detector (auth, migrations, workflows, secrets, CI, hooks).
+pub fn is_sensitive_automerge_path(path_norm: str) -> bool {
+    let lo = std.text.lower(path_norm)
+    if lo.is_empty() { return true }
+    if lo == ".clawban" || lo.starts_with(".clawban/")
+        || lo.starts_with(".github/workflows/") || lo.starts_with(".github/actions/")
+        || lo == ".github/codeowners" || lo == "codeowners" || lo == "docs/codeowners"
+        || lo.starts_with(".circleci/") || lo.starts_with(".buildkite/")
+        || lo == ".gitlab-ci.yml" || lo == ".gitlab-ci.yaml"
+        || lo == ".travis.yml" || lo == "azure-pipelines.yml" || lo == "azure-pipelines.yaml"
+        || lo == "jenkinsfile" || lo.ends_with("/jenkinsfile") {
+        return true
+    }
+    let segs: Vec<str> = [s.clone() for s in lo.split("/") if !s.is_empty()]
+    for seg in segs {
+        if seg == "workflows" || seg == "ci" || seg == ".ci" || seg == "auth" || seg == "oauth"
+            || seg == "authn" || seg == "authz" || seg == "rbac" || seg == "jwt" || seg == "oidc"
+            || seg == "saml" || seg == "security" || seg == "secrets" || seg == "secret"
+            || seg == "credentials" || seg == "migrations" || seg == "migration" || seg == "migrate"
+            || seg == "alembic" || seg == "flyway" || seg == "liquibase" {
+            return true
+        }
+        if seg.contains("auth") || seg.contains("secret") || seg.contains("credential")
+            || seg.contains("migration") || seg.contains("entitlement")
+            || seg.starts_with(".env") || seg.starts_with("id_rsa") || seg.starts_with("id_ed25519")
+            || seg.contains("private_key") || seg.contains("private-key")
+            || seg.ends_with(".pem") || seg.ends_with(".key") || seg.ends_with(".p12")
+            || seg.ends_with(".pfx") || seg.ends_with(".jks") || seg.ends_with(".keystore") {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns true iff `raw` is a non-zero 40-hex commit SHA.
+priv fn is_real_full_sha(raw: str) -> bool {
+    is_full_sha(raw) && std.text.lower(raw) != "0".repeat(40)
 }
 
 /// Evaluates D2 opt-in Trivial/Low auto-merge strictly fail-closed.
 /// Requires:
 /// - Persisted kill-switch NOT tripped
-/// - Explicit per-repo opt-in (`policy.opt_in == true`, strictly default OFF)
+/// - Explicit per-repo opt-in (`policy.opt_in == true`, strictly default OFF) and exact repo ID pin match
 /// - Risk in `{Trivial, Low}` allowed by `policy` (never Medium/High/Sensitive)
-/// - Exact 40-hex `base_sha` & `head_sha`, non-draft, no conflicts, and `.Verified` verification outcome
+/// - Exact non-zero 40-hex `base_sha` & `head_sha`, non-draft, no conflicts
+/// - `.Verified` outcome whose 64-hex `target_digest` exactly matches `pr.expected_target_digest` (rejects stale `.Verified`)
+/// - Non-empty binding narrow `policy.allowed_globs` (no catch-all `*`/`**`), non-zero `max_files` & `max_loc`
+/// - Non-empty `pr.diff_files` within `max_files` & `max_loc`, zero forbidden sensitive paths, and 100% inside `allowed_globs`
 /// - Verified classic protection `strict: true` (non-empty checks) OR Rulesets `strict: true` (non-empty checks) OR active Merge Queue
 pub fn evaluate_automerge(
     policy: data.RepoAutoMergePolicy
@@ -96,6 +223,30 @@ pub fn evaluate_automerge(
             reason: "Auto-merge withheld: repository '${policy.repo}' has not opted in (default OFF)."
         }
     }
+    let clean_policy_repo = policy.repo.trim()
+    let clean_pr_repo = pr.repo.trim()
+    let clean_prot_repo = protection.repo.trim()
+    if clean_policy_repo.is_empty() || clean_pr_repo.is_empty() || !std.text.eq_ignore_ascii_case(clean_policy_repo, clean_pr_repo) {
+        return .AutoMergeWithheld {
+            code: "ERR_REPO_PIN_MISMATCH"
+            reason: "Auto-merge withheld: PR repo '$clean_pr_repo' does not match policy repo '$clean_policy_repo'."
+        }
+    }
+    if !clean_prot_repo.is_empty() && !std.text.eq_ignore_ascii_case(clean_prot_repo, clean_pr_repo) {
+        return .AutoMergeWithheld {
+            code: "ERR_REPO_PIN_MISMATCH"
+            reason: "Auto-merge withheld: branch protection repo '$clean_prot_repo' does not match PR repo '$clean_pr_repo'."
+        }
+    }
+    if !pr.pr_url.trim().is_empty() {
+        let lo_url = std.text.lower(pr.pr_url.trim())
+        if lo_url.contains("github.com/") && !lo_url.contains("github.com/${std.text.lower(clean_pr_repo)}/pull/${pr.pr_number}") {
+            return .AutoMergeWithheld {
+                code: "ERR_REPO_PIN_MISMATCH"
+                reason: "Auto-merge withheld: PR URL '${pr.pr_url}' does not match pinned repo '$clean_pr_repo'#${pr.pr_number}."
+            }
+        }
+    }
     let risk_allowed = match pr.risk {
         .Trivial => policy.allow_trivial
         .Low => policy.allow_low
@@ -113,16 +264,108 @@ pub fn evaluate_automerge(
     if pr.has_conflicts {
         return .AutoMergeWithheld { code: "ERR_PR_CONFLICTS", reason: "Auto-merge withheld: PR has merge conflicts." }
     }
-    if !is_full_sha(pr.base_sha) || !is_full_sha(pr.head_sha) {
-        return .AutoMergeWithheld { code: "ERR_SHA_NOT_40HEX", reason: "Auto-merge withheld: full 40-hex base_sha and head_sha required." }
+    if !is_real_full_sha(pr.base_sha) || !is_real_full_sha(pr.head_sha) {
+        return .AutoMergeWithheld { code: "ERR_SHA_NOT_40HEX", reason: "Auto-merge withheld: full non-zero 40-hex base_sha and head_sha required." }
     }
-    if !(verification is .Verified { .. }) {
+    let .Verified { target_digest: got_digest, .. } = verification else {
         let why = match verification {
             .CaptureRecipeMissing { reason, .. } => reason.clone()
             .Blocked { reason, .. } => reason.clone()
             .Verified { .. } => ""
         }
         return .AutoMergeWithheld { code: "ERR_NOT_VERIFIED", reason: "Auto-merge withheld: verification incomplete ($why)." }
+    }
+    if !data.is_hex_64(got_digest) || !data.is_hex_64(pr.expected_target_digest) || !std.text.eq_ignore_ascii_case(got_digest, pr.expected_target_digest) {
+        return .AutoMergeWithheld {
+            code: "ERR_TARGET_DIGEST_MISMATCH"
+            reason: "Auto-merge withheld: verification target_digest is missing or stale and does not match the frozen PR target."
+        }
+    }
+    if policy.max_files == 0u32 || policy.max_loc == 0u32 {
+        return .AutoMergeWithheld {
+            code: "ERR_POLICY_BOUNDS_MISSING"
+            reason: "Auto-merge withheld: policy requires positive max_files and max_loc bounds."
+        }
+    }
+    if policy.allowed_globs.is_empty() {
+        return .AutoMergeWithheld {
+            code: "ERR_ALLOWLIST_MISSING"
+            reason: "Auto-merge withheld: policy requires a binding narrow allowed_globs allowlist."
+        }
+    }
+    let norm_allowed: Vec<str> = []
+    for raw_g in policy.allowed_globs {
+        let .Ok(ng) = normalize_rel_path(raw_g) else {
+            return .AutoMergeWithheld {
+                code: "ERR_ALLOWLIST_INVALID"
+                reason: "Auto-merge withheld: invalid glob '$raw_g' in policy allowed_globs."
+            }
+        }
+        if is_catchall_glob(ng) {
+            return .AutoMergeWithheld {
+                code: "ERR_ALLOWLIST_TOO_BROAD"
+                reason: "Auto-merge withheld: overly broad catch-all glob '$raw_g' is forbidden in D2 allowed_globs."
+            }
+        }
+        norm_allowed.push(ng)
+    }
+    let norm_forbidden: Vec<str> = []
+    for raw_f in policy.forbidden_globs {
+        if normalize_rel_path(raw_f) is .Ok(nf) && !nf.is_empty() {
+            norm_forbidden.push(nf)
+        }
+    }
+    if pr.diff_files.is_empty() {
+        return .AutoMergeWithheld {
+            code: "ERR_DIFF_MISSING"
+            reason: "Auto-merge withheld: PR diff file list is missing; cannot verify allowlist, sensitive paths, or LOC/file caps."
+        }
+    }
+    if pr.diff_files.len() > policy.max_files.to_u64() {
+        return .AutoMergeWithheld {
+            code: "ERR_MAX_FILES_EXCEEDED"
+            reason: "Auto-merge withheld: PR touches ${pr.diff_files.len()} files, exceeding policy max_files cap (${policy.max_files})."
+        }
+    }
+    let total_loc: u64 = 0u64
+    for f in pr.diff_files {
+        total_loc += f.added.to_u64() + f.removed.to_u64()
+        let paths_to_check: Vec<str> = [f.path.clone()]
+        if f.previous_path is .Some(prev) && !prev.trim().is_empty() {
+            paths_to_check.push(prev.clone())
+        }
+        for raw_p in paths_to_check {
+            let .Ok(np) = normalize_rel_path(raw_p) else {
+                return .AutoMergeWithheld {
+                    code: "ERR_INVALID_DIFF_PATH"
+                    reason: "Auto-merge withheld: invalid or traversal path '$raw_p' in PR diff."
+                }
+            }
+            if np.is_empty() {
+                return .AutoMergeWithheld {
+                    code: "ERR_INVALID_DIFF_PATH"
+                    reason: "Auto-merge withheld: empty path in PR diff."
+                }
+            }
+            if is_sensitive_automerge_path(np) || norm_forbidden.any({ fg => glob_matches_path(fg, np) }) {
+                return .AutoMergeWithheld {
+                    code: "ERR_FORBIDDEN_SENSITIVE_PATH"
+                    reason: "Auto-merge withheld: PR touches forbidden sensitive path '$np'."
+                }
+            }
+            if !norm_allowed.any({ ag => glob_matches_path(ag, np) }) {
+                return .AutoMergeWithheld {
+                    code: "ERR_PATH_OUTSIDE_ALLOWLIST"
+                    reason: "Auto-merge withheld: path '$np' is outside D2 policy allowed_globs."
+                }
+            }
+        }
+    }
+    if total_loc > policy.max_loc.to_u64() {
+        return .AutoMergeWithheld {
+            code: "ERR_MAX_LOC_EXCEEDED"
+            reason: "Auto-merge withheld: PR changes $total_loc LOC, exceeding policy max_loc cap (${policy.max_loc})."
+        }
     }
     if protection.error is .Some(err) {
         return .AutoMergeWithheld {
@@ -317,8 +560,8 @@ pub fn settle_budget_reservation(
     }
 }
 
-/// Post-run host `git diff` write-scope verifier: rejects any file changed outside `allowed_prefixes`
-/// or touching frozen base hooks / checker scripts before push or PR creation.
+/// Post-run host `git diff` write-scope verifier: rejects any file changed outside `allowed_prefixes`,
+/// containing `..` traversal or leading `/`, or touching frozen base hooks / checker scripts before push or PR creation.
 pub fn verify_write_scope(
     changed_paths: [str]
     allowed_prefixes: [str]
@@ -329,13 +572,37 @@ pub fn verify_write_scope(
             return .Err(why.why)
         }
     }
-    if allowed_prefixes.is_empty() { return .Ok(()) }
+    let norm_paths: Vec<str> = []
     for raw in changed_paths {
-        let p = raw.trim().strip_prefix("./") ?? raw.trim()
-        if p.is_empty() { continue }
-        let ok = allowed_prefixes.any({ pref =>
-            let clean_pref = pref.trim().strip_prefix("./") ?? pref.trim()
-            !clean_pref.is_empty() && (p == clean_pref || p.starts_with(clean_pref))
+        let p = match normalize_rel_path(raw) {
+            .Ok(clean) => clean
+            .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: $why.")
+        }
+        if !p.is_empty() { norm_paths.push(p) }
+    }
+    if allowed_prefixes.is_empty() { return .Ok(()) }
+    let norm_prefixes: Vec<(str, bool)> = []
+    for raw_pref in allowed_prefixes {
+        let want_dir = raw_pref.trim().ends_with("/")
+        let clean_pref = match normalize_rel_path(raw_pref) {
+            .Ok(clean) => clean
+            .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: invalid allowed prefix ($why).")
+        }
+        if !clean_pref.is_empty() {
+            norm_prefixes.push((clean_pref, want_dir))
+        }
+    }
+    if norm_prefixes.is_empty() {
+        return .Err("ERR_WRITE_SCOPE_VIOLATION: allowed write scope prefixes are empty after normalization.")
+    }
+    for p in norm_paths {
+        let ok = norm_prefixes.any({ entry =>
+            let (clean_pref, want_dir) = entry
+            if want_dir {
+                p.starts_with("$clean_pref/")
+            } else {
+                p == clean_pref || p.starts_with("$clean_pref/")
+            }
         })
         if !ok {
             return .Err("ERR_WRITE_SCOPE_VIOLATION: path '$p' is outside allowed write scopes.")

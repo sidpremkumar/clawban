@@ -272,11 +272,27 @@ priv fn sbpl_escape(path: str) -> str {
     path.replace("\\", "\\\\").replace("\"", "\\\"")
 }
 
+/// Returns `raw` plus its macOS `/tmp` <-> `/private/tmp` and `/var` <-> `/private/var` symlink mirrors.
+priv fn macos_path_mirrors(raw: str) -> Vec<str> {
+    let clean = raw.trim().clone()
+    while clean.len() > 1 && clean.ends_with("/") {
+        clean = clean[..clean.len() - 1].clone()
+    }
+    if clean.is_empty() || !clean.starts_with("/") { return [] }
+    let out: Vec<str> = [clean.clone()]
+    if clean == "/tmp" || clean.starts_with("/tmp/") || clean == "/var" || clean.starts_with("/var/") {
+        out.push("/private$clean")
+    } else if clean == "/private/tmp" || clean.starts_with("/private/tmp/") || clean == "/private/var" || clean.starts_with("/private/var/") {
+        out.push(clean["/private".len()..].clone())
+    }
+    out
+}
+
 /// Builds a strict macOS Seatbelt (`sandbox-exec`) SBPL profile for zero-tool isolated read-only / verification runs:
 /// - Denies ALL network egress `(deny network*)`.
-/// - Denies ALL file writes outside `temp_out_dir` (and `/dev/null`).
+/// - Denies ALL file writes outside `temp_out_dir` (and `/dev/null`), including macOS `/tmp` <-> `/private/tmp` and `/var` <-> `/private/var` mirrors.
 /// - Denies reads of `~/.ssh`, `~/.aws`, `~/.clawban/secrets.json`, `~/Library/Application Support/Clawban`,
-///   and every sibling board worktree in `denied_worktrees`.
+///   and every sibling board worktree in `denied_worktrees` (including symlink mirrors).
 pub fn seatbelt_read_only_profile(
     temp_out_dir: str
     home: str
@@ -289,28 +305,21 @@ pub fn seatbelt_read_only_profile(
         "(deny file-write*)"
         "(allow file-write* (literal \"/dev/null\"))"
     ]
-    let out_clean = temp_out_dir.trim()
-    if !out_clean.is_empty() && out_clean.starts_with("/") {
-        lines.push("(allow file-write* (subpath \"${sbpl_escape(out_clean)}\"))")
-        if out_clean.starts_with("/tmp/") {
-            lines.push("(allow file-write* (subpath \"${sbpl_escape("/private$out_clean")}\"))")
+    for p in macos_path_mirrors(temp_out_dir) {
+        if p != "/" {
+            lines.push("(allow file-write* (subpath \"${sbpl_escape(p)}\"))")
         }
     }
-    let home_clean = home.trim()
-    if !home_clean.is_empty() && home_clean.starts_with("/") {
+    for home_mirror in macos_path_mirrors(home) {
+        if home_mirror == "/" { continue }
         for rel in [".ssh", ".aws", ".clawban/secrets.json", "Library/Application Support/Clawban"] {
-            lines.push("(deny file-read* (subpath \"${sbpl_escape("$home_clean/$rel")}\"))")
-            if home_clean.starts_with("/tmp/") {
-                lines.push("(deny file-read* (subpath \"${sbpl_escape("/private$home_clean/$rel")}\"))")
-            }
+            lines.push("(deny file-read* (subpath \"${sbpl_escape("$home_mirror/$rel")}\"))")
         }
     }
     for wt in denied_worktrees {
-        let clean = wt.trim()
-        if !clean.is_empty() && clean.starts_with("/") {
-            lines.push("(deny file-read* (subpath \"${sbpl_escape(clean)}\"))")
-            if clean.starts_with("/tmp/") {
-                lines.push("(deny file-read* (subpath \"${sbpl_escape("/private$clean")}\"))")
+        for wt_mirror in macos_path_mirrors(wt) {
+            if wt_mirror != "/" {
+                lines.push("(deny file-read* (subpath \"${sbpl_escape(wt_mirror)}\"))")
             }
         }
     }

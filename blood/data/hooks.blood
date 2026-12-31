@@ -433,30 +433,53 @@ pub struct HookScriptPin {
     pub sha256: str
 }
 
+/// Normalizes a repo-relative hook/diff path strictly fail-closed:
+/// strips repeated `./`, collapses `//`, rejects `..` traversal, leading `/`, `\`, and NUL.
+priv fn normalize_hook_path(raw: str) -> str fails { Refused } {
+    let s = raw.trim()
+    if s.is_empty() { return "" }
+    if s.contains("\0") || s.contains("\\") {
+        fail hook_refused("ERR_HOOK_PATH_INVALID: path '$raw' contains forbidden characters.")
+    }
+    if s.starts_with("/") {
+        fail hook_refused("ERR_HOOK_PATH_INVALID: absolute path '$raw' is not allowed.")
+    }
+    let segs: Vec<str> = []
+    for part in s.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            fail hook_refused("ERR_HOOK_PATH_TRAVERSAL: path '$raw' contains '..' traversal segment.")
+        }
+        segs.push(part.clone())
+    }
+    std.text.join(segs, "/")
+}
+
 /// Normalizes a repo-relative script path referenced in `ui_verify.command` (rejecting traversal/absolute escapes).
 priv fn clean_script_token(tok: str) -> Option<str> {
     let t = tok.trim()
     if t.is_empty() || t.starts_with("-") || t.starts_with("http://") || t.starts_with("https://") { return .None }
-    let stripped = t.strip_prefix("./") ?? t
-    if stripped.is_empty() || stripped.starts_with("/") || stripped.contains("..") || stripped.contains("\0") { return .None }
-    let looks_like_script = stripped.contains("/")
-        || stripped.ends_with(".sh")
-        || stripped.ends_with(".py")
-        || stripped.ends_with(".js")
-        || stripped.ends_with(".mjs")
-        || stripped.ends_with(".cjs")
-        || stripped.ends_with(".ts")
-        || stripped.ends_with(".rb")
-        || stripped.ends_with(".pl")
-        || stripped.ends_with(".blood")
-    if looks_like_script { .Some(stripped.clone()) } else { .None }
+    let .Ok(stripped) = try normalize_hook_path(t) else { return .None }
+    if stripped.is_empty() { return .None }
+    let lo = std.text.lower(stripped)
+    let looks_like_script = lo.contains("/")
+        || lo.ends_with(".sh")
+        || lo.ends_with(".py")
+        || lo.ends_with(".js")
+        || lo.ends_with(".mjs")
+        || lo.ends_with(".cjs")
+        || lo.ends_with(".ts")
+        || lo.ends_with(".rb")
+        || lo.ends_with(".pl")
+        || lo.ends_with(".blood")
+    if looks_like_script { .Some(stripped) } else { .None }
 }
 
 /// Extracts all repo-relative checker script paths referenced by a declarative `ui_verify.command`.
 pub fn extract_hook_script_paths(command: str) -> Vec<str> {
     let out: Vec<str> = []
     for raw in command.split(" ") {
-        if clean_script_token(raw) is .Some(rel) && !out.contains(rel) {
+        if clean_script_token(raw) is .Some(rel) && !out.any({ existing => std.text.eq_ignore_ascii_case(existing, rel) }) {
             out.push(rel)
         }
     }
@@ -464,28 +487,39 @@ pub fn extract_hook_script_paths(command: str) -> Vec<str> {
 }
 
 /// Fails closed when a PR diff edits `.clawban/hooks.json` or any checker script called by a frozen base hook.
+/// Normalizes repeated `./`, collapses `//`, rejects `..` / leading `/`, and compares case-insensitively (macOS APFS).
 pub fn verify_frozen_base_hooks(frozen: FrozenBaseHooks, changed_paths: [str]) fails { Refused } {
     if !is_hex_40(frozen.base_sha) {
         fail hook_refused("ERR_BASE_HOOKS_UNFROZEN: base_sha must be a full 40-hex commit SHA.")
     }
-    let norm_changed: Vec<str> = [p.trim().strip_prefix("./") ?? p.trim() for p in changed_paths if !p.trim().is_empty()]
-    for p in norm_changed {
-        if p == ".clawban/hooks.json" {
+    let norm_changed_lower: Vec<str> = []
+    for raw in changed_paths {
+        let norm = normalize_hook_path(raw)?
+        if !norm.is_empty() {
+            norm_changed_lower.push(std.text.lower(norm))
+        }
+    }
+    for p in norm_changed_lower {
+        if p == ".clawban/hooks.json" || p == ".clawban" {
             fail hook_refused("ERR_BASE_HOOK_MODIFIED: candidate branch modifies .clawban/hooks.json; base-commit policy is frozen and requires user approval.")
         }
     }
+    let norm_pins: Vec<(str, str)> = []
     for pin in frozen.pinned_scripts {
-        let rel = pin.path.trim().strip_prefix("./") ?? pin.path.trim()
-        if norm_changed.contains(rel) {
+        let rel = normalize_hook_path(pin.path)?
+        let rel_lo = std.text.lower(rel)
+        if !rel_lo.is_empty() && norm_changed_lower.contains(rel_lo) {
             fail hook_refused("ERR_BRANCH_EDITED_CHECKER: candidate branch edits hook checker script '$rel'; unchanged hooks cannot run branch-modified scripts.")
         }
+        norm_pins.push((rel_lo, pin.sha256.clone()))
     }
     if frozen.hooks is .Some(h) && h.ui_verify is .Some(u) && u.value.command is .Some(cmd) {
         for rel in extract_hook_script_paths(cmd) {
-            if norm_changed.contains(rel) {
+            let rel_lo = std.text.lower(rel)
+            if norm_changed_lower.contains(rel_lo) {
                 fail hook_refused("ERR_BRANCH_EDITED_CHECKER: candidate branch edits hook checker script '$rel'; unchanged hooks cannot run branch-modified scripts.")
             }
-            if !frozen.pinned_scripts.any({ p => (p.path.trim().strip_prefix("./") ?? p.path.trim()) == rel && is_hex_64(p.sha256) }) {
+            if !norm_pins.any({ entry => entry.0 == rel_lo && is_hex_64(entry.1) }) {
                 fail hook_refused("ERR_UNPINNED_CHECKER_SCRIPT: hook checker script '$rel' is not pinned at base commit ${frozen.base_sha}.")
             }
         }

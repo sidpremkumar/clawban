@@ -290,10 +290,15 @@ test "S4 boot-restore reloads kill-switch, merge intents, budget reservations, a
             assert o1.workshop.ops[0].applied
 
             // 3. Persist merge intent, budget reservation, and tripped kill-switch.
-            o1.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true })
-            let ok_ver = workflows.VerificationOutcome.Verified { target_digest: "a".repeat(64), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
+            let target_dig = "a".repeat(64)
+            o1.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true, allowed_globs: ["docs/**"], max_files: 5u32, max_loc: 100u32 })
+            let ok_ver = workflows.VerificationOutcome.Verified { target_digest: target_dig.clone(), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
             let strict_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 404u16, ruleset_status: 200u16, ruleset_strict: true, ruleset_required_checks: ["ci"] }
-            let pr_in = workflows.AutoMergePullInput { pr_url: pr_url.clone(), repo: "acme/lab", pr_number: 77u64, base_sha: base_sha.clone(), head_sha: head_sha.clone(), risk: .Trivial }
+            let pr_in = workflows.AutoMergePullInput {
+                pr_url: pr_url.clone(), repo: "acme/lab", pr_number: 77u64, base_sha: base_sha.clone(), head_sha: head_sha.clone(), risk: .Trivial
+                diff_files: [workflows.DiffFileEntry { path: "docs/boot.md", added: 4u32, removed: 1u32 }]
+                expected_target_digest: target_dig.clone()
+            }
             let (_, i_opt) = o1.prepare_d2_automerge(b1, pr_in, ok_ver, strict_prot, AT)
             let .Some(intent) = i_opt else { assert false; return }
             intent_id = intent.intent_id
@@ -325,18 +330,34 @@ test "S4 boot-restore reloads kill-switch, merge intents, budget reservations, a
             // Reconnecting op with same op_id but MISMATCHED digest fails closed!
             let reconnect_tampered = data.WorkshopOpRecord {
                 op_id: "restart-1", board_id: b1, repo: "/tmp/boot", capsule_id: "cap-boot"
-                base_ref: base_sha, head_ref: head_sha, check_digest
+                base_ref: base_sha.clone(), head_ref: head_sha.clone(), check_digest: check_digest.clone()
                 mission_id: .Some(mid), stage: "S1", ac_id: "AC-1", status: .Completed, applied: false
                 request_digest: "f".repeat(64)
             }
             let _ = o2.workshop.on_call(.Heartbeat { pid: 6002, worlds: [], ops: [reconnect_tampered] })
             assert o2.workshop.ops[0].error.contains("ERR_OP_DIGEST_MISMATCH")
+            assert o2.workshop.ops[0].request_digest == expected_digest
+
+            // Reconnecting op with same op_id and EMPTY request_digest (missing digest after restart) MUST also fail closed!
+            let reconnect_empty_digest = data.WorkshopOpRecord {
+                op_id: "restart-1", board_id: b1, repo: "/tmp/boot", capsule_id: "cap-other"
+                base_ref: base_sha, head_ref: "9".repeat(40), check_digest
+                mission_id: .Some(mid), stage: "S1", ac_id: "AC-1", status: .Completed, applied: false
+                request_digest: ""
+            }
+            o2.workshop.push_op(reconnect_empty_digest, true)
+            assert o2.workshop.ops[0].error.contains("ERR_OP_DIGEST_MISMATCH")
+            assert o2.workshop.ops[0].request_digest == expected_digest
 
             // Tripped kill-switch restored from disk continues to withhold D2 auto-merge!
-            o2.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true })
+            o2.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true, allowed_globs: ["docs/**"], max_files: 5u32, max_loc: 100u32 })
             let ok_ver = workflows.VerificationOutcome.Verified { target_digest: "a".repeat(64), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
             let strict_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 404u16, ruleset_status: 200u16, ruleset_strict: true, ruleset_required_checks: ["ci"] }
-            let pr_next = workflows.AutoMergePullInput { pr_url: "https://github.com/acme/lab/pull/79", repo: "acme/lab", pr_number: 79u64, base_sha: "1".repeat(40), head_sha: "3".repeat(40), risk: .Trivial }
+            let pr_next = workflows.AutoMergePullInput {
+                pr_url: "https://github.com/acme/lab/pull/79", repo: "acme/lab", pr_number: 79u64, base_sha: "1".repeat(40), head_sha: "3".repeat(40), risk: .Trivial
+                diff_files: [workflows.DiffFileEntry { path: "docs/boot.md", added: 2u32, removed: 0u32 }]
+                expected_target_digest: "a".repeat(64)
+            }
             let (d_ks, _) = o2.prepare_d2_automerge(b1, pr_next, ok_ver, strict_prot, AT.plus(base.Span.seconds(40)))
             assert d_ks is .AutoMergeWithheld { code: "ERR_KILL_SWITCH_TRIPPED", .. }
         }
@@ -431,6 +452,177 @@ test "CaptureNativeProof records host-verified media with motion_video_path, cle
             assert d2_on.answers[0].is_ok()
             let chair_on = o.deckhand_chair(c1, hand_id, AT)?
             assert chair_on is .Free { launch, .. } && launch.isolation == .AutonomousWriter && !launch.t3_sandbox_verified
+        }
+    }
+}
+
+test "verify_linked_pr rejects tampered/symlinked ev.checkpoints and empty host_root, and capture_native_proof rejects zero SHAs and missing required motion video" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-d3-hardening")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+
+        let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 105, lo: 1 } }
+        let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 105, lo: 2 } }
+        let c_no_pr = base.Id<base.of.Card> { uuid: std.Uuid { hi: 105, lo: 3 } }
+        let col1 = base.Id<base.of.Column> { uuid: std.Uuid { hi: 105, lo: 4 } }
+        let pr_url = "https://github.com/acme/ui/pull/88"
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board {
+                created_at: AT, id: b1, name: "D3Hardening", sort_order: json.Order { value: 1.0 }
+                columns: [json.keep(data.Column { id: col1, name: "Review", role: .Review })]
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active }))
+            })]
+            cards: [
+                json.keep(data.Card {
+                    id: c1, board_id: b1, column_id: col1, title: "Motion PR", created_at: AT, updated_at: AT, sort_order: json.Order { value: 1.0 }
+                    agent: .Some(json.keep(data.Agent {
+                        thread_id: base.TextId<base.of.Thread> { text: "t-88" }, runtime: .Some(.T3), status: .Completed, started_at: AT
+                        pull_requests: [json.keep(data.PullRequest { url: pr_url.clone(), number: 88u64, state: .Some(.Open) })]
+                    }))
+                })
+                json.keep(data.Card {
+                    id: c_no_pr, board_id: b1, column_id: col1, title: "No PR", created_at: AT, updated_at: AT, sort_order: json.Order { value: 2.0 }
+                })
+            ]
+        }
+        let before_src = dir.join("before.png")?
+        let after_src = dir.join("after.png")?
+        let motion_src = dir.join("motion.mp4")?
+        std.sys.Fs.write(before_src, minimal_png(11u8))?
+        std.sys.Fs.write(after_src, minimal_png(12u8))?
+        std.sys.Fs.write(motion_src, minimal_mp4(13u8))?
+
+        // 1. capture_paired_native_proof refuses all-zero SHAs.
+        let zero_req = NativeProofCaptureReq { capture_root: dir.join("cap")?, bundle_id: "b-zero", base_sha: "0".repeat(40), head_sha: V_HEAD, before_src: before_src.clone(), after_src: after_src.clone() }
+        assert (try capture_paired_native_proof(zero_req)) is .Err(why) && why.why.contains("ERR_SHA_NOT_40HEX")
+
+        provide { InStore(place, held), OnThisMac } {
+            let o = Owner.start("eng-s4-d3", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
+
+            // 2. capture_native_proof refuses cards without linked PR SHAs or with all-zero SHAs (never falls back to 0000...0000!).
+            assert (try o.capture_native_proof(NativeProofCardReq { card: c_no_pr, before_path: before_src.clone(), after_path: after_src.clone() }, .User, AT)) is .Err(why) && why.why.contains("ERR_SHA_NOT_40HEX")
+            o.seen.pulls = [data.Pull { url: pr_url.clone(), number: 88u64, title: "Motion PR", state: .Open, checks: .Passing, review: .None, base_sha: .Some("0".repeat(40)), head: .Some(V_HEAD) }]
+            assert (try o.capture_native_proof(NativeProofCardReq { card: c1, before_path: before_src.clone(), after_path: after_src.clone() }, .User, AT)) is .Err(why) && why.why.contains("ERR_SHA_NOT_40HEX")
+
+            // 3. On a motion-affecting PR, capture_native_proof refuses missing motion video and MUST NOT clear CaptureRecipeMissing!
+            o.seen.pulls = [data.Pull { url: pr_url.clone(), number: 88u64, title: "Motion PR", state: .Open, checks: .Passing, review: .None, base_sha: .Some(V_BASE), head: .Some(V_HEAD) }]
+            let target = workflows.VerificationTarget {
+                repo_id: "acme/ui", pr_number: 88u64, base_sha: V_BASE, head_sha: V_HEAD
+                diff_files: [workflows.DiffFileEntry { path: "src/Modal.tsx", patch_has_motion: true }]
+                has_capture_recipe: false
+            }
+            let base_ev = workflows.VerificationEvidence { observed_repo_id: "acme/ui", observed_pr_number: 88u64, observed_base_sha: V_BASE, observed_head_sha: V_HEAD }
+            assert o.verify_linked_pr(b1, target.clone(), base_ev.clone(), AT) is .CaptureRecipeMissing { .. }
+            assert (try o.capture_native_proof(NativeProofCardReq { card: c1, before_path: before_src.clone(), after_path: after_src.clone(), motion_path: .None }, .User, AT)) is .Err(why) && why.why.contains("ERR_MOTION_VIDEO_REQUIRED")
+            assert o.card_capture_recipes.lookup(c1.text()) is .Some(.Missing { .. })
+
+            // Providing valid MP4 motion video succeeds and records a host-verified checkpoint!
+            let _ = o.capture_native_proof(NativeProofCardReq { card: c1, before_path: before_src.clone(), after_path: after_src.clone(), motion_path: .Some(motion_src.clone()) }, .User, AT)?
+            assert o.card_capture_recipes.lookup(c1.text()) == .Some(.Ready)
+            let p_card = o.read(.Card(c1))?
+            let .Card(cp_page) = p_card else { assert false; return }
+            let host_cp = cp_page.card.visual_checkpoints[0].value.clone()
+
+            // 4. Clean host_cp verifies via verify_linked_pr.
+            let ok_ev = workflows.VerificationEvidence { checkpoints: [host_cp.clone()], ..base_ev.clone() }
+            assert o.verify_linked_pr(b1, target.clone(), ok_ev, AT) is .Verified { ui_proof_verified: true, motion_proof_verified: true, .. }
+
+            // 5. Empty m.host_root on HostMediaBundle MUST fail closed (never skips disk check!).
+            let empty_root_bundle = workflows.HostMediaBundle {
+                bundle_id: "b-empty-root", base_sha: V_BASE, head_sha: V_HEAD, host_root: ""
+                before_path: host_cp.baseline_path.clone() ?? "", before_sha256: host_cp.baseline_sha256.clone() ?? ""
+                after_path: host_cp.image_path.clone(), after_sha256: host_cp.media_sha256.clone() ?? ""
+                motion_video_path: host_cp.motion_video_path.clone(), motion_video_sha256: host_cp.motion_video_sha256.clone()
+                is_symlink: false, inside_host_root: true, hashes_match_disk: true, is_native_capture: true
+            }
+            let empty_root_ev = workflows.VerificationEvidence { host_media: [empty_root_bundle], ..base_ev.clone() }
+            assert o.verify_linked_pr(b1, target.clone(), empty_root_ev, AT) is .Blocked { code: "ERR_MEDIA_OUTSIDE_ROOT", .. }
+
+            // 6. Checkpoint pointing outside `${o.home}/captures` MUST fail closed!
+            let outside_cp = data.VisualCheckpoint { image_path: after_src.clone(), ..host_cp.clone() }
+            let outside_ev = workflows.VerificationEvidence { checkpoints: [outside_cp], ..base_ev.clone() }
+            assert o.verify_linked_pr(b1, target.clone(), outside_ev, AT) is .Blocked { code: "ERR_MEDIA_OUTSIDE_ROOT", .. }
+
+            // 7. Post-capture byte tampering on a host checkpoint file MUST fail closed!
+            std.sys.Fs.write(host_cp.image_path, minimal_png(250u8))?
+            let tampered_ev = workflows.VerificationEvidence { checkpoints: [host_cp.clone()], ..base_ev.clone() }
+            assert o.verify_linked_pr(b1, target.clone(), tampered_ev, AT) is .Blocked { code: "ERR_MEDIA_HASH_MISMATCH", .. }
+
+            // 8. Replacing a host checkpoint file with a symlink MUST fail closed!
+            std.sys.Fs.remove(host_cp.image_path)?
+            std.sys.Fs.symlink(after_src, host_cp.image_path)?
+            let sym_ev = workflows.VerificationEvidence { checkpoints: [host_cp], ..base_ev }
+            assert o.verify_linked_pr(b1, target, sym_ev, AT) is .Blocked { code: "ERR_MEDIA_SYMLINK", .. }
+        }
+    }
+}
+
+test "prepare_d2_automerge enforces restore-hold (.Suspended), stopped board fence, and D2 policy/digest pins" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-d2-fence")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+
+        let b_active = base.Id<base.of.Board> { uuid: std.Uuid { hi: 106, lo: 1 } }
+        let b_susp = base.Id<base.of.Board> { uuid: std.Uuid { hi: 106, lo: 2 } }
+        let b_stop = base.Id<base.of.Board> { uuid: std.Uuid { hi: 106, lo: 3 } }
+        let ws = data.Workspace {
+            boards: [
+                json.keep(data.Board {
+                    created_at: AT, id: b_active, name: "ActiveDur", sort_order: json.Order { value: 1.0 }
+                    workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 2u64 }))
+                })
+                json.keep(data.Board {
+                    created_at: AT, id: b_susp, name: "RestoreHold", sort_order: json.Order { value: 2.0 }
+                    workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Suspended, epoch: 3u64, suspended_reason: .Some("Restored from backup") }))
+                })
+                json.keep(data.Board {
+                    created_at: AT, id: b_stop, name: "StoppedDur", sort_order: json.Order { value: 3.0 }
+                    workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 4u64, stopped: true }))
+                })
+            ]
+        }
+        let target_dig = "d".repeat(64)
+        let ok_ver = workflows.VerificationOutcome.Verified { target_digest: target_dig.clone(), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
+        let strict_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", merge_queue_active: true }
+        let pr_ok = workflows.AutoMergePullInput {
+            pr_url: "https://github.com/acme/lab/pull/91", repo: "acme/lab", pr_number: 91u64
+            base_sha: V_BASE, head_sha: V_HEAD, risk: .Trivial
+            diff_files: [workflows.DiffFileEntry { path: "docs/note.md", added: 3u32, removed: 1u32 }]
+            expected_target_digest: target_dig.clone()
+        }
+
+        provide { InStore(place, held), OnThisMac } {
+            let o = Owner.start("eng-s4-d2-fence", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
+            o.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true, allowed_globs: ["docs/**"], max_files: 5u32, max_loc: 50u32 })
+
+            // 1. Suspended (restore-hold) board MUST refuse prepare_d2_automerge!
+            let (d_susp, i_susp) = o.prepare_d2_automerge(b_susp, pr_ok, ok_ver, strict_prot, AT)
+            assert d_susp is .AutoMergeWithheld { code: "ERR_BOARD_SUSPENDED", .. } && i_susp.is_none()
+
+            // 2. Persisted stopped board (`wf.stopped == true`) MUST refuse prepare_d2_automerge!
+            let (d_stop, i_stop) = o.prepare_d2_automerge(b_stop, pr_ok, ok_ver, strict_prot, AT)
+            assert d_stop is .AutoMergeWithheld { code: "ERR_BOARD_STOPPED", .. } && i_stop.is_none()
+
+            // 3. In-memory stop fence (`o.wf.stopped_boards.contains(board.id)`) MUST refuse even on an Active board!
+            o.wf.stopped_boards.push(b_active)
+            let (d_mem_stop, i_mem_stop) = o.prepare_d2_automerge(b_active, pr_ok, ok_ver, strict_prot, AT)
+            assert d_mem_stop is .AutoMergeWithheld { code: "ERR_BOARD_STOPPED", .. } && i_mem_stop.is_none()
+            o.wf.stopped_boards.retain({ id => id != b_active })
+
+            // 4. Stale verification target_digest is rejected on active Durable board.
+            let stale_ver = workflows.VerificationOutcome.Verified { target_digest: "e".repeat(64), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
+            let (d_stale, i_stale) = o.prepare_d2_automerge(b_active, pr_ok, stale_ver, strict_prot, AT)
+            assert d_stale is .AutoMergeWithheld { code: "ERR_TARGET_DIGEST_MISMATCH", .. } && i_stale.is_none()
+
+            // 5. Active Durable board with matching policy, bounds, and target_digest succeeds!
+            let (d_good, i_good) = o.prepare_d2_automerge(b_active, pr_ok, ok_ver, strict_prot, AT)
+            assert d_good is .Eligible { .. } && i_good.is_some()
         }
     }
 }
