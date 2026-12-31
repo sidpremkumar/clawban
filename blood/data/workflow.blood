@@ -6,9 +6,12 @@ namespace data
 pub const STALE_GATE_COPY: str = "This decision already moved on (head or status changed). Refreshing…"
 
 /// Per-board execution mode. Default is `Legacy` (omitted on `Board`).
+/// `Shadow` observes after Legacy commits in memory only (0 live `wf:` writes, 0 side effects).
+/// `Durable` runs on Schema-2 `clawban.bdb` after verified backup and Legacy drain.
 @derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
 pub enum WorkflowMode {
     Legacy
+    Shadow
     Durable
 }
 
@@ -31,10 +34,25 @@ pub enum WorkflowAuthority {
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
 pub struct BoardWorkflowConfig {
     pub authority: WorkflowAuthority = .Active
+    @std.Json(omit_empty: true) pub auto_merge: Option<json.Kept<RepoAutoMergePolicy>> = .None
     pub epoch: u64 = 1u64
+    @std.Json(omit_empty: true) pub kill_switch: Option<json.Kept<AutoMergeKillSwitch>> = .None
     pub mode: WorkflowMode = .Legacy
+    pub stopped: bool = false
+    @std.Json(omit_empty: true) pub stopped_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub stopped_reason: Option<str> = .None
     @std.Json(omit_empty: true) pub suspended_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true) pub suspended_reason: Option<str> = .None
+}
+
+/// Redacted parity diff observed in `.Shadow` mode (in-memory only; never written to `wf:`).
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct ShadowParityDiff {
+    pub at: base.Moment
+    pub board_id: base.Id<base.of.Board>
+    pub legacy_due: u32 = 0u32
+    pub shadow_due: u32 = 0u32
+    pub summary: str
 }
 
 /// Lifecycle state of a persisted workflow run under `wf:run:`.
@@ -162,22 +180,37 @@ pub struct WorkflowQuotaDto {
     pub soft_rows: u64
 }
 
+/// Effective workflow mode of the board (`.Legacy` when `Board.workflow` is `.None`).
+pub fn Board.workflow_mode(b: Board) -> WorkflowMode {
+    if b.workflow is .Some(wf) { wf.value.mode } else { .Legacy }
+}
+
+/// Whether the board is in `.Shadow` observation mode (in-memory parity only, zero live `wf:` writes).
+pub fn Board.is_shadow(b: Board) -> bool {
+    b.workflow_mode() == .Shadow
+}
+
 /// Whether the board has opted into Durable workflow mode.
 pub fn Board.is_durable(b: Board) -> bool {
-    if b.workflow is .Some(wf) { wf.value.mode == .Durable } else { false }
+    b.workflow_mode() == .Durable
 }
 
-/// Whether the board is Durable AND currently holds active authority (not suspended on restore).
+/// Whether the board has an active persisted stop fence.
+pub fn Board.is_durable_stopped(b: Board) -> bool {
+    if b.workflow is .Some(wf) { wf.value.stopped } else { false }
+}
+
+/// Whether the board is Durable AND currently holds active authority (neither suspended on restore nor stopped).
 pub fn Board.is_durable_active(b: Board) -> bool {
-    if b.workflow is .Some(wf) { wf.value.mode == .Durable && wf.value.authority == .Active } else { false }
+    if b.workflow is .Some(wf) { wf.value.mode == .Durable && wf.value.authority == .Active && !wf.value.stopped } else { false }
 }
 
-/// Current workflow epoch of the board (`0` for Legacy boards).
+/// Current workflow epoch of the board (`0` for Legacy boards without workflow config).
 pub fn Board.workflow_epoch(b: Board) -> u64 {
     if b.workflow is .Some(wf) { wf.value.epoch } else { 0u64 }
 }
 
-/// Drops Durable authority on restore and rotates epoch. No-op for Legacy boards.
+/// Drops Durable authority on restore and rotates epoch. No-op for Legacy/Shadow boards.
 pub fn Board.suspend_durable(mut b: Board, at: base.Moment, reason: str) -> bool {
     let .Some(wf) = b.workflow.clone() else { return false }
     if wf.value.mode != .Durable { return false }
@@ -189,15 +222,43 @@ pub fn Board.suspend_durable(mut b: Board, at: base.Moment, reason: str) -> bool
     true
 }
 
-/// Explicitly rearms a suspended Durable board, keeping its rotated epoch.
+/// Persists an explicit Stop on a Durable board, rotating epoch and fencing dispatch until rearm.
+pub fn Board.stop_durable(mut b: Board, at: base.Moment, reason: str) -> bool {
+    let .Some(wf) = b.workflow.clone() else { return false }
+    if wf.value.mode != .Durable { return false }
+    wf.value.authority = .Suspended
+    wf.value.stopped = true
+    wf.value.epoch += 1u64
+    wf.value.stopped_at = .Some(at)
+    wf.value.stopped_reason = .Some(reason.clone())
+    wf.value.suspended_at = .Some(at)
+    wf.value.suspended_reason = .Some(reason.clone())
+    b.workflow = .Some(wf)
+    true
+}
+
+/// Explicitly rearms a suspended or stopped Durable board, keeping its rotated epoch.
 pub fn Board.rearm_durable(mut b: Board) -> bool {
     let .Some(wf) = b.workflow.clone() else { return false }
-    if wf.value.mode != .Durable || wf.value.authority != .Suspended { return false }
+    if wf.value.mode != .Durable || (wf.value.authority != .Suspended && !wf.value.stopped) { return false }
     wf.value.authority = .Active
+    wf.value.stopped = false
+    wf.value.stopped_at = .None
+    wf.value.stopped_reason = .None
     wf.value.suspended_at = .None
     wf.value.suspended_reason = .None
     b.workflow = .Some(wf)
     true
+}
+
+/// Per-board D2 auto-merge policy override, if configured (strictly default OFF when `.None`).
+pub fn Board.auto_merge_policy(b: Board) -> Option<RepoAutoMergePolicy> {
+    if b.workflow is .Some(wf) && wf.value.auto_merge is .Some(p) { .Some(p.value.clone()) } else { .None }
+}
+
+/// Per-board D2 auto-merge kill-switch state (defaults to untripped).
+pub fn Board.kill_switch_state(b: Board) -> AutoMergeKillSwitch {
+    if b.workflow is .Some(wf) && wf.value.kill_switch is .Some(ks) { ks.value.clone() } else { AutoMergeKillSwitch {} }
 }
 
 /// D2 Remote branch protection & Merge Queue verification result across BOTH classic protection AND GitHub Rulesets.

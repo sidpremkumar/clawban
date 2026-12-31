@@ -86,6 +86,8 @@ pub struct Window {
     gate: Gate = Gate {}
     /// What waits from an older Clawban.
     before: data.BeforePage = data.BeforePage {}
+    /// Post-restore Review & Rearm confirmation sheet state.
+    rearm: RearmSheet = RearmSheet {}
     /// What is wrong with the engine, and what of it the user has read. The same again is something new.
     troubles: Vec<data.Trouble> = []
     read_troubles: Vec<data.Trouble> = []
@@ -222,7 +224,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // A completed PR review or merge drops from NeedsYou everywhere immediately, whichever screen sent it.
         w.reviewed(n, how)
         // The screen says it where the user pressed.
-        if w.screen_went(n, how) || w.voice_went(n, how) || w.memory_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) || w.workshop_went(n, how) { return .None }
+        if w.rearm_went(n, how) || w.screen_went(n, how) || w.voice_went(n, how) || w.memory_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) || w.workshop_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         if w.gate.press == .Some(n) { w.gate.press = .None }
@@ -308,6 +310,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             .Chat(page) => w.chat_came(it.read, page)
             .Own(.Before(page)) => {
                 w.before = page.clone()
+                if page.holds.is_empty() && w.rearm.open && w.rearm.error.is_empty() { w.rearm.open = false }
                 for s in mut w.prefs.open { s.show_before(page) }
             }
             .Own(.Spent(page)) => for s in mut w.prefs.open { s.show_spent(page) }
@@ -742,6 +745,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_line(w, t, mut v)
             if quiet_line(w.quiet) is .Some(b) { draw_banner(b, t, mut v) }
             if w.trouble_line() is .Some(b) { draw_banner(b, t, mut v) }
+            if recovery_hold_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             if !w.diagnosing.is_open() && !w.tryit.full && w.landing() is .Some(b) { draw_banner(b, t, mut v) }
             // The panel beside a board has its own, as it stays while the board turns.
@@ -796,6 +800,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_model_over(w, t, mut v)
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
     draw_gate(w, t, mut v)
+    draw_rearm_sheet(w, t, mut v)
     draw_making(w, t, mut v)
     draw_board_prefs(w, t, mut v)
     draw_finds(w, t, mut v)

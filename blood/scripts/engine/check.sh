@@ -33,6 +33,7 @@ APP="$TMP/app/clawban"
 CLAWBAN_HOME="$TMP/killed" check "killed while it saves" "$APP" kill "${1:-100}"
 CLAWBAN_HOME="$TMP/wf-killed" CLAWBAN_S3_TRIAL=1 check "killed mid-flight on workflow letters & gates" "$APP" wf-kill "${1:-100}"
 CLAWBAN_HOME="$TMP/wf-trial" check "workflow store invariants & restore" "$APP" wf-trial
+CLAWBAN_HOME="$TMP/wf-cutover" check "S5 cutover, Schema-2, Stop, Rearm, Rollback & 16-seed cuts" "$APP" wf-cutover
 export CLAWBAN_HOME="$TMP/who"
 WHY="take that from this program" check "an app without the hardened runtime is told no" no "$TMP/open/clawban" kill 1
 CLAWBAN_HOME="$TMP/loads" check "an engine for development takes an app that may load any library" "$TMP/cs.disable-library-validation/clawban" kill 1

@@ -2,6 +2,8 @@
 namespace store
 
 const BACKUP: str = "workspace.backup.json"
+/// Verified pre-Schema-2 backup written before first `.Durable` opt-in.
+pub const PRE_SCHEMA2_BACKUP: str = "clawban.pre-schema2.backup.bdb"
 const DAY_NS: i64 = 86_400_000_000_000
 /// Far above any real file. More isn't read, and not written either.
 const MOST: u64 = 1_073_741_824
@@ -9,11 +11,12 @@ const MOST: u64 = 1_073_741_824
 /// Why a file isn't used. It says where, and never what is there: that may be private.
 @derive(Eq) struct Unfit { why: str }
 
-/// Controls whether prior `wf:` rows are kept or dropped during an atomic rebuild (e.g. backup restore).
+/// Controls whether prior `wf:` rows are kept/dropped or `About.schema` upgrades 1 -> 2 atomically.
 @derive(Copy, Eq)
 pub enum WorkflowReset {
     KeepPrior
     DropPrior
+    UpgradeToSchema2
 }
 
 /// Explicit outcome returned by [[Held.save_with_workflows]].
@@ -87,6 +90,33 @@ pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs, std.sys.Random,
     }
     if found is .Boards(_) { let _ = h.has_sign() }
     found
+}
+
+/// Current `About.schema` of the open `clawban.bdb` (`1` for untouched Legacy folders, `2` after first Durable opt-in).
+pub fn Held.db_schema(h: Held) -> u32 { if h.db.is_open() { h.db.schema() } else { DB_SCHEMA_LEGACY } }
+
+/// Writes and checksum-verifies a pre-upgrade backup (`PRE_SCHEMA2_BACKUP` by default) without mutating `clawban.bdb`.
+pub fn Held.verified_backup(h: Held, name: str = PRE_SCHEMA2_BACKUP) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
+    if !(h.boards is .Open) || !h.db.is_open() { fail .NotOpened }
+    if !h.folder.is_same() { fail .Moved }
+    h.db.verified_backup_to(name) catch { e => fail no_db(e) }
+}
+
+/// Checks whether a Schema-1 binary can open `clawban.bdb` (returns `Err(NoDb.Newer)` on Schema-2 files without writing).
+/// Temporarily releases `h.db`'s exclusive lock so the real `blooddb.open_file` + `open_max_schema(1)` path runs against disk, then reopens `h.db`.
+pub fn Held.probe_schema1_open(mut h: Held) -> Result<u32, NoDb> needs { std.sys.Fs, std.sys.Random } {
+    let was_open = h.db.is_open()
+    if was_open { h.db.shut() }
+    let res: Result<u32, NoDb> = {
+        let probe = AppDb.closed(h.folder, APP_DB)
+        defer probe.close()
+        try {
+            probe.open_max_schema(DB_SCHEMA_LEGACY)?
+            .Ok(probe.schema())
+        } catch { e => .Err(e) }
+    }
+    if was_open { let _ = (try h.db.open()).is_ok() }
+    res
 }
 
 /// Whether a save has to be before anything else: there is no file yet, or it is a backup, and what waits in it to go out may have gone out.
@@ -184,6 +214,7 @@ pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys
 
 /// Single-commit atomic save of optional `boards` + opaque redacted `workflows` + optional `journal_rows`.
 /// Enforces all `wf:` delta and live quota caps before touching disk, and surfaces explicit 3-way reconciliation outcomes.
+/// When `reset` is `.UpgradeToSchema2`, atomically upgrades `About.schema` 1 -> 2 in the same replacement commit.
 pub fn Held.save_with_workflows(
     mut h: Held
     boards: Option<json.Kept<data.Workspace>>
@@ -194,20 +225,22 @@ pub fn Held.save_with_workflows(
     if h.boards is .Closed { fail .NotOpened }
     if !h.folder.is_same() { fail .Moved }
     let drop_prior = reset is .DropPrior
+    let upgrade_schema = reset is .UpgradeToSchema2
     if !drop_prior {
         h.wf.validate_batch(workflows)?
     } else if !workflows.is_empty() {
         let fresh_wf = WorkflowIndex.new()
         fresh_wf.validate_batch(workflows)?
     }
-    if boards.is_none() && workflows.is_empty() && journal_rows.is_empty() && !drop_prior { return .Installed }
+    if boards.is_none() && workflows.is_empty() && journal_rows.is_empty() && !drop_prior && !upgrade_schema { return .Installed }
     if h.boards is .New {
         let .Some(b) = boards else { fail .NotOpened }
         let docs = parted(b)
         for (_, text) in docs.entries() { if (try std.json.Value.parse(text)).is_err() { fail .NoJson } }
         if h.is_there(APP_DB) != h.is_replacing || !h.is_importing && h.is_there(BOARDS) { fail .TurnedUp }
         if (h.is_importing || FORMER.any({ one => h.is_there(one.0) })) && !h.is_older_kept { fail .NotKept }
-        let outcome = h.create_with_workflows(docs, b.value.last_seq, workflows, journal_rows)?
+        let init_schema = if upgrade_schema { DB_SCHEMA_DURABLE } else { DB_SCHEMA_LEGACY }
+        let outcome = h.create_with_workflows(docs, b.value.last_seq, workflows, journal_rows, init_schema)?
         h.known = .Some(docs)
         h.wf.reset()
         h.wf.loaded = true
@@ -235,8 +268,10 @@ pub fn Held.save_with_workflows(
     let was_backup: bool = h.db.about.is_backup
     // Once a day it is written anew, or what the user took away would stay in it.
     let is_due: bool = !h.is_backed_up && h.backs_up()
-    let outcome: CommitOutcome = if is_due || was_backup || drop_prior {
-        h.db.rebuild_outcome(changes, workflows, drop_prior || was_backup)
+    let wants_schema2: bool = upgrade_schema && h.db.schema() < DB_SCHEMA_DURABLE
+    let next_schema: Option<u32> = if wants_schema2 { .Some(DB_SCHEMA_DURABLE) } else { .None }
+    let outcome: CommitOutcome = if is_due || was_backup || drop_prior || wants_schema2 {
+        h.db.rebuild_outcome(changes, workflows, drop_prior || was_backup, next_schema)
     } else {
         h.db.commit_outcome(changes, workflows)
     }

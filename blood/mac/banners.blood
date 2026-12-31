@@ -10,7 +10,18 @@ fn uses_of(board: data.Board) -> Uses {
     Uses { t3, rex, is_first: !t3 && !rex && board.linear is .None && board.name == data.FIRST_BOARD }
 }
 
-@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, OpenTroubles, CloseTroubles, RetryTroubles, ClearTroubles, StartNormally, CloseLanding, OpenLanding }
+@derive(Copy, Eq) enum BannerDo {
+    OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, OpenTroubles, CloseTroubles, RetryTroubles, ClearTroubles, StartNormally, CloseLanding, OpenLanding
+    OpenRearm, KeepPaused, ConfirmRearm, ConfirmRearmBoard { board: base.Id<base.of.Board> }, CloseRearm
+}
+
+/// Modal state for the post-restore "Review & Rearm…" `kit.sheet`.
+struct RearmSheet {
+    open: bool = false
+    busy: bool = false
+    pending_cmd: Option<u64> = .None
+    error: str = ""
+}
 
 @derive(Eq) struct BannerAction {
     id: str, label: str, does: BannerDo
@@ -112,7 +123,127 @@ fn Window.heed_banner(mut w: Window, does: BannerDo) {
             w.left.value.dismissed.value.rex_banner = true
             w.rests += 1
         }
+        .OpenRearm => {
+            w.rearm.open = true
+            w.rearm.error = ""
+        }
+        .CloseRearm => {
+            w.rearm.open = false
+            w.rearm.busy = false
+            w.rearm.pending_cmd = .None
+            w.rearm.error = ""
+        }
+        .KeepPaused => {
+            w.rearm.open = false
+            w.rearm.error = ""
+            w.before.hold_dismissed = true
+            w.act(.Crew(.FromBefore(.KeepPaused)))
+        }
+        .ConfirmRearm => {
+            if !w.rearm.busy && !w.before.holds.is_empty() {
+                w.rearm.busy = true
+                w.rearm.error = ""
+                w.act(.Crew(.FromBefore(.RearmAllDurable)))
+                w.rearm.pending_cmd = .Some(w.count)
+            }
+        }
+        .ConfirmRearmBoard { board } => {
+            if !w.rearm.busy {
+                w.rearm.busy = true
+                w.rearm.error = ""
+                w.act(.Crew(.FromBefore(.RearmDurable(board))))
+                w.rearm.pending_cmd = .Some(w.count)
+            }
+        }
     }
+}
+
+/// Handles completion of a Rearm command sent from the Review & Rearm sheet.
+/// On failure, keeps the sheet open and surfaces the error inline instead of swallowing it.
+fn Window.rearm_went(mut w: Window, n: u64, how: Ended) -> bool {
+    if w.rearm.pending_cmd != .Some(n) { return false }
+    w.rearm.busy = false
+    w.rearm.pending_cmd = .None
+    let why = how.why()
+    if why != "" {
+        w.rearm.error = why
+        return true
+    }
+    w.rearm.error = ""
+    if w.before.holds.len() <= 1 { w.rearm.open = false }
+    true
+}
+
+/// Amber post-restore recovery-hold banner over every board and the Bridge while any Durable board is paused for safety.
+fn recovery_hold_line(page: data.BeforePage) -> Option<Banner> {
+    if page.hold_dismissed || page.holds.is_empty() { return .None }
+    let n = page.holds.len()
+    .Some(Banner {
+        id: "recovery-hold"
+        says: "Backup restored — Durable workflows on $n board(s) are paused for safety."
+        icon: "exclamationmark.shield.fill"
+        tone: .Amber
+        actions: [
+            BannerAction { id: "review-rearm", label: "Review & Rearm…", does: .OpenRearm, kind: .Primary, tip: "Review reconciled state and rearm Durable workflows" }
+            BannerAction { id: "keep-paused", label: "Keep Paused", does: .KeepPaused, tip: "Dismiss this banner while Durable boards stay paused" }
+        ]
+    })
+}
+
+/// `kit.sheet` showing reconciled active threads, worktrees, outbox, PRs, and Workshop ops before confirming Rearm.
+fn draw_rearm_sheet(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if !w.rearm.open { return }
+    let look = kit.SheetLook {
+        title: "Review & Rearm Durable Workflows"
+        icon: "checkmark.shield"
+        subtitle: "Review reconciled board state before rotating owner_epoch and resuming Durable workflows."
+        w: t.scaled(560.0)
+        h: t.scaled(460.0)
+    }
+    let wide = look.wide(v.vp())
+    let has_holds = !w.before.holds.is_empty()
+    let foot = kit.Foot {
+        wide
+        close: "Keep Paused"
+        go: "Confirm Rearm"
+        key: "confirm-rearm"
+        can_go: has_holds
+        busy: w.rearm.busy
+        words: w.rearm.error.clone()
+        wrong: !w.rearm.error.is_empty()
+    }
+    kit.sheet(mut v, "rearm-sheet", look, t, Msg.Banner { does: .CloseRearm }, { mut _v => }, { mut v =>
+        v.col("rearm-body", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            if !w.rearm.error.is_empty() {
+                v.row("rearm-err", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.12)), border_w: 1.0, border: .Some(t.color(.Red)), radius: kit.RADIUS_MD }) }) { mut v =>
+                    kit.symbol(mut v, "icon", "exclamationmark.octagon.fill", t.icon(.Body), t.color(.Red))
+                    v.col("msg", ui.Box { w: .Fill }) { mut v => v.text("text", "Rearm failed: ${w.rearm.error}", t.words(mut v, .Body, .RedText)) }
+                }
+            }
+            if w.before.holds.is_empty() {
+                v.text("empty", "All Durable boards are active.", t.words(mut v, .Body, .TextDim))
+            } else {
+                v.text("intro", "Zero Durable workflows start after a backup restore or persisted stop until you explicitly rearm. Confirming Rearm rotates owner_epoch to fence any stale pre-restore dispatch.", t.words(mut v, .Meta, .TextDim))
+                for i in 0..w.before.holds.len() {
+                    let hold = w.before.holds[i].clone()
+                    v.col("hold-$i", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(t.wash(0.03)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG }) }) { mut v =>
+                        v.row("top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                            v.text("name", hold.board_name, t.strong(mut v, .Body, .Text))
+                            kit.badge(mut v, "state", "${if hold.stopped { "Stopped" } else { "Paused" }} · epoch ${hold.epoch}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
+                            v.space()
+                            kit.button(mut v, "rearm-one", "Rearm Board", kit.ButtonLook { busy: w.rearm.busy }, t, .Banner { does: .ConfirmRearmBoard { board: hold.board } })
+                        }
+                        if !hold.reason.is_empty() {
+                            v.text("reason", hold.reason, t.words(mut v, .Meta, .TextDim))
+                        }
+                        v.text("counts", "Active threads: ${hold.active_threads} · Worktrees: ${hold.worktrees} · Outbox: ${hold.outbox} · PRs: ${hold.prs} · Workshop ops: ${hold.workshop_ops}", t.words(mut v, .Meta, .Text))
+                    }
+                }
+            }
+        }
+    }, { mut v =>
+        kit.foot(mut v, foot, t, Msg.Banner { does: .KeepPaused }, Msg.Banner { does: .ConfirmRearm })
+    })
 }
 
 fn draw_banners(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

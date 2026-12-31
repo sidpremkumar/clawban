@@ -74,14 +74,89 @@ priv fn waiting(boards: data.Workspace) -> Vec<data.BeforeRow> {
 
 fn Owner.before_page(o: Owner) -> data.BeforePage {
     let is_closed: bool = if o.boards.value.before is .Some(old) { old.value.is_closed } else { true }
+    let hold_dismissed: bool = if o.boards.value.before is .Some(old) { old.value.hold_dismissed } else { false }
     // What was given up may have a secret in it.
     let rows: Vec<data.BeforeRow> = waiting(o.boards.value).map({ row => if row is .Letter { id, to, text, since } { .Letter { id: id.clone(), to: to.clone(), text: o.redactor.clean(text), since } } else { row.clone() } })
-    data.BeforePage { is_closed, rows, copy: o.older.clone() }
+    let holds: Vec<data.RecoveryHoldBoard> = o.recovery_holds()
+    data.BeforePage { is_closed, rows, copy: o.older.clone(), holds, hold_dismissed }
+}
+
+/// Builds reconciled recovery-hold summaries for every Durable board currently paused (restored or stopped).
+priv fn Owner.recovery_holds(o: Owner) -> Vec<data.RecoveryHoldBoard> {
+    let out: Vec<data.RecoveryHoldBoard> = []
+    for kept in o.boards.value.boards {
+        let board: view data.Board = kept.value
+        let is_fenced = board.is_durable() && (!board.is_durable_active() || o.wf.stopped_boards.contains(board.id))
+        if !is_fenced { continue }
+        let active_threads: u32 = o.boards.value.seats_on(board.id).len().to_u32()
+        let worktrees: u32 = 0u32
+        let pr_keys: Set<str> = Set.new()
+        for w in board.watched_prs { let _ = pr_keys.insert(data.pull_key(w.value.url)) }
+        for ck in o.boards.value.cards {
+            let c: view data.Card = ck.value
+            if c.board_id != board.id || c.pending_archive { continue }
+            if c.agent is .Some(agent) {
+                if !(agent.value.settled ?? false) { active_threads += 1u32 }
+                if agent.value.worktree_path is .Some(wt) && !wt.trim().is_empty() { worktrees += 1u32 }
+                for pr in agent.value.pull_requests { let _ = pr_keys.insert(data.pull_key(pr.value.url)) }
+            }
+        }
+        let outbox: u32 = o.boards.value.outbox.filter({ l => l.value.board == board.id }).len().to_u32()
+        let workshop_ops: u32 = o.workshop.ops.filter({ op => op.board_id == board.id }).len().to_u32()
+        let (reason, stopped): (str, bool) = if board.workflow is .Some(wf) {
+            let why = wf.value.stopped_reason.clone() ?? wf.value.suspended_reason.clone() ?? "Restored from backup; rearm required."
+            (why, wf.value.stopped || o.wf.stopped_boards.contains(board.id))
+        } else { ("Restored from backup; rearm required.", false) }
+        out.push(data.RecoveryHoldBoard {
+            board: board.id
+            board_name: board.name.clone()
+            epoch: board.workflow_epoch()
+            active_threads
+            worktrees
+            outbox
+            prs: pr_keys.len().to_u32()
+            workshop_ops
+            reason: o.redactor.clean(reason)
+            stopped
+        })
+    }
+    out
 }
 
 /// The user's word on one of them.
 priv fn do_with_before(mut boards: data.Workspace, act: data.BeforeAct, at: base.Moment) fails { data.Refused } {
     let gone: data.Refused = data.Refused { why: "That doesn't wait any more." }
+    match act {
+        .RearmDurable(board_id) => {
+            let i: u64 = boards.boards.find_index({ b => b.value.id == board_id }) ?? fail gone
+            if !boards.boards[i].value.rearm_durable() { fail gone }
+            if boards.before.clone() is .Some(old) {
+                old.value.durable_boards.retain({ id => id != board_id })
+                boards.before = .Some(old)
+            }
+            return
+        }
+        .RearmAllDurable => {
+            let any_rearmed: bool = false
+            for i in 0..boards.boards.len() {
+                if boards.boards[i].value.rearm_durable() { any_rearmed = true }
+            }
+            if !any_rearmed { fail gone }
+            if boards.before.clone() is .Some(old) {
+                old.value.durable_boards = []
+                old.value.hold_dismissed = false
+                boards.before = .Some(old)
+            }
+            return
+        }
+        .KeepPaused => {
+            let old = boards.before.clone() ?? json.keep(data.Before { since: at })
+            old.value.hold_dismissed = true
+            boards.before = .Some(old)
+            return
+        }
+        _ => ()
+    }
     let .Some(old) = boards.before.clone() else { fail gone }
     match act {
         .Go(mission) => {
@@ -98,12 +173,7 @@ priv fn do_with_before(mut boards: data.Workspace, act: data.BeforeAct, at: base
         }
         .ToLinear => { old.value.unsent = []; old.value.is_sent_to_linear = true; boards.before = .Some(old) }
         .Close => { old.value.is_closed = true; boards.before = .Some(old) }
-        .RearmDurable(board_id) => {
-            let i: u64 = boards.boards.find_index({ b => b.value.id == board_id }) ?? fail gone
-            if !boards.boards[i].value.rearm_durable() { fail gone }
-            old.value.durable_boards.retain({ id => id != board_id })
-            boards.before = .Some(old)
-        }
+        .RearmDurable(_) | .RearmAllDurable | .KeepPaused => ()
     }
 }
 

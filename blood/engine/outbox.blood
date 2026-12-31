@@ -241,7 +241,7 @@ pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, S
     let (out, before): (Vec<Message>, Vec<(str, OnWay)>) = ([], [])
     for i in first_in_line(letters) {
         let l: data.Letter = letters[i].value.clone()
-        if o.is_trial_durable_board(l.board) { continue }
+        if o.is_durable_routing_board(l.board) || o.is_durable_fenced_board(l.board) { continue }
         if l.at.ms > at.ms || o.on_way.contains_str(l.id) { continue }
         let .Some(to) = seated(o.boards.value, l.board, l.seat).0 else { continue }
         if o.is_busy(to.thread_id, at) { continue }
@@ -258,6 +258,7 @@ pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, S
         return []
     }
     for (id, way) in before { o.on_way.insert(id.clone(), way.clone()) }
+    o.observe_shadow_parity(out, workflows.ClockReading { mono_ms: at.ms, utc_ms: at.ms })
     out
 }
 
@@ -411,7 +412,7 @@ pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
     for i in 0..boards.outbox.len() {
         let l: data.Letter = boards.outbox[i].value.clone()
         if o.on_way.contains_str(l.id) { continue }
-        if l.given_up.is_none() && o.is_trial_durable_board(l.board) { continue }
+        if l.given_up.is_none() && (o.is_durable_routing_board(l.board) || o.is_durable_fenced_board(l.board)) { continue }
         let too_old: base.Moment = base.Moment { ms: l.since.plus(MOST_WAIT).ms + 1 }
         let when: base.Moment = if l.given_up.is_some() {
             if seated(boards, l.board, l.seat).1 { continue }
