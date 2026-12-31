@@ -147,16 +147,30 @@ final class Pair {
         #expect(!pair.atMac.now.contains("gone") && !pair.atPhone.now.contains("gone"))
     }
 
-    @Test(.enabled(if: !Socket.home().isEmpty)) func movesToADirectWayAndBack() async throws {
+    /// Whether this machine hands itself a datagram for its own address at home. macOS can keep that from a program that wasn't allowed the
+    /// local network, such as a runner in the background. Bare sockets alone, so that a mistake in how the link chooses its way skips nothing.
+    static let hearsItselfAtHome: Bool = {
+        guard let home = Socket.home().first else { return false }
+        let (queue, came) = (DispatchQueue(label: "home"), DispatchSemaphore(value: 0))
+        guard let to = Socket(queue: queue, heard: { _ in came.signal() }), let from = Socket(queue: queue, heard: { _ in }) else { return false }
+        return withExtendedLifetime((to, from)) {
+            (0..<20).contains { _ in
+                from.send(Data([1]), to: Address(ip: home, port: to.number))
+                return came.wait(timeout: .now() + 0.1) == .success
+            }
+        }
+    }()
+
+    @Test(.enabled(if: hearsItselfAtHome, "this machine gets nothing at its own address")) func movesToADirectWayAndBack() async throws {
         let pair = try await Pair(onRelay: false)
-        #expect(await pair.atPhone.waits { $0.last?.hasPrefix("direct") ?? false })
+        #expect(await pair.atPhone.waits { $0.last?.hasPrefix("direct") ?? false }, "it went \(pair.atPhone.now)")
         #expect(await pair.echoes(Data(repeating: 9, count: 3_000_000)))
         // Another network: the phone has another address, and what was open is shut.
         pair.phone.line.queue.sync { pair.phone.line.reopens(0) }
         #expect(await pair.echoes(Data(repeating: 1, count: 1_000_000)))
         #expect(pair.atPhone.now.contains { $0.hasPrefix("relay") })
         #expect(!pair.atPhone.now.contains("gone"))
-        #expect(await pair.atPhone.waits { $0.last?.hasPrefix("direct") ?? false })
+        #expect(await pair.atPhone.waits { $0.last?.hasPrefix("direct") ?? false }, "it went \(pair.atPhone.now)")
         // At home it goes on without a relay.
         pair.relays[0].set(isUp: false)
         #expect(await pair.echoes(Data("still there".utf8)))
