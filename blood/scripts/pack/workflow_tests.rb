@@ -83,8 +83,8 @@ end
 
 class World
   attr_reader :calls, :envs, :log, :summary, :jobs, :left, :notes, :signs, :temp, :builds, :main, :parents
-  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, force: "", sent: nil, green: :base, base: "main", bundle: "", others: [], own: nil, changes: [], waits: [])
-    @moved, @force, @sent, @base, @bundle, @others, @own, @changes, @green, @waits = moved, force, sent, base, bundle, others, own, changes, green, waits
+  def initialize(files: ["blood/mac/main.blood"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS], flow: FLOW, from: "", moved: {}, force: "", sent: nil, green: :base, base: "main", bundle: "", others: [], own: nil, changes: [], waits: [], beta_feed: ["appcast.xml"])
+    @moved, @force, @sent, @base, @bundle, @others, @own, @changes, @green, @waits, @beta_feed = moved, force, sent, base, bundle, others, own, changes, green, waits, beta_feed
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
     # What stays in HOME, as the checks' Bloods in what is kept, has folders that can't be written, as toolchain.sh's stand-in makes them: they are
     # made writable again before the folder goes.
@@ -135,7 +135,7 @@ class World
         "api repos/o/r/commits/"*/check-runs*) from="runs-$(sed 's#.*/commits/\([0-9a-f]*\)/.*#\1#' <<<"$*")"; [ -e "$CALLS.$from" ] || from=none ;;
         "api -X POST repos/o/r/check-runs "*) echo "{\"id\": $((70 + $(grep -c '^gh api -X POST' "$CALLS")))}" | jq -r "$jq"; exit ;;
         "api -X PATCH "* | "workflow run "*) exit ;; esac
-      [ -n "$from" ] || case "$*" in *releases/latest*) from=latest ;; "pr list"*) from=pulls ;; "release view"*) from=view ;; *releases*) from=releases ;; *) exit 8 ;; esac
+      [ -n "$from" ] || case "$*" in *releases/latest*) from=latest ;; *releases/tags/beta-feed*) from=beta_feed ;; "pr list"*) from=pulls ;; "release view"*) from=view ;; *releases*) from=releases ;; *) exit 8 ;; esac
       jq -r "$jq" "$CALLS.$from"
     SH
     File.write("#{@repo}/project.yml", "settings:\n  CODE_SIGN_IDENTITY: \"#{NAME}\"\n  DEVELOPMENT_TEAM: #{TEAM}\n")
@@ -168,6 +168,7 @@ class World
     FileUtils.touch([calls, "#{calls}.env", "#{calls}.sign"])
     release = ->(body) { { tag_name: "v0.1.2", draft: false, html_url: "u", body: body.gsub("BASE", base).gsub("HEAD", @head) } }
     File.write("#{calls}.latest", JSON.dump(release["Promoted at `#{base}`"]))
+    File.write("#{calls}.beta_feed", JSON.dump(assets: @beta_feed.map { |name| { name: name } }))
     File.write("#{calls}.releases", JSON.dump([release[newest]]))
     File.write("#{calls}.view", JSON.dump(tagName: "v0.1.2", url: "u"))
     # The last green run of release.yml was of the base, or of a commit that isn't there.
@@ -320,6 +321,7 @@ case_of("df fails: the same", [], jobs: ["check"], fails: "df", good: false)
 case_of("too little only after the check: no build and no upload", BETA[0, 2], labelled: true, room: [NEEDS, AFTER - 1], good: false)
 at_once { ok("each of the two asks for more than a run was seen to take", [NEEDS, AFTER].all? { |one| one > 4 * 1_048_576 }, NEEDS, AFTER) }
 case_of("nothing to release: too little stops nothing", BETA[0, 2], files: ["README.md"], newest: "Built from `HEAD`", room: [0])
+case_of("nothing changed, but beta-feed is missing appcast.xml: a beta runs to restore it", BETA, files: ["README.md"], newest: "Built from `HEAD`", beta_feed: ["beta.json"])
 
 # "Run workflow".
 DRY = %w[toolchain certificate trial signed publish]

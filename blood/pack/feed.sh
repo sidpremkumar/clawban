@@ -43,3 +43,27 @@ offers() {
         xmllint --xpath "string($one)" "$1" || return 1
     done
 }
+# The newest non-draft v* release on GitHub: reads it into $work/newest.json, and `newest FIELD` extracts tag, beta, text or sha.
+read_newest() {
+    gh api "repos/$repo/releases?per_page=30" --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0] // {} | {tag: (.tag_name // ""), beta: .prerelease, text: (.body // "")}' \
+        >"$work/newest.json"
+}
+newest() {
+    if [ "$1" = sha ]; then
+        local text; text="$(plutil -extract text raw "$work/newest.json" 2>/dev/null | tr -d '\r')" || return 0
+        sed -n '/Built from `[0-9a-f][0-9a-f]*`/{s/.*Built from `\([0-9a-f]*\)`.*/\1/p;q;}' <<<"$text"
+    else
+        plutil -extract "$1" raw "$work/newest.json" 2>/dev/null | tr -d '\r'
+    fi
+}
+# Tries an idempotent gh write up to five times, waiting 2, 4, 8 and 16 s between them (CLAWBAN_RETRY_WAIT overrides the first).
+# `gh release upload --clobber` removes the old file before uploading the new one, so a transient error in between leaves no feed at all.
+retrying() {
+    local wait="${CLAWBAN_RETRY_WAIT:-2}" try=1
+    until "$@"; do
+        [ "$try" -lt 5 ] || return 1
+        echo "attempt $try failed; trying again in ${wait}s" >&2
+        sleep "$wait"
+        wait=$((wait * 2)) try=$((try + 1))
+    done
+}
