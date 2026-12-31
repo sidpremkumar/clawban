@@ -17,7 +17,7 @@ priv fn make_durable_board(id: base.Id<base.of.Board>, name: str, cap_thread: st
     })
 }
 
-priv fn run_letter_lifecycle_transcript() -> LeafTranscript needs { Rules, Pictures, std.sys.Fs, std.sys.Random, files.Notes, outside.Hashes } fails { std.sys.IoError, data.Refused, store.BadPlace, store.NotHeld } {
+priv fn run_letter_lifecycle_transcript() -> LeafTranscript needs { Rules, Pictures, std.sys.Fs, std.sys.Random, std.sys.Clock, files.Notes, outside.Hashes } fails { std.sys.IoError, data.Refused, store.BadPlace, store.NotHeld } {
     let dir = std.r#test.TempDir.new_in("/tmp", "s3-letter-replay")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let place = store.Place.new(dir.path())?
@@ -41,12 +41,12 @@ priv fn run_letter_lifecycle_transcript() -> LeafTranscript needs { Rules, Pictu
     }
 
     // Boot 1: real Owner + real store.Held in throwaway CLAWBAN_HOME with trial_wf=true.
-    let clk = workflows.ClockReading { mono_ms: 1_000i64, utc_ms: AT.ms }
     if true {
         let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
         defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
         provide { InStore(place, held) } {
             let o = Owner.start("boot-1", place, held, data.Seen { at: AT, zone_minutes: 0 }, seed, false, .Throwaway)?
+            let clk = workflows.ClockReading { mono_ms: uptime_ms() + 1_000i64, utc_ms: AT.ms }
             // Legacy outbox dispatches ONLY leg-1 (never dur-a1 / dur-b1).
             let legacy_due = o.due(AT)
             t.record("legacy_due", "LegacyBoard", "count=${legacy_due.len()},id=${legacy_due[0].id}")
@@ -62,14 +62,14 @@ priv fn run_letter_lifecycle_transcript() -> LeafTranscript needs { Rules, Pictu
             t.record("wf_not_now", "seat-a", "is_out=${st_a.is_out},tries=${st_a.tries}")
 
             // Meanwhile dur-b1 on seat-b dispatches unblocked and arrives cleanly!
-            let clk2 = workflows.ClockReading { mono_ms: 2_000i64, utc_ms: AT.ms + 1_000i64 }
+            let clk2 = workflows.ClockReading { mono_ms: clk.mono_ms + 1_000i64, utc_ms: AT.ms + 1_000i64 }
             let wf2 = o.due_workflow_letters(clk2)
             t.record("wf_dispatch", wf2[0].seat_key, "id=${wf2[0].msg.id},may_be_there=${wf2[0].msg.may_be_there},reconcile=${wf2[0].needs_reconcile}")
             let _ = o.workflow_letter_done_by_id(wf2[0].msg.id, .Arrived, clk2)
             t.record("wf_arrived", "seat-b", "remaining=${o.boards.value.outbox.len()}")
 
             // 60s later: dur-a1 retries cleanly (unmarked) and hits ambiguous failure -> is_out=true (MAY_BE_THERE).
-            let clk3 = workflows.ClockReading { mono_ms: 61_000i64, utc_ms: AT.ms + 60_000i64 }
+            let clk3 = workflows.ClockReading { mono_ms: clk.mono_ms + 60_000i64, utc_ms: AT.ms + 60_000i64 }
             let wf3 = o.due_workflow_letters(clk3)
             t.record("wf_dispatch", wf3[0].seat_key, "id=${wf3[0].msg.id},may_be_there=${wf3[0].msg.may_be_there}")
             // Enqueue another letter on seat-b right before simulated SIGKILL while dur-a1 is in-flight!
@@ -85,8 +85,8 @@ priv fn run_letter_lifecycle_transcript() -> LeafTranscript needs { Rules, Pictu
         let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
         defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
         provide { InStore(place, held) } {
-            let clk_boot = workflows.ClockReading { mono_ms: 0i64, utc_ms: AT.ms + 65_000i64 }
-            let o2 = Owner.start("boot-2", place, held, data.Seen { at: base.Moment { ms: clk_boot.utc_ms }, zone_minutes: 0 }, data.Workspace {}, false, .Throwaway)?
+            let o2 = Owner.start("boot-2", place, held, data.Seen { at: base.Moment { ms: AT.ms + 65_000i64 }, zone_minutes: 0 }, data.Workspace {}, false, .Throwaway)?
+            let clk_boot = workflows.ClockReading { mono_ms: uptime_ms(), utc_ms: AT.ms + 65_000i64 }
             let rec_a = o2.wf.letters.lookup("dur-a1") ?? workflows.enqueue_letter("missing", b_durable, "seat-a", 1u64, clk_boot)
             t.record("restart_recover", "seat-a", "status=${if rec_a.status == .NeedsReconcile { "NeedsReconcile" } else { "Other" }},is_out=${rec_a.is_out}")
 

@@ -30,6 +30,9 @@ priv fn Owner.tell_card(mut o: Owner, card: base.Id<base.of.Card>) {
 fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready needs { std.sys.Random } fails { data.Refused } {
     let .Some(at) = o.boards.value.cards.find_index({ c => c.value.id == card }) else { fail data.card_gone() }
     let there: data.Card = o.boards.value.cards[at].value.clone()
+    if !by_user && o.is_durable_fenced_board(there.board_id) {
+        fail data.Refused { why: "This board's durable workflows are paused. Rearm the board before starting background agents." }
+    }
     if how.from_ticket && ticket is .Some(read) {
         if !(data.issue_of(there) is .Some(issue) && issue.value.issue_id == read.link.issue_id) { fail data.Refused { why: "The card isn't about ${read.link.identifier} any more. Nothing was started." } }
     }

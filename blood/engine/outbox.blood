@@ -237,6 +237,7 @@ priv fn Owner.sort_out(o: Owner, mut letters: Vec<json.Kept<data.Letter>>, at: b
 pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, Saves } {
     if o.is_quiet || at.ms < o.not_before.ms { return [] }
     if o.wf.auto_durable && !o.has_open_before_hold() { let _ = o.promote_default_durable(at) }
+    o.maybe_prune_workflows(at)
     let letters: Vec<json.Kept<data.Letter>> = o.boards.value.outbox.clone()
     o.sort_out(mut letters, at)
     let (out, before): (Vec<Message>, Vec<(str, OnWay)>) = ([], [])
@@ -283,7 +284,7 @@ struct PreparedLetterFinish {
 
 /// Applies delivery completion rules (`pull_log.arrived`, `NotNow`, `Failed` with `pass_on`, `hands_off` line filtering,
 /// and `NoteTold`/`Heard` reports) without committing to disk yet.
-fn Owner.prepare_letter_finish(mut o: Owner, id: str, way: OnWay, how: Sent, at: base.Moment) -> Option<PreparedLetterFinish> needs { Rules, Saves } {
+fn Owner.prepare_letter_finish(mut o: Owner, id: str, way: OnWay, how: Sent, at: base.Moment, emit_reports: bool = true) -> Option<PreparedLetterFinish> needs { Rules, Saves } {
     if how is .DryRun { o.held_back(at) }
     let next: json.Kept<data.Workspace> = o.boards.clone()
     let i: u64 = next.value.outbox.find_index({ l => l.value.id == id }) ?? return .None
@@ -291,7 +292,7 @@ fn Owner.prepare_letter_finish(mut o: Owner, id: str, way: OnWay, how: Sent, at:
     if how is .DryRun && !notes_in(l).is_empty() { o.held.push(l.clone()) }
     match how {
         .Arrived | .DryRun => {
-            if how is .Arrived { o.pull_log.arrived(l) }
+            if emit_reports && how is .Arrived { o.pull_log.arrived(l) }
             next.value.outbox = next.value.outbox.filter({ one => one.value.id != id })
         }
         .NotNow => {
@@ -315,7 +316,7 @@ fn Owner.prepare_letter_finish(mut o: Owner, id: str, way: OnWay, how: Sent, at:
     }
     let after: Vec<Errand> = []
     let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
-    if how is .Arrived {
+    if emit_reports && how is .Arrived {
         o.seen.at = at
         for what in reports(l, way.to) {
             let (told, made, follows, before): (json.Kept<data.Workspace>, bool, Vec<Errand>, Moves) = (next.clone(), false, [], moves.clone())

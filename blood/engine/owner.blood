@@ -357,7 +357,7 @@ fn Owner.refuses(o: Owner, ask: data.Ask, at: base.Moment) -> Option<data.Refuse
     }
     let (next, seen): (json.Kept<data.Workspace>, data.Seen) = (o.boards.clone(), data.Seen { at, ..o.seen.clone() })
     let (made, after, moves): (bool, Vec<Errand>, Moves) = (false, [], Moves.new(next.value, o.on_way, o.redactor))
-    let came = try { make(o.home, mut next, o.settings.value, ask, seen, o.is_dry_run, mut made, mut after, mut moves)? }
+    let came = try { make(o.home, mut next, o.settings.value, ask, seen, o.is_dry_run, mut made, mut after, mut moves, o.wf.stopped_boards)? }
     let .Err(why) = came else { return .None }
     // What `data.Seen` says of something that nobody read yet.
     let none: data.Seen = data.Seen { at, zone_minutes: 0 }
@@ -403,7 +403,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                 }
             }
             let made: bool = false
-            let came = try { make(o.home, mut next, o.settings.value, asks[i], seen, o.is_dry_run, mut made, mut after, mut moves)? }
+            let came = try { make(o.home, mut next, o.settings.value, asks[i], seen, o.is_dry_run, mut made, mut after, mut moves, o.wf.stopped_boards)? }
             if came is .Err(why) {
                 refused.insert(i, why.clone())
                 if made { break true }
@@ -431,6 +431,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
         // D4 controlled cutover, rollback, and rearm transitions detected from `o.boards` -> `next`.
         let cutover_reset: store.WorkflowReset = .KeepPrior
         let cutover_wf: redact.CleanWorkflowBatch = workflows.clone()
+        let pre_rollback_chunks: Vec<redact.CleanWorkflowBatch> = []
         let opted_in: Vec<base.Id<base.of.Board>> = []
         let rolled_back: Vec<base.Id<base.of.Board>> = []
         let rearmed: Vec<base.Id<base.of.Board>> = []
@@ -448,6 +449,10 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                     let now_durable = new_b.is_durable()
                     let now_active = new_b.is_durable_active()
                     let now_ks = new_b.kill_switch_state().tripped
+                    let asked_rearm_board = asks.any({ a =>
+                        a.command is .Crew(.FromBefore(.RearmAllDurable))
+                            || (a.command is .Crew(.FromBefore(.RearmDurable(rid))) && rid == new_b.id)
+                    })
                     if was_ks && !now_ks && !any_ks_now { ks_cleared = true }
                     if !was_durable && now_durable {
                         let blockers = o.legacy_drain_blockers(new_b.id)
@@ -476,11 +481,23 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                         }
                         prune_before_hold(mut next.value, new_b.id)
                         if o.wf_persistence_enabled() {
-                            let rb = Keeper.plan_rollback(o.home, new_b.id, next_owner_epoch, at.ms, o.redactor)?
-                            for rec in rb.records() { cutover_wf.push(rec) }
+                            let rb_chunks = Keeper.plan_rollback_chunks(o.home, new_b.id, next_owner_epoch, at.ms, o.redactor, 2u64, 2048u64)?
+                            let n_chunks = rb_chunks.len()
+                            if n_chunks > 1u64 {
+                                for ci in 0u64..(n_chunks - 1u64) { pre_rollback_chunks.push(rb_chunks[ci].clone()) }
+                            }
+                            if n_chunks > 0u64 {
+                                let tail = rb_chunks[n_chunks - 1u64].clone()
+                                if cutover_wf.len() + tail.len() + 2u64 > store.WF_MAX_DELTA_OPS
+                                    || cutover_wf.physical_bytes() + tail.physical_bytes() + 2048u64 > store.WF_MAX_DELTA_BYTES {
+                                    pre_rollback_chunks.push(tail)
+                                } else {
+                                    for rec in tail.records() { cutover_wf.push(rec) }
+                                }
+                            }
                         }
                         rolled_back.push(new_b.id)
-                    } else if was_durable && !was_active && now_durable && now_active {
+                    } else if was_durable && (!was_active || (asked_rearm_board && o.wf.stopped_boards.contains(new_b.id))) && now_durable && now_active {
                         prune_before_hold(mut next.value, new_b.id)
                         next_owner_epoch = std.num.max<u64>(next_owner_epoch, new_b.workflow_epoch()) + 1u64
                         rearmed.push(new_b.id)
@@ -495,6 +512,23 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                 .None
             } catch { why => .Some(why) }
             if cutover_err is .Some(why) {
+                let _ = moves.drop_pictures(o.home)
+                let none: Vec<Result<data.Answer, data.Refused>> = []
+                for i in 0..asks.len() { none.push(chosen.lookup(i) ?? .Err(refused.lookup(i) ?? why.clone())) }
+                o.follow_pushes(asks, none, [])
+                return Done { answers: none, after: [] }
+            }
+        }
+        if !pre_rollback_chunks.is_empty() {
+            let chunk_err: Option<data.Refused> = .None
+            for chunk in pre_rollback_chunks {
+                match o.put_with_workflows(.None, chunk, at) {
+                    .Installed => { o.wf.wf_writes += 1u64 }
+                    .ReconciledNew(why) => { chunk_err = .Some(why); break }
+                    .Failed(why) => { chunk_err = .Some(why); break }
+                }
+            }
+            if chunk_err is .Some(why) {
                 let _ = moves.drop_pictures(o.home)
                 let none: Vec<Result<data.Answer, data.Refused>> = []
                 for i in 0..asks.len() { none.push(chosen.lookup(i) ?? .Err(refused.lookup(i) ?? why.clone())) }
@@ -544,13 +578,30 @@ fn Owner.apply_cutover_memory(
         o.wf.opt_in_count += opted_in.len()
         o.wf.wf_writes += 1u64
         for bid in opted_in { o.wf.stopped_boards.retain({ id => id != bid }) }
+        o.wf.outbox_dirty = true
     }
     for bid in rolled_back { o.finish_rollback_memory(bid, next_owner_epoch) }
     if !rearmed.is_empty() {
-        o.wf.owner_epoch = next_owner_epoch
-        for bid in rearmed { o.wf.stopped_boards.retain({ id => id != bid }) }
+        for bid in rearmed { o.finish_rearm_memory(bid, next_owner_epoch) }
+        o.tell([.Health])
     }
     o.sync_board_workflow_state(ks_cleared)
+}
+
+/// Whether any board entered or exited a paused/stopped Durable hold or rolled back from Durable.
+priv fn workflow_hold_changed(old: data.Workspace, new: data.Workspace) -> bool {
+    for nb in new.boards {
+        let new_dur = nb.value.is_durable()
+        let new_paused = new_dur && !nb.value.is_durable_active()
+        let (old_dur, old_paused): (bool, bool) = if old.board(nb.value.id) is .Some(ob) {
+            (ob.is_durable(), ob.is_durable() && !ob.is_durable_active())
+        } else { (false, false) }
+        if old_paused != new_paused || (old_dur && !new_dur) { return true }
+    }
+    for ob in old.boards {
+        if ob.value.is_durable() && !ob.value.is_durable_active() && new.board(ob.value.id).is_none() { return true }
+    }
+    false
 }
 
 /// The tokens of agents in Rex whose card was deleted, by whatever command, or is being deleted. With a board go those of all on it anyway.
@@ -644,13 +695,15 @@ fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.W
     o.names_theirs(.Ok(res.theirs.clone()), at)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
-    let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
+    let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before != next.value.before
+        || workflow_hold_changed(o.boards.value, next.value)
         || last_sync(o.boards.value) != last_sync(next.value)
     if has_wf || !is_same_to_see(mut o.boards.value, mut next.value) {
         o.revision += 1
         o.waits_at = .None
         o.keeps_places(next.value)
     }
+    if !next.value.outbox.is_empty() || !o.wf.letters.is_empty() { o.wf.outbox_dirty = true }
     o.boards = next
     let is_forgotten: bool = o.forget_gone()
     if has_wf && !topics.contains(.Boards) { topics.push(.Boards) }
@@ -707,7 +760,7 @@ pub fn Owner.act(mut o: Owner, ask: data.Ask, at: base.Moment) -> data.Answer ne
 }
 
 /// Makes one ask on `boards`, with all that follows from it. `made` tells whether something may have been changed, also when it fails.
-priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, is_dry_run: bool, mut made: bool, mut after: Vec<Errand>, mut moves: Moves) -> data.Answer
+priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Settings, ask: data.Ask, seen: data.Seen, is_dry_run: bool, mut made: bool, mut after: Vec<Errand>, mut moves: Moves, stopped_boards: [base.Id<base.of.Board>] = []) -> data.Answer
     needs { Rules, Saves } fails { data.Refused } {
     // A watcher is in this process, so its answer can't get lost, and it says too much to be remembered.
     let is_kept: bool = ask.by != .Clawban
@@ -775,7 +828,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         } else if command is .Crew(.FromBefore(act)) {
             if i > 0 || ask.by != .User { fail data.Refused { why: "Only the user says what becomes of what is from before." } }
             made = true
-            do_with_before(mut kept.value, act, at)?
+            do_with_before(mut kept.value, act, at, stopped_boards)?
         } else if i > 0 && is_outside(command) {
             outside.push(command)
         } else {

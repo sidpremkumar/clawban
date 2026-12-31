@@ -661,5 +661,380 @@ test "restore or workspace.json takeover with boards.before skips auto-promotion
                 assert o.boards.value.board(CUT_BOARD) is .Some(b_promo) && b_promo.is_durable_active()
             }
         }
+
+        // 4. Cleanly migrated folder with before.is_closed == false and 0 waiting() rows DOES auto-promote to Schema-2 .Durable,
+        //    whereas one with a real unresolved waiting() row waits until resolved!
+        let clean_open_place = store.Place.new(dir.join("migrated-open-empty")?)?
+        if true {
+            let ws_clean = cutover_workspace(AT)
+            ws_clean.boards = [ws_clean.boards[0].clone()]
+            ws_clean.before = .Some(json.keep(data.Before { since: AT, is_closed: false }))
+            let h8 = hold(clean_open_place)?
+            defer let_go(move h8)
+            provide { InStore(clean_open_place, h8) } {
+                let _ = Owner.start("seed-clean-open", clean_open_place, h8, seen(), ws_clean)?
+            }
+        }
+        if true {
+            let h9 = hold(clean_open_place)?
+            defer let_go(move h9)
+            provide { InStore(clean_open_place, h9) } {
+                let o = Owner.start("live-clean-open", clean_open_place, h9, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                assert !o.has_open_before_hold()
+                assert o.wf.schema == store.DB_SCHEMA_DURABLE
+                assert o.boards.value.board(CUT_BOARD) is .Some(b_clean) && b_clean.is_durable_active()
+            }
+        }
+
+        let real_wait_place = store.Place.new(dir.join("migrated-open-waiting")?)?
+        if true {
+            let ws_wait = cutover_workspace(AT)
+            ws_wait.boards = [ws_wait.boards[0].clone()]
+            ws_wait.before = .Some(json.keep(data.Before { since: AT, is_closed: false }))
+            ws_wait.outbox = [json.keep(data.Letter {
+                id: "wait-before-1", board: CUT_BOARD, seat: .Captain, at: AT, since: AT
+                given_up: .Some(FROM_BEFORE.clone()), lines: [json.keep(data.LetterLine { text: "Unresolved from before" })]
+            })]
+            let h10 = hold(real_wait_place)?
+            defer let_go(move h10)
+            provide { InStore(real_wait_place, h10) } {
+                let _ = Owner.start("seed-real-wait", real_wait_place, h10, seen(), ws_wait)?
+            }
+        }
+        if true {
+            let h11 = hold(real_wait_place)?
+            defer let_go(move h11)
+            provide { InStore(real_wait_place, h11) } {
+                let o = Owner.start("live-real-wait", real_wait_place, h11, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                assert o.has_open_before_hold() && !o.has_promotable_durable_board()
+                assert o.wf.schema == store.DB_SCHEMA_LEGACY
+                // Drop the waiting row -> hold clears -> auto-promotes on next due()!
+                let dropped = o.act_all([user_ask("drop-wait", .Crew(.FromBefore(.Drop("wait-before-1"))))], AT.plus(base.Span.seconds(1)))
+                assert dropped.answers[0].is_ok()
+                assert !o.has_open_before_hold() && o.has_promotable_durable_board()
+                let _ = o.due(AT.plus(base.Span.seconds(2)))
+                assert o.wf.schema == store.DB_SCHEMA_DURABLE
+                assert o.boards.value.board(CUT_BOARD) is .Some(b_after_wait) && b_after_wait.is_durable_active()
+            }
+        }
+    } }
+}
+
+test "multi-chunk board rollback drains >70 open wf: rows via rollback_durable_board and Board.Edit without WorkflowLimit" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-multi-chunk-rb")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-mcrb", place, held, seen(), cutover_workspace(AT))?
+            let opt = o.act_all([
+                user_ask("opt-1", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))
+                user_ask("opt-2", .Board(.Edit { board: CUT_LEGACY, edits: [.WorkflowMode(.Durable)] }))
+            ], AT)
+            assert opt.answers[0].is_ok() && opt.answers[1].is_ok()
+
+            // Seed 72 open runs + 1 exit receipt on CUT_BOARD (2 batches of 36) and 72 open runs on CUT_LEGACY.
+            for bid in [CUT_BOARD, CUT_LEGACY] {
+                for half in 0u64..2u64 {
+                    let seed = redact.CleanWorkflowBatch.reserved_empty()
+                    for j in 0u64..36u64 {
+                        let idx = half * 36u64 + j
+                        seed.push(redact.clean_wf_run(redact.RawWorkflowRun {
+                            run_id: "mc-${bid.text()}-$idx", board_id: bid.text(), kind: "mission_wave", status: "running"
+                            epoch: o.wf.owner_epoch, created_at_ms: AT.ms, updated_at_ms: AT.ms, reserved: true
+                        }, o.redactor))
+                    }
+                    assert o.commit_workflows(seed, AT).is_none()
+                }
+            }
+            let rcpt_batch = redact.CleanWorkflowBatch.of_reserved([
+                redact.clean_wf_exit(redact.RawWorkflowExit { id: 9901i64, request_id: 9901i64, exit_json: "{\"ok\":true}", recorded_at_ms: AT.ms, epoch: o.wf.owner_epoch, reserved: true }, o.redactor)
+            ])
+            assert o.commit_workflows(rcpt_batch, AT).is_none()
+
+            // 1. Direct rollback_durable_board on CUT_BOARD (>62 open wf: rows) succeeds cleanly without WorkflowLimit!
+            let ans1 = o.rollback_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(1)))?
+            assert ans1.notes[0].contains("Schema 2")
+            assert o.boards.value.board(CUT_BOARD) is .Some(b1) && b1.workflow_mode() == .Legacy
+            for idx in 0u64..72u64 {
+                let doc = Shared.with_mutex(held) { h => try h.wf_inspect("wf:run:mc-${CUT_BOARD.text()}-$idx") }? ?? ""
+                assert doc.contains("\"status\":\"canceled\"")
+            }
+            assert Shared.with_mutex(held) { h => try h.wf_inspect("wf:exit:9901") }?.is_some()
+
+            // 2. Board.Edit(.WorkflowMode(.Legacy)) on CUT_LEGACY (>62 open wf: rows) ALSO succeeds cleanly!
+            let res2 = o.act_all([user_ask("rb-edit-2", .Board(.Edit { board: CUT_LEGACY, edits: [.WorkflowMode(.Legacy)] }))], AT.plus(base.Span.seconds(2)))
+            assert res2.answers[0].is_ok()
+            assert o.boards.value.board(CUT_LEGACY) is .Some(b2) && b2.workflow_mode() == .Legacy
+            for idx in 0u64..72u64 {
+                let doc = Shared.with_mutex(held) { h => try h.wf_inspect("wf:run:mc-${CUT_LEGACY.text()}-$idx") }? ?? ""
+                assert doc.contains("\"status\":\"canceled\"")
+            }
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+        }
+    } }
+}
+
+test "disk-full StopDurable rearms cleanly, KeepPaused/Rearm/Rollback emit Topic.Health even when before is None" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-diskfull-health")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-dfh", place, held, seen(), cutover_workspace(AT))?
+            let opt = o.act_all([user_ask("opt-df", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert opt.answers[0].is_ok()
+            assert o.boards.value.before.is_none()
+
+            // 1. Disk-full StopDurable fences in memory while o.boards remains Active -> rearm_durable_board MUST succeed & emit Health!
+            assert provide { RolledBackSave } { try o.stop_durable_board(CUT_BOARD, "Disk full stop", AT) }.is_err()
+            assert o.wf.stopped_boards.contains(CUT_BOARD)
+            let before_rearm1 = o.last()
+            let r1 = o.rearm_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(1)))?
+            assert !r1.notes.is_empty() && !o.wf.stopped_boards.contains(CUT_BOARD)
+            assert o.news("s5-dfh", before_rearm1).events.contains(.Changed(.Health))
+
+            // 2. Disk-full StopDurable -> FromBefore(.RearmDurable) ALSO succeeds & emits Health!
+            assert provide { RolledBackSave } { try o.stop_durable_board(CUT_BOARD, "Disk full stop 2", AT.plus(base.Span.seconds(2))) }.is_err()
+            let before_rearm2 = o.last()
+            let r2 = o.act_all([user_ask("fb-rm", .Crew(.FromBefore(.RearmDurable(CUT_BOARD))))], AT.plus(base.Span.seconds(3)))
+            assert r2.answers[0].is_ok() && !o.wf.stopped_boards.contains(CUT_BOARD)
+            assert o.news("s5-dfh", before_rearm2).events.contains(.Changed(.Health))
+
+            // 3. Persisted Stop -> KeepPaused (while boards.before is None!) emits Topic.Health!
+            assert o.boards.value.before.is_none()
+            let _ = o.stop_durable_board(CUT_BOARD, "Pause", AT.plus(base.Span.seconds(4)))?
+            let before_kp = o.last()
+            let kp = o.act_all([user_ask("kp-none", .Crew(.FromBefore(.KeepPaused)))], AT.plus(base.Span.seconds(5)))
+            assert kp.answers[0].is_ok()
+            assert o.news("s5-dfh", before_kp).events.contains(.Changed(.Health))
+
+            // 4. Rearm via act_all emits Topic.Health; then Rollback via Board.Edit (with before cleared) emits Topic.Health!
+            let before_rearm3 = o.last()
+            let r3 = o.act_all([user_ask("rm-3", .Crew(.FromBefore(.RearmDurable(CUT_BOARD))))], AT.plus(base.Span.seconds(6)))
+            assert r3.answers[0].is_ok()
+            assert o.news("s5-dfh", before_rearm3).events.contains(.Changed(.Health))
+
+            o.boards.value.before = .None
+            let before_rb = o.last()
+            let rb = o.act_all([user_ask("rb-health", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Legacy)] }))], AT.plus(base.Span.seconds(7)))
+            assert rb.answers[0].is_ok()
+            assert o.news("s5-dfh", before_rb).events.contains(.Changed(.Health))
+        }
+    } }
+}
+
+test "rollback with in-flight durable letter releases seat cleanly without wedging Legacy sends or Durable re-opt-in" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-rb-inflight")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-rbi", place, held, seen(), cutover_workspace(AT))?
+            let opt = o.act_all([user_ask("opt-rbi", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert opt.answers[0].is_ok()
+
+            // Enqueue and dispatch a durable letter so it is in flight.
+            let _ = o.act_all([user_ask("tell-1", .Crew(.Tell { board: CUT_BOARD, seat: .Captain, card: .None, text: "In flight msg", notes: [] }))], AT)
+            let clk = workflows.ClockReading { mono_ms: 10_000i64, utc_ms: AT.ms }
+            let jobs = o.due_workflow_letters(clk)
+            assert jobs.len() == 1u64
+            let lid = jobs[0].msg.id.clone()
+            assert o.wf.in_flight.contains(lid) && !o.wf.in_flight_seats.is_empty() && o.on_way.contains_str(lid)
+
+            // Roll back the board while lid is STILL in flight!
+            let _ = o.rollback_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(1)))?
+            assert !o.wf.letters.contains_str(lid)
+
+            // Worker returns completion after rollback -> MUST release in_flight, in_flight_seats, on_way and emit 0 errands!
+            let errands = o.workflow_letter_done_by_id(lid, .Arrived, workflows.ClockReading { mono_ms: 11_000i64, utc_ms: AT.ms + 1_000i64 })
+            assert errands.is_empty()
+            assert o.wf.in_flight.is_empty() && o.wf.in_flight_seats.is_empty() && o.wf.in_flight_seat_of.is_empty() && o.on_way.is_empty()
+            assert o.boards.value.outbox.is_empty()
+
+            // Future Legacy send on the SAME seat succeeds immediately (not wedged)!
+            let _ = o.act_all([user_ask("tell-leg", .Crew(.Tell { board: CUT_BOARD, seat: .Captain, card: .None, text: "Legacy follow-up", notes: [] }))], AT.plus(base.Span.seconds(2)))
+            let leg_msgs = o.due(AT.plus(base.Span.seconds(2)))
+            assert leg_msgs.len() == 1u64 && leg_msgs[0].text.contains("Legacy follow-up")
+            let _ = o.sent(leg_msgs[0].id, .Arrived, AT.plus(base.Span.seconds(3)))
+
+            // Re-opting back into Durable has 0 stale blockers and succeeds!
+            assert o.legacy_drain_blockers(CUT_BOARD).is_empty()
+            let reopt = o.act_all([user_ask("reopt", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT.plus(base.Span.seconds(4)))
+            assert reopt.answers[0].is_ok()
+        }
+    } }
+}
+
+test "Suspended and stopped_boards fences block gates, deckhands, and in-flight letter follow-up errands" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-fences")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let review_col = base.Id<base.of.Column> { uuid: std.Uuid { hi: 0x4500, lo: 0x8000_0000_0000_0011 } }
+            let hand_id = base.Id<base.of.Deckhand> { uuid: std.Uuid { hi: 0x4500, lo: 0x8000_0000_0000_0030 } }
+            let ws = cutover_workspace(AT)
+            ws.boards[0].value.columns.push(json.keep(data.Column { id: review_col, name: "In Review", role: .Review }))
+            ws.boards[0].value.deckhands = [json.keep(data.Deckhand { column: review_col, id: hand_id, name: "Mate", on: true, since: AT, instructions: "Check" })]
+            ws.cards.push(json.keep(data.Card {
+                board_id: CUT_BOARD, column_id: CUT_COL, created_at: AT, id: CUT_CARD, notes: "", sort_order: json.Order { value: 1.0 }, title: "Fence card", updated_at: AT
+            }))
+            let o: Owner = Owner.start("s5-f", place, held, seen(), ws, false, .Throwaway)?
+            let opt = o.act_all([user_ask("opt-f", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert opt.answers[0].is_ok()
+
+            // Open a gate with deadline AT + 10s.
+            let gate_ref = data.AttentionGate { board: CUT_BOARD, execution: "exec-f", kind: .TrialDecision, generation: "g1", target: "t-f" }
+            let _ = o.act_workflow(data.Ask { change: "og-f", by: .User, origin: .UiGesture, command: .Workflow(.OpenTrialGate {
+                board: CUT_BOARD, execution: "exec-f", generation: "g1", target: "t-f", title: "Gate", summary: "Wait", deadline_utc_ms: .Some(AT.ms + 10_000i64)
+            }) }, .Some(.App), false, AT)?
+            assert o.open_gate_rows().len() == 1u64
+
+            // Dispatch a durable letter so it's in flight, then fence board via disk-full StopDurable!
+            let _ = o.act_all([user_ask("t-f", .Crew(.Tell { board: CUT_BOARD, seat: .Captain, card: .None, text: "Ping", notes: [] }))], AT)
+            let jobs = o.due_workflow_letters(workflows.ClockReading { mono_ms: 1_000i64, utc_ms: AT.ms })
+            assert jobs.len() == 1u64
+            let lid = jobs[0].msg.id.clone()
+            assert provide { RolledBackSave } { try o.stop_durable_board(CUT_BOARD, "Fence test", AT) }.is_err()
+
+            // 1. Gates are hidden, ResolveGate refuses, expire_trial_gates does NOT expire, next_workflow_wait_ms is None!
+            assert o.open_gate_rows().is_empty()
+            assert (try o.act_workflow(data.Ask { change: "rg-f", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate { gate: gate_ref.clone(), approved: true, note: .None }) }, .Some(.App), false, AT)).is_err()
+            let w_before = o.wf.wf_writes
+            o.expire_trial_gates(AT.plus(base.Span.seconds(60)))
+            assert o.wf.wf_writes == w_before && o.wf.gates.len() == 1u64
+            assert o.next_workflow_wait_ms(workflows.ClockReading { mono_ms: 2_000i64, utc_ms: AT.ms + 60_000i64 }).is_none()
+
+            // 2. Deckhand claiming is blocked (0 errands AND 0 phantom .Starting runs on card)!
+            let moved = o.act_all([user_ask("mv-f", .Card(.Move { card: CUT_CARD, column: review_col, before: .None }))], AT.plus(base.Span.seconds(5)))
+            assert moved.answers[0].is_ok()
+            assert !moved.after.any({ e => e.command is .Crew(.Deckhand { .. }) })
+            assert o.boards.value.cards[0].value.deckhand_runs.is_empty()
+
+            // 3. In-flight letter completion while fenced releases seat cleanly and emits 0 follow-up errands!
+            let follow = o.workflow_letter_done_by_id(lid, .Arrived, workflows.ClockReading { mono_ms: 2_000i64, utc_ms: AT.ms + 1_000i64 })
+            assert follow.is_empty() && o.wf.in_flight.is_empty() && o.wf.in_flight_seats.is_empty() && o.on_way.is_empty()
+
+            // 4. Persisted Suspended hold (authority == .Suspended) also blocks gates & deckhands, and Rearm restores them!
+            let _ = o.rearm_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(6)))?
+            let susp: json.Kept<data.Workspace> = o.boards.clone()
+            let _ = susp.value.boards[0].value.suspend_durable(AT.plus(base.Span.seconds(7)), "Restored")
+            assert o.commit(susp, AT.plus(base.Span.seconds(7))).is_none()
+            assert o.open_gate_rows().is_empty()
+            assert (try o.act_workflow(data.Ask { change: "rg-s", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate { gate: gate_ref.clone(), approved: true, note: .None }) }, .Some(.App), false, AT.plus(base.Span.seconds(7)))).is_err()
+            let _ = o.rearm_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(8)))?
+            assert o.open_gate_rows().len() == 1u64
+        }
+    } }
+}
+
+test "expire_trial_gates backs off not_before on save failure so next_workflow_wait_ms never busy-spins, and Won evicts from wf.gates" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-gate-backoff")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("s5-gb", place, held, seen(), cutover_workspace(AT), false, .Throwaway)?
+            let opt = o.act_all([user_ask("opt-gb", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert opt.answers[0].is_ok()
+
+            // 1. Open an already-due gate, fail expire_trial_gates under RolledBackSave -> not_before backs off 10s
+            //    and next_workflow_wait_ms returns 10_000ms (NOT 0ms busy-spin!).
+            let _ = o.act_workflow(data.Ask { change: "og-exp", by: .User, origin: .UiGesture, command: .Workflow(.OpenTrialGate {
+                board: CUT_BOARD, execution: "exec-exp", generation: "g1", target: "t-exp"
+                title: "Expiring gate", summary: "Due now", deadline_utc_ms: .Some(AT.ms)
+            }) }, .Some(.App), false, AT)?
+            let clk0 = workflows.ClockReading { mono_ms: 1_000i64, utc_ms: AT.ms }
+            assert o.next_workflow_wait_ms(clk0) == .Some(0u64)
+
+            provide { RolledBackSave } { o.expire_trial_gates(AT) }
+            assert o.wf.gates.len() == 1u64
+            assert o.not_before == AT.plus(base.Span.seconds(10))
+            assert o.next_workflow_wait_ms(clk0) == .Some(10_000u64)
+
+            // Before not_before elapses, expire_trial_gates is a no-op; once 10s elapses, it commits cleanly!
+            o.expire_trial_gates(AT.plus(base.Span.seconds(5)))
+            assert o.wf.gates.len() == 1u64
+            o.expire_trial_gates(AT.plus(base.Span.seconds(10)))
+            assert o.wf.gates.is_empty()
+            assert o.next_workflow_wait_ms(workflows.ClockReading { mono_ms: 11_000i64, utc_ms: AT.ms + 10_000i64 }).is_none()
+
+            // 2. Resolving a gate (.Won) evicts it from o.wf.gates (strictly O(open gates) memory),
+            //    while same-change replay still succeeds via O(1) wf_inspect + resolve_deferred!
+            let g_won = data.AttentionGate { board: CUT_BOARD, execution: "exec-won", kind: .TrialDecision, generation: "g1", target: "t-won" }
+            let _ = o.act_workflow(data.Ask { change: "og-won", by: .User, origin: .UiGesture, command: .Workflow(.OpenTrialGate {
+                board: CUT_BOARD, execution: "exec-won", generation: "g1", target: "t-won"
+                title: "Resolve me", summary: "Evict after Won", deadline_utc_ms: .None
+            }) }, .Some(.App), false, AT)?
+            assert o.wf.gates.len() == 1u64
+            let res1 = o.act_workflow(data.Ask { change: "res-won-1", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate {
+                gate: g_won.clone(), approved: true, note: .None
+            }) }, .Some(.App), false, AT)?
+            assert o.wf.gates.is_empty()
+            let replay = o.act_workflow(data.Ask { change: "res-won-1", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate {
+                gate: g_won.clone(), approved: true, note: .None
+            }) }, .Some(.App), false, AT)?
+            assert replay == res1
+            let dup = try o.act_workflow(data.Ask { change: "res-won-2", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate {
+                gate: g_won, approved: true, note: .None
+            }) }, .Some(.App), false, AT)
+            assert dup is .Err(e) && e.kind == .Stale
+        }
+    } }
+}
+
+test "stopped and suspended Durable boards fence Owner.lend, non-user Crew.Start in Owner.chair, and non-user Agent.Start in Owner.ready" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-dispatch-fence")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let ws = cutover_workspace(AT)
+            ws.boards[0].value.minion = .None
+            ws.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "proj-1" }, project_title: "Harbor", workspace_root: "/tmp/repo-harbor" }))
+            ws.cards.push(json.keep(data.Card {
+                board_id: CUT_BOARD, column_id: CUT_COL, created_at: AT, id: CUT_CARD, notes: "", sort_order: json.Order { value: 1.0 }, title: "Fence start", updated_at: AT
+            }))
+            let o: Owner = Owner.start("s5-df", place, held, seen(), ws)?
+            let opt = o.act_all([user_ask("opt-df", .Board(.Edit { board: CUT_BOARD, edits: [.WorkflowMode(.Durable)] }))], AT)
+            assert opt.answers[0].is_ok()
+            let sitter = crew.Sitter { board: CUT_BOARD, seat: .Captain, thread: base.TextId<base.of.Thread> { text: "cap-harbor" } }
+            let start_minion = data.Command.Crew(.Start { board: CUT_BOARD, seat: .Minion, how: data.Start {} })
+
+            // 1. Disk-full in-memory stop fence blocks lend, non-user chair, and non-user ready, while allowing user ready!
+            assert provide { RolledBackSave } { try o.stop_durable_board(CUT_BOARD, "Emergency stop", AT) }.is_err()
+            assert o.grant(.Hold { who: sitter.clone(), leaves: false }, AT) is .Not(why) && why.fault == .NotReady
+            assert o.chair(start_minion, AT)? is .NotNeeded
+            assert (try o.ready(CUT_CARD, data.Start {}, false, .None)) is .Err(why) && why.why.contains("paused")
+            assert (try o.ready(CUT_CARD, data.Start {}, true, .None)).is_ok()
+
+            // 2. Persisted Suspended hold (authority == .Suspended) also blocks lend, non-user chair, and non-user ready!
+            let _ = o.rearm_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(1)))?
+            let susp: json.Kept<data.Workspace> = o.boards.clone()
+            let _ = susp.value.boards[0].value.suspend_durable(AT.plus(base.Span.seconds(2)), "Restored from backup")
+            assert o.commit(susp, AT.plus(base.Span.seconds(2))).is_none()
+            assert o.grant(.Hold { who: sitter.clone(), leaves: false }, AT.plus(base.Span.seconds(2))) is .Not(why) && why.fault == .NotReady
+            assert o.chair(start_minion, AT.plus(base.Span.seconds(2)))? is .NotNeeded
+            assert (try o.ready(CUT_CARD, data.Start {}, false, .None)) is .Err(why) && why.why.contains("paused")
+
+            // 3. After explicit rearm, lend, chair, and non-user ready all work again!
+            let _ = o.rearm_durable_board(CUT_BOARD, AT.plus(base.Span.seconds(3)))?
+            assert o.grant(.Hold { who: sitter, leaves: false }, AT.plus(base.Span.seconds(3))) is .Sits(_)
+            assert o.chair(start_minion, AT.plus(base.Span.seconds(3)))? is .Free { .. }
+            assert (try o.ready(CUT_CARD, data.Start {}, false, .None)).is_ok()
+        }
     } }
 }

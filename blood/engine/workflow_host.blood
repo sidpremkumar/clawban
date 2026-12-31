@@ -40,6 +40,8 @@ pub struct WorkflowLetterDone {
 
 /// Bounded ring of in-memory redacted `.Shadow` parity diffs (zero live `wf:` writes).
 const MAX_SHADOW_DIFFS: u64 = 100u64
+/// Minimum interval between periodic `wf:` terminal-row pruning checks during `Owner.due`.
+const WF_PRUNE_INTERVAL_MS: i64 = 60_000i64
 
 /// In-memory workflow host owned by `Owner` (never persisted directly; durable state lives in `wf:` rows).
 pub struct WorkflowHost {
@@ -66,6 +68,15 @@ pub struct WorkflowHost {
     pub in_flight: Vec<str> = []
     /// Currently busy seat/thread keys across in-flight workflow jobs (1 per actual seat/thread).
     pub in_flight_seats: Vec<str> = []
+    /// Seat key recorded per in-flight letter ID so rollback while in-flight still releases the seat cleanly.
+    pub in_flight_seat_of: Map<str, str> = Map.new()
+    /// Dirty flag + O(1) outbox fingerprint avoiding per-turn `Set`/`Vec` allocations in `sync_trial_letters`.
+    pub outbox_dirty: bool = true
+    priv synced_outbox_len: u64 = 0u64
+    priv synced_first_id: str = ""
+    priv synced_last_id: str = ""
+    /// Last wall-clock timestamp when periodic `wf:` pruning ran and returned `< WF_PRUNE_MAX_OPS`.
+    pub last_wf_prune_ms: Option<i64> = .None
     /// Fair round-robin board cursor for `1/board/turn`.
     pub board_cursor: u64 = 0u64
     /// Last observed `(mono_ms, utc_ms)` clock reading for drift & sleep/wake classification.
@@ -75,6 +86,8 @@ pub struct WorkflowHost {
     /// Diagnostic counters for tests & proof harnesses.
     pub shadow_runs: u64 = 0u64
     pub wf_writes: u64 = 0u64
+    pub outbox_sync_runs: u64 = 0u64
+    pub wf_pruned_rows: u64 = 0u64
     pub gate_receipts_emitted: u64 = 0u64
     pub gate_successors_emitted: u64 = 0u64
     pub os_wakes_handled: u64 = 0u64
@@ -180,9 +193,78 @@ pub fn Owner.requires_autonomous_writer_isolation(o: Owner, board_id: base.Id<ba
     false
 }
 
-/// Whether an unclosed restore/takeover recovery hold (`boards.before` with `is_closed == false`) is active.
+/// Whether an unclosed restore/takeover recovery hold (`boards.before` with `is_closed == false` and real
+/// unresolved `waiting()` rows) is active. Cleanly migrated `workspace.json` folders with 0 waiting rows
+/// auto-promote to `.Durable` instead of stalling forever with no Close button.
 fn Owner.has_open_before_hold(o: Owner) -> bool {
-    o.boards.value.before is .Some(old) && !old.value.is_closed
+    o.boards.value.before is .Some(old) && !old.value.is_closed && !waiting(o.boards.value).is_empty()
+}
+
+/// Runs one bounded batch of expired/excess terminal `wf:` row pruning via `Keeper.plan_wf_prune`.
+/// Returns the number of rows pruned (0 with zero disk writes when nothing is prunable).
+pub fn Owner.prune_expired_workflows(mut o: Owner, at: base.Moment) -> u64 needs { Rules, Saves } {
+    if o.is_quiet || !o.wf_persistence_enabled() || o.hushed().is_some() || at.ms < o.not_before.ms { return 0u64 }
+    let batch = (try Keeper.plan_wf_prune(o.home, at.ms)).ok() ?? return 0u64
+    let count = batch.len()
+    if count == 0u64 {
+        o.wf.last_wf_prune_ms = .Some(at.ms)
+        return 0u64
+    }
+    match o.put_with_workflows(.None, batch, at) {
+        .Installed => {
+            o.wf.wf_writes += 1u64
+            o.wf.wf_pruned_rows += count
+            if count < store.WF_PRUNE_MAX_OPS {
+                o.wf.last_wf_prune_ms = .Some(at.ms)
+            } else {
+                o.wf.last_wf_prune_ms = .None
+            }
+            count
+        }
+        .ReconciledNew(_) => {
+            o.wf.last_wf_prune_ms = .Some(at.ms)
+            0u64
+        }
+        .Failed(_) => {
+            o.not_before = at.plus(base.Span.seconds(10))
+            o.wf.last_wf_prune_ms = .Some(at.ms)
+            0u64
+        }
+    }
+}
+
+/// Periodic maintenance hook called from `Owner.due`: prunes expired/excess terminal `wf:` rows in bounded batches
+/// at most once per `WF_PRUNE_INTERVAL_MS` (unless a full chunk hit `WF_PRUNE_MAX_OPS` and needs follow-up draining).
+fn Owner.maybe_prune_workflows(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
+    if o.is_quiet || !o.wf_persistence_enabled() || o.hushed().is_some() || at.ms < o.not_before.ms { return }
+    if o.wf.last_wf_prune_ms is .Some(prev) && at.ms >= prev && at.ms - prev < WF_PRUNE_INTERVAL_MS { return }
+    let _ = o.prune_expired_workflows(at)
+}
+
+/// Marks the in-memory durable letter cache synchronized with `o.boards.value.outbox`.
+fn Owner.mark_outbox_synced(mut o: Owner) {
+    o.wf.outbox_dirty = false
+    let n = o.boards.value.outbox.len()
+    o.wf.synced_outbox_len = n
+    if n == 0u64 {
+        o.wf.synced_first_id = ""
+        o.wf.synced_last_id = ""
+    } else {
+        o.wf.synced_first_id = o.boards.value.outbox[0].value.id.clone()
+        o.wf.synced_last_id = o.boards.value.outbox[n - 1u64].value.id.clone()
+    }
+}
+
+/// Zero-allocation O(1) check whether `o.boards.value.outbox` changed since the last `sync_trial_letters`.
+fn Owner.is_outbox_sync_needed(o: Owner) -> bool {
+    if o.wf.outbox_dirty { return true }
+    let n = o.boards.value.outbox.len()
+    if n != o.wf.synced_outbox_len { return true }
+    if n > 0u64 {
+        if o.boards.value.outbox[0].value.id != o.wf.synced_first_id { return true }
+        if o.boards.value.outbox[n - 1u64].value.id != o.wf.synced_last_id { return true }
+    }
+    false
 }
 
 /// Whether at least one existing board with `workflow == .None` has zero Legacy drain blockers and is ready
@@ -409,7 +491,18 @@ pub fn Owner.rollback_durable_board(mut o: Owner, board_id: base.Id<base.of.Boar
     wf_cfg.value.suspended_reason = .None
     next.value.boards[idx].value.workflow = .Some(wf_cfg)
     prune_before_hold(mut next.value, board_id)
-    let wf_batch = o.build_rollback_batch(next.value, board_id, next_epoch, at)?
+    let chunks = o.build_rollback_chunks(next.value, board_id, next_epoch, at)?
+    let total = chunks.len()
+    if total > 1u64 {
+        for i in 0u64..(total - 1u64) {
+            match o.put_with_workflows(.None, chunks[i].clone(), at) {
+                .Installed => { o.wf.wf_writes += 1u64 }
+                .ReconciledNew(why) => fail why
+                .Failed(why) => fail why
+            }
+        }
+    }
+    let wf_batch = chunks[total - 1u64].clone()
     match o.put_with_workflows(.Some(next), wf_batch, at) {
         .Installed | .ReconciledNew(_) => {
             o.finish_rollback_memory(board_id, next_epoch)
@@ -421,17 +514,39 @@ pub fn Owner.rollback_durable_board(mut o: Owner, board_id: base.Id<base.of.Boar
     }
 }
 
-/// Builds the reserved `wf:` rollback batch via `Keeper.plan_rollback` (which cancels open `wf:run:`/`wf:gate:` rows,
-/// removes pending `wf:due:`, writes the single `wf:op:rollback-*` audit row, and retains `wf:exit:`/`wf:proof:` receipts)
-/// plus the shared `wf:meta` update reflecting whether any other Durable board remains paused.
+/// Plans bounded reserved `wf:` rollback batches via `Keeper.plan_rollback_chunks` (canceling open `wf:run:`/`wf:gate:` rows,
+/// removing pending `wf:due:`, writing `wf:op:rollback-*` in the final chunk, and retaining `wf:exit:`/`wf:proof:` receipts)
+/// with the shared `wf:meta` update appended atomically to the final chunk.
+fn Owner.build_rollback_chunks(
+    o: Owner
+    next_ws: data.Workspace
+    board_id: base.Id<base.of.Board>
+    next_epoch: u64
+    at: base.Moment
+) -> Vec<redact.CleanWorkflowBatch> needs { Keeper } fails { data.Refused } {
+    if !o.wf_persistence_enabled() { return [redact.CleanWorkflowBatch.empty()] }
+    let meta_rec = o.wf_meta_record(next_ws, next_epoch)
+    let chunks = Keeper.plan_rollback_chunks(o.home, board_id, next_epoch, at.ms, o.redactor, 1u64, meta_rec.physical_bytes())?
+    if chunks.is_empty() { return [redact.CleanWorkflowBatch.of_reserved([meta_rec])] }
+    let last_idx = chunks.len() - 1u64
+    chunks[last_idx].push(meta_rec)
+    chunks
+}
+
+/// Returns the single rollback batch (or merged preview across chunks for diagnostics/tests).
 fn Owner.build_rollback_batch(o: Owner, next_ws: data.Workspace, board_id: base.Id<base.of.Board>, next_epoch: u64, at: base.Moment) -> redact.CleanWorkflowBatch needs { Keeper } fails { data.Refused } {
-    if !o.wf_persistence_enabled() { return redact.CleanWorkflowBatch.empty() }
-    let batch = Keeper.plan_rollback(o.home, board_id, next_epoch, at.ms, o.redactor)?
-    batch.push(o.wf_meta_record(next_ws, next_epoch))
-    batch
+    let chunks = o.build_rollback_chunks(next_ws, board_id, next_epoch, at)?
+    if chunks.len() == 1u64 { return chunks[0].clone() }
+    let merged = redact.CleanWorkflowBatch.reserved_empty()
+    for chunk in chunks {
+        for rec in chunk.records() { merged.push(rec) }
+    }
+    merged
 }
 
 /// Clears in-memory durable state for `board_id` after rollback commits.
+/// Leaves `in_flight` / `in_flight_seat_of` / `in_flight_seats` / `on_way` intact for any currently
+/// running worker so its completion releases the seat cleanly without wedging the outbox.
 fn Owner.finish_rollback_memory(mut o: Owner, board_id: base.Id<base.of.Board>, next_epoch: u64) {
     o.wf.owner_epoch = next_epoch
     o.wf.rollback_count += 1u64
@@ -441,33 +556,49 @@ fn Owner.finish_rollback_memory(mut o: Owner, board_id: base.Id<base.of.Board>, 
     for k in drop_letters { let _ = o.wf.letters.remove(k) }
     let drop_gates: Vec<str> = [k.clone() for (k, g) in o.wf.gates.entries() if g.gate.board == board_id && g.status == .Open]
     for k in drop_gates { let _ = o.wf.gates.remove(k) }
+    o.wf.outbox_dirty = true
 }
 
-/// Explicitly rearms one suspended/stopped Durable board, rotating `owner_epoch` in `wf:meta` atomically.
+/// Clears stop fences and stale non-in-flight durable letters for `board_id` after rearm commits.
+fn Owner.finish_rearm_memory(mut o: Owner, board_id: base.Id<base.of.Board>, next_epoch: u64) {
+    o.wf.owner_epoch = next_epoch
+    o.wf.stopped_boards.retain({ id => id != board_id })
+    let drop_stale: Vec<str> = [k.clone() for (k, st) in o.wf.letters.entries() if st.board_id == board_id && !o.wf.in_flight.contains(k)]
+    for k in drop_stale { let _ = o.wf.letters.remove(k) }
+    o.wf.outbox_dirty = true
+}
+
+/// Explicitly rearms one suspended/stopped Durable board (including boards fenced only in `o.wf.stopped_boards`
+/// after a disk-full `StopDurable`), rotating `owner_epoch` in `wf:meta` atomically.
 pub fn Owner.rearm_durable_board(mut o: Owner, board_id: base.Id<base.of.Board>, at: base.Moment) -> data.Answer needs { Rules, Saves } fails { data.Refused } {
     if o.hushed() is .Some(why) { fail why }
     let idx = o.boards.value.boards.find_index({ b => b.value.id == board_id }) ?? fail data.Refused { why: "That board no longer exists.", kind: .Gone }
     let next: json.Kept<data.Workspace> = o.boards.clone()
-    if !next.value.boards[idx].value.rearm_durable() {
+    let was_mem_stopped: bool = o.wf.stopped_boards.contains(board_id)
+    let was_persisted_paused: bool = next.value.boards[idx].value.rearm_durable()
+    if !was_persisted_paused && !(was_mem_stopped && next.value.boards[idx].value.is_durable()) {
         fail data.Refused { why: "That board is not paused." }
     }
     prune_before_hold(mut next.value, board_id)
     let next_epoch = std.num.max<u64>(o.wf.owner_epoch, next.value.boards[idx].value.workflow_epoch()) + 1u64
+    if !was_persisted_paused && next.value.boards[idx].value.workflow is .Some(wf) {
+        let updated = wf.clone()
+        updated.value.epoch = next_epoch
+        next.value.boards[idx].value.workflow = .Some(updated)
+    }
     let wf_batch = if o.wf_persistence_enabled() {
         redact.CleanWorkflowBatch.of_reserved([o.wf_meta_record(next.value, next_epoch)])
     } else { redact.CleanWorkflowBatch.empty() }
     match o.put_with_workflows(.Some(next), wf_batch, at) {
         .Installed => {
-            o.wf.owner_epoch = next_epoch
-            o.wf.stopped_boards.retain({ id => id != board_id })
+            o.finish_rearm_memory(board_id, next_epoch)
             if o.wf_persistence_enabled() { o.wf.wf_writes += 1u64 }
             o.tell([.Boards, .Board(board_id), .Health])
             o.tell_waits()
             data.Answer { made: [], notes: ["Rearmed ${o.boards.value.boards[idx].value.name} (owner epoch $next_epoch)."] }
         }
         .ReconciledNew(why) => {
-            o.wf.owner_epoch = next_epoch
-            o.wf.stopped_boards.retain({ id => id != board_id })
+            o.finish_rearm_memory(board_id, next_epoch)
             o.tell([.Boards, .Board(board_id), .Health])
             o.tell_waits()
             fail why
@@ -477,9 +608,16 @@ pub fn Owner.rearm_durable_board(mut o: Owner, board_id: base.Id<base.of.Board>,
 }
 
 /// Synchronizes `data.Letter`s belonging to active Durable boards into `Owner.wf.letters` (reusing `data.Letter` as sole owner of bodies/IDs).
+/// Skips all `Set`/`Vec` allocations when the outbox has not changed (`!after_restart && !is_outbox_sync_needed`).
 /// On restart (`after_restart == true`), any `is_out` letter is recovered into `.NeedsReconcile` before retry.
 pub fn Owner.sync_trial_letters(mut o: Owner, reading: workflows.ClockReading, after_restart: bool = false) {
     if !o.wf_persistence_enabled() { return }
+    if !after_restart && !o.is_outbox_sync_needed() { return }
+    if !after_restart && o.boards.value.outbox.is_empty() && o.wf.letters.is_empty() {
+        o.mark_outbox_synced()
+        return
+    }
+    o.wf.outbox_sync_runs += 1u64
     let live_ids: Set<str> = Set.new()
     for kept in o.boards.value.outbox {
         let l: view data.Letter = kept.value
@@ -495,6 +633,9 @@ pub fn Owner.sync_trial_letters(mut o: Owner, reading: workflows.ClockReading, a
             if after_restart && (existing.is_out || l.is_out) && !existing.status.is_terminal() {
                 let rec = workflows.recover_letter_after_restart(existing, reading)
                 o.wf.letters.insert(l.id.clone(), rec)
+            } else if !o.wf.in_flight.contains(l.id) && !existing.status.is_terminal() && (existing.seat_key != seat_key || existing.epoch != epoch) {
+                let refreshed = workflows.LetterState { seat_key: seat_key.clone(), epoch, ..existing.to_owned() }
+                o.wf.letters.insert(l.id.clone(), refreshed)
             }
             continue
         }
@@ -513,6 +654,7 @@ pub fn Owner.sync_trial_letters(mut o: Owner, reading: workflows.ClockReading, a
         if !live_ids.contains_str(k) && !o.wf.in_flight.contains(k) { drop_keys.push(k.clone()) }
     }
     for k in drop_keys { let _ = o.wf.letters.remove(k) }
+    o.mark_outbox_synced()
 }
 
 /// Persists scheduling/receipt metadata for a trial letter under `wf:op:` (and `wf:exit:` when terminal).
@@ -563,7 +705,13 @@ pub fn Owner.due_workflow_letters(mut o: Owner, reading: workflows.ClockReading)
     if at.ms < o.not_before.ms { return [] }
     o.wf.last_clock = .Some(reading)
     o.sync_trial_letters(reading, false)
-    if o.wf.letters.is_empty() { return [] }
+    if o.wf.letters.is_empty() || o.wf.in_flight.len() >= MOST_WF_JOBS { return [] }
+    let any_due: bool = for st in o.wf.letters.values_view() {
+        if !st.status.is_terminal() && st.status != .InFlight && workflows.is_deadline_due(st.due, reading) {
+            break true
+        }
+    } else { false }
+    if !any_due { return [] }
 
     // Build ordered queue matching `boards.value.outbox` FIFO order.
     let queue: Vec<workflows.LetterState> = []
@@ -634,16 +782,45 @@ pub fn Owner.due_workflow_letters(mut o: Owner, reading: workflows.ClockReading)
     for (lid, st, way) in staged_states {
         o.wf.letters.insert(lid.clone(), st.clone())
         o.wf.in_flight.push(lid.clone())
+        o.wf.in_flight_seat_of.insert(lid.clone(), st.seat_key.clone())
         if !o.wf.in_flight_seats.contains(st.seat_key) { o.wf.in_flight_seats.push(st.seat_key.clone()) }
         o.on_way.insert(lid.clone(), way.clone())
     }
+    o.mark_outbox_synced()
     jobs
+}
+
+/// Unconditionally releases in-flight tracking (`in_flight`, `in_flight_seat_of`, `in_flight_seats`, and `on_way`)
+/// for `letter_id` even if its `wf.letters` entry was removed during a mid-flight rollback.
+priv fn Owner.release_in_flight_tracking(mut o: Owner, letter_id: str, fallback_seat: str = "") -> Option<OnWay> {
+    o.wf.in_flight.retain({ lid => lid != letter_id })
+    let recorded_seat: Option<str> = o.wf.in_flight_seat_of.remove(letter_id)
+    let way: Option<OnWay> = o.on_way.remove(letter_id)
+    let seats_to_check: Vec<str> = []
+    if recorded_seat is .Some(s) && !s.is_empty() { seats_to_check.push(s) }
+    if !fallback_seat.is_empty() && !seats_to_check.contains(fallback_seat) { seats_to_check.push(fallback_seat.clone()) }
+    if way is .Some(w) {
+        let tk = data.thread_key(w.to)
+        if !tk.is_empty() && !seats_to_check.contains(tk) { seats_to_check.push(tk) }
+    }
+    for seat in seats_to_check {
+        let still_used = o.wf.in_flight_seat_of.values_view().any({ s => s == seat })
+        if !still_used {
+            o.wf.in_flight_seats.retain({ s => s != seat })
+        }
+    }
+    way
 }
 
 /// Applies a worker completion routed back through `engine/inside.blood` by letter ID.
 pub fn Owner.workflow_letter_done_by_id(mut o: Owner, id: str, how: Sent, reading: workflows.ClockReading) -> Vec<Errand> needs { Rules, Saves, outside.Hashes } {
     let .Some(st) = o.wf.letters.lookup(id) else {
-        o.wf.in_flight.retain({ lid => lid != id })
+        if o.release_in_flight_tracking(id) is .Some(way) {
+            let at = base.Moment { ms: reading.utc_ms }
+            if o.prepare_letter_finish(id, way, how, at, false) is .Some(fin) {
+                let _ = o.commit_letter_finish(move fin, .None, at)
+            }
+        }
         return []
     }
     o.workflow_letter_done(WorkflowLetterDone {
@@ -658,12 +835,19 @@ pub fn Owner.workflow_letter_done_by_id(mut o: Owner, id: str, how: Sent, readin
 }
 
 /// Applies the completion of a trial durable letter worker job inside `Owner` (atomic boards + `wf:` + `NoteTold`).
+/// Unconditionally releases in-flight seat tracking, recovers `.InFlight` on save failure, and suppresses follow-up
+/// errands whenever the board is fenced (`Suspended`, stopped, or rolled back).
 pub fn Owner.workflow_letter_done(mut o: Owner, done: WorkflowLetterDone, reading: workflows.ClockReading) -> Vec<Errand> needs { Rules, Saves, outside.Hashes } {
-    o.wf.in_flight.retain({ id => id != done.letter_id })
-    o.wf.in_flight_seats.retain({ s => s != done.seat_key })
-    let way: OnWay = o.on_way.remove(done.letter_id) ?? return []
+    let way_opt = o.release_in_flight_tracking(done.letter_id, done.seat_key)
     let at = base.Moment { ms: reading.utc_ms }
-    let .Some(st) = o.wf.letters.lookup(done.letter_id) else { return [] }
+    let .Some(way) = way_opt else { return [] }
+    let .Some(st) = o.wf.letters.lookup(done.letter_id) else {
+        if o.prepare_letter_finish(done.letter_id, way, done.how, at, false) is .Some(fin) {
+            let _ = o.commit_letter_finish(move fin, .None, at)
+        }
+        return []
+    }
+    let fenced: bool = o.is_durable_fenced_board(done.board) || !o.is_durable_routing_board(done.board)
 
     let (next_st, effective_how): (workflows.LetterState, Sent) = if done.reconciled_delivered {
         let rcpt = if done.receipt_id.is_empty() { "reconciled-${done.letter_id}" } else { done.receipt_id.clone() }
@@ -680,10 +864,11 @@ pub fn Owner.workflow_letter_done(mut o: Owner, done: WorkflowLetterDone, readin
         (ns, done.how.clone())
     }
 
-    let .Some(fin) = o.prepare_letter_finish(done.letter_id, way, effective_how, at) else {
+    let .Some(fin) = o.prepare_letter_finish(done.letter_id, way, effective_how, at, !fenced) else {
         let _ = o.wf.letters.remove(done.letter_id)
         return []
     }
+    if fenced { fin.after.clear() }
     if fin.removed_id && !next_st.status.is_terminal() {
         // Dropped by `hands_off` line filtering or passed on to Captain under a new letter id.
         next_st.status = .DroppedStale
@@ -692,11 +877,23 @@ pub fn Owner.workflow_letter_done(mut o: Owner, done: WorkflowLetterDone, readin
     let removed_id = fin.removed_id
     let wf_batch = letter_wf_batch(next_st, o.redactor, at)
     let (saved, errands) = o.commit_letter_finish(move fin, .Some(wf_batch), at)
-    if !saved { return [] }
+    if !saved {
+        if fenced {
+            let _ = o.wf.letters.remove(done.letter_id)
+        } else {
+            o.wf.letters.insert(done.letter_id.clone(), workflows.recover_letter_after_restart(st, reading))
+            o.not_before = at.plus(base.Span.seconds(10))
+        }
+        return []
+    }
     o.wf.wf_writes += 1u64
-    if next_st.status.is_terminal() || removed_id { let _ = o.wf.letters.remove(done.letter_id) }
-    else { o.wf.letters.insert(done.letter_id.clone(), next_st) }
-    errands
+    if next_st.status.is_terminal() || removed_id || fenced {
+        let _ = o.wf.letters.remove(done.letter_id)
+    } else {
+        o.wf.letters.insert(done.letter_id.clone(), next_st)
+        o.mark_outbox_synced()
+    }
+    if fenced { [] } else { errands }
 }
 
 /// Handles an OS sleep/wake or system clock-change wake forwarded from macOS AppKit into `Hub.bell`.
@@ -719,18 +916,54 @@ pub fn Owner.on_system_wake(mut o: Owner, wake: data.SystemWake, reading: workfl
     o.expire_trial_gates(base.Moment { ms: reading.utc_ms })
 }
 
-/// Earliest remaining wait in milliseconds for any pending trial workflow letter or gate deadline.
-/// Returns `.None` when nothing is due so `Hub.next` uses `FOREVER` (indefinite poll wait, 0 idle wakes/writes).
+/// Earliest remaining wait in milliseconds for any ELIGIBLE pending workflow letter or unfenced open gate deadline.
+/// Filters by global cap (`MOST_WF_JOBS`), seat FIFO head, busy seats (`in_flight_seats`/`on_way`), active board/epoch,
+/// `o.free_at` thread holds, and `o.not_before` so blocked letters NEVER cause a 100% CPU `Poll.wait(0)` busy-spin.
+/// Returns `.None` when nothing is eligible/due so `Hub.next` uses `FOREVER` (indefinite poll wait, 0 idle wakes/writes).
 pub fn Owner.next_workflow_wait_ms(o: Owner, reading: workflows.ClockReading) -> Option<u64> {
-    if o.is_quiet || !o.wf_persistence_enabled() { return .None }
-    let deadlines: Vec<workflows.Deadline> = []
-    for st in o.wf.letters.values_view() {
-        if st.status.is_terminal() || st.status == .InFlight { continue }
-        deadlines.push(st.due)
+    if o.is_quiet || !o.wf_persistence_enabled() || o.hushed().is_some() { return .None }
+    let at = base.Moment { ms: reading.utc_ms }
+    let not_before_wait: u64 = if o.not_before.ms > reading.utc_ms { (o.not_before.ms - reading.utc_ms).to_u64() } else { 0u64 }
+    let best: Option<u64> = .None
+    if o.wf.in_flight.len() < MOST_WF_JOBS && !o.wf.letters.is_empty() {
+        let seen_seats: Vec<str> = []
+        for kept in o.boards.value.outbox {
+            let l: view data.Letter = kept.value
+            if l.given_up.is_some() { continue }
+            let .Some(st) = o.wf.letters.get_view(l.id) else { continue }
+            if st.status.is_terminal() { continue }
+            if seen_seats.contains(st.seat_key) { continue }
+            seen_seats.push(st.seat_key.clone())
+            if st.status == .InFlight { continue }
+            if !o.is_durable_routing_board(l.board) { continue }
+            let .Some(board) = o.boards.value.board(l.board) else { continue }
+            if st.epoch != board.workflow_epoch() { continue }
+            if o.wf.in_flight_seats.contains(st.seat_key) { continue }
+            let .Some(to) = seated(o.boards.value, l.board, l.seat).0 else { continue }
+            if o.on_way.values_view().any({ way => data.same_thread(way.to, to.thread_id) || data.thread_key(way.to) == st.seat_key }) { continue }
+            let rem: u64 = workflows.remaining_ms(st.due, reading)
+            if o.free_at(to.thread_id, at) is .Some(until) {
+                let hold_rem: u64 = if until.ms > reading.utc_ms { (until.ms - reading.utc_ms).to_u64() } else { 0u64 }
+                if hold_rem > rem { rem = hold_rem }
+            }
+            if not_before_wait > rem { rem = not_before_wait }
+            best = match best {
+                .None => .Some(rem)
+                .Some(prev) => .Some(std.num.min<u64>(prev, rem))
+            }
+        }
     }
     for g in o.wf.gates.values_view() {
         if g.status != .Open { continue }
-        if g.deadline_utc_ms is .Some(due_utc_ms) { deadlines.push(.WallUtc { due_utc_ms }) }
+        if o.is_durable_fenced_board(g.gate.board) { continue }
+        if g.deadline_utc_ms is .Some(due_utc_ms) {
+            let rem: u64 = workflows.remaining_ms(.WallUtc { due_utc_ms }, reading)
+            if not_before_wait > rem { rem = not_before_wait }
+            best = match best {
+                .None => .Some(rem)
+                .Some(prev) => .Some(std.num.min<u64>(prev, rem))
+            }
+        }
     }
-    workflows.next_poll_wait_ms(deadlines, reading)
+    best
 }

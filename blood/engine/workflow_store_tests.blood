@@ -272,7 +272,11 @@ test "workspace.json takeover (older.is_first) suspends Durable boards, drops st
             assert Shared.with_mutex(taken) { h => try h.wf_keys("wf:run:") }?.is_empty()
             assert Shared.with_mutex(taken) { h => try h.wf_keys("wf:due:") }?.is_empty()
 
-            // Durable board suspended & epoch rotated (1 -> 2); wf:meta rotated with restored_from_backup = true.
+            // Durable board suspended & epoch rotated (1 -> 2); wf:meta rotated with restored_from_backup = true;
+            // Schema upgraded to Schema 2 holding D4's NoDb.Newer lockout and enabling wf_persistence_enabled().
+            assert o.wf.schema == store.DB_SCHEMA_DURABLE && o.wf_persistence_enabled()
+            assert Shared.with_mutex(taken) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+            assert Shared.with_mutex(taken) { mut h => h.probe_schema1_open() } is .Err(.Newer)
             let dur = o.boards.value.board(WF_BOARD) ?? { assert false; return }
             assert dur.is_durable() && !dur.is_durable_active() && dur.workflow_epoch() == 2u64
             let meta = Shared.with_mutex(taken) { h => h.wf_meta() }
@@ -282,6 +286,106 @@ test "workspace.json takeover (older.is_first) suspends Durable boards, drops st
             let _ = o.act(data.Ask { change: "rearm-takeover", by: .User, command: .Crew(.FromBefore(.RearmDurable(WF_BOARD))) }, AT)?
             let armed = o.boards.value.board(WF_BOARD) ?? { assert false; return }
             assert armed.is_durable_active() && armed.workflow_epoch() == 2u64
+        }
+    } }
+}
+
+test "Owner.start uses real monotonic clock on restart so delayed durable letters do not fire early" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes, std.sys.Clock.Test } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "wf-boot-mono")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let ws = durable_workspace(AT)
+        ws.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "cap-boot-mono" } }))
+        ws.outbox = [json.keep(data.Letter {
+            id: "delayed-boot-1", board: WF_BOARD, seat: .Captain
+            at: AT.plus(base.Span.seconds(60)), since: AT
+            lines: [json.keep(data.LetterLine { text: "Wait 60s after boot" })]
+        })]
+        if true {
+            let h1 = hold(place)?
+            defer let_go(move h1)
+            provide { InStore(place, h1) } {
+                let _ = Owner.start("seed-mono", place, h1, seen(), ws)?
+            }
+        }
+        // Advance monotonic uptime to +1h before restart (would immediately fire under hardcoded mono_ms=0).
+        std.sys.Clock.TestControl.advance(std.time.Duration { ns: 3_600_000i64 * 1_000_000i64 })
+        let h2 = hold(place)?
+        defer let_go(move h2)
+        provide { InStore(place, h2) } {
+            let o = Owner.start("reboot-mono", place, h2, seen())?
+            let now_clk = workflows.ClockReading { mono_ms: uptime_ms(), utc_ms: AT.ms }
+            assert now_clk.mono_ms >= 3_600_000i64
+            assert o.due_workflow_letters(now_clk).is_empty()
+            assert o.next_workflow_wait_ms(now_clk) == .Some(60_000u64)
+            std.sys.Clock.TestControl.advance(std.time.Duration { ns: 60_000i64 * 1_000_000i64 })
+            let due_clk = workflows.ClockReading { mono_ms: uptime_ms(), utc_ms: AT.ms + 60_000i64 }
+            let jobs = o.due_workflow_letters(due_clk)
+            assert jobs.len() == 1u64 && jobs[0].msg.id == "delayed-boot-1"
+        }
+    } }
+}
+
+test "restore_gates_from_held skips historical terminal gates on boot and Owner.due runs periodic wf_plan_prune" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "wf-boot-prune")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let old_ms: i64 = AT.ms - store.WF_PRUNE_AGE_MS - 5_000i64
+        if true {
+            let h1 = hold(place)?
+            defer let_go(move h1)
+            provide { InStore(place, h1) } {
+                let o = Owner.start("seed-prune", place, h1, seen(), durable_workspace(AT))?
+                // Seed 10 historical terminal gates + 1 open gate + 10 expired terminal runs.
+                let batch = redact.CleanWorkflowBatch.reserved_empty()
+                for i in 0u64..10u64 {
+                    let st = match i % 4u64 { 0u64 => "approved", 1u64 => "rejected", 2u64 => "timed_out", _ => "canceled" }
+                    batch.push(redact.clean_wf_gate(redact.RawWorkflowGate {
+                        gate_id: "trial_decision:${WF_BOARD.text()}:exec-old:t-$i"
+                        run_id: "exec-old", board_id: WF_BOARD.text(), kind: "trial_decision", status: st
+                        created_at_ms: old_ms, resolved_at_ms: .Some(old_ms + 100i64)
+                        generation: .Some("g1"), target: .Some("t-$i"), title: .Some("Old $i"), summary: .Some("Done"), reserved: true
+                    }, o.redactor))
+                    batch.push(redact.clean_wf_run(redact.RawWorkflowRun {
+                        run_id: "old-run-$i", board_id: WF_BOARD.text(), kind: "mission_wave", status: "completed"
+                        epoch: 1u64, created_at_ms: old_ms, updated_at_ms: old_ms + 100i64, terminal_at_ms: .Some(old_ms + 100i64), reserved: true
+                    }, o.redactor))
+                }
+                batch.push(redact.clean_wf_gate(redact.RawWorkflowGate {
+                    gate_id: "trial_decision:${WF_BOARD.text()}:exec-live:live-1"
+                    run_id: "exec-live", board_id: WF_BOARD.text(), kind: "trial_decision", status: "open"
+                    created_at_ms: AT.ms, generation: .Some("g1"), target: .Some("live-1"), title: .Some("Live gate"), summary: .Some("Open")
+                }, o.redactor))
+                batch.push(redact.clean_wf_gate(redact.RawWorkflowGate {
+                    gate_id: "trial_decision:${WF_BOARD.text()}:exec-recent:rec-1"
+                    run_id: "exec-recent", board_id: WF_BOARD.text(), kind: "trial_decision", status: "approved"
+                    created_at_ms: AT.ms, resolved_at_ms: .Some(AT.ms + 50i64)
+                    generation: .Some("g1"), target: .Some("rec-1"), title: .Some("Recent"), summary: .Some("Done")
+                    receipt_id: .Some("rcpt-recent-1"), successor_id: .Some("succ-recent-1"), resolved_change_id: .Some("chg-recent-1"), reserved: true
+                }, o.redactor))
+                assert o.commit_workflows(batch, AT).is_none()
+            }
+        }
+        let h2 = hold(place)?
+        defer let_go(move h2)
+        provide { InStore(place, h2) } {
+            let o2 = Owner.start("boot-prune", place, h2, seen())?
+            // Only the 1 open gate was restored; all 11 historical/recent terminal gates were skipped!
+            assert o2.wf.gates.len() == 1u64 && o2.open_gate_rows().len() == 1u64
+            // Post-restart idempotent replay of a skipped terminal gate with the SAME change_id still succeeds via O(1) wf_inspect,
+            // while a distinct change_id refuses with Stale!
+            let rec_gate = data.AttentionGate { board: WF_BOARD, execution: "exec-recent", kind: .TrialDecision, generation: "g1", target: "rec-1" }
+            let replay = o2.act_workflow(data.Ask { change: "chg-recent-1", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate { gate: rec_gate.clone(), approved: true, note: .None }) }, .Some(.App), false, AT)?
+            assert replay.notes == ["receipt:rcpt-recent-1", "successor:succ-recent-1"]
+            let dup = try o2.act_workflow(data.Ask { change: "chg-other", by: .User, origin: .UiGesture, command: .Workflow(.ResolveGate { gate: rec_gate, approved: true, note: .None }) }, .Some(.App), false, AT)
+            assert dup is .Err(e) && e.kind == .Stale
+            // Owner.due triggers bounded wf_plan_prune and deletes the 20 expired terminal rows while keeping the live + recent gates!
+            let _ = o2.due(AT)
+            assert o2.wf.wf_pruned_rows == 20u64
+            assert Shared.with_mutex(h2) { h => try h.wf_keys("wf:run:") }?.is_empty()
+            assert Shared.with_mutex(h2) { h => try h.wf_keys("wf:gate:") }?.len() == 2u64
         }
     } }
 }

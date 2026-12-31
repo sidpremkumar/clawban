@@ -204,7 +204,9 @@ priv layer NoKeeper: Keeper {
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } {}
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { false }
     fn verified_backup(_home: str, _name: str) fails { data.Refused } { fail data.Refused { why: "No folder." } }
-    fn plan_rollback(_home: str, _board: base.Id<base.of.Board>, _next_epoch: u64, _at_ms: i64, _redactor: keys.Redactor) -> redact.CleanWorkflowBatch fails { data.Refused } { redact.CleanWorkflowBatch.reserved_empty() }
+    fn plan_rollback_chunks(_home: str, _board: base.Id<base.of.Board>, _next_epoch: u64, _at_ms: i64, _redactor: keys.Redactor, _reserve_tail_ops: u64, _reserve_tail_bytes: u64) -> Vec<redact.CleanWorkflowBatch> fails { data.Refused } { [redact.CleanWorkflowBatch.reserved_empty()] }
+    fn plan_wf_prune(_home: str, _now_ms: i64) -> redact.CleanWorkflowBatch fails { data.Refused } { redact.CleanWorkflowBatch.reserved_empty() }
+    fn wf_inspect(_home: str, _key: str) -> Option<str> fails { data.Refused } { .None }
 }
 
 /// What came of it, and what was asked for it.
