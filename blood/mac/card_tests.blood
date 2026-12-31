@@ -20,9 +20,8 @@ priv fn with_card(requests: Vec<data.Request> = []) -> Rig {
     let _ = r.commands()
     r
 }
-/// Opens a card's Work-like view and its Card details drawer beside it.
+/// Opens a card's standalone Card details drawer.
 fn Rig.opens_card(mut r: Rig, n: u64) {
-    r.a.window.open_board_task(.Card(number(n)))
     r.a.window.open_card(number(n))
     r.hear(.Minute)
 }
@@ -151,7 +150,6 @@ test "a secret half typed on a card's page is gone with the page, the window and
 test "a link opens its card, also one that is open, and a card that is gone or on another board closes" {
     let r = with_card()
     r.does_page(.Close)
-    r.press("Back to board")
     let url = "clawban://card/${number<base.of.Card>(21).text()}"
     r.hear(.Link { url: url.clone() })
     r.card(page_of(21, "Paint the pier"))

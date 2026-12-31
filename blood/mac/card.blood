@@ -72,6 +72,7 @@ fn Window.beside_wide(w: Window) -> f32 { if w.card.on.is_some() { screens.capta
 /// Puts the page of a card of the board on show there.
 fn Window.open_card(mut w: Window, card: base.Id<base.of.Card>) {
     if w.card.on == .Some(card) { return }
+    if w.work.board_task.is_some() { w.close_board_task() }
     // The screen saves what was typed for the last one when it has the next page. Until then nothing of it is on show.
     w.card.screen.close(false)
     w.card.on = .Some(card)
@@ -203,7 +204,7 @@ fn Window.heed_card_out(mut w: Window, host: CardHost, out: screens.card.Out) {
         }
         .Ask(source) => w.card.wants(.Sources(source.clone()))
         .Wish { card, wish } => match wish {
-            .Folder => w.ask_folder(.Card(card))
+            .Folder => w.ask_folder(.Card(host, card))
             .Look => if w.card.page_of(card) is .Some((page, _)) && page.card.agent is .Some(agent) {
                 w.act(.Agent(.LookAgain { thread: agent.value.thread_id.clone() }))
             }

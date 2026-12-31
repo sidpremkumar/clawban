@@ -303,3 +303,33 @@ test "transitioning from Home Still Going or Card details preserves already-held
     r.press("Notes")
     assert r.says("Strict · repo") && r.says("Invalid .clawban/hooks.json")
 }
+
+test "Work card view and standalone Card drawer stay mutually exclusive, and FolderFor routes picked folders to the requesting CardHost alone" {
+    let r = working()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } }))
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.t3 = .None
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo })]
+    r.press("Harbour, ")
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    let card_id = samples.id<base.of.Card>(30)
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    r.brings(.Card(card_id), .Card(data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "", sort_order: json.Order {} }
+        row: page.cards[0].clone()
+    }))
+    let _ = r.commands()
+
+    // Picking a Rex folder from Work's embedded card_ui tags FolderFor.Card(.Work, card_id) and records .WorkCard alone.
+    for name in ["Rex", "Choose Rex repository", "Choose folder"] { r.press(name) }
+    r.hear(.Folder { path: "/Users/me/harbour" })
+    assert [one.1.clone() for one in r.commands()] == [data.Command.App(.AddRepo { folder: "/Users/me/harbour" })]
+    assert r.a.window.asked_by.any({ one => one.1.0 is .WorkCard }) && !r.a.window.asked_by.any({ one => one.1.0 is .Card })
+
+    // Opening the standalone Card drawer closes board_task so two card surfaces never coexist on the same card.
+    r.a.window.open_card(card_id)
+    r.hear(.Minute)
+    assert r.a.window.card.on == .Some(card_id) && r.a.window.work.board_task.is_none() && r.a.window.work.screen.open.is_none()
+}

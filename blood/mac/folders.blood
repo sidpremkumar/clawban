@@ -3,7 +3,7 @@ namespace mac
 
 /// Who asked for it last. Of a user who picks none the shell says nothing, so this stays until the next one asks: whoever asks takes the
 /// place of the one before, and what is picked goes to that one alone, once. A sheet that closes takes its own along.
-@derive(Copy) enum FolderFor { Card(base.Id<base.of.Card>), Session, NewBoard, Board, Settings, Workshop, NewIcon, BoardIcon, Tour }
+@derive(Copy) enum FolderFor { Card(CardHost, base.Id<base.of.Card>), Session, NewBoard, Board, Settings, Workshop, NewIcon, BoardIcon, Tour }
 
 fn Window.ask_folder(mut w: Window, whom: FolderFor) {
     w.folder_for = .Some(whom)
@@ -14,9 +14,9 @@ fn Window.ask_folder(mut w: Window, whom: FolderFor) {
 fn Window.took_folder(mut w: Window, path: str) {
     let whom = std.mem.replace(mut w.folder_for, .None)
     match whom {
-        .Some(.Card(card)) => {
-            w.card.screen.picked(card, path)
-            w.work.screen.card_ui.picked(card, path)
+        .Some(.Card(host, card)) => match host {
+            .Drawer => w.card.screen.picked(card, path)
+            .Work => w.work.screen.card_ui.picked(card, path)
         }
         .Some(.Session) => for s in mut w.making.session { s.picked(path) }
         .Some(.NewBoard) => for f in mut w.making.form { f.chose_folder(path) }
