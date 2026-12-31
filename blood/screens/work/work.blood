@@ -353,11 +353,21 @@ fn Work.asking(s: Work) -> (Set<base.Id<base.of.Card>>, Set<base.Id<base.of.Miss
 }
 fn Work.card_stands(s: Work, row: data.CardRow) -> Stands { of_card(row, s.asks_of(.Card(row.id)).is_some(), s.role_of(row), s.now) }
 
-/// The pull requests of the open card, or of all stages of the open mission.
+/// The pull requests of the open card, or of all stages (and attached fix cards during Checks) of the open mission.
 fn Work.open_pulls(s: Work) -> Vec<data.Pull> {
     if s.open_card() is .Some(row) { return row.pulls.clone() }
     let out: Vec<data.Pull> = []
-    if s.open_mission() is .Some(row) { for stage in row.stages { if stage.stage.card_id is .Some(id) && s.row_of(id) is .Some(card) { for p in card.pulls { out.push(p.clone()) } } } }
+    if s.open_mission() is .Some(row) {
+        for stage in row.stages { if stage.stage.card_id is .Some(id) && s.row_of(id) is .Some(card) { for p in card.pulls { out.push(p.clone()) } } }
+        if row.mission.phase == .Checks && s.open is .Some(.Mission { board, .. }) && s.read_at(board) is .Some(at) {
+            for card in row.fix_cards(s.reads_of[at].page.cards) {
+                for p in card.pulls {
+                    let key = data.pull_key(p.url)
+                    if !out.any({ have => data.pull_key(have.url) == key }) { out.push(p.clone()) }
+                }
+            }
+        }
+    }
     out
 }
 

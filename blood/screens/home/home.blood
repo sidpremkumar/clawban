@@ -1011,14 +1011,14 @@ priv fn home_mission_from_summary(board: base.Id<base.of.Board>, board_name: str
         .Planning => if m.needs_user { "Waiting on your decision" } else if m.working { "Planning…" } else { "Planning" }
         .Approve => if m.needs_user { "The plan is ready for you" } else { "The minion reviews the plan" }
         .Build => if m.stages > 0 { "${m.merged} of ${m.stages} stages merged" } else if m.cards > 0 { "${m.done} of ${m.cards} cards done" } else { "It is being built" }
-        .Checks => if m.needs_user { "Closing checks need attention" } else { "Running closing checks…" }
+        .Checks => if m.is_fixing { "Fixing what the checks found" } else if m.needs_user { "Closing checks need attention" } else { "Running closing checks…" }
         .Done => "Done"
         .Cancelled => "Cancelled"
     }
     HomeMission {
-        board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: m.phase.label()
+        board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: m.phase_label()
         status, progress: mission_progress(m.stages.to_u64(), m.merged.to_u64(), m.cards.to_u64(), m.done.to_u64())
-        needs_user: m.needs_user, is_busy: m.working
+        needs_user: m.needs_user, is_busy: m.working || m.is_fixing
     }
 }
 

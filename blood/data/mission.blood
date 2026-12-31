@@ -227,8 +227,12 @@ pub fn Phase.is_open(phase: Phase) -> bool { !(phase is .Done | .Cancelled) }
 /// It is open, and more than a proposal.
 pub fn Phase.is_started(phase: Phase) -> bool { !(phase is .Proposed | .Done | .Cancelled) }
 
-/// The phase as the user sees it: a build whose mate asks something is planned again.
-pub fn Mission.phase_label(m: Mission) -> str { (if m.phase == .Build && !m.questions.is_empty() { Phase.Planning } else { m.phase }).label() }
+/// The phase as the user sees it: a build whose mate asks something is planned again, and closing checks with failed findings are Fixing.
+pub fn Mission.phase_label(m: Mission) -> str {
+    if m.phase == .Build && !m.questions.is_empty() { return Phase.Planning.label() }
+    if m.has_hard_failed_check() { return "Fixing" }
+    m.phase.label()
+}
 
 /// A closing check failed with findings (not a 20-minute timeout).
 pub fn Mission.has_hard_failed_check(m: Mission) -> bool {

@@ -166,13 +166,13 @@ test "timed-out closing checks surface timed-out rerun copy instead of hard-fail
         json.keep(Check { kind: .Bugs, state: .Failed, timed_out: .Some(true), summary: "Timed out after 20 minutes." })
     ]
     let now = row.now(board_with(true), .Rests)
-    assert !row.is_fixing() && row.phase_label() == "Checks"
+    assert !row.is_fixing() && row.phase_label() == "Checks" && row.mission.phase_label() == "Checks"
     assert now.title == "A closing check timed out" && now.who == .You && now.next == .Some(.Rerun) && !now.about.contains("proposed as new cards") && now.about.contains("Run the checks again")
 }
 
 test "hard-failed closing checks enter Fixing state across mate, fix agents, fix PRs, and merge queue" {
     let row = checked([.Passed, .Failed], [.Rerun, .FinishAnyway])
-    assert row.is_fixing() && row.phase_label() == "Fixing"
+    assert row.is_fixing() && row.phase_label() == "Fixing" && row.mission.phase_label() == "Fixing"
 
     // Mate working or unknown (before seat loads): fixing in progress, no rerun CTA.
     let mate_fixing = row.now(board_with(true), .Works)

@@ -200,8 +200,8 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
     let m: view data.Mission = row.mission
     let by: Option<data.RunBy> = if m.checks.len() > 0 { m.checks[0].value.by } else { .None }
     let runner = by ?? (if s.board is .Some(page) && page.board.minion.is_some() { data.RunBy.Minion } else { .Mate })
-    let any_timed_out = m.checks.any({ c => c.value.state == .Failed && c.value.timed_out == .Some(true) })
-    let any_hard_failed = m.checks.any({ c => c.value.state == .Failed && c.value.timed_out != .Some(true) })
+    let any_timed_out = m.has_timed_out_check()
+    let any_hard_failed = row.is_fixing()
     boxed(mut v, "checks", "Closing checks of ${m.title}", .None, t) { mut v =>
         let run = "Run by the ${runner_name(runner)}"
         kit.flow(mut v, "heading", s.inside(), 6.0, [v.measure_text("Closing checks", t.font(.Title)) + 1.0, v.measure_text(run, t.font(.Meta)) + 1.0], { mut v, i =>
@@ -237,10 +237,11 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
                     v.text_box("words", if now.is_busy { "Fixing findings in progress" } else { now.title.clone() }, .Fill, .Hug, t.strong(mut v, .Meta, .Text))
                 }
                 small(mut v, "about", "Closing checks rerun automatically once fix PRs merge.", .TextDim, t)
-                let fixes = s.fix_cards_of(row)
+                let fixes = if s.board is .Some(page) { row.fix_cards(page.cards) } else { [] }
                 if !fixes.is_empty() {
+                    let done_cols: Vec<base.Id<base.of.Column>> = if s.board is .Some(page) { [c.value.id for c in page.board.columns if c.value.role == .Done] } else { [] }
                     v.col("fixes", ui.Box { gap: 4.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
-                        for card in fixes { draw_fix_card(mut v, s, card, t) }
+                        for card in fixes { draw_fix_card(mut v, card, done_cols, t) }
                     }
                 }
             }
@@ -255,18 +256,10 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
     }
 }
 
-priv fn Screen.fix_cards_of(s: Screen, row: data.MissionRow) -> Vec<data.CardRow> {
-    let .Some(page) = s.board else { return [] }
-    let mid = row.mission.id
-    [card.clone() for card in page.cards if card.mission == .Some(mid) && !row.stages.any({ st => st.stage.card_id == .Some(card.id) })]
-}
-
-priv fn draw_fix_card(mut v: ui.View<In>, s: Screen, card: data.CardRow, t: kit.Theme) {
+priv fn draw_fix_card(mut v: ui.View<In>, card: data.CardRow, done_cols: [base.Id<base.of.Column>], t: kit.Theme) {
     let pull: Option<data.Pull> = .None
     for p in card.pulls { if p.state == .Open || !(pull is .Some(had) && had.state == .Open) { pull = .Some(p.clone()) } }
-    let is_done = s.board is .Some(page) && page.board.columns.any({ c => c.value.id == card.column && c.value.role == .Done })
-    let all_merged = !card.pulls.is_empty() && card.pulls.all({ p => p.state is .Merged | .Closed }) && card.pulls.any({ p => p.state == .Merged })
-    let (is, tone): (str, kit.Tone) = if is_done || card.is_merged() || all_merged {
+    let (is, tone): (str, kit.Tone) = if card.is_done_or_merged(done_cols) {
         (if card.pulls.is_empty() { "Done" } else { "Merged" }, .Green)
     } else if pull is .Some(p) && p.state == .Open {
         if p.queued { (data.queue_label(p.place), .Amber) } else { ("PR open", .Accent) }

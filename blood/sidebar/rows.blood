@@ -120,9 +120,9 @@ fn board_words(b: data.BoardRow, now: base.Moment) -> str {
 
 /// What a screen reader says of a nested mission row.
 fn mission_words(m: data.BoardMission) -> str {
-    let says = "Mission ${m.title}, ${m.phase.label()}"
+    let says = "Mission ${m.title}, ${m.phase_label()}"
     if m.stages > 0 { says.push(", ${m.merged} of ${m.stages} stages merged") }
     else if m.cards > 0 { says.push(", ${m.done} of ${m.cards} cards done") }
-    if m.needs_user { says.push(", waiting for you") } else if m.working { says.push(", working") }
+    if m.needs_user { says.push(", waiting for you") } else if m.working || m.is_fixing { says.push(", working") }
     says
 }

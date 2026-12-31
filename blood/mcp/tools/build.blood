@@ -115,6 +115,6 @@ fn check_result(call: Call) -> Said needs { data.Engine } fails { data.Refused, 
     let words: str = "Recorded ${kind.label()} ${if passed { "PASS" } else { "FAIL" }} on \"$title\". The user sees it on the Checks card${if is_done { "; both checks passed, so the mission is done" } else { "" }}."
     if call.told(now.mission, answer) is .Some(told) { words.push(" $told") }
     else if is_done { words.push(" Tell the user in the chat that it's done, with what each check found.") }
-    else if !passed { words.push(" Tell the user what it found and propose fixes as new cards (`clawban_add_cards`, then `clawban_update_mission` add_cards); never merge.") }
+    else if !passed { words.push(" Start fixing right away: create fix card(s) with `clawban_add_cards`, attach them with `clawban_update_mission` add_cards, and start their agents with `clawban_start_agent` (merging PRs stays the user's call; never merge). Tell the user briefly what failed and what fixes are in progress. Once every fix card's PR merges, Clawban reruns both closing checks automatically.") }
     with_mission(words, page.board.id, now)?
 }

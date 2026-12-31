@@ -404,7 +404,11 @@ test "closing checks auto-rerun once every fix card merges, waiting for sibling 
     w.merge_fix(fix3)
     let sent: str = w.looks()
     assert w.m().check_round == .Some(2) && w.states() == [.Running, .Running]
-    assert missing(sent, ["Every fix card on mission", "has merged", "automatically asked the minion", "minion: [Clawban] Run the closing checks", "Sweep round 2"]) == []
+    assert missing(sent, [
+        "Every fix card on mission", "has merged", "automatically asked the minion", "minion: [Clawban] Run the closing checks"
+        "Fix cards:", "\"Fix 2\"", "PR #902 (merged) https://github.com/demo/trailhead/pull/902"
+        "\"Fix 3\"", "PR #903 (merged) https://github.com/demo/trailhead/pull/903", "Sweep round 2"
+    ]) == []
 
     // Round 2 fails again -> must NOT spuriously auto-rerun on fix1/2/3 because round 2's digest already includes them.
     assert w.does(minion(), w.correlated(.Performance, true, "60 fps")) == ""

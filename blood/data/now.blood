@@ -95,9 +95,9 @@ pub fn Mission.lead_in(m: Mission, seats: Vec<SeatRow>, has_captain: bool) -> Le
 pub fn Mission.waiting_change(m: Mission) -> Option<Amendment> { if m.amendments.find({ one => one.value.status == .Pending }) is .Some(one) { .Some(one.value.clone()) } else { .None } }
 
 /// The phase as the user sees it for a live mission row: a plan waiting on the minion's review is in Review,
-/// and closing checks with failed findings are in Fixing.
+/// otherwise whatever `Mission.phase_label` reports (including Fixing for hard-failed closing checks).
 pub fn MissionRow.phase_label(row: MissionRow) -> str {
-    if row.in_review() { "Review" } else if row.is_fixing() { "Fixing" } else { row.mission.phase_label() }
+    if row.in_review() { "Review" } else { row.mission.phase_label() }
 }
 
 /// Whether the mission is in the post-check fixing state after a closing check failed with findings.
@@ -194,43 +194,54 @@ priv struct FixCardsState {
     ready: Vec<WaitingPull> = []
 }
 
-priv fn MissionRow.fix_cards_state(row: MissionRow, cards: [CardRow], done_cols: [base.Id<base.of.Column>]) -> FixCardsState {
-    let out = FixCardsState {}
+/// Non-stage cards attached to this mission (e.g. fix cards created after a closing check failed).
+pub fn MissionRow.fix_cards(row: MissionRow, cards: [CardRow]) -> Vec<CardRow> {
     let mid = row.mission.id
-    for card in cards {
-        if card.mission != .Some(mid) || row.stages.any({ st => st.stage.card_id == .Some(card.id) }) { continue }
-        let (has_open, found_ready, found_queued) = (false, false, false)
-        for pull in card.pulls {
-            if pull.state != .Open { continue }
-            has_open = true
-            if pull.draft { continue }
-            if pull.queued { found_queued = true; continue }
-            if !(pull.checks is .Failing | .Pending) {
-                found_ready = true
-                let key = pull_key(pull.url)
-                if !out.ready.any({ p => pull_key(p.url) == key }) {
-                    out.ready.push(WaitingPull {
-                        stage: "Fix"
-                        stage_title: card.title.clone()
-                        number: pull.number
-                        title: pull.title.clone()
-                        url: pull.url.clone()
-                        checks: pull.checks
-                        review: pull.review
-                        conflicts: pull.conflicts == .Some(true)
-                        queued: pull.queued
-                        auto_merge: pull.auto_merge
-                    })
-                }
+    [card.clone() for card in cards if card.mission == .Some(mid) && !row.stages.any({ st => st.stage.card_id == .Some(card.id) })]
+}
+
+/// Scans `pulls` for open PRs, appending ready non-draft, non-queued PRs (deduped by URL) to `ready`.
+/// Returns `(has_open, found_ready, found_queued)`.
+priv fn collect_open_pulls(pulls: [Pull], stage: str, stage_title: str, stale_proof: bool, mut ready: Vec<WaitingPull>) -> (bool, bool, bool) {
+    let (has_open, found_ready, found_queued) = (false, false, false)
+    for pull in pulls {
+        if pull.state != .Open { continue }
+        has_open = true
+        if pull.draft { continue }
+        if pull.queued { found_queued = true; continue }
+        if !(pull.checks is .Failing | .Pending) {
+            found_ready = true
+            let key = pull_key(pull.url)
+            if !ready.any({ p => pull_key(p.url) == key }) {
+                ready.push(WaitingPull {
+                    stage: stage.clone()
+                    stage_title: stage_title.clone()
+                    number: pull.number
+                    title: pull.title.clone()
+                    url: pull.url.clone()
+                    checks: pull.checks
+                    review: pull.review
+                    stale_proof
+                    conflicts: pull.conflicts == .Some(true)
+                    queued: pull.queued
+                    auto_merge: pull.auto_merge
+                })
             }
         }
+    }
+    (has_open, found_ready, found_queued)
+}
+
+priv fn MissionRow.fix_cards_state(row: MissionRow, cards: [CardRow], done_cols: [base.Id<base.of.Column>]) -> FixCardsState {
+    let out = FixCardsState {}
+    for card in row.fix_cards(cards) {
+        let (has_open, found_ready, found_queued) = collect_open_pulls(card.pulls, "Fix", card.title, false, mut out.ready)
         let is_working = card.agent is .Some(st) && st.is_active()
         if is_working { out.working += 1 }
         if has_open {
             if !found_ready { if found_queued { out.queued += 1 } else { out.unready += 1 } }
-        } else if !is_working {
-            let is_done = done_cols.any({ id => id == card.column }) || card.is_merged() || (!card.pulls.is_empty() && card.pulls.all({ p => p.state is .Merged | .Closed }) && card.pulls.any({ p => p.state == .Merged }))
-            if !is_done { out.unstarted += 1 }
+        } else if !is_working && !card.is_done_or_merged(done_cols) {
+            out.unstarted += 1
         }
     }
     out
@@ -242,29 +253,13 @@ priv fn MissionRow.open_pulls(row: MissionRow, cards: [CardRow]) -> (u64, u64, V
     for one in row.stages {
         if one.stands != .PrOpen { continue }
         let (found_ready, found_queued) = (false, false)
-        for card in cards { if one.stage.card_id == .Some(card.id) { for pull in card.pulls {
-            if pull.state != .Open || pull.draft { continue }
-            if pull.queued { found_queued = true; continue }
-            if !(pull.checks is .Failing | .Pending) {
-                found_ready = true
-                let key = pull_key(pull.url)
-                if !ready.any({ p => pull_key(p.url) == key }) {
-                    ready.push(WaitingPull {
-                        stage: one.tag.clone()
-                        stage_title: one.stage.title.clone()
-                        number: pull.number
-                        title: pull.title.clone()
-                        url: pull.url.clone()
-                        checks: pull.checks
-                        review: pull.review
-                        stale_proof: one.stale_proof
-                        conflicts: pull.conflicts == .Some(true)
-                        queued: pull.queued
-                        auto_merge: pull.auto_merge
-                    })
-                }
+        for card in cards {
+            if one.stage.card_id == .Some(card.id) {
+                let (_, r, q) = collect_open_pulls(card.pulls, one.tag, one.stage.title, one.stale_proof, mut ready)
+                found_ready = found_ready || r
+                found_queued = found_queued || q
             }
-        } } }
+        }
         if !found_ready { if found_queued || one.queued { queued += 1 } else { unready += 1 } }
     }
     (unready, queued, ready)

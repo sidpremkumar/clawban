@@ -735,9 +735,11 @@ test "open missions nest under their board in the sidebar, click to open workben
     let p = page()
     let m1 = id<base.of.Mission>(41)
     let m2 = id<base.of.Mission>(42)
+    let m3 = id<base.of.Mission>(44)
     p.boards[0].missions = [
         data.BoardMission { id: m1, title: "Auth migration", phase: .Build, cards: 4, done: 2, stages: 4, merged: 2, working: true }
         data.BoardMission { id: m2, title: "API redesign", phase: .Planning, needs_user: true }
+        data.BoardMission { id: m3, title: "Cache sweep", phase: .Checks, stages: 2, merged: 2, is_fixing: true }
     ]
     // Completed boards never show nested missions.
     p.boards[4].missions = [data.BoardMission { id: id<base.of.Mission>(43), title: "Old mission", phase: .Build }]
@@ -745,6 +747,7 @@ test "open missions nest under their board in the sidebar, click to open workben
     let spoken = r.says()
     assert spoken.contains("Mission Auth migration, Build, 2 of 4 stages merged, working")
     assert spoken.contains("Mission API redesign, Plan, waiting for you")
+    assert spoken.contains("Mission Cache sweep, Fixing, 2 of 2 stages merged, working")
     assert !spoken.contains("Old mission")
     // Clicking a nested mission opens its Shipping Yard workbench.
     r.click(r.a.s.mission_id(m1))

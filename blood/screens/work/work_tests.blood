@@ -403,13 +403,36 @@ test "a check that nobody ran says so, and only one that was looked at failed" {
         json.keep(data.Check { kind: .Bugs, state: .Failed, summary: "No report in 20m", timed_out: .Some(true) })
         json.keep(data.Check { kind: .Performance, state: .Failed, summary: "Found regression" })
     ]
-    m.s.take(.Missions(samples.beds_board()), .Missions(ms), 1)
+    m.s.take(.Missions(samples.beds_board()), .Missions(ms.clone()), 1)
     m.s.opens(beds())
     m.s.tab = .Result
     m.s.relist()
     let mwords = m.says()
     assert mwords.contains("Closing check: bugs") && mwords.contains("timed out")
     assert mwords.contains("Closing check: performance") && mwords.contains("failed")
+
+    // During Checks, Work shows "Fixing" in of_mission + Plan badge, and surfaces attached fix-card PRs in Result and Changes.
+    assert of_mission(ms.missions[0], false).pill == "Fixing"
+    let fix_url = "https://example.com/beds/pull/88"
+    let board_page = data.BoardPage {
+        board: data.Board { id: samples.beds_board(), name: "Beds", created_at: NOW, sort_order: json.Order { value: 1.0 } }
+        cards: [data.CardRow {
+            id: samples.id(88), board: samples.beds_board(), column: samples.id(1)
+            order: json.Order { value: 9.0 }, title: "Fix regression", mission: .Some(ms.missions[0].mission.id)
+            pulls: [data.Pull { number: 88, url: fix_url.clone(), title: "Fix regression", state: .Open, checks: .Failing, review: .None }]
+        }]
+    }
+    m.s.take(.Board(samples.beds_board()), .Board(board_page), 2)
+    m.s.tab = .Plan
+    m.s.relist()
+    assert m.says().contains("Fixing")
+    m.s.tab = .Result
+    m.s.relist()
+    let fix_result = m.says()
+    assert fix_result.contains("Checks of pull request #88") && fix_result.contains("failed")
+    m.s.tab = .Changes
+    m.s.relist()
+    assert m.s.reads().contains(.Pull(fix_url.clone())) && m.says().contains("#88 Fix regression")
 }
 
 test "the changes are the pull request's files, or why they can't be read" {

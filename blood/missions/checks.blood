@@ -333,12 +333,23 @@ fn check_request(m: data.Mission, site: Site, by: data.RunBy, fence: base.Fence)
         }
         lines.push("${tag(i)} \"${base.noted(stage.title)}\"${card_of(stage)}$pull$proof")
     }
+    let fixes: Vec<data.Card> = fix_cards(m, site)
+    fixes.sort_by { a, b => a.id.text().cmp(b.id.text()) }
+    let fix_lines: Vec<str> = []
+    for card in fixes {
+        let card_pulls: Vec<data.PullRequest> = pulls_of(.Some(card.clone()))
+        let pr_text: str = if card_pulls.is_empty() { ", no PR recorded" } else {
+            ", ${std.text.join(card_pulls.map({ p => "PR #${p.number} (${site.state_word(p)}) ${p.url}" }), ", ")}"
+        }
+        fix_lines.push("\"${base.noted(card.title)}\" (card ${card.id.text()})$pr_text")
+    }
     let s: str = "[Clawban] Run the closing checks for mission \"${base.noted(m.title)}\" (id ${m.id.text()}). Every stage is merged. "
     s.push(if by == .Minion { "You didn't build it, so read it with fresh eyes, as a reviewer looking for what the build got wrong. " }
         else { "This board has no minion, so run them yourself, rereading the build cold as a reviewer would. " })
     s.push("Goal: ${base.in_a_line(m.goal)}.")
     if !m.decisions.is_empty() { s.push(" The user's decisions (binding): ${decisions(m)}.") }
     s.push(" Stages: ${std.text.join(lines, " | ")}.")
+    if !fix_lines.is_empty() { s.push(" Fix cards: ${std.text.join(fix_lines, " | ")}.") }
     s.push(if has_proof { "\n${fence.instruction()}\n" } else { " " })
     s.push("The checks: ${data.CheckKind.Performance.means()} ${data.CheckKind.Bugs.means()}")
     if m.check_round is .Some(round) {
