@@ -169,3 +169,82 @@ test "live board.workflow updates while Board Settings is open sync via follow_h
     assert !r2.a.s.draft.hooks.kill_switch_tripped
     assert r2.a.s.draft.hooks.d2_edits(r2.a.s.draft.was) == [.AutoMergeKillSwitch { tripped: false, reason: .None }]
 }
+
+test "board settings preserves existing D2 allowed_globs, max_files, max_loc, and forbidden_globs across saves and follow_hooks" {
+    let page = chores()
+    let pinned_policy = data.RepoAutoMergePolicy {
+        repo: "acme/app"
+        opt_in: true
+        allow_trivial: true
+        allow_low: true
+        merge_method: .Squash
+        allowed_globs: ["docs/**", "src/ui/*.css"]
+        max_files: 4u32
+        max_loc: 75u32
+        forbidden_globs: ["docs/billing/**"]
+    }
+    page.board.workflow = .Some(json.keep(data.BoardWorkflowConfig {
+        mode: .Durable
+        authority: .Active
+        auto_merge: .Some(json.keep(pinned_policy.clone()))
+    }))
+
+    let r = rig(page.clone())
+    assert !r.a.s.is_changed()
+    assert r.a.s.draft.hooks.d2_edits(r.a.s.draft.was).is_empty()
+
+    // 1. Saving an unrelated edit (board name) emits ONLY .Name and does NOT overwrite or wipe D2 policy fields.
+    r.go(.General)
+    r.tell(.Name { what: field_type("2") })
+    r.tell(.Save)
+    let raw_name = std.mem.replace(mut r.a.s.outs, [])
+    assert raw_name.len() == 1
+    let .Do(.Board(.Together(name_cmds))) = raw_name[0].clone() else { assert false; return }
+    assert name_cmds == [.Edit { board: id(1), edits: [.Name("2Chores")] }]
+
+    // 2. Editing a D2 UI control (merge method + allow_low) preserves allowed_globs, max_files, max_loc, and forbidden_globs!
+    let r2 = rig(page.clone())
+    r2.go(.AutoMerge)
+    r2.tell(.Hooks { what: .AutoMergeMethod { pick: kit.Pick { ix: 2, focus: .None } } })
+    r2.tell(.Hooks { what: .AutoMergeLow })
+    r2.tell(.Save)
+    let raw_d2 = std.mem.replace(mut r2.a.s.outs, [])
+    assert raw_d2.len() == 1
+    let .Do(.Board(.Together(d2_cmds))) = raw_d2[0].clone() else { assert false; return }
+    assert d2_cmds == [.Edit {
+        board: id(1)
+        edits: [
+            .AutoMerge(.Some(data.RepoAutoMergePolicy {
+                repo: "acme/app"
+                opt_in: true
+                allow_trivial: true
+                allow_low: false
+                merge_method: .Rebase
+                allowed_globs: ["docs/**", "src/ui/*.css"]
+                max_files: 4u32
+                max_loc: 75u32
+                forbidden_globs: ["docs/billing/**"]
+            }))
+        ]
+    }]
+
+    // 3. Live workflow updates while untouched still sync cleanly via follow_hooks without false dirty state.
+    let r3 = rig(page.clone())
+    let updated_page = page
+    let next_policy = data.RepoAutoMergePolicy {
+        merge_method: .Merge
+        allowed_globs: ["guides/**"]
+        max_files: 2u32
+        max_loc: 40u32
+        ..pinned_policy
+    }
+    updated_page.board.workflow = .Some(json.keep(data.BoardWorkflowConfig {
+        mode: .Durable
+        authority: .Active
+        auto_merge: .Some(json.keep(next_policy.clone()))
+    }))
+    r3.a.s.show(updated_page, 2u64)
+    assert r3.a.s.draft.hooks.auto_merge_method == .Merge
+    assert !r3.a.s.is_changed()
+    assert r3.a.s.draft.was.auto_merge_policy() == .Some(next_policy)
+}

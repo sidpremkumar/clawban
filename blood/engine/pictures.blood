@@ -249,14 +249,24 @@ priv fn check_one_media(capture_root: str, p: str, want_h: str, most: u64) -> (b
     (false, true, std.text.eq_ignore_ascii_case(got_h, want_h))
 }
 
-/// Re-verifies an immutable host capture bundle on disk (no symlinks, inside `capture_root`, exact SHA-256 byte match).
+/// Re-verifies an immutable host capture bundle on disk (non-empty host root, no symlinks, inside `host_root`,
+/// matched motion video path/hash pair, and exact SHA-256 byte match).
 pub fn inspect_host_media_bundle(bundle: workflows.HostMediaBundle) -> workflows.HostMediaBundle needs { std.sys.Fs, outside.Hashes } {
-    let (b_sym, b_in, b_ok) = check_one_media(bundle.host_root, bundle.before_path, bundle.before_sha256, data.MOST_PHOTO)
-    let (a_sym, a_in, a_ok) = check_one_media(bundle.host_root, bundle.after_path, bundle.after_sha256, data.MOST_PHOTO)
-    let (m_sym, m_in, m_ok) = if bundle.motion_video_path is .Some(mp) && bundle.motion_video_sha256 is .Some(mh) {
-        check_one_media(bundle.host_root, mp, mh, MOST_MOTION_VIDEO)
-    } else {
-        (false, true, true)
+    let root_clean = bundle.host_root.trim()
+    if root_clean.is_empty() || root_clean == "/" {
+        return workflows.HostMediaBundle {
+            is_symlink: false
+            inside_host_root: false
+            hashes_match_disk: false
+            ..bundle.clone()
+        }
+    }
+    let (b_sym, b_in, b_ok) = check_one_media(root_clean, bundle.before_path, bundle.before_sha256, data.MOST_PHOTO)
+    let (a_sym, a_in, a_ok) = check_one_media(root_clean, bundle.after_path, bundle.after_sha256, data.MOST_PHOTO)
+    let (m_sym, m_in, m_ok) = match (bundle.motion_video_path, bundle.motion_video_sha256) {
+        (.Some(mp), .Some(mh)) => check_one_media(root_clean, mp, mh, MOST_MOTION_VIDEO)
+        (.None, .None) => (false, true, true)
+        _ => (false, true, false)
     }
     workflows.HostMediaBundle {
         is_symlink: b_sym || a_sym || m_sym

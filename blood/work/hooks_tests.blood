@@ -125,6 +125,16 @@ test "frozen base hooks reject an unchanged hook calling a branch-edited checker
         let res = try verify_candidate_against_base_hooks(req)
         assert res is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
     }
+
+    // 4. Repeated ./ and APFS case-variant checker edits -> STILL fail closed!
+    for diff_line in ["M\t././scripts/check_ui.py\n", "M\tScripts/Check_UI.py\n"] {
+        let apfs_sys = base_hook_sys(hooks_body, script_body, diff_line)
+        defer Shared.release_mutex<outside.System>(move apfs_sys)
+        provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(apfs_sys) } {
+            let res = try verify_candidate_against_base_hooks(req)
+            assert res is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
+        }
+    }
 }
 
 test "live macOS Seatbelt sandbox-exec denies out-of-scope writes, denied secret/sibling reads, and network egress" {
@@ -176,6 +186,71 @@ test "live macOS Seatbelt sandbox-exec denies out-of-scope writes, denied secret
         assert bad_sibling.status != .Code { code: 0 } && !bad_sibling.stdout.contains("sibling-board-data")
 
         // 4. Network egress (socket connect) MUST be refused by (deny network*)!
+        let bad_net = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile, "/usr/bin/python3", "-c", "import socket; s=socket.socket(); s.settimeout(2); s.connect(('1.1.1.1', 443))"]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert bad_net.status != .Code { code: 0 }
+    }
+}
+
+test "live macOS Seatbelt sandbox-exec allows writes into real $TMPDIR (/var/folders -> /private/var/folders) while denying outside writes, secrets, and network" {
+    provide { std.sys.Host } {
+        let raw_tmp = (std.sys.Env.var("TMPDIR") ?? "/var/tmp").trim().clone()
+        while raw_tmp.len() > 1 && raw_tmp.ends_with("/") {
+            raw_tmp = raw_tmp[..raw_tmp.len() - 1].clone()
+        }
+        let base_var = if raw_tmp.starts_with("/var/") { raw_tmp } else { "/var/tmp" }
+        let dir = std.r#test.TempDir.new_in(base_var, "s4-seatbelt-var")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let fake_home = dir.join("home")?
+        let out_dir = dir.join("out")?
+        let work_dir = dir.join("work-a")?
+        let sibling_wt = dir.join("work-b")?
+        std.sys.Fs.make_dir_all("$fake_home/.clawban")?
+        std.sys.Fs.make_dir_all(out_dir)?
+        std.sys.Fs.make_dir_all(work_dir)?
+        std.sys.Fs.make_dir_all(sibling_wt)?
+        std.sys.Fs.write("$fake_home/.clawban/secrets.json", std.bytes.of_str("{\"secret\":\"var-secret-canary\"}"))?
+        std.sys.Fs.write("$sibling_wt/other_board.txt", std.bytes.of_str("var-sibling-data"))?
+
+        let profile = seatbelt_read_only_profile(out_dir, fake_home, [sibling_wt.clone()])
+        assert profile.contains("/private/var/")
+
+        // 1. Write inside real macOS $TMPDIR (/var/folders/... -> /private/var/folders/...) MUST succeed!
+        let ok_write = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile.clone(), "/bin/sh", "-c", "echo var-ok > \"$out_dir/result.txt\""]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert ok_write.status == .Code { code: 0 }
+        assert std.sys.Fs.read_text("$out_dir/result.txt")?.contains("var-ok")
+
+        // 2. Write outside allowed temp_out_dir (sibling folder under $TMPDIR) MUST fail!
+        let bad_write = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile.clone(), "/bin/sh", "-c", "echo escaped > \"$work_dir/escaped.txt\""]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert bad_write.status != .Code { code: 0 }
+
+        // 3. Reading secrets or sibling worktree via BOTH /var/... and /private/var/... MUST fail!
+        let bad_secret = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile.clone(), "/bin/cat", "$fake_home/.clawban/secrets.json"]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert bad_secret.status != .Code { code: 0 } && !bad_secret.stdout.contains("var-secret-canary")
+
+        let bad_sibling = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: ["-p", profile.clone(), "/bin/cat", "/private$sibling_wt/other_board.txt"]
+            stdout: .Capture, stderr: .Capture, cwd: "/", timeout_ns: 10_000_000_000
+        })?
+        assert bad_sibling.status != .Code { code: 0 } && !bad_sibling.stdout.contains("var-sibling-data")
+
+        // 4. Network egress MUST still be denied!
         let bad_net = std.sys.Process.run_status(std.sys.Command {
             program: "/usr/bin/sandbox-exec"
             args: ["-p", profile, "/usr/bin/python3", "-c", "import socket; s=socket.socket(); s.settimeout(2); s.connect(('1.1.1.1', 443))"]

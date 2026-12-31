@@ -244,18 +244,26 @@ test "D2 auto-merge persists merge intent, reconciles lost replies, trips kill-s
         defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
         let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 77, lo: 1 } }
         let ws = data.Workspace {
-            boards: [json.keep(data.Board { created_at: AT, id: b1, name: "Lab", sort_order: json.Order { value: 1.0 } })]
+            boards: [json.keep(data.Board {
+                created_at: AT, id: b1, name: "Lab", sort_order: json.Order { value: 1.0 }
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active }))
+            })]
         }
         let pr_url = "https://github.com/acme/lab/pull/42"
         let base_sha = "1111111111111111111111111111111111111111"
         let head_sha = "2222222222222222222222222222222222222222"
-        let ok_ver = workflows.VerificationOutcome.Verified { target_digest: "a".repeat(64), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
+        let target_dig = "a".repeat(64)
+        let ok_ver = workflows.VerificationOutcome.Verified { target_digest: target_dig.clone(), ui_proof_verified: true, motion_proof_verified: false, capsule_verified: true }
         let strict_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 404u16, ruleset_status: 200u16, ruleset_strict: true, ruleset_required_checks: ["ci"] }
         let forbidden_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", classic_status: 403u16, ruleset_status: 403u16 }
 
         provide { InStore(place, held), OnThisMac } {
             let o = Owner.start("eng-s4-d2", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
-            let pr_trivial = workflows.AutoMergePullInput { pr_url: pr_url.clone(), repo: "acme/lab", pr_number: 42u64, base_sha: base_sha, head_sha: head_sha.clone(), risk: .Trivial }
+            let pr_trivial = workflows.AutoMergePullInput {
+                pr_url: pr_url.clone(), repo: "acme/lab", pr_number: 42u64, base_sha: base_sha, head_sha: head_sha.clone(), risk: .Trivial
+                diff_files: [workflows.DiffFileEntry { path: "docs/changelog.md", added: 5u32, removed: 2u32 }]
+                expected_target_digest: target_dig.clone()
+            }
             let pr_low = workflows.AutoMergePullInput { risk: .Low, ..pr_trivial.clone() }
 
             // 1. Default OFF repo withholds and opens DurableDeferred gate in Home!
@@ -272,10 +280,15 @@ test "D2 auto-merge persists merge intent, reconciles lost replies, trips kill-s
             assert comment_ok.answers[0].is_ok() && comment_ok.after.len() == 1 && comment_ok.after[0].is_governed
 
             // 3. Opt-in repo with HTTP 403 fails closed to AutoMergeWithheld (and populates withheld map for PullPage reads)!
-            o.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true })
+            o.automerge_policies.insert("acme/lab", data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true, allowed_globs: ["docs/**"], max_files: 5u32, max_loc: 100u32 })
             let (d_403, i_403) = o.prepare_d2_automerge(b1, pr_low, ok_ver, forbidden_prot, AT)
             assert d_403 is .AutoMergeWithheld { code: "ERR_PROTECTION_FORBIDDEN_403", .. } && i_403.is_none()
             assert o.automerge_withheld.lookup(data.pull_key("https://github.com/acme/lab/pull/42")).is_some()
+
+            // 3b. Opt-in repo with sensitive path or stale target_digest fails closed!
+            let sens_pr = workflows.AutoMergePullInput { diff_files: [workflows.DiffFileEntry { path: ".github/workflows/ci.yml", added: 1u32, removed: 0u32 }], ..pr_low.clone() }
+            let (d_sens, i_sens) = o.prepare_d2_automerge(b1, sens_pr, ok_ver, strict_prot, AT)
+            assert d_sens is .AutoMergeWithheld { code: "ERR_FORBIDDEN_SENSITIVE_PATH", .. } && i_sens.is_none()
 
             // 4. Opt-in repo with Ruleset strict:true persists merge intent BEFORE gh pr merge and reconciles lost reply!
             let (d_ok, i_ok) = o.prepare_d2_automerge(b1, pr_low, ok_ver, strict_prot, AT)

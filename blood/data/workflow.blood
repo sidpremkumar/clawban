@@ -323,6 +323,14 @@ pub struct RepoAutoMergePolicy {
     pub allow_trivial: bool = true
     pub allow_low: bool = true
     pub merge_method: MergeMethod = .Squash
+    /// Binding narrow path glob allowlist (e.g. `["docs/**", "src/ui/*.css"]`). Empty fails closed.
+    pub allowed_globs: Vec<str> = []
+    /// Maximum number of changed files permitted for D2 auto-merge (`0` fails closed).
+    pub max_files: u32 = 10u32
+    /// Maximum total changed lines (added + removed) permitted for D2 auto-merge (`0` fails closed).
+    pub max_loc: u32 = 200u32
+    /// Additional repo-specific forbidden sensitive-path globs (applied alongside built-in sensitive path rules).
+    pub forbidden_globs: Vec<str> = []
 }
 
 /// Isolation boundary classification for 1-runtime execution (S4).

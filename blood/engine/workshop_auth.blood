@@ -166,7 +166,8 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
             let candidate_rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id: q.board, repo: cap_repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: check_digest.clone(), mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued }
             let req_digest = workshop_op_request_digest(candidate_rec)
             if o.workshop.restored_ops.lookup(op_id) is .Some(saved_digest) {
-                if !saved_digest.is_empty() && !std.text.eq_ignore_ascii_case(saved_digest, req_digest) {
+                let clean_saved = saved_digest.trim()
+                if clean_saved.is_empty() || !std.text.eq_ignore_ascii_case(clean_saved, req_digest) {
                     fail data.Refused { why: "ERR_OP_DIGEST_MISMATCH: duplicate op_id \"$op_id\" does not match persisted request digest." }
                 }
             }
@@ -215,7 +216,8 @@ pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules,
         let (.Some(mid), .Some(verdict)) = (op.mission_id, op.verdict.clone()) else { continue }
         let req_digest = if !op.request_digest.is_empty() { op.request_digest.clone() } else { workshop_op_request_digest(op) }
         if o.workshop.restored_ops.lookup(op.op_id) is .Some(saved_digest) {
-            if !saved_digest.is_empty() && !std.text.eq_ignore_ascii_case(saved_digest, req_digest) {
+            let clean_saved = saved_digest.trim()
+            if clean_saved.is_empty() || !std.text.eq_ignore_ascii_case(clean_saved, req_digest) {
                 o.workshop.ops[i].error = "ERR_OP_DIGEST_MISMATCH: restored op_id \"${op.op_id}\" does not match original request digest."
             }
             o.workshop.ops[i].applied = true

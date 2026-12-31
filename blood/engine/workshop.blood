@@ -44,16 +44,38 @@ pub fn WorkshopState.has_unapplied_ops(w: WorkshopState) -> bool {
 
 pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, preserve_applied: bool = false) {
     let incoming = rec.clone()
+    let digest_err: Option<str> = .None
     if w.restored_ops.lookup(incoming.op_id) is .Some(restored_digest) {
-        if !restored_digest.is_empty() && !incoming.request_digest.is_empty() && !std.text.eq_ignore_ascii_case(restored_digest, incoming.request_digest) {
-            incoming.error = "ERR_OP_DIGEST_MISMATCH: restored op_id \"${incoming.op_id}\" does not match original request digest."
-            incoming.applied = true
+        let clean_restored = restored_digest.trim()
+        let clean_incoming = incoming.request_digest.trim()
+        if clean_restored.is_empty() || clean_incoming.is_empty() || !std.text.eq_ignore_ascii_case(clean_restored, clean_incoming) {
+            digest_err = .Some("ERR_OP_DIGEST_MISMATCH: restored op_id \"${incoming.op_id}\" does not match original request digest.")
         } else {
             incoming.applied = true
-            if incoming.request_digest.is_empty() && !restored_digest.is_empty() {
-                incoming.request_digest = restored_digest
+        }
+    }
+    if digest_err.is_none() {
+        if w.ops.find_index({ o => o.op_id == incoming.op_id }) is .Some(i) {
+            let existing_digest = w.ops[i].request_digest.trim()
+            let clean_incoming = incoming.request_digest.trim()
+            if !existing_digest.is_empty() && (clean_incoming.is_empty() || !std.text.eq_ignore_ascii_case(existing_digest, clean_incoming)) {
+                digest_err = .Some("ERR_OP_DIGEST_MISMATCH: op_id \"${incoming.op_id}\" does not match original request digest.")
             }
         }
+    }
+    if digest_err is .Some(err) {
+        if w.ops.find_index({ o => o.op_id == incoming.op_id }) is .Some(i) {
+            let kept = w.ops[i].clone()
+            kept.error = err
+            kept.applied = true
+            w.ops[i] = kept
+        } else {
+            incoming.error = err
+            incoming.applied = true
+            w.ops.push(incoming)
+            while w.ops.len() > MAX_WORKSHOP_OPS { let _ = w.ops.try_remove(0) }
+        }
+        return
     }
     if w.ops.find_index({ o => o.op_id == incoming.op_id }) is .Some(i) {
         let merged = incoming
@@ -476,7 +498,35 @@ fn Server.workshop_asked(mut s: Server, mut hub: Hub, id: u64, q: data.WorkshopQ
 /// A call about worlds, from the app or from `clawban-workshop`.
 fn Server.workshop_called(mut s: Server, mut hub: Hub, id: u64, what: data.WorkshopCall) needs { Serves } {
     let is_hb = what is .Heartbeat { .. }
-    let (reply, changed) = s.owner.workshop.on_call(what)
+    let checked_call = match what {
+        .Heartbeat { pid, worlds, graph, learn, capsule, mcp, multiverse, http, ops } => {
+            let stamped: Vec<data.WorkshopOpRecord> = []
+            for op in ops {
+                let next = op.clone()
+                let computed = workshop_op_request_digest(next)
+                if next.request_digest.trim().is_empty() {
+                    next.request_digest = computed
+                } else if !std.text.eq_ignore_ascii_case(next.request_digest.trim(), computed) {
+                    next.error = "ERR_OP_DIGEST_MISMATCH: heartbeat op_id \"${next.op_id}\" request_digest does not match op parameters."
+                    next.applied = true
+                }
+                stamped.push(next)
+            }
+            data.WorkshopCall.Heartbeat {
+                pid
+                worlds: worlds.clone()
+                graph: graph.clone()
+                learn: learn.clone()
+                capsule: capsule.clone()
+                mcp: mcp.clone()
+                multiverse: multiverse.clone()
+                http: http.clone()
+                ops: stamped
+            }
+        }
+        other => other.clone()
+    }
+    let (reply, changed) = s.owner.workshop.on_call(checked_call)
     if what is .Heartbeat { pid, .. } { s.owner.meets_worker(pid) }
     if changed { s.owner.tell([.Workshop]) }
     if is_hb && s.owner.workshop.has_unapplied_ops() { s.owner.reconcile_capsule_ops(s.now()) }
