@@ -224,7 +224,7 @@ pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules,
         let ac: Option<str> = if op.ac_id.is_empty() { .None } else { .Some(op.ac_id.clone()) }
         let digest = if !op.check_digest.is_empty() { op.check_digest.clone() } else { verdict.check_digest.clone() }
         let cmd: data.Command = .Mission(.RecordCapsuleVerdict { mission: mid, stage: op.stage.clone(), ac_id: ac, capsule_id: op.capsule_id.clone(), check_digest: digest.clone(), verdict: verdict.clone() })
-        let wf_batch: redact.CleanWorkflowBatch = if o.wf.trial_enabled {
+        let wf_batch: redact.CleanWorkflowBatch = if o.wf_persistence_enabled() {
             let op_rec = redact.clean_wf_op(redact.RawWorkflowOp {
                 op_id: "${WORKSHOP_OP_WF_PREFIX}${op.op_id}"
                 run_id: "mission-${mid.text()}"
@@ -277,7 +277,7 @@ pub fn Owner.reconcile_capsule_ops(mut o: Owner, at: base.Moment) needs { Rules,
 /// and `wf:proof:capop-*` after engine crash/restart so a reconnecting `clawban-workshop` heartbeat
 /// arriving after boot never double-applies or accepts a mismatched `op_id` digest.
 pub fn Owner.restore_applied_capsule_ops(mut o: Owner, held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } {
-    if !o.wf.trial_enabled { return }
+    if !o.wf_persistence_enabled() { return }
     let op_prefix = "wf:op:${WORKSHOP_OP_WF_PREFIX}"
     let proof_prefix = "wf:proof:${WORKSHOP_OP_WF_PREFIX}"
     let (op_docs, proof_docs): (Vec<(str, str)>, Vec<(str, str)>) = Shared.with_mutex(held) { h =>

@@ -20,7 +20,12 @@ pub const WF_PREFIX: str = redact.WF_PREFIX
 
 /// About the file itself.
 const ABOUT: str = "about"
-const DB_SCHEMA: u32 = 1
+/// Untouched Legacy folders stay at Schema 1 so older Clawban binaries can still open them.
+pub const DB_SCHEMA_LEGACY: u32 = 1
+/// First `.Durable` opt-in atomically upgrades `About.schema` from 1 -> 2 after verified backup and Legacy drain.
+pub const DB_SCHEMA_DURABLE: u32 = 2
+/// Maximum schema version supported by this binary (`> DB_SCHEMA` fails with `NoDb.Newer`).
+const DB_SCHEMA: u32 = DB_SCHEMA_DURABLE
 
 /// BloodDB takes 16 MiB for a value, and JSON writes some characters with six.
 const MOST_PART: u64 = 2 * 1024 * 1024
@@ -110,7 +115,7 @@ linear struct AppDb {
     handle: Option<blooddb.Handle> = .None
     /// Which file on the disk is open. Something else may put another in its place.
     id: Option<std.sys.FileId> = .None
-    about: About = About { schema: DB_SCHEMA }
+    about: About = About { schema: DB_SCHEMA_LEGACY }
     /// A commit failed, so what the drive has of it isn't known until the file is opened anew.
     is_doubtful: bool = false
     /// A post-rename/dir-sync/reopen fault froze writes until a clean reload succeeds.
@@ -142,6 +147,8 @@ fn AppDb.takes(mut d: AppDb, move h: blooddb.Handle) needs { std.sys.Fs } { if s
 
 fn AppDb.is_open(d: AppDb) -> bool { d.handle.is_some() }
 
+fn AppDb.schema(d: AppDb) -> u32 { d.about.schema }
+
 fn AppDb.path(d: AppDb) -> str { "${d.folder.place()}/${d.name}" }
 
 /// Whether anything has its name, a link too.
@@ -152,6 +159,11 @@ fn AppDb.is_there(d: AppDb) -> bool needs { std.sys.Fs } fails { NoDb } {
 /// Opens the file that is there, and reads every byte of it once: each is under a checksum. What a commit left that was cut off by a crash or
 /// a power cut is dropped, and what was confirmed before is all there.
 fn AppDb.open(mut d: AppDb) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    d.open_max_schema(DB_SCHEMA)?
+}
+
+/// Opens the file rejecting any `About.schema > max_schema` with `NoDb.Newer` without writing anything.
+fn AppDb.open_max_schema(mut d: AppDb, max_schema: u32) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
     d.shut()
     let (path, name) = (d.path(), d.name.clone())
     let found: Option<blooddb.Handle> = try { .Some(blooddb.open_v2(path, blooddb.OpenMode { durable: true, write: true })?) } catch {
@@ -176,7 +188,7 @@ fn AppDb.open(mut d: AppDb) needs { std.sys.Fs, std.sys.Random } fails { NoDb } 
         std.json.Bad { .. } => { d.shut(); fail .Broken { name, code: "no $ABOUT" } }
         e => { d.shut(); fail e }
     }
-    if about.schema > DB_SCHEMA { d.shut(); fail .Newer { name } }
+    if about.schema > max_schema { d.shut(); fail .Newer { name } }
     d.about = about
     d.is_frozen = false
     d.is_doubtful = false
@@ -383,8 +395,9 @@ fn AppDb.rebuild(mut d: AppDb, changes: [Change]) needs { std.sys.Fs, std.sys.Ra
     }
 }
 
-/// Single-step atomic rebuild with generic `changes` + opaque `wf_batch` (optionally stripping all prior `wf:` keys first).
-fn AppDb.rebuild_outcome(mut d: AppDb, changes: [Change], wf_batch: redact.CleanWorkflowBatch, drop_prior_wf: bool = false) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
+/// Single-step atomic rebuild with generic `changes` + opaque `wf_batch` (optionally stripping all prior `wf:` keys
+/// first, and optionally upgrading `About.schema` in the same atomic file replacement).
+fn AppDb.rebuild_outcome(mut d: AppDb, changes: [Change], wf_batch: redact.CleanWorkflowBatch, drop_prior_wf: bool = false, next_schema: Option<u32> = .None) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
     if (try check_no_raw_wf(changes)) is .Err(why) { return .RolledBack(why) }
     let wf_changes = wf_changes_of(wf_batch) catch { why => return .RolledBack(why) }
     if d.is_frozen || d.is_doubtful {
@@ -404,7 +417,8 @@ fn AppDb.rebuild_outcome(mut d: AppDb, changes: [Change], wf_batch: redact.Clean
     for one in changes { if one.value is .Some(value) { next.insert(one.key.clone(), value.clone()) } else { let _ = next.remove(one.key) } }
     for one in wf_changes { if one.value is .Some(value) { next.insert(one.key.clone(), value.clone()) } else { let _ = next.remove(one.key) } }
     let all: Vec<Change> = [Change { key: key.clone(), value: next.lookup(key) } for key in next.keys()]
-    d.replace_outcome(all, About { is_backup: false, ..d.about.clone() })
+    let schema: u32 = if next_schema is .Some(s) { std.num.max<u32>(d.about.schema, s) } else { d.about.schema }
+    d.replace_outcome(all, About { schema, is_backup: false, ..d.about.clone() })
 }
 
 /// Copies this file to `name` for backup or export/diagnostic use.
@@ -427,6 +441,18 @@ fn AppDb.copy_to(d: AppDb, name: str, without: str, kind: CopyKind = .Backup) ne
         .PreRenameFailed(why) => fail why
         .DirSyncFailed(why) => fail why
     }
+}
+
+/// Writes and checksum-verifies a backup copy at `name` (used before D4 Schema-2 upgrade).
+/// Fails cleanly if writing, syncing, or `blooddb.verify_file` fails.
+fn AppDb.verified_backup_to(d: AppDb, name: str) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
+    d.copy_to(name, "journal/", .Backup)?
+    let dst = "${d.folder.place()}/$name"
+    let check = blooddb.verify_file(dst)
+    if check.code != 0 { fail .Broken { name: name.clone(), code: "ERR_BACKUP_VERIFY" } }
+    let verify_db = AppDb.closed(d.folder, name)
+    defer verify_db.close()
+    verify_db.open_max_schema(DB_SCHEMA)?
 }
 
 /// Diagnostic / export copy path: preserves source `About.schema` and strips `journal/` + all `wf:` keys BEFORE payload fetch.

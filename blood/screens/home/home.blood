@@ -224,6 +224,12 @@ pub struct Home {
     rerunning: Vec<(u64, str)> = []
     /// Cached Markdown layouts for expanded PR descriptions, AI summaries, Inbox details, and agent messages.
     laid_docs: Vec<LaidDoc> = []
+    /// Monotonic revision bumped whenever NeedsYou/Boards/Inbox/Card/Pull/Missions data affecting `what_to_test` changes.
+    what_to_test_rev: u64 = 0
+    /// Memoized `what_to_test` checklist for the currently selected item, keyed by `(item_key, card_id, pr_number, rev)`.
+    what_to_test_cache: WhatToTestCache = WhatToTestCache {}
+    /// Count of fresh `compute_what_to_test` evaluations (used by tests to prove O(1) cache hits and invalidation).
+    what_to_test_builds: u64 = 0
     sizes: kit.text.Sizes = kit.text.Sizes {}
     /// Active tab in the right-pane inspector (`Thread`, `Overview`, or virtualized `Diff`).
     pub desk_tab: DeskTab = .Overview
@@ -886,17 +892,31 @@ priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
 pub fn Home.take(mut s: Home, page: data.Page) {
     let got_needs = false
     match page {
-        .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.prune_settled_linear(); s.sent.news() }
+        .Own(.NeedsYou(needs)) => {
+            if s.needs != needs { s.what_to_test_rev += 1 }
+            s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.prune_settled_linear(); s.sent.news()
+        }
         .Boards(boards) => {
+            if s.boards != boards { s.what_to_test_rev += 1 }
             s.boards = boards.clone()
             s.has_boards = true
             s.sent.news("reset-card-")
+            let before_missions = s.missions.len()
             s.missions.retain({ pair => boards.boards.any({ b => !b.completed && b.id == pair.0 }) })
+            if s.missions.len() != before_missions { s.what_to_test_rev += 1 }
         }
-        .Inbox(rows) => s.inbox = rows.clone()
+        .Inbox(rows) => {
+            if s.inbox != rows { s.what_to_test_rev += 1 }
+            s.inbox = rows.clone()
+        }
         .Card(card) => {
+            let changed = s.card_of(card.card.id) != .Some(card.clone())
             s.cards.retain({ one => one.card.id != card.card.id })
             s.cards.push(card.clone())
+            if changed {
+                s.what_to_test_rev += 1
+                s.sync_what_to_test()
+            }
             s.sent.news("reset-card-")
             s.maybe_promote_thread()
             s.order_photos()
@@ -904,8 +924,13 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         }
         .Pull(pull) => {
             let want = data.pull_key(pull.pull.url)
+            let changed = s.pull_of(pull.pull.url) != .Some(pull.clone())
             s.pulls.retain({ one => data.pull_key(one.pull.url) != want })
             s.pulls.push(pull.clone())
+            if changed {
+                s.what_to_test_rev += 1
+                s.sync_what_to_test()
+            }
             s.sent.news("rerun-")
             if s.desk_tab is .Diff && s.selected_item() is .Some(item) && s.pull_page_for(item) is .Some(pp) && data.pull_key(pp.pull.url) == want {
                 s.diff.sync(pp)
@@ -955,8 +980,10 @@ pub fn Home.take(mut s: Home, page: data.Page) {
 
 /// The missions of a board, whose page doesn't say which board that is.
 pub fn Home.take_missions(mut s: Home, board: base.Id<base.of.Board>, page: data.MissionsPage) {
+    let same = s.missions.find({ one => one.0 == board }) is .Some(prev) && prev.1 == page.missions
     s.missions.retain({ one => one.0 != board })
     s.missions.push((board, page.missions.clone()))
+    if !same { s.what_to_test_rev += 1 }
     s.relist()
     s.maybe_promote_thread()
 }
@@ -1138,6 +1165,7 @@ fn Home.pick_key(mut s: Home, key: str) {
     if s.lines.view_of().find_index({ line => line == .Need(key.clone()) }) is .Some(i) { s.list.go_to(i) }
     s.order_photos()
     s.sync_plan_pages()
+    s.sync_what_to_test()
 }
 
 pub fn Home.relist(mut s: Home) {
@@ -1239,6 +1267,7 @@ pub fn Home.relist(mut s: Home) {
     }
     s.order_photos()
     s.sync_plan_pages()
+    s.sync_what_to_test()
 }
 
 // Where things are.

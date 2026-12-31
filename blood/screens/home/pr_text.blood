@@ -137,6 +137,7 @@ pub fn Home.is_summarizing(s: Home, url: str) -> bool {
 /// Lays out Markdown documents (PR descriptions, AI summaries, Inbox details, agent messages) once per `(key, text, width, zoom)`.
 /// Called by `mac` before drawing; tests that don't call `prepare` still render cleanly via inline fallback.
 pub fn Home.prepare(mut s: Home, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    s.sync_what_to_test()
     let zoom = t.zoom.factor()
     let wide = std.num.max(s.desk_form_room(), DESC_MIN_WIDE)
     let want: Vec<(str, str, f32)> = []

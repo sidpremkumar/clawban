@@ -213,28 +213,52 @@ priv fn one_more(at: u64, done: Shared<std.sync.Mutex<u64>>) needs { std.sys.Pro
     if n == at { let _ = (try std.sys.Process.kill(std.os.current_pid().to_u64(), 9)).is_ok() }
 }
 
-/// Targeted fault-injection layer for S2 workflow/store cuts controlled by `FAULT_CUT`.
+/// Targeted fault-injection layer for S2/S5 workflow/store cuts controlled by `FAULT_CUT`.
+/// When `FAULT_ARM_FILE` is set, cuts only arm once that file exists (preventing startup false-triggers).
 priv struct CutState {
     mode: str
     target_db: str
     dir_path: str
+    arm_file: str = ""
     renamed: bool = false
     dir_synced: bool = false
     fired: bool = false
 }
 
+priv fn cut_armed(s: CutState) -> bool needs { std.sys.Fs } {
+    s.arm_file.is_empty() || ((try std.sys.Fs.exists(s.arm_file)).ok() ?? false)
+}
+
 priv layer FaultCut(st: Shared<std.sync.Mutex<CutState>>): std.sys.Fs needs { std.sys.Fs, std.sys.Process } {
     fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
         let hit_full = Shared.with_mutex(st) { mut s =>
-            if s.mode == "full_disk" && !s.fired { s.fired = true; true } else { false }
+            if (s.mode == "full_disk" || s.mode == "full_disk_commit") && !s.fired && cut_armed(s) { s.fired = true; true } else { false }
         }
         if hit_full { fail std.sys.io_of(std.os.ENOSPC, "clawban.bdb") }
         std.sys.Fs.write_all(fd, bytes)?
     }
+    fn write_at(fd: std.os.Fd, at_byte: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let hit_full = Shared.with_mutex(st) { mut s =>
+            if s.mode == "full_disk_commit" && !s.fired && cut_armed(s) { s.fired = true; true } else { false }
+        }
+        if hit_full { fail std.sys.io_of(std.os.ENOSPC, "clawban.bdb") }
+        std.sys.Fs.write_at(fd, at_byte, bytes)?
+    }
     fn rename(from: str, to: str) fails { std.sys.IoError } {
+        let fail_rename = Shared.with_mutex(st) { mut s =>
+            if !s.fired && cut_armed(s) && (
+                (s.mode == "pre_rename" && to == s.target_db)
+                    || (s.mode == "backup_fail" && to.ends_with(store.PRE_SCHEMA2_BACKUP))
+                    || (s.mode == "full_disk_commit" && to == s.target_db)
+            ) {
+                s.fired = true
+                true
+            } else { false }
+        }
+        if fail_rename { fail std.sys.io_of(std.os.ENOSPC, to) }
         std.sys.Fs.rename(from, to)?
         Shared.with_mutex(st) { mut s =>
-            if to == s.target_db { s.renamed = true }
+            if to == s.target_db && cut_armed(s) { s.renamed = true }
         }
     }
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
@@ -276,7 +300,8 @@ pub fn main() -> u8 {
             provide { Dies(at, done) } { begin() }
         } else if !cut.is_empty() {
             let home = std.sys.Env.var("CLAWBAN_HOME") ?? ""
-            let st = Shared.new_mutex<CutState>(CutState { mode: cut, target_db: "$home/clawban.bdb", dir_path: home })
+            let arm_file = std.sys.Env.var("FAULT_ARM_FILE") ?? ""
+            let st = Shared.new_mutex<CutState>(CutState { mode: cut, target_db: "$home/clawban.bdb", dir_path: home, arm_file })
             defer Shared.release_mutex<CutState>(move st)
             provide { FaultCut(st) } { begin() }
         } else { begin() }

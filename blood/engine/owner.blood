@@ -417,7 +417,81 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
         if boards_changed {
             for errand in without_card(o.boards.value, next.value) { after.push(errand.clone()) }
         }
-        let outcome: PutOutcome = o.saves_with_workflows(moves, if boards_changed { .Some(next) } else { .None }, workflows, at)
+        // D4 controlled cutover, rollback, and rearm transitions detected from `o.boards` -> `next`.
+        let cutover_reset: store.WorkflowReset = .KeepPrior
+        let cutover_wf: redact.CleanWorkflowBatch = workflows.clone()
+        let opted_in: Vec<base.Id<base.of.Board>> = []
+        let rolled_back: Vec<base.Id<base.of.Board>> = []
+        let rearmed: Vec<base.Id<base.of.Board>> = []
+        let ks_cleared: bool = false
+        let next_owner_epoch: u64 = o.wf.owner_epoch
+        if boards_changed {
+            let cutover_err: Option<data.Refused> = try {
+                let any_ks_now = next.value.boards.any({ b => b.value.kill_switch_state().tripped })
+                for bi in 0..next.value.boards.len() {
+                    let new_b: data.Board = next.value.boards[bi].value.clone()
+                    let old_opt = o.boards.value.board(new_b.id)
+                    let was_durable = if old_opt is .Some(ob) { ob.is_durable() } else { false }
+                    let was_active = if old_opt is .Some(ob) { ob.is_durable_active() } else { false }
+                    let was_ks = if old_opt is .Some(ob) { ob.kill_switch_state().tripped } else { false }
+                    let now_durable = new_b.is_durable()
+                    let now_active = new_b.is_durable_active()
+                    let now_ks = new_b.kill_switch_state().tripped
+                    if was_ks && !now_ks && !any_ks_now { ks_cleared = true }
+                    if !was_durable && now_durable {
+                        let blockers = o.legacy_drain_blockers(new_b.id)
+                        if !blockers.is_empty() {
+                            fail data.Refused { why: "Cannot opt into Durable mode until Legacy work drains: ${std.text.join(blockers, "; ")}." }
+                        }
+                        if o.wf.schema < store.DB_SCHEMA_DURABLE && !(cutover_reset is .UpgradeToSchema2) {
+                            Keeper.verified_backup(o.home, store.PRE_SCHEMA2_BACKUP) catch { e =>
+                                fail data.Refused { why: "Verified pre-Schema-2 backup failed; Durable opt-in aborted: ${e.why}" }
+                            }
+                            cutover_reset = .UpgradeToSchema2
+                        }
+                        next_owner_epoch = std.num.max<u64>(next_owner_epoch, new_b.workflow_epoch()) + 1u64
+                        if next.value.boards[bi].value.workflow is .Some(wf) {
+                            let updated = wf.clone()
+                            updated.value.epoch = next_owner_epoch
+                            next.value.boards[bi].value.workflow = .Some(updated)
+                        }
+                        opted_in.push(new_b.id)
+                    } else if was_durable && !now_durable {
+                        next_owner_epoch = std.num.max<u64>(next_owner_epoch, new_b.workflow_epoch()) + 1u64
+                        if next.value.boards[bi].value.workflow is .Some(wf) {
+                            let updated = wf.clone()
+                            updated.value.epoch = next_owner_epoch
+                            next.value.boards[bi].value.workflow = .Some(updated)
+                        }
+                        prune_before_hold(mut next.value, new_b.id)
+                        if o.wf_persistence_enabled() {
+                            let rb = Keeper.plan_rollback(o.home, new_b.id, next_owner_epoch, at.ms, o.redactor)?
+                            for rec in rb.records() { cutover_wf.push(rec) }
+                        }
+                        rolled_back.push(new_b.id)
+                    } else if was_durable && !was_active && now_durable && now_active {
+                        prune_before_hold(mut next.value, new_b.id)
+                        next_owner_epoch = std.num.max<u64>(next_owner_epoch, new_b.workflow_epoch()) + 1u64
+                        rearmed.push(new_b.id)
+                    }
+                }
+                if !opted_in.is_empty() || !rolled_back.is_empty() || (!rearmed.is_empty() && o.wf_persistence_enabled()) {
+                    cutover_wf.push(o.wf_meta_record(next.value, next_owner_epoch, cutover_reset is .UpgradeToSchema2))
+                }
+                if ks_cleared && (o.wf_persistence_enabled() || (cutover_reset is .UpgradeToSchema2)) {
+                    if redact.clean_wf_delete("wf:op:d2-kill-switch") is .Some(del) { cutover_wf.push(del) }
+                }
+                .None
+            } catch { why => .Some(why) }
+            if cutover_err is .Some(why) {
+                let _ = moves.drop_pictures(o.home)
+                let none: Vec<Result<data.Answer, data.Refused>> = []
+                for i in 0..asks.len() { none.push(chosen.lookup(i) ?? .Err(refused.lookup(i) ?? why.clone())) }
+                o.follow_pushes(asks, none, [])
+                return Done { answers: none, after: [] }
+            }
+        }
+        let outcome: PutOutcome = o.saves_with_workflows(moves, if boards_changed { .Some(next) } else { .None }, cutover_wf, at, cutover_reset)
         match outcome {
             .Failed(why) => {
                 let _ = moves.drop_pictures(o.home)
@@ -427,6 +501,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                 return Done { answers: none, after: [] }
             }
             .ReconciledNew(_) => {
+                o.apply_cutover_memory(cutover_reset, opted_in, rolled_back, rearmed, next_owner_epoch, ks_cleared)
                 // Disk already holds the new state (verified via freeze+reload+compare) and Owner installed it once (new/new).
                 // Suppress outside `after` errands so zero unconfirmed effects leak.
                 o.pull_log.add(moves.told)
@@ -434,12 +509,37 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                 return Done { after: [], answers }
             }
             .Installed => {
+                o.apply_cutover_memory(cutover_reset, opted_in, rolled_back, rearmed, next_owner_epoch, ks_cleared)
                 o.pull_log.add(moves.told)
                 let _ = moves.write(o.home)
                 return Done { after: o.begin(move after, asks, mut answers, at), answers }
             }
         }
     }
+}
+
+priv fn Owner.apply_cutover_memory(
+    mut o: Owner
+    reset: store.WorkflowReset
+    opted_in: Vec<base.Id<base.of.Board>>
+    rolled_back: Vec<base.Id<base.of.Board>>
+    rearmed: Vec<base.Id<base.of.Board>>
+    next_owner_epoch: u64
+    ks_cleared: bool
+) {
+    if reset is .UpgradeToSchema2 { o.wf.schema = store.DB_SCHEMA_DURABLE }
+    if !opted_in.is_empty() {
+        o.wf.owner_epoch = next_owner_epoch
+        o.wf.opt_in_count += opted_in.len()
+        o.wf.wf_writes += 1u64
+        for bid in opted_in { o.wf.stopped_boards.retain({ id => id != bid }) }
+    }
+    for bid in rolled_back { o.finish_rollback_memory(bid, next_owner_epoch) }
+    if !rearmed.is_empty() {
+        o.wf.owner_epoch = next_owner_epoch
+        for bid in rearmed { o.wf.stopped_boards.retain({ id => id != bid }) }
+    }
+    o.sync_board_workflow_state(ks_cleared)
 }
 
 /// The tokens of agents in Rex whose card was deleted, by whatever command, or is being deleted. With a board go those of all on it anyway.
@@ -463,7 +563,7 @@ fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>,
 }
 
 /// The files that belong to the change, then the boards + optional workflows. When one of them can't be saved, what was there before is there again.
-priv fn Owner.saves_with_workflows(mut o: Owner, moves: Moves, move next: Option<json.Kept<data.Workspace>>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> PutOutcome needs { Rules, Saves } {
+priv fn Owner.saves_with_workflows(mut o: Owner, moves: Moves, move next: Option<json.Kept<data.Workspace>>, workflows: redact.CleanWorkflowBatch, at: base.Moment, reset: store.WorkflowReset = .KeepPrior) -> PutOutcome needs { Rules, Saves } {
     // Before the first file: `commit` would refuse it only after them.
     if o.hushed() is .Some(why) { return .Failed(why) }
     let was: Vec<OldPage> = []
@@ -471,7 +571,7 @@ priv fn Owner.saves_with_workflows(mut o: Owner, moves: Moves, move next: Option
         if (try moves.save_pictures(o.home, ref_next.value)) is .Err(why) { return .Failed(why) }
         was = moves.save_pages(o.home, ref_next.value) catch { why => return .Failed(why) }
     }
-    let outcome: PutOutcome = o.put_with_workflows(move next, workflows, at)
+    let outcome: PutOutcome = o.put_with_workflows(move next, workflows, at, reset)
     if outcome is .Failed(_) { let _ = put_back(o.home, was) }
     outcome
 }
@@ -486,12 +586,12 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
 }
 
 /// [[Owner.commit]] without the sidebar, which [[Owner.act_all]] looks at once for all asks.
-fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.Workspace>>, workflows: redact.CleanWorkflowBatch, at: base.Moment) -> PutOutcome needs { Rules, Saves } {
+fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.Workspace>>, workflows: redact.CleanWorkflowBatch, at: base.Moment, reset: store.WorkflowReset = .KeepPrior) -> PutOutcome needs { Rules, Saves } {
     if o.hushed() is .Some(why) { return .Failed(why) }
     let has_wf: bool = !workflows.is_empty()
     let .Some(next) = move next_opt else {
         // Workflow-only save (boards unchanged): persist atomically, invalidate Home cache, and emit news.
-        let saved: Result<SaveResult, data.Refused> = try Keeper.save_with_workflows(o.home, .None, workflows, [], .KeepPrior)
+        let saved: Result<SaveResult, data.Refused> = try Keeper.save_with_workflows(o.home, .None, workflows, [], reset)
         let res: SaveResult = match move saved {
             .Ok(r) => r
             .Err(why) => {
@@ -515,7 +615,7 @@ fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.W
     note_removals(o.boards.value, mut next)
     let rows: Vec<data.JournalEntry> = o.stage_rows(mut next.value, at)
     let whole_rows: Vec<data.JournalEntry> = rows.filter({ row => !o.diary.torn.contains(row.board) })
-    let saved: Result<SaveResult, data.Refused> = try Keeper.save_with_workflows(o.home, .Some(next.clone()), workflows, whole_rows, .KeepPrior)
+    let saved: Result<SaveResult, data.Refused> = try Keeper.save_with_workflows(o.home, .Some(next.clone()), workflows, whole_rows, reset)
     let res: SaveResult = match move saved {
         .Ok(r) => r
         .Err(why) => {

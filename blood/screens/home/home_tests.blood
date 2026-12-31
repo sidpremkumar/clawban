@@ -1020,3 +1020,101 @@ test "Home Power Inbox triages Linear notifications with inline reply, optimisti
     let dv_outs = d.does(.LinearDiveIn { key: key.clone(), start_agent: true })
     assert sent(dv_outs) == [.Linear(.DiveInIssue { issue: "CLW-101", board: samples.pier(), column: .None, start_agent: true, mark_read: .Some("lin-n1") })]
 }
+
+test "draw_desk reuses memoized what_to_test across frames and invalidates cleanly on selection, card notes, PR body, and mission changes" {
+    let a = triage()
+    let ferry_id: base.Id<base.of.Card> = samples.id(0x72)
+    let pr_url = "https://github.com/acme/garden/pull/38"
+    let pr_key = "$pr_url@1"
+
+    // 1. Select card item, load CardPage with Proof/Verify markdown, switch to Overview.
+    let _ = a.does(.Select { key: "card-ferry@1" })
+    let card_rec = data.Card {
+        id: ferry_id, board_id: samples.pier(), column_id: samples.id(0xC1), created_at: NOW, updated_at: NOW
+        sort_order: json.Order { value: 1.0 }, title: "Moor the ferry"
+        notes: "## What to test\n- [ ] Check bollard tension on Harbour"
+        agent: .Some(json.keep(data.Agent { status: .Waiting, started_at: NOW, thread_id: base.TextId { text: "flow-114" }, branch: .Some("feat/moor-ferry") }))
+    }
+    let ferry_row = a.s.boards.agents[0].clone()
+    let card_page = data.CardPage { card: card_rec.clone(), row: ferry_row.clone() }
+    a.s.take(.Card(card_page.clone()))
+    let _ = a.does(.PickDeskTab { tab: .Overview })
+
+    assert a.s.what_to_test_cache.valid
+    assert a.s.what_to_test_cache.key.item_key == "card-ferry@1"
+    assert a.s.what_to_test_cache.key.card_id == .Some(ferry_id)
+    let builds_after_card = a.s.what_to_test_builds
+
+    // Repeated prepare() + draw_desk frames, local check toggles, and duplicate unchanged CardPage deliveries perform 0 recomputations.
+    let theme = kit.Theme.new(.Dark)
+    for _ in 0..5 {
+        a.s.prepare(theme, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 })
+        let words = a.says()
+        assert words.contains("Check bollard tension on Harbour")
+    }
+    let _ = a.does(.ToggleCheck { key: "card-ferry@1", ix: 0 })
+    a.s.take(.Card(card_page.clone()))
+    assert a.s.what_to_test_builds == builds_after_card
+
+    // Prove draw_desk reads directly from what_to_test_cache (O(1) hit) without re-running parse_proof_section.
+    a.s.what_to_test_cache.checks = [TestItem { text: "Cached sentinel check", state: .Todo, manual: true }]
+    assert a.says().contains("Cached sentinel check")
+    assert a.s.what_to_test_builds == builds_after_card
+
+    // 2. Updating card notes invalidates cache cleanly and recomputes once.
+    let updated_card = data.Card { notes: "## What to test\n- [ ] Verify updated mooring line", ..card_rec.clone() }
+    a.s.take(.Card(data.CardPage { card: updated_card, row: ferry_row.clone() }))
+    assert a.s.what_to_test_builds == builds_after_card + 1
+    let after_note_edit = a.says()
+    assert after_note_edit.contains("Verify updated mooring line") && !after_note_edit.contains("Cached sentinel check")
+
+    // 3. Updating mission stage proof/criteria for this card invalidates cache cleanly and recomputes once.
+    let builds_before_mission = a.s.what_to_test_builds
+    let mid = samples.id<base.of.Mission>(0xF1)
+    let mpage = data.MissionsPage {
+        missions: [data.MissionRow {
+            cards: 1, done: 0
+            mission: data.Mission {
+                id: mid, title: "Harbour mooring", goal: "Safe dock", phase: .Build
+                acceptance: [json.keep(data.Acceptance { id: "AC-7", stage_tag: "S1", text: "Lines hold at 20 knots", proof_signal: "Run wind test" })]
+            }
+            stages: [data.StageRow {
+                tag: "S1", stands: .Working, unblocked: true
+                stage: data.Stage { id: samples.id(0xF2), title: "S1", brief: "b", card_id: .Some(ferry_id), proof: .Some("## Proof\n- Checked line tension at pier") }
+            }]
+        }]
+    }
+    a.s.take_missions(samples.pier(), mpage.clone())
+    assert a.s.what_to_test_builds == builds_before_mission + 1
+    let after_mission = a.says()
+    assert after_mission.contains("Checked line tension at pier") && after_mission.contains("AC-7: Lines hold at 20 knots")
+    // Re-delivering identical MissionsPage does not invalidate or recompute.
+    a.s.take_missions(samples.pier(), mpage)
+    assert a.s.what_to_test_builds == builds_before_mission + 1
+
+    // 4. Selecting a PR item invalidates for the new selection, caches by pr_number, and invalidates when PR markdown changes.
+    let builds_before_pr_select = a.s.what_to_test_builds
+    let _ = a.does(.Select { key: pr_key.clone() })
+    assert a.s.what_to_test_builds == builds_before_pr_select + 1
+    assert a.s.what_to_test_cache.key.item_key == pr_key
+    let pull_v1 = data.PullPage {
+        base: "main", changed: 2, merge: .Clean
+        text: "Summary.\n\n## Proof\n- Confirm trip delete modal"
+        pull: data.Pull { number: 38, url: pr_url.clone(), title: "Ask before deleting a trip", state: .Open, checks: .Passing, review: .ReviewRequired, head: .Some("aaa1111") }
+    }
+    a.s.take(.Pull(pull_v1.clone()))
+    let builds_after_pr_v1 = a.s.what_to_test_builds
+    assert a.s.what_to_test_cache.key.pr_number == .Some(38)
+    for _ in 0..3 {
+        a.s.prepare(theme, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 })
+        assert a.says().contains("Confirm trip delete modal")
+    }
+    a.s.take(.Pull(pull_v1.clone()))
+    assert a.s.what_to_test_builds == builds_after_pr_v1
+
+    let pull_v2 = data.PullPage { text: "Summary.\n\n## Proof\n- Confirm updated undo toast", ..pull_v1 }
+    a.s.take(.Pull(pull_v2))
+    assert a.s.what_to_test_builds == builds_after_pr_v1 + 1
+    let after_pr_v2 = a.says()
+    assert after_pr_v2.contains("Confirm updated undo toast") && !after_pr_v2.contains("Confirm trip delete modal")
+}

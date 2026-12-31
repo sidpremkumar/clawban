@@ -100,6 +100,7 @@ fn Rig.outs(mut r: Rig) -> str {
     for one in std.mem.replace(mut r.a.s.outs, []) {
         match one {
             .Do(command) => out.push("${std.json.encode(command)} ")
+            .WorkflowAction(command) => out.push("wf ${std.json.encode(command)} ")
             .Ask(what) => out.push("${std.json.encode(what)} ")
             .Label(command) => out.push("label ${std.json.encode(command)} ")
             .Web { url } => out.push("web $url ")
@@ -565,13 +566,13 @@ fn Rig.tabs(mut r: Rig, times: u64) -> str needs { std.test.Asserts } {
 
 test "every control has a name and is reached with Tab" {
     let r = rig(chores())
-    let seen = r.tabs(95)
-    for name in ["cart", "Emoji", "Hand cards", "Settle T3", "Review pull requests", "Trust this repository", "Max tokens", "Pause after each stage", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Sign On a Deckhand", "Open Settings", "Clean Up Worktrees", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
+    let seen = r.tabs(110)
+    for name in ["cart", "Emoji", "Hand cards", "Settle T3", "Legacy", "Review pull requests", "Trust this repository", "Max tokens", "D2 auto-merge kill-switch", "Pause after each stage", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Sign On a Deckhand", "Open Settings", "Clean Up Worktrees", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
     let page = chores()
     page.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "Kettle" }))
     let rex = rig(move page)
-    let more = rex.tabs(110)
-    for name in ["Hand cards", "Repository", "Give each agent", "Base branch", "Create worktrees with Clove", "Run the repository's Clove", "Remove clean worktrees", "Move cards", "Move to In Review", "Settle Rex", "Captain command line", "Card agents command line", "Review pull requests", "Trust this repository", "Remove Doing", "Delete Board", "Save"] { assert more.contains(name) }
+    let more = rex.tabs(125)
+    for name in ["Hand cards", "Repository", "Give each agent", "Base branch", "Create worktrees with Clove", "Run the repository's Clove", "Remove clean worktrees", "Move cards", "Move to In Review", "Settle Rex", "Legacy", "Captain command line", "Card agents command line", "Review pull requests", "Trust this repository", "Remove Doing", "Delete Board", "Save"] { assert more.contains(name) }
 }
 
 /// Another form, a day later, with what this one keeps.
@@ -635,4 +636,16 @@ test "a form that was only filled in for a suggested project is kept, and anothe
     assert f.project is .None
     f.pick_team(mut d, docks)
     assert f.project is .Some(again) && again.id == "p7"
+}
+
+test "cancelling the Schema-2 rollback confirmation leaves the board settings open and sends nothing" {
+    let page = chores()
+    page.board.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 2u64 }))
+    let r = rig(move page)
+    r.go(.Agents)
+    r.tell(.Agents { what: .WorkflowMode { pick: kit.Pick { ix: 0, focus: .None } } })
+    r.press("Save")
+    assert r.outs().is_empty() && r.a.s.has_menu() && r.says().contains("clawban.bdb stays at Schema 2")
+    r.press("Cancel")
+    assert !r.a.s.has_menu() && r.outs().is_empty()
 }

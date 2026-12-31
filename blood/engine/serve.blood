@@ -117,9 +117,10 @@ fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FORE
     s.act(mut hub, acts)
     s.send_waiting()
     let now_moment: base.Moment = today()
+    let reading: workflows.ClockReading = clock_reading()
     s.owner.expire_trial_gates(now_moment)
     let messages: Vec<Message> = s.owner.due(now_moment)
-    for job in s.owner.due_workflow_letters(clock_reading()) { messages.push(job.msg.clone()) }
+    for job in s.owner.due_workflow_letters(reading) { messages.push(job.msg.clone()) }
     if !messages.is_empty() { Outside.send(messages) }
     s.owner.bring_back(now_moment)
     s.tell_all(mut hub)

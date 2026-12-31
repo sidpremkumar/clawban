@@ -424,3 +424,79 @@ test "resolved wf:gate rows (approved, rejected, timed_out) are indexed into ter
         assert !plan.records().any({ r => r.key() == "wf:gate:g-open" })
     } }
 }
+
+test "D4 Schema-2 cutover: untouched Legacy stays Schema 1, verified_backup verifies copy, UpgradeToSchema2 bumps 1->2, prior schema-1 open refuses with NoDb.Newer without writing, and rollback keeps Schema 2 and receipts" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = "/home/wf-schema2"
+        let h = open_fresh_held(dir)?
+        defer h.release()
+        let redactor = keys.Redactor.new()
+        let board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4200, lo: 0x8000_0000_0000_00A1 } }
+
+        // 1. Untouched Legacy DB stays at Schema 1 (`DB_SCHEMA_LEGACY`).
+        assert h.db_schema() == DB_SCHEMA_LEGACY
+        assert h.probe_schema1_open().is_ok()
+
+        // 2. Take verified pre-Schema-2 backup and confirm checksum/open passes at Schema 1.
+        h.verified_backup(PRE_SCHEMA2_BACKUP)?
+        let bak = AppDb.closed(files.Folder.open(dir)?, PRE_SCHEMA2_BACKUP)
+        defer bak.close()
+        bak.open_max_schema(DB_SCHEMA_LEGACY)?
+        assert bak.schema() == DB_SCHEMA_LEGACY && bak.about.is_backup
+
+        // 3. Atomic Schema 1 -> 2 upgrade with live runs, gates, due, exit, and proof receipts.
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board {
+                created_at: base.Moment { ms: WF_NOW_MS }
+                id: board_id
+                name: "Schema2Board"
+                sort_order: json.Order { value: 1.0 }
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 2u64 }))
+            })]
+        }
+        let seed_batch = redact.CleanWorkflowBatch.of_reserved([
+            redact.clean_wf_meta(2u32, 2u64, 1u64, false, .None)
+            redact.clean_wf_run(redact.RawWorkflowRun {
+                run_id: "run-active-1", board_id: board_id.text(), kind: "mission_wave", status: "running", epoch: 2u64, created_at_ms: WF_NOW_MS, updated_at_ms: WF_NOW_MS
+            }, redactor)
+            redact.clean_wf_gate(redact.RawWorkflowGate {
+                gate_id: "gate-open-1", run_id: "run-active-1", board_id: board_id.text(), kind: "trial_decision", status: "open"
+                title: .Some("Approve ${"X".repeat(240)}"), summary: .Some("Details ${"Y".repeat(560)}")
+                created_at_ms: WF_NOW_MS, deadline_utc_ms: .Some(WF_NOW_MS + 90_000i64)
+                receipt_id: .Some("rcpt-open-1"), successor_id: .Some("succ-open-1"), resolved_change_id: .Some("chg-open-1")
+            }, redactor)
+            redact.clean_wf_due(WF_NOW_MS + 1_000i64, 1u64, 9001i64, "run-active-1", 2u64, redactor)
+            redact.clean_wf_exit(redact.RawWorkflowExit { id: 9001i64, request_id: 9001i64, exit_json: "{\"ok\":true}", recorded_at_ms: WF_NOW_MS, epoch: 2u64 }, redactor)
+            redact.clean_wf_proof(redact.RawWorkflowProof { proof_id: "proof-1", run_id: "run-active-1", board_id: board_id.text(), digest: "abcdef0123456789", status: "succeeded", recorded_at_ms: WF_NOW_MS, reserved: true }, redactor)
+        ])
+        assert h.save_with_workflows(.Some(json.keep(ws.clone())), seed_batch, [], .UpgradeToSchema2)? is .Installed
+        assert h.db_schema() == DB_SCHEMA_DURABLE
+
+        // 4. Prior binary (max schema 1) MUST refuse with NoDb.Newer without mutating a single byte of clawban.bdb!
+        let before_bytes = std.sys.Fs.read("$dir/$APP_DB")?
+        assert h.probe_schema1_open() is .Err(.Newer)
+        let after_bytes = std.sys.Fs.read("$dir/$APP_DB")?
+        assert before_bytes == after_bytes
+
+        // 5. Rollback plan cancels open run & gate, deletes due row, writes rollback op, keeps wf:exit: + wf:proof:, and keeps Schema 2.
+        let rb = h.wf_plan_board_rollback(board_id, 3u64, WF_NOW_MS + 5_000i64, redactor)?
+        assert h.save_with_workflows(.Some(json.keep(ws)), rb)? is .Installed
+        assert h.db_schema() == DB_SCHEMA_DURABLE
+        let run_raw = h.wf_inspect("wf:run:run-active-1")? ?? ""
+        let gate_raw = h.wf_inspect("wf:gate:gate-open-1")? ?? ""
+        let run_doc: redact.CleanRunDoc = std.json.decode<redact.CleanRunDoc>(run_raw)?
+        let gate_doc: redact.CleanGateDoc = std.json.decode<redact.CleanGateDoc>(gate_raw)?
+        assert run_doc.status == "canceled"
+        assert gate_doc.status == "canceled"
+        let gt = gate_doc.title ?? ""
+        let gs = gate_doc.summary ?? ""
+        assert !gt.is_empty() && gt.len() <= 200u64 && !gs.is_empty() && gs.len() <= 500u64
+        assert gate_doc.deadline_utc_ms == .Some(WF_NOW_MS + 90_000i64)
+        assert gate_doc.receipt_id == .Some("rcpt-open-1")
+        assert gate_doc.successor_id == .Some("succ-open-1")
+        assert gate_doc.resolved_change_id == .Some("chg-open-1")
+        assert h.wf_keys("wf:due:")?.is_empty()
+        assert h.wf_inspect("wf:exit:9001")?.is_some()
+        assert h.wf_inspect("wf:proof:proof-1")?.is_some()
+    } }
+}

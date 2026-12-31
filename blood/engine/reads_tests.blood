@@ -203,6 +203,8 @@ priv layer NoKeeper: Keeper {
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { .None }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } {}
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { false }
+    fn verified_backup(_home: str, _name: str) fails { data.Refused } { fail data.Refused { why: "No folder." } }
+    fn plan_rollback(_home: str, _board: base.Id<base.of.Board>, _next_epoch: u64, _at_ms: i64, _redactor: keys.Redactor) -> redact.CleanWorkflowBatch fails { data.Refused } { redact.CleanWorkflowBatch.reserved_empty() }
 }
 
 /// What came of it, and what was asked for it.
