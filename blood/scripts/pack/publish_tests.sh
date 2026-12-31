@@ -221,6 +221,12 @@ notes_are() {
     [ "$(jq -r .body "$W/gh/$1/about.json" | sed '/^$/,$d')" = "$2" ] && cmp "$W/older" "$W/gh/$1/stable.json" && signed_by_app "$W/gh/$1/appcast.xml" &&
         [ "$(sed -n 's|^<li>\(.*\)</li>$|- \1|p' "$W/gh/$1/appcast.xml")" = "$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$2")" ]
 }
+promote_recover() {
+    ! FAIL=gh-release-upload in_world promote.sh && [ ! -e "$W/gh/v0.1.2/appcast.xml" ] && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = true ] &&
+        : >"$W/calls" && in_world promote.sh && [ "$(writes | paste -sd ';' -)" = "release upload v0.1.2;release edit v0.1.2" ] &&
+        signed_by_app "$W/gh/v0.1.2/appcast.xml" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ] && notes_are v0.1.2 "$TEXT"
+}
+case_of "when promote failed after clobbering the tag's feed, re-running recovers from beta-feed" fine promote_recover
 by_hand() { in_world promote.sh && notes_are v0.1.2 "$TEXT"; }
 case_of "a release has its text by hand as its notes, and none of its commits" fine by_hand
 # After that release comes another beta, and the text is still the one from before.
@@ -244,8 +250,10 @@ case_of "the newest isn't one of this app: no release" stays "isn't one of this 
 case_of "a feed changed by a byte since the beta: no release" stays "isn't signed as it was" changed 's/<title>Clawban</<title>Clawbam</' appcast.xml
 swapped() { printf x >>"$W/gh/v0.1.2/Clawban-0.1.2.zip"; }
 case_of "another zip: no release" stays "offers something else" swapped
-gone() { rm "$W/gh/v0.1.2/appcast.xml"; }
+gone() { rm "$W/gh/v0.1.2/appcast.xml" "$W/gh/beta-feed/appcast.xml"; }
 case_of "a file is missing: no release" stays "can't be fetched" gone
+bad_fallback() { rm "$W/gh/v0.1.2/appcast.xml" && sed -i '' 's/<title>Clawban</<title>Clawbam</' "$W/gh/beta-feed/appcast.xml"; }
+case_of "  fallback from beta-feed still refuses a tampered feed" stays "isn't signed as it was" bad_fallback
 # goes_along: a release has what older copies read, byte for byte as in $W/older.
 goes_along() { "$@" && in_world promote.sh && cmp "$W/older" "$W/gh/v0.1.2/stable.json"; }
 its_own() { echo '{"channel":"stable", "sequence": 2}' | tee "$W/older" >"$W/gh/v0.1.2/stable.json"; }

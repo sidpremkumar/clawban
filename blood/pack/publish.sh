@@ -41,22 +41,17 @@ publish_beta_feed() {
 # When $tag already exists, finish updating beta-feed if $tag is still the newest prerelease of this app,
 # was built from HEAD, has a valid signed appcast.xml, and beta-feed is missing it or still behind.
 finish_beta_feed() {
-    gh api "repos/$repo/releases?per_page=30" --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0] // {} | {tag: (.tag_name // ""), beta: .prerelease, text: (.body // "")}' \
-        >"$work/newest.json" 2>/dev/null || return 1
-    newest() { plutil -extract "$1" raw "$work/newest.json" 2>/dev/null | tr -d '\r'; }
-    local text built
-    text="$(newest text)"
+    read_newest 2>/dev/null || return 1
     [ "$(newest tag)" = "$tag" ] && [ "$(newest beta)" = true ] || return 1
-    grep -qx "App: blood" <<<"$text" || return 1
-    built="$(sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' <<<"$text" | head -1)"
-    [ "$built" = "$sha" ] || return 1
+    grep -qx "App: blood" <<<"$(newest text)" || return 1
+    [ "$(newest sha)" = "$sha" ] || return 1
     mkdir -p "$out" && out="$(cd "$out" && pwd -P)" || return 1
     gh release download "$tag" --repo "$repo" --pattern appcast.xml --dir "$out" >/dev/null 2>&1 || return 1
-    local public was of its_build its_url its_length its_sig
+    local public was of its_url _
     public="$(project SUPublicEDKey)" || return 1
     signed_feed "$public" "$out/appcast.xml" || return 1
     was="$(offers "$out/appcast.xml")" || return 1
-    { read -r of && read -r its_build && read -r its_url && read -r its_length && read -r its_sig; } <<<"$was" || return 1
+    { read -r of && read -r _ && read -r its_url && read -r _ && read -r _; } <<<"$was" || return 1
     [ "$of" = "$version" ] && [ "$its_url" = "$url" ] || return 1
     mkdir -p "$work/beta" || return 1
     if gh release download "$beta_feed" --repo "$repo" --pattern appcast.xml --dir "$work/beta" >/dev/null 2>&1 \
