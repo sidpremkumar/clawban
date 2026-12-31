@@ -54,13 +54,17 @@ fn Site.stands(s: Site, m: data.Mission) -> Vec<data.Stand> { m.stages.map { sta
 /// Its pull request is up, or merged already.
 fn has_delivered(stand: data.Stand) -> bool { stand == .PrOpen || stand == .Merged }
 
-/// The stages with an agent at work, or with one being started.
+/// The stages with an agent at work, with one being started, or already told to start for this plan revision while still not started.
 fn Site.active(s: Site, m: data.Mission) -> Vec<u64> {
+    let rev: u32 = m.plan_revision ?? 0
     let out: Vec<u64> = []
     for i in 0..m.stages.len() {
-        let id: Option<base.Id<base.of.Card>> = m.stages[i].value.card_id
+        let stage: view data.Stage = m.stages[i].value
+        let id: Option<base.Id<base.of.Card>> = stage.card_id
         let is_starting: bool = id is .Some(there) && s.starting.contains(there)
-        if is_starting || (s.card(id) is .Some(card) && card.agent is .Some(agent) && agent.value.holds_a_place()) { out.push(i) }
+        let card: Option<data.Card> = s.card(id)
+        let is_told: bool = s.stand(card) == .NotStarted && start_told(stage, rev)
+        if is_starting || is_told || (card is .Some(there) && there.agent is .Some(agent) && agent.value.holds_a_place()) { out.push(i) }
     }
     out
 }
