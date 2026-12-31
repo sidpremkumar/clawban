@@ -17,7 +17,8 @@ priv fn Window.lets_go_of(mut w: Window, board: base.Id<base.of.Board>) {
 fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     if on == w.on { return }
     if on is .Some(board) { w.lets_go_of(board) }
-    let yard = w.yard_moves(on)
+    let is_back = std.mem.replace(mut w.comes_back, false)
+    w.back_to = .None
     w.on = on
     w.close_board_task()
     if w.card.on.is_some() { w.close_card() }
@@ -29,16 +30,46 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     let (wide, open) = (w.left.value.panels.value.captain, w.left.value.panels.value.captain_open)
     w.panel.width = (wide ?? w.panel.left.width ?? screens.captain.WIDTH.to_f64()).to_f32()
     if on.is_some() { w.panel.left.open = open ?? w.panel.left.open }
-    // Whoever comes to a board sees its cards first, and of its canvases the list.
-    w.panel.left.canvas = .None
-    w.canvases.spots[IN_PLACE].screen.to_list()
-    w.panel.place = .Cards
+    // Whoever comes to a board by a link or the like sees its cards first, and of its canvases the list. The yard is as it was left.
+    if !is_back { w.panel.left.canvas = .None }
+    if w.panel.left.canvas is .Some(canvas) { w.canvases.spots[IN_PLACE].screen.pick(canvas) } else { w.canvases.spots[IN_PLACE].screen.to_list() }
+    w.panel.place = if is_back { w.panel.left.place } else { .Cards }
     w.panel.aside = true
-    if yard { w.panel.left.shipping_yard = true }
+    if is_back && on is .Some(board) {
+        w.back_to = if w.panel.left.task_card is .Some(card) { .Some(.Card(card)) } else if w.panel.left.task_mission is .Some(mission) { .Some(.Mission { board, mission }) } else { .None }
+        if w.back_to is .Some(task) { w.open_board_task(task) }
+    }
     w.count_inbox()
     w.canvas_beside(.None)
     // From its first page on: the inbox can be on show before its next one comes.
     if on.is_some() { w.inbox.screen.show(on) }
+}
+
+/// After each message: what is open on the board on show is kept, for when the user comes back to it.
+fn Window.keep_place(mut w: Window) {
+    if w.on.is_none() { return }
+    // What came back and is gone meanwhile gives way to the board.
+    if w.back_to is .Some(task) {
+        let is_there: Option<bool> = match task {
+            .Card(id) => if w.page is .Some((page, _)) { .Some(page.place(id).is_some()) } else { .None }
+            .Mission { mission, .. } => if w.missions.page is .Some(them) { .Some(them.missions.any({ row => row.mission.id == mission })) } else { .None }
+        }
+        if is_there is .Some(is) {
+            w.back_to = .None
+            if !is && w.work.board_task == .Some(task) { w.close_board_task() }
+        }
+    }
+    let (card, mission): (Option<base.Id<base.of.Card>>, Option<base.Id<base.of.Mission>>) = match w.work.board_task {
+        .Some(.Card(id)) => (.Some(id), .None)
+        .Some(.Mission { mission, .. }) => (.None, .Some(mission))
+        .None => (.None, .None)
+    }
+    let left = w.panel.left
+    if left.place == w.panel.place && left.task_card == card && left.task_mission == mission { return }
+    w.panel.left.place = w.panel.place
+    w.panel.left.task_card = card
+    w.panel.left.task_mission = mission
+    w.keep_panel()
 }
 
 /// After each message: the board's page in the panel, and the chat of whoever it shows then.
