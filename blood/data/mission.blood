@@ -230,6 +230,16 @@ pub fn Phase.is_started(phase: Phase) -> bool { !(phase is .Proposed | .Done | .
 /// The phase as the user sees it: a build whose mate asks something is planned again.
 pub fn Mission.phase_label(m: Mission) -> str { (if m.phase == .Build && !m.questions.is_empty() { Phase.Planning } else { m.phase }).label() }
 
+/// A closing check failed with findings (not a 20-minute timeout).
+pub fn Mission.has_hard_failed_check(m: Mission) -> bool {
+    m.phase == .Checks && m.checks.any({ one => one.value.state == .Failed && one.value.timed_out != .Some(true) })
+}
+
+/// A closing check timed out after 20 minutes without reporting.
+pub fn Mission.has_timed_out_check(m: Mission) -> bool {
+    m.phase == .Checks && m.checks.any({ one => one.value.state == .Failed && one.value.timed_out == .Some(true) })
+}
+
 /// What counts of a review: the worst of its own verdict and its lenses'.
 pub fn Review.effective(review: Review) -> Verdict {
     let out: Verdict = review.verdict

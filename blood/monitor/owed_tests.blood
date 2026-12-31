@@ -39,6 +39,13 @@ test "is_under_way keeps polling unfinished requested closing sweeps and stops o
         ]
         ..base_mission.clone()
     }
+    let fixing: data.Mission = data.Mission {
+        checks: [
+            json.keep(data.Check { kind: .Performance, state: .Passed, summary: "60 fps" })
+            json.keep(data.Check { kind: .Bugs, state: .Failed, summary: "Crash on empty cache" })
+        ]
+        ..base_mission.clone()
+    }
     let settled: data.Mission = data.Mission {
         checks: [
             json.keep(data.Check { kind: .Performance, state: .Passed, summary: "60 fps" })
@@ -47,6 +54,7 @@ test "is_under_way keeps polling unfinished requested closing sweeps and stops o
         ..base_mission.clone()
     }
     assert is_under_way(running)
+    assert is_under_way(fixing)
     assert !is_under_way(settled)
     assert is_under_way(data.Mission { check_requested_at: .None, ..running.clone() })
 }

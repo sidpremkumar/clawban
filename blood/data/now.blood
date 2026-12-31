@@ -94,23 +94,28 @@ pub fn Mission.lead_in(m: Mission, seats: Vec<SeatRow>, has_captain: bool) -> Le
 /// The first change to its plan that the user hasn't decided on.
 pub fn Mission.waiting_change(m: Mission) -> Option<Amendment> { if m.amendments.find({ one => one.value.status == .Pending }) is .Some(one) { .Some(one.value.clone()) } else { .None } }
 
-/// The phase as the user sees it for a live mission row: a plan waiting on the minion's review is in Review, not Approve.
+/// The phase as the user sees it for a live mission row: a plan waiting on the minion's review is in Review,
+/// and closing checks with failed findings are in Fixing.
 pub fn MissionRow.phase_label(row: MissionRow) -> str {
-    if row.in_review() { "Review" } else { row.mission.phase_label() }
+    if row.in_review() { "Review" } else if row.is_fixing() { "Fixing" } else { row.mission.phase_label() }
 }
+
+/// Whether the mission is in the post-check fixing state after a closing check failed with findings.
+pub fn MissionRow.is_fixing(row: MissionRow) -> bool { row.mission.has_hard_failed_check() }
 
 /// `page` is the mission's board, and `lead` what `lead_of` says or somebody knows better.
 pub fn MissionRow.now(row: MissionRow, page: BoardPage, lead: Lead) -> MissionNow {
-    row.now_in(page.cards, page.board.minion.is_some(), lead)
+    let done_cols: Vec<base.Id<base.of.Column>> = [c.value.id for c in page.board.columns if c.value.role == .Done]
+    row.now_in(page.cards, done_cols, page.board.minion.is_some(), lead)
 }
 
 /// Like `MissionRow.now`, when a caller may not have the full `BoardPage` loaded (such as Home).
 /// `cards` provides known card rows (for open PR draft/check status) when `page` is `.None`.
 pub fn MissionRow.now_with(row: MissionRow, page: Option<BoardPage>, lead: Lead, cards: [CardRow] = []) -> MissionNow {
-    if page is .Some(bp) { row.now_in(bp.cards, bp.board.minion.is_some(), lead) } else { row.now_in(cards, false, lead) }
+    if page is .Some(bp) { row.now(bp, lead) } else { row.now_in(cards, [], false, lead) }
 }
 
-priv fn MissionRow.now_in(row: MissionRow, cards: [CardRow], has_minion: bool, lead: Lead) -> MissionNow {
+priv fn MissionRow.now_in(row: MissionRow, cards: [CardRow], done_cols: [base.Id<base.of.Column>], has_minion: bool, lead: Lead) -> MissionNow {
     let m: view Mission = row.mission
     let who = if m.has_mate() || lead is .Starting { "The mate" } else { "The board's captain" }
     if m.phase.is_started() {
@@ -125,7 +130,7 @@ priv fn MissionRow.now_in(row: MissionRow, cards: [CardRow], has_minion: bool, l
         .Planning => planning(who, lead)
         .Approve => row.approving(has_minion, who, lead)
         .Build => row.building(cards, has_minion, who, lead)
-        .Checks => row.checking(has_minion)
+        .Checks => row.checking(cards, done_cols, has_minion, who, lead)
         .Done => MissionNow { title: "Done", about: "Nothing more happens here. If something is left to do, take it back.", who: .Nobody }
         .Cancelled => MissionNow { title: "Cancelled", about: "Nothing more happens here.", who: .Nobody }
     }
@@ -176,8 +181,60 @@ priv fn MissionRow.approving(row: MissionRow, has_minion: bool, who: str, lead: 
     MissionNow { title: "This plan can't be approved yet", about: "It has no stages. Send it back to be finished.", who: .You, next: .Some(.KeepPlanning) }
 }
 
-/// The open pull requests of its stages that are ready for the user to look at and merge, in stage order.
-pub fn MissionRow.waiting_pulls(row: MissionRow, page: BoardPage) -> Vec<WaitingPull> { row.open_pulls(page.cards).2 }
+/// The open pull requests of its stages (or fix cards during Checks) that are ready for the user to look at and merge.
+pub fn MissionRow.waiting_pulls(row: MissionRow, page: BoardPage) -> Vec<WaitingPull> {
+    if row.mission.phase == .Checks { row.fix_cards_state(page.cards, []).ready } else { row.open_pulls(page.cards).2 }
+}
+
+priv struct FixCardsState {
+    working: u64 = 0
+    unstarted: u64 = 0
+    unready: u64 = 0
+    queued: u64 = 0
+    ready: Vec<WaitingPull> = []
+}
+
+priv fn MissionRow.fix_cards_state(row: MissionRow, cards: [CardRow], done_cols: [base.Id<base.of.Column>]) -> FixCardsState {
+    let out = FixCardsState {}
+    let mid = row.mission.id
+    for card in cards {
+        if card.mission != .Some(mid) || row.stages.any({ st => st.stage.card_id == .Some(card.id) }) { continue }
+        let (has_open, found_ready, found_queued) = (false, false, false)
+        for pull in card.pulls {
+            if pull.state != .Open { continue }
+            has_open = true
+            if pull.draft { continue }
+            if pull.queued { found_queued = true; continue }
+            if !(pull.checks is .Failing | .Pending) {
+                found_ready = true
+                let key = pull_key(pull.url)
+                if !out.ready.any({ p => pull_key(p.url) == key }) {
+                    out.ready.push(WaitingPull {
+                        stage: "Fix"
+                        stage_title: card.title.clone()
+                        number: pull.number
+                        title: pull.title.clone()
+                        url: pull.url.clone()
+                        checks: pull.checks
+                        review: pull.review
+                        conflicts: pull.conflicts == .Some(true)
+                        queued: pull.queued
+                        auto_merge: pull.auto_merge
+                    })
+                }
+            }
+        }
+        let is_working = card.agent is .Some(st) && st.is_active()
+        if is_working { out.working += 1 }
+        if has_open {
+            if !found_ready { if found_queued { out.queued += 1 } else { out.unready += 1 } }
+        } else if !is_working {
+            let is_done = done_cols.any({ id => id == card.column }) || card.is_merged() || (!card.pulls.is_empty() && card.pulls.all({ p => p.state is .Merged | .Closed }) && card.pulls.any({ p => p.state == .Merged }))
+            if !is_done { out.unstarted += 1 }
+        }
+    }
+    out
+}
 
 /// The open-PR stages that aren't ready yet, those already in a merge queue, and every open pull request waiting on the user.
 priv fn MissionRow.open_pulls(row: MissionRow, cards: [CardRow]) -> (u64, u64, Vec<WaitingPull>) {
@@ -264,12 +321,79 @@ priv fn MissionRow.building(row: MissionRow, cards: [CardRow], has_minion: bool,
     MissionNow { title: "The next stage is starting", about: "$so_far $who puts an agent on it. You don't have to do anything.", who: .Mate, is_busy: true }
 }
 
-priv fn MissionRow.checking(row: MissionRow, is_minions: bool) -> MissionNow {
+priv fn MissionRow.checking(row: MissionRow, cards: [CardRow], done_cols: [base.Id<base.of.Column>], is_minions: bool, who: str, lead: Lead) -> MissionNow {
     let checks: view Vec<json.Kept<Check>> = row.mission.checks
-    if checks.any({ one => one.value.state == .Failed && one.value.timed_out != .Some(true) }) { return MissionNow {
-        title: "A closing check found something", about: "The fixes are proposed as new cards. Once they are merged, run the checks again.", who: .You, next: if row.next.contains(.Rerun) { .Some(.Rerun) } else { .None }
-    } }
-    if checks.any({ one => one.value.state == .Failed && one.value.timed_out == .Some(true) }) { return MissionNow {
+    if row.is_fixing() {
+        let fixes = row.fix_cards_state(cards, done_cols)
+        let waiting = fixes.ready.len()
+        let next: Option<NextStep> = if waiting > 0 { .Some(.Look { pulls: fixes.ready.clone() }) } else { .None }
+        let queued_tail = if fixes.queued > 0 { " ${fixes.queued} ${if fixes.queued == 1 { "is" } else { "are" }} in the merge queue." } else { "" }
+        let unready_tail = if fixes.unready > 0 { " ${fixes.unready} more ${if fixes.unready == 1 { "isn't" } else { "aren't" }} ready yet." } else { "" }
+        if fixes.working > 0 {
+            let agents = if fixes.working == 1 { "An agent is" } else { "${fixes.working} agents are" }
+            return MissionNow {
+                title: "Fixing what the checks found", who: .Agents, next, is_busy: true
+                about: if waiting > 0 {
+                    "$agents working on fixes. ${if waiting == 1 { "A fix pull request waits" } else { "$waiting fix pull requests wait" }} for you beside that.$queued_tail$unready_tail"
+                } else if fixes.queued > 0 {
+                    "$agents working on fixes. ${if fixes.queued == 1 { "A fix pull request is" } else { "${fixes.queued} fix pull requests are" }} in the merge queue.$unready_tail"
+                } else if fixes.unready > 0 {
+                    "$agents working on fixes. ${if fixes.unready == 1 { "A fix pull request is" } else { "${fixes.unready} fix pull requests are" }} up beside that."
+                } else {
+                    "$agents working on fixes for what the checks found. Closing checks rerun automatically once fix PRs merge."
+                }
+            }
+        }
+        if waiting > 0 {
+            let merge = if waiting == 1 { "Look at it and merge it to rerun closing checks automatically." } else { "Look at them and merge them to rerun closing checks automatically." }
+            let extra = if queued_tail != "" && unready_tail != "" { "${queued_tail.trim()} ${unready_tail.trim()} " } else if queued_tail != "" { "${queued_tail.trim()} " } else if unready_tail != "" { "${unready_tail.trim()} " } else { "" }
+            return MissionNow {
+                title: if waiting == 1 { "A fix pull request waits for you" } else { "$waiting fix pull requests wait for you" }
+                about: "$extra$merge", who: .You, next
+            }
+        }
+        if fixes.queued > 0 {
+            let extra = if unready_tail != "" { "${unready_tail.trim()} " } else { "" }
+            return MissionNow {
+                title: if fixes.queued == 1 { "A fix pull request is in the merge queue" } else { "${fixes.queued} fix pull requests are in the merge queue" }
+                about: "${extra}Waiting for GitHub to merge ${if fixes.queued == 1 { "it" } else { "them" }}. Closing checks rerun automatically after."
+                who: .Nobody, is_busy: true
+            }
+        }
+        if fixes.unready > 0 {
+            return MissionNow {
+                title: if fixes.unready == 1 { "A fix pull request isn't ready yet" } else { "${fixes.unready} fix pull requests aren't ready yet" }
+                about: "Their checks have to pass first, and their agents see to that. Closing checks rerun automatically once merged."
+                who: .Agents, is_busy: true
+            }
+        }
+        if !lead.has_stopped() {
+            return MissionNow {
+                title: "Fixing what the checks found"
+                about: "$who is working on fixes for what the checks found. Closing checks rerun automatically once fix PRs merge."
+                who: .Mate, is_busy: true
+            }
+        }
+        if checks.any({ one => one.value.state is .Pending | .Running }) {
+            let by = if is_minions { "The minion" } else { "The mate" }
+            return MissionNow {
+                title: "$by runs the closing checks"
+                about: "One check found something while the other is still running."
+                who: if is_minions { .Minion } else { .Mate }, is_busy: true
+            }
+        }
+        return match lead {
+            .Asks => MissionNow { title: "$who asks you something in the chat", about: "Answer in the chat so fixes can continue.", who: .You, next: .Some(.Talk) }
+            .Broken => MissionNow { title: "Fixing has stopped", about: "Something went wrong in the chat while fixing the check findings. Look there, and write to go on.", who: .You, next: .Some(.Talk) }
+            .Nobody => MissionNow { title: "Nobody is fixing the findings", about: "The board has no captain to fix what the checks found.", who: .Nobody }
+            _ => MissionNow {
+                title: if fixes.unstarted > 0 { "Fix cards are waiting to start" } else { "Fixes need a word from you" }
+                about: if fixes.unstarted > 0 { "Say in the chat to start the fix cards, or use Mission actions." } else { "A closing check found something and ${std.text.lower(who)} stopped. Say in the chat how to proceed, or use Mission actions." }
+                who: .You, next: .Some(.Talk)
+            }
+        }
+    }
+    if row.mission.has_timed_out_check() { return MissionNow {
         title: "A closing check timed out", about: "The sweep didn't report in time. Run the checks again to start a fresh round.", who: .You, next: if row.next.contains(.Rerun) { .Some(.Rerun) } else { .None }
     } }
     if checks.len() >= 2 && checks.all({ one => one.value.state == .Passed }) { return MissionNow { title: "The closing checks passed", about: "Mark the mission as done when you are.", who: .You, next: .Some(.MarkDone) } }

@@ -12,9 +12,12 @@ fn has_unfinished_checks(m: data.Mission) -> bool {
     m.phase == .Checks && (m.check_requested_at.is_none() || m.checks.is_empty() || m.checks.any({ c => c.value.state is .Pending | .Running }))
 }
 
-/// Whether a look can find anything: a stage to go on with, a review to ask for, or closing checks still unfinished.
+/// Whether a closing sweep failed with findings being fixed, so fix-card merges trigger an automatic rerun.
+fn is_fixing_checks(m: data.Mission) -> bool { m.has_hard_failed_check() }
+
+/// Whether a look can find anything: a stage to go on with, a review to ask for, closing checks still unfinished, or hard-failed checks awaiting fix merges.
 fn is_under_way(m: data.Mission) -> bool {
-    m.phase == .Build || has_unfinished_checks(m) || (m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none())
+    m.phase == .Build || has_unfinished_checks(m) || is_fixing_checks(m) || (m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none())
 }
 
 fn Owed.hear(mut o: Owed, news: data.News) {
