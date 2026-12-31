@@ -95,3 +95,37 @@ priv fn draw_hooks(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         }
     }
 }
+
+/// Draws D2 per-repo opt-in auto-merge policy and emergency kill-switch controls in their own group.
+fn draw_automerge(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let d = s.draft.hooks
+    kit.group(mut v, "automerge", kit.GroupLook {
+        title: "Auto-merge (D2)", icon: "arrow.triangle.merge"
+        note: "Strict per-repository opt-in for verified Trivial and Low risk PRs. Medium, High, and Sensitive PRs always require your click."
+    }, t) { mut v =>
+        kit.toggle(mut v, "automerge-opt-in", "Opt in to D2 auto-merge (Trivial & Low risk only)", kit.ToggleLook { on: d.auto_merge_opt_in }, t, .Hooks { what: .AutoMergeOptIn })
+        draw_note(mut v, "automerge-note", if d.auto_merge_opt_in {
+            "Opted in: only verified Trivial/Low PRs with strict branch protection or an active Merge Queue may auto-merge. Medium/High/Sensitive always require your click."
+        } else {
+            "Default OFF: PRs never auto-merge unless this repository explicitly opts in."
+        }, t)
+        if d.auto_merge_opt_in {
+            v.col("am-repo-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("label", "Auto-merge repository (owner/repo)", t.words(mut v, .Meta, .TextDim))
+                kit.field(mut v, "field", "Auto-merge repository", d.auto_merge_repo, kit.FieldLook { hint: "owner/repo", role: .Mono, invalid: d.auto_merge_repo.value.trim().is_empty() }, t, { move what => In.Hooks { what: .AutoMergeRepo { what: move what } } })
+            }
+            let method_ix: u64 = match d.auto_merge_method { .Squash => 0, .Merge => 1, .Rebase => 2 }
+            kit.labelled(mut v, "am-method", "Merge method", t) { mut v =>
+                kit.segmented(mut v, "pick", "Auto-merge method", ["Squash", "Merge", "Rebase"], method_ix, t, { pick => In.Hooks { what: .AutoMergeMethod { pick } } })
+            }
+            kit.toggle(mut v, "am-trivial", "Allow Trivial risk auto-merge", kit.ToggleLook { on: d.auto_merge_trivial }, t, .Hooks { what: .AutoMergeTrivial })
+            kit.toggle(mut v, "am-low", "Allow Low risk auto-merge", kit.ToggleLook { on: d.auto_merge_low }, t, .Hooks { what: .AutoMergeLow })
+        }
+        kit.toggle(mut v, "automerge-kill", "D2 auto-merge kill-switch (halt all automatic merges)", kit.ToggleLook { on: d.kill_switch_tripped }, t, .Hooks { what: .KillSwitch })
+        draw_note(mut v, "automerge-kill-note", if d.kill_switch_tripped {
+            "Kill-switch tripped: every D2 automatic merge is blocked until you clear this switch."
+        } else {
+            "Emergency brake: trips automatically on a revert or post-merge failure, or manually here."
+        }, t, if d.kill_switch_tripped { .RedText } else { .TextFaint })
+    }
+}

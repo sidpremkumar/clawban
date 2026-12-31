@@ -436,3 +436,4 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 | `clawban-engine/src/crew/upkeep/tests.rs` `a_captains_thread_gets_its_mark_and_isnt_fought_over` | `crew/upkeep_tests.blood` "a captain's thread gets its mark and keeps its name, and nobody fights over it" |
 | `clawban-engine/src/crew/upkeep/tests.rs` `a_marked_or_unknown_title_stays_and_so_does_any_without_leave` | `crew/upkeep_tests.blood` "a captain's thread gets its mark and keeps its name, and nobody fights over it" |
 | `clawban-engine/src/crew/upkeep/tests.rs` `coordinators_in_rex_are_left_to_rex` | `crew/upkeep_tests.blood` "a mission's own mate hears of new instructions, and coordinators in Rex are only looked at and measured" |
+| `s5/crew` `durable_board_suppresses_competing_legacy_auto_pull` | `crew/upkeep_tests.blood` "auto-pull To Do suppresses competing Legacy scheduling on Durable boards while Legacy and Shadow boards still wake" |

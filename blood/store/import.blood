@@ -85,6 +85,7 @@ fn Held.create_with_workflows(
     last: Option<u64>
     workflows: redact.CleanWorkflowBatch
     journal_rows: [data.JournalEntry]
+    schema: u32 = DB_SCHEMA_LEGACY
 ) -> SaveOutcome needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     let all: Map<str, Vec<u8>> = Map.new()
     let from: Vec<Imported> = []
@@ -119,7 +120,7 @@ fn Held.create_with_workflows(
         if !redact.is_valid_wf_key(key) { fail .Reserved { key } }
         if rec.payload() is .Some(p) { all.insert(key, p.as_bytes()) } else { let _ = all.remove(key) }
     }
-    let outcome = h.db.replace_outcome([Change { key: key.clone(), value: .Some(value.clone()) } for (key, value) in all.entries()], About { schema: DB_SCHEMA, imported: from })
+    let outcome = h.db.replace_outcome([Change { key: key.clone(), value: .Some(value.clone()) } for (key, value) in all.entries()], About { schema, imported: from })
     match outcome {
         .Installed => {
             h.is_importing = false

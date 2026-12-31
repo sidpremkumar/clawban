@@ -630,3 +630,32 @@ test "Diagnostics lets the user retry or clear failed messages individually or i
     r.press("Deselect All")
     assert r.says().contains("Select All") && r.says().contains("Clear All (3)")
 }
+
+test "From Before in Settings lists paused Durable boards with reconciled counts and Rearm button" {
+    let r = rig(1600.0)
+    r.go("system")
+    let bid = base.Id.parse<base.of.Board>("00000000-0000-4000-8000-000000000011") ?? base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 11 } }
+    r.a.s.show_before(data.BeforePage {
+        holds: [data.RecoveryHoldBoard {
+            board: bid
+            board_name: "Harbour"
+            epoch: 4u64
+            active_threads: 3u32
+            worktrees: 2u32
+            outbox: 1u32
+            prs: 2u32
+            workshop_ops: 1u32
+            reason: "Restored from backup; rearm required."
+            stopped: false
+        }]
+    })
+    r.settle()
+    let says = r.says()
+    assert says.contains("From Before")
+    assert says.contains("Paused Durable workflows (1 board(s))")
+    assert says.contains("Harbour") && says.contains("Restored from backup; rearm required.")
+    assert says.contains("Active threads: 3") && says.contains("Worktrees: 2") && says.contains("Outbox: 1") && says.contains("PRs: 2") && says.contains("Workshop ops: 1")
+    r.press("Rearm Harbour")
+    let outs = r.outs()
+    assert outs.contains("RearmDurable") && outs.contains(bid.text())
+}
