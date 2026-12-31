@@ -302,6 +302,19 @@ pub fn Owner.verify_linked_pr(
     outcome
 }
 
+/// Looks up a repository D2 auto-merge policy case-insensitively with trimmed keys so `Owner/Repo` and `owner/repo` always match.
+priv fn lookup_automerge_policy(policies: Map<str, data.RepoAutoMergePolicy>, repo: str) -> Option<data.RepoAutoMergePolicy> {
+    let want = repo.trim()
+    if want.is_empty() { return .None }
+    if policies.lookup(want) is .Some(exact) { return .Some(exact) }
+    for (k, policy) in policies.entries() {
+        if std.text.eq_ignore_ascii_case(k.trim(), want) {
+            return .Some(policy.clone())
+        }
+    }
+    .None
+}
+
 /// Evaluates D2 opt-in Trivial/Low auto-merge for a verified linked PR.
 /// On `.AutoMergeWithheld`, records the withheld reason for Home & Review UI and opens a `DurableDeferred`
 /// attention gate for explicit user press (never silently auto-merges!).
@@ -338,7 +351,7 @@ pub fn Owner.prepare_d2_automerge(
         return (.AutoMergeWithheld { code: "ERR_BOARD_NOT_DURABLE_ACTIVE", reason }, .None)
     }
     o.mark_pull_governed(pr.pr_url)
-    let policy = o.automerge_policies.lookup(pr.repo) ?? (if board.auto_merge_policy() is .Some(bp) && std.text.eq_ignore_ascii_case(bp.repo.trim(), pr.repo.trim()) {
+    let policy = lookup_automerge_policy(o.automerge_policies, pr.repo) ?? (if board.auto_merge_policy() is .Some(bp) && std.text.eq_ignore_ascii_case(bp.repo.trim(), pr.repo.trim()) {
         bp
     } else {
         data.RepoAutoMergePolicy { repo: pr.repo.clone(), opt_in: false }

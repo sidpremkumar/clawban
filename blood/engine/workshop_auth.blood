@@ -178,7 +178,8 @@ pub fn Owner.workshop_scoped(mut o: Owner, q: data.WorkshopQuery) -> data.Worksh
                 } else {
                     workshop_op_request_digest(existing)
                 }
-                if existing_digest != req_digest {
+                let check_digest_mismatch = !existing.check_digest.trim().is_empty() && !candidate_rec.check_digest.trim().is_empty() && !std.text.eq_ignore_ascii_case(existing.check_digest.trim(), candidate_rec.check_digest.trim())
+                if existing_digest != req_digest || check_digest_mismatch {
                     fail data.Refused { why: "ERR_OP_DIGEST_MISMATCH: duplicate op_id \"$op_id\" does not match original request digest." }
                 }
                 if q.by is .CardAgent { card: caller_card, .. } && existing.mission_id is .Some(emid) {

@@ -42,16 +42,39 @@ pub fn WorkshopState.has_unapplied_ops(w: WorkshopState) -> bool {
     w.ops.any({ o => !o.applied && o.status == .Completed && o.mission_id.is_some() && o.verdict.is_some() })
 }
 
+priv fn op_immutable_fields_match(existing: data.WorkshopOpRecord, incoming: data.WorkshopOpRecord) -> bool {
+    if existing.board_id != incoming.board_id { return false }
+    if existing.repo.trim() != incoming.repo.trim() { return false }
+    if existing.capsule_id.trim() != incoming.capsule_id.trim() { return false }
+    if existing.base_ref.trim() != incoming.base_ref.trim() { return false }
+    if existing.head_ref.trim() != incoming.head_ref.trim() { return false }
+    if existing.mission_id != incoming.mission_id { return false }
+    if !std.text.eq_ignore_ascii_case(existing.stage.trim(), incoming.stage.trim()) { return false }
+    if !std.text.eq_ignore_ascii_case(existing.ac_id.trim(), incoming.ac_id.trim()) { return false }
+    let ex_cd = existing.check_digest.trim()
+    if !ex_cd.is_empty() {
+        let in_cd = incoming.check_digest.trim()
+        if in_cd.is_empty() || !std.text.eq_ignore_ascii_case(ex_cd, in_cd) { return false }
+    }
+    true
+}
+
 pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, preserve_applied: bool = false) {
     let incoming = rec.clone()
-    let digest_err: Option<str> = .None
-    if w.restored_ops.lookup(incoming.op_id) is .Some(restored_digest) {
-        let clean_restored = restored_digest.trim()
-        let clean_incoming = incoming.request_digest.trim()
-        if clean_restored.is_empty() || clean_incoming.is_empty() || !std.text.eq_ignore_ascii_case(clean_restored, clean_incoming) {
-            digest_err = .Some("ERR_OP_DIGEST_MISMATCH: restored op_id \"${incoming.op_id}\" does not match original request digest.")
-        } else {
-            incoming.applied = true
+    let digest_err: Option<str> = if incoming.error.starts_with("ERR_OP_DIGEST_MISMATCH") {
+        .Some(incoming.error.clone())
+    } else {
+        .None
+    }
+    if digest_err.is_none() {
+        if w.restored_ops.lookup(incoming.op_id) is .Some(restored_digest) {
+            let clean_restored = restored_digest.trim()
+            let clean_incoming = incoming.request_digest.trim()
+            if clean_restored.is_empty() || clean_incoming.is_empty() || !std.text.eq_ignore_ascii_case(clean_restored, clean_incoming) {
+                digest_err = .Some("ERR_OP_DIGEST_MISMATCH: restored op_id \"${incoming.op_id}\" does not match original request digest.")
+            } else {
+                incoming.applied = true
+            }
         }
     }
     if digest_err.is_none() {
@@ -60,6 +83,8 @@ pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, p
             let clean_incoming = incoming.request_digest.trim()
             if !existing_digest.is_empty() && (clean_incoming.is_empty() || !std.text.eq_ignore_ascii_case(existing_digest, clean_incoming)) {
                 digest_err = .Some("ERR_OP_DIGEST_MISMATCH: op_id \"${incoming.op_id}\" does not match original request digest.")
+            } else if !op_immutable_fields_match(w.ops[i], incoming) {
+                digest_err = .Some("ERR_OP_DIGEST_MISMATCH: op_id \"${incoming.op_id}\" immutable parameters do not match original request.")
             }
         }
     }
@@ -72,6 +97,7 @@ pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, p
         } else {
             incoming.error = err
             incoming.applied = true
+            incoming.verdict = .None
             w.ops.push(incoming)
             while w.ops.len() > MAX_WORKSHOP_OPS { let _ = w.ops.try_remove(0) }
         }
@@ -93,11 +119,13 @@ pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, p
 /// Persisted `wf:op:` key prefix for durable Workshop capsule operation reconciliation.
 pub const WORKSHOP_OP_WF_PREFIX: str = "capop-"
 
-/// Canonical 64-hex SHA-256 request digest over all immutable parameters of a `WorkshopOpRecord`.
-/// Rejects duplicate `op_id` reuse when any target field differs.
+/// Canonical 64-hex SHA-256 request digest over all immutable request parameters of a `WorkshopOpRecord`.
+/// Excludes `check_digest` because `GraphOwner` populates `check_digest` as an output when running a capsule
+/// frozen via `FreezeCapsule` whose initial queued op had `check_digest == ""`; once `check_digest` is pinned
+/// non-empty on an op, `push_op` and `workshop_scoped` reject any mismatch fail-closed.
 pub fn workshop_op_request_digest(op: data.WorkshopOpRecord) -> str needs { outside.Hashes } {
     let mid_str = if op.mission_id is .Some(m) { m.text() } else { "" }
-    let raw = "${op.board_id.text()}|${op.repo.trim()}|${op.capsule_id.trim()}|${op.base_ref.trim()}|${op.head_ref.trim()}|${std.text.lower(op.check_digest.trim())}|$mid_str|${std.text.lower(op.stage.trim())}|${std.text.lower(op.ac_id.trim())}"
+    let raw = "${op.board_id.text()}|${op.repo.trim()}|${op.capsule_id.trim()}|${op.base_ref.trim()}|${op.head_ref.trim()}|$mid_str|${std.text.lower(op.stage.trim())}|${std.text.lower(op.ac_id.trim())}"
     std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(raw)))
 }
 
@@ -509,6 +537,8 @@ fn Server.workshop_called(mut s: Server, mut hub: Hub, id: u64, what: data.Works
                 } else if !std.text.eq_ignore_ascii_case(next.request_digest.trim(), computed) {
                     next.error = "ERR_OP_DIGEST_MISMATCH: heartbeat op_id \"${next.op_id}\" request_digest does not match op parameters."
                     next.applied = true
+                    next.verdict = .None
+                    next.request_digest = ""
                 }
                 stamped.push(next)
             }
