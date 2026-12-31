@@ -31,7 +31,8 @@ test "a canvas is shown under a call of our own server's two tools alone, and on
         assert canvas_of("completed", "$ours,\"output\":[{\"type\":\"text\",\"text\":\"$SAID\"}]")? == "plan-1"
         assert canvas_of("completed", "$ours,\"output\":{\"content\":[{\"type\":\"text\",\"text\":\"$SAID\"}],\"isError\":false}")? == "plan-1"
         assert canvas_of("completed", "$ours,\"output\":{\"content\":\"$SAID\"}")? == "plan-1"
-        assert canvas_of("completed", "$ours,\"output\":{\"content\":[{\"type\":\"text\",\"text\":\"$SAID\"}],\"isError\":true}")? == ""
+        let errored = page_of("t", rows_of([("dynamic_tool", "completed", "{$ours,\"output\":{\"content\":[{\"type\":\"text\",\"text\":\"$SAID\"}],\"isError\":true}}")]))?.items[0].clone()
+        assert errored.state == .Failed && errored.body is .Call { drawn: .None, .. }
         // The title of a call is no name.
         assert canvas_of("completed", "\"title\":\"mcp__clawban__clawban_sketch\",$words")? == ""
         for status in ["failed", "running", "cancelled"] { std.test.assert_eq(status, canvas_of(status, "$ours,$words")?, "") }

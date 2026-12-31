@@ -48,10 +48,13 @@ fn item_of(mut shelf: Shelf, row: Row, is_first: bool, mask: |str| -> str) -> Op
             item.text = mask(words?)
         }
         // Its result has what it said to the user, so that is the agent's reply. One that failed or still runs stays a call.
-        _ => if item.state == .Done && told_user(payload) is .Some(words) { item.text = mask(words) } else {
-            let call = call_of(shelf.folder, kind, payload, title, mask)
-            item.text = call.line
-            item.body = .Call { tool: call.tool, input: base.capped(call.input, LONGEST_OUTPUT), output: base.capped(call.output, LONGEST_OUTPUT), drawn: if item.state != .Done && call.drawn is .Some(.Canvas { .. }) { .None } else { call.drawn } }
+        _ => {
+            if item.state == .Done && payload.get_view("output") is .Some(output) && flag_in(output, "isError") { item.state = .Failed }
+            if item.state == .Done && told_user(payload) is .Some(words) { item.text = mask(words) } else {
+                let call = call_of(shelf.folder, kind, payload, title, mask)
+                item.text = call.line
+                item.body = .Call { tool: call.tool, input: base.capped(call.input, LONGEST_OUTPUT), output: base.capped(call.output, LONGEST_OUTPUT), drawn: if item.state == .Done { call.drawn } else { .None } }
+            }
         }
     }
     .Some(item)
@@ -97,7 +100,7 @@ priv fn call_of(folder: str, kind: str, payload: std.json.Value, title: Option<s
             let tool_name = json.text_in(payload, "toolName")
             let name = if tool_name is .Some(raw) { short_name(raw) } else { title.clone() ?? "tool" }
             let output = payload.get("output") ?? std.json.Value.Null
-            let drawn: Option<data.ChatDrawn> = if name == "html_render" { drawn_in(folder, output, mask) } else if !flag_in(output, "isError") && data.canvas_drawn(whole_name(payload), mask(output_words(output))) is .Some(canvas) { .Some(.Canvas { canvas }) } else { .None }
+            let drawn: Option<data.ChatDrawn> = if name == "html_render" { drawn_in(folder, output, mask) } else if data.canvas_drawn(whole_name(payload), mask(output_words(output))) is .Some(canvas) { .Some(.Canvas { canvas }) } else { .None }
             Call {
                 tool: .Mcp, line: "Called ${mask(name)}", input: if payload.get_view("input") is .Some(input) { mask(as_words(input)) } else { "" }
                 output: mask(output_words(output)), drawn
