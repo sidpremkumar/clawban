@@ -641,12 +641,16 @@ fn Window.land_on(mut w: Window, on: sidebar.On) {
         .Pulls => w.land_pulls()
         .Workshop => w.land_workshop()
         .PaperCuts => ()
-        .Board(id) => w.land_board(id)
+        .Board(id) => {
+            w.land_board(id)
+            // The board's own row leads to the board's own chat. Without this the board's live mission, which the engine keeps, would open.
+            w.missions.goal = .Some((id, .None))
+        }
         .Bridge | .Nothing => ()
     }
 }
 
-/// Lands on a board's cards (or queue for a review board): closes any open Card task view/panel, Inbox/Canvases, Shipping Yard, and filters.
+/// Lands on a board's cards (or queue for a review board): closes any open Card task view/panel, Inbox/Canvases, Shipping Yard, a card's agent's chat, and filters.
 priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
     w.close_board_task()
     if w.card.on.is_some() { w.close_card() }
@@ -657,6 +661,10 @@ priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
         let kept_changed = false
         if w.panel.left.shipping_yard {
             w.panel.left.shipping_yard = false
+            kept_changed = true
+        }
+        if w.panel.left.agent_card.is_some() {
+            w.panel.left.agent_card = .None
             kept_changed = true
         }
         if w.panel.left.filter_mission.is_some() || w.panel.left.filter_no_mission {
@@ -670,9 +678,10 @@ priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
     } else {
         w.to_yard = .Some(false)
         let kept = w.panel_left(id)
-        if kept.value.filter_mission.is_some() || kept.value.filter_no_mission {
+        if kept.value.filter_mission.is_some() || kept.value.filter_no_mission || kept.value.agent_card.is_some() {
             kept.value.filter_mission = .None
             kept.value.filter_no_mission = false
+            kept.value.agent_card = .None
             w.keep_left(id.text(), move kept)
         }
     }
