@@ -238,3 +238,139 @@ test "workflow_letter_done preserves pass_on to Captain and hands_off line filte
         assert handed.seat == .Captain && handed.id != "pm-1" && handed.given_up.is_none() && !o.wf.letters.contains_str("pm-1")
     }
 }
+
+test "due_workflow_letters skips active holds without starving ready seats, keeps held-seat FIFO, and never spins Poll.wait(0)" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("wf-holds-fifo")?
+        o.wf.trial_enabled = true
+        let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3600, lo: 1 } }
+        let b2 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3600, lo: 2 } }
+        let b3 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3600, lo: 3 } }
+        o.boards.value.boards = [
+            make_durable_board(b1, "HeldBoard1", "t3:hold-1")
+            make_durable_board(b2, "HeldBoard2", "t3:hold-2")
+            make_durable_board(b3, "ReadyBoard3", "t3:ready-3")
+        ]
+        o.boards.value.outbox = [
+            json.keep(data.Letter { id: "h1-first", board: b1, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "first on held seat 1" })] })
+            json.keep(data.Letter { id: "h1-second", board: b1, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "second on held seat 1" })] })
+            json.keep(data.Letter { id: "h2-first", board: b2, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "first on held seat 2" })] })
+            json.keep(data.Letter { id: "ready-3", board: b3, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "ready behind 2 held seats" })] })
+        ]
+        // Two held seats ahead of ready-3 (matching MOST_WF_JOBS = 2), exercising T3 thread_key normalization via same_thread.
+        o.holds.push(Hold { thread: base.TextId<base.of.Thread> { text: "T3:HOLD-1" }, until: AT.plus(base.Span.seconds(20)), turn: 1u64 })
+        o.holds.push(Hold { thread: base.TextId<base.of.Thread> { text: "t3:hold-2" }, until: AT.plus(base.Span.seconds(30)), turn: 2u64 })
+
+        let t0 = workflows.ClockReading { mono_ms: 10_000i64, utc_ms: AT.ms }
+        o.sync_trial_letters(t0, false)
+        // Ready seat behind 2 held seats is due now -> next_workflow_wait_ms is 0ms and due_workflow_letters dispatches it immediately!
+        assert o.next_workflow_wait_ms(t0) == .Some(0u64)
+        let d0 = o.due_workflow_letters(t0)
+        assert d0.len() == 1u64 && d0[0].msg.id == "ready-3"
+        let _ = o.workflow_letter_done_by_id("ready-3", .Arrived, t0)
+
+        // Now ONLY held seats remain due -> due_workflow_letters returns [] and next_workflow_wait_ms returns earliest hold wait (20s), NEVER 0ms!
+        assert o.due_workflow_letters(t0).is_empty()
+        assert o.next_workflow_wait_ms(t0) == .Some(20_000u64)
+
+        // Once seat 1's 20s hold expires (until.ms == at.ms), FIFO head h1-first dispatches first (NOT h1-second or still-held h2-first).
+        let t1 = workflows.ClockReading { mono_ms: 30_000i64, utc_ms: AT.ms + 20_000i64 }
+        assert o.next_workflow_wait_ms(t1) == .Some(0u64)
+        let d1 = o.due_workflow_letters(t1)
+        assert d1.len() == 1u64 && d1[0].msg.id == "h1-first"
+
+        // While h1-first is in-flight, h1-second waits behind it and h2-first has 10s hold left -> 10s wait, NEVER 0ms!
+        assert o.due_workflow_letters(t1).is_empty()
+        assert o.next_workflow_wait_ms(t1) == .Some(10_000u64)
+
+        // Completing h1-first unblocks h1-second next in strict FIFO order.
+        let _ = o.workflow_letter_done_by_id("h1-first", .Arrived, t1)
+        assert o.next_workflow_wait_ms(t1) == .Some(0u64)
+        let d2 = o.due_workflow_letters(t1)
+        assert d2.len() == 1u64 && d2[0].msg.id == "h1-second"
+    }
+}
+
+test "due_workflow_letters and next_workflow_wait_ms skip unseated, fenced, given-up, wrong-epoch, and on_way letters without starving ready seats or spinning" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("wf-ineligible-filter")?
+        o.wf.trial_enabled = true
+        let b_unseated1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 1 } }
+        let b_unseated2 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 2 } }
+        let b_paused = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 3 } }
+        let b_stopped = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 4 } }
+        let b_epoch = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 5 } }
+        let b_given_up = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 6 } }
+        let b_onway = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 7 } }
+        let b_ready = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 8 } }
+
+        o.boards.value.boards = [
+            json.keep(data.Board {
+                id: b_unseated1, name: "Unseated1", created_at: AT, sort_order: json.Order { value: 1.0 }
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+            })
+            json.keep(data.Board {
+                id: b_unseated2, name: "Unseated2", created_at: AT, sort_order: json.Order { value: 2.0 }
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+            })
+            json.keep(data.Board {
+                id: b_paused, name: "Paused", created_at: AT, sort_order: json.Order { value: 3.0 }
+                captain: .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "t-paused" } }))
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Suspended, epoch: 2u64 }))
+            })
+            json.keep(data.Board {
+                id: b_stopped, name: "Stopped", created_at: AT, sort_order: json.Order { value: 4.0 }
+                captain: .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "t-stopped" } }))
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+            })
+            json.keep(data.Board {
+                id: b_epoch, name: "EpochBoard", created_at: AT, sort_order: json.Order { value: 5.0 }
+                captain: .Some(json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "t-epoch" } }))
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 2u64 }))
+            })
+            make_durable_board(b_given_up, "GivenUp", "t-given-up")
+            make_durable_board(b_onway, "OnWay", "t3:way-1")
+            make_durable_board(b_ready, "Ready", "t-ready")
+        ]
+        o.wf.stopped_boards.push(b_stopped)
+        o.on_way.insert("other-send", OnWay { was_out: false, to: base.TextId<base.of.Thread> { text: "T3:WAY-1" } })
+
+        o.boards.value.outbox = [
+            json.keep(data.Letter { id: "u-1", board: b_unseated1, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "unseated 1" })] })
+            json.keep(data.Letter { id: "u-2", board: b_unseated2, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "unseated 2" })] })
+            json.keep(data.Letter { id: "p-1", board: b_paused, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "paused" })] })
+            json.keep(data.Letter { id: "s-1", board: b_stopped, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "stopped" })] })
+            json.keep(data.Letter { id: "e-1", board: b_epoch, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "wrong epoch" })] })
+            json.keep(data.Letter { id: "g-1", board: b_given_up, seat: .Captain, at: AT, since: AT, given_up: .Some("tried 5 times"), lines: [json.keep(data.LetterLine { text: "given up" })] })
+            json.keep(data.Letter { id: "ow-1", board: b_onway, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "on_way same_thread" })] })
+            json.keep(data.Letter { id: "r-1", board: b_ready, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "ready tail" })] })
+        ]
+
+        let t0 = workflows.ClockReading { mono_ms: 10_000i64, utc_ms: AT.ms }
+        o.sync_trial_letters(t0, false)
+        // Seed stale wf.letters entries for paused/stopped/given-up/wrong-epoch letters (with outbox clean) to prove
+        // both due_workflow_letters and next_workflow_wait_ms filter them identically without relying on resync.
+        o.wf.letters.insert("p-1", workflows.enqueue_letter("p-1", b_paused, "t-paused", 2u64, t0))
+        o.wf.letters.insert("s-1", workflows.enqueue_letter("s-1", b_stopped, "t-stopped", 1u64, t0))
+        o.wf.letters.insert("e-1", workflows.enqueue_letter("e-1", b_epoch, "t-epoch", 1u64, t0))
+        o.wf.letters.insert("g-1", workflows.enqueue_letter("g-1", b_given_up, "t-given-up", 1u64, t0))
+        o.mark_outbox_synced()
+
+        // Ready board at the tail dispatches immediately despite 7 blocked/ineligible letters ahead of it!
+        assert o.next_workflow_wait_ms(t0) == .Some(0u64)
+        let d0 = o.due_workflow_letters(t0)
+        assert d0.len() == 1u64 && d0[0].msg.id == "r-1"
+        let _ = o.workflow_letter_done_by_id("r-1", .Arrived, t0)
+
+        // Re-seed stale entries after r-1 removal so ONLY ineligible/on_way letters remain in outbox + wf.letters.
+        o.wf.letters.insert("p-1", workflows.enqueue_letter("p-1", b_paused, "t-paused", 2u64, t0))
+        o.wf.letters.insert("s-1", workflows.enqueue_letter("s-1", b_stopped, "t-stopped", 1u64, t0))
+        o.wf.letters.insert("e-1", workflows.enqueue_letter("e-1", b_epoch, "t-epoch", 1u64, t0))
+        o.wf.letters.insert("g-1", workflows.enqueue_letter("g-1", b_given_up, "t-given-up", 1u64, t0))
+        o.mark_outbox_synced()
+
+        // Zero Poll.wait(0) busy-spin: due_workflow_letters returns [] AND next_workflow_wait_ms returns .None!
+        assert o.due_workflow_letters(t0).is_empty()
+        assert o.next_workflow_wait_ms(t0).is_none()
+    }
+}
