@@ -94,9 +94,10 @@ priv fn call_of(folder: str, kind: str, payload: std.json.Value, title: Option<s
         }
         "subagent" => Call { tool: .Subagent, line: "Subagent: ${mask(title ?? "task")}", input: mask(json.text_in(payload, "prompt") ?? ""), output: mask(json.text_in(payload, "result") ?? "") },
         _ => {
-            let name = short_name(either(json.text_in(payload, "toolName"), title) ?? "tool")
+            let tool_name = json.text_in(payload, "toolName")
+            let name = if tool_name is .Some(raw) { short_name(raw) } else { title.clone() ?? "tool" }
             let output = payload.get("output") ?? std.json.Value.Null
-            let drawn: Option<data.ChatDrawn> = if name == "html_render" { drawn_in(folder, output, mask) } else if data.canvas_drawn(whole_name(payload), mask(output_words(output))) is .Some(canvas) { .Some(.Canvas { canvas }) } else { .None }
+            let drawn: Option<data.ChatDrawn> = if name == "html_render" { drawn_in(folder, output, mask) } else if !flag_in(output, "isError") && data.canvas_drawn(whole_name(payload), mask(output_words(output))) is .Some(canvas) { .Some(.Canvas { canvas }) } else { .None }
             Call {
                 tool: .Mcp, line: "Called ${mask(name)}", input: if payload.get_view("input") is .Some(input) { mask(as_words(input)) } else { "" }
                 output: mask(output_words(output)), drawn
@@ -110,18 +111,49 @@ fn either<T: Clone>(a: Option<T>, b: Option<T>) -> Option<T> { if a.is_some() { 
 
 priv fn as_words(value: std.json.Value) -> str { if value.is_null() { "" } else { value.as_str() ?? value.encode() } }
 
-/// A result's text: itself, the text parts of a list, else its JSON.
-priv fn output_words(output: std.json.Value) -> str {
+/// Text blocks from an MCP result: a list of `{text}` parts, or an object with a string or list `content`.
+priv fn output_texts(output: std.json.Value) -> Vec<str> {
     let texts: Vec<str> = []
-    if output.is_array() { for i in 0..output.len() { if output.at_view(i) is .Some(part) { if json.text_in(part, "text") is .Some(text) { texts.push(text) } } } }
+    if output.is_array() {
+        for part in json.objects_of(output) ?? [] { if json.text_in(part, "text") is .Some(text) { texts.push(text) } }
+    } else if json.text_in(output, "content") is .Some(text) {
+        texts.push(text)
+    } else {
+        for part in json.objects_in(output, "content") ?? [] { if json.text_in(part, "text") is .Some(text) { texts.push(text) } }
+    }
+    texts
+}
+
+/// A result's text: itself, the text parts of a list or `content`, else its JSON.
+priv fn output_words(output: std.json.Value) -> str {
+    let texts = output_texts(output)
     if texts.is_empty() { as_words(output) } else { std.text.join(texts, "\n") }
+}
+
+/// Splits a qualified MCP tool name (`mcp__<server>__<tool>` or `<server>.<tool>`) into its server and tool name.
+/// A bare name has no server; a malformed qualified name has an empty tool.
+priv fn tool_parts(name: str) -> (Option<str>, str) {
+    if name.starts_with("mcp__") {
+        let rest = name[5..].clone()
+        let at = rest.find("__") ?? return (.None, "")
+        let server = rest[..at].clone()
+        let tool = rest[at + 2..].clone()
+        return if server.is_empty() || tool.is_empty() { (.None, "") } else { (.Some(server), tool) }
+    }
+    if !name.contains(" ") {
+        let at = name.find(".") ?? return (.None, name.clone())
+        let server = name[..at].clone()
+        let tool = name[at + 1..].clone()
+        return if server.is_empty() || tool.is_empty() { (.None, "") } else { (.Some(server), tool) }
+    }
+    (.None, name.clone())
 }
 
 /// A tool without its server.
 priv fn short_name(name: str) -> str {
-    let last = name.clone()
-    for part in name.split("__") { if part != "" { last = part.clone() } }
-    last
+    let (_, tool) = tool_parts(name)
+    if !tool.is_empty() { return tool }
+    name.clone()
 }
 
 /// What an agent said to the user with the tool `send_to_user`. Only with `sentMessage` in the result: a tool of the same name could
@@ -132,14 +164,19 @@ priv fn told_user(payload: std.json.Value) -> Option<str> {
     .None
 }
 
-/// A tool with its server, as in `mcp__clawban__clawban_sketch`. T3 has the server in the name, in `toolSource`, or in both. Empty when
-/// it isn't known, or when the two differ.
+/// A tool with its server, as in `mcp__clawban__clawban_sketch`. T3 has the server in the name (`mcp__<server>__<tool>` or
+/// `<server>.<tool>`), in `toolSource`, or in both. Empty when it isn't known, or when the two differ.
 priv fn whole_name(payload: std.json.Value) -> str {
-    let name = json.text_in(payload, "toolName") ?? ""
+    let (named_server, tool) = tool_parts(json.text_in(payload, "toolName") ?? "")
+    if tool.is_empty() { return "" }
     let source: str = if payload.get_view("toolSource") is .Some(from) { json.text_in(from, "key") ?? "" } else { "" }
-    let before = if source.starts_with("mcp:") { "mcp__${source[4..]}__" } else { "" }
-    if name.starts_with("mcp__") { if source.is_empty() || !before.is_empty() && name.starts_with(before) { name } else { "" } }
-    else if before.is_empty() { "" } else { "$before$name" }
+    let source_server: Option<str> = if source.starts_with("mcp:") && source.len() > 4 { .Some(source[4..].clone()) } else { .None }
+    if !source.is_empty() && source_server.is_none() { return "" }
+    match (named_server, source_server) {
+        (.Some(a), .Some(b)) => if a == b { "mcp__${a}__${tool}" } else { "" }
+        (.Some(server), .None) | (.None, .Some(server)) => "mcp__${server}__${tool}"
+        (.None, .None) => ""
+    }
 }
 
 /// A result's objects: it is one or JSON text, at one of a few depths.
@@ -147,8 +184,7 @@ priv fn places_in(output: std.json.Value) -> Vec<std.json.Value> {
     let places: Vec<std.json.Value> = [output.clone()]
     if output.as_str() is .Some(text) { places.push(json.parsed(text)) }
     if output.get_view("structuredContent") is .Some(inside) { places.push(inside.to_owned()) }
-    if json.text_in(output, "content") is .Some(text) { places.push(json.parsed(text)) }
-    for part in json.objects_in(output, "content") ?? [] { places.push(json.parsed(json.text_in(part, "text") ?? "")) }
+    for text in output_texts(output) { places.push(json.parsed(text)) }
     places
 }
 
