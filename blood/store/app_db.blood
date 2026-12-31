@@ -347,6 +347,8 @@ priv fn AppDb.reconcile_commit(mut d: AppDb, expected: [Change], why: NoDb) -> C
     d.is_doubtful = true
     d.shut()
     if (try d.open()).is_err() {
+        d.is_frozen = true
+        d.is_doubtful = true
         return .RolledBack(why.clone())
     }
     let matched: Result<bool, NoDb> = try {
@@ -473,8 +475,8 @@ fn AppDb.replace(mut d: AppDb, all: Vec<Change>, about: About) needs { std.sys.F
 /// 1) Pre-rename failure -> `.RolledBack(why)` (old file untouched, temp cleaned up).
 /// 2) Post-rename dir-sync or reopen failure -> freeze + reload + compare against `all`:
 ///    - if disk matches `all` and dir-sync/reopen succeeds -> `.Installed` (install once, new/new);
-///    - if disk matches `all` (or dir-sync already completed) and reopen/dir-sync still fails -> stay frozen, `.ReconciledNew { why }` (new/new, no leaked effects);
-///    - if disk does not match `all` -> `.RolledBack(why)` (old/old).
+///    - if reload fails (rename already replaced disk!) or dir-sync still fails -> stay frozen, `.ReconciledNew { why }` (new/new, no leaked effects);
+///    - if reload succeeds and disk does not match `all` -> `.RolledBack(why)` (old/old).
 /// 3) Clean rename + dir-sync + reopen -> `.Installed` (install once, new/new).
 fn AppDb.replace_outcome(mut d: AppDb, all: Vec<Change>, about: About) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
     let used: u64 = 0
@@ -506,9 +508,12 @@ priv fn AppDb.reconcile_replace(mut d: AppDb, expected: [Change], expected_about
     d.is_doubtful = true
     d.shut()
     if (try d.open()).is_err() {
-        // Rename already happened; if dir-sync also succeeded, disk durably has `expected`.
+        // Rename already replaced `d.name` on disk, so never report `.RolledBack` (which would
+        // split-brain memory=OLD vs disk=NEW). Keep the handle frozen and reconcile as NEW.
+        d.is_frozen = true
+        d.is_doubtful = true
         d.about = expected_about.clone()
-        return if dir_synced { .ReconciledNew { why: why.clone() } } else { .RolledBack(why.clone()) }
+        return .ReconciledNew { why: why.clone() }
     }
     let matched: Result<bool, NoDb> = try {
         let keys = d.keys("")?

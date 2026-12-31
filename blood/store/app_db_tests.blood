@@ -302,3 +302,69 @@ test "a new user's folder has the one file, the lock and nothing else" {
         assert names == ["clawban.bdb", "store.lock"]
     }
 }
+
+/// Fault-injection Fs layer: after `Fs.rename` installs `target_path`, fails BOTH directory open (causing
+/// `DirSyncFailed`) AND target reopen (`d.open()` inside `reconcile_replace`).
+@derive(Copy) priv struct DirSyncAndReopenState {
+    renamed: bool
+    dir_fails: u32
+    reopen_fails: u32
+}
+
+priv layer DirSyncAndReopenFailFs(
+    st: Shared<std.sync.Mutex<DirSyncAndReopenState>>
+    target_path: str
+    dir_path: str
+): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        if to == target_path {
+            Shared.with_mutex(st) { mut s => s.renamed = true }
+        }
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        let should_fail = Shared.with_mutex(st) { mut s =>
+            if s.renamed && path == dir_path && s.dir_fails > 0u32 {
+                s.dir_fails -= 1u32
+                true
+            } else if s.renamed && path == target_path && s.reopen_fails > 0u32 {
+                s.reopen_fails -= 1u32
+                true
+            } else {
+                false
+            }
+        }
+        if should_fail { fail std.sys.io_of(std.os.EIO, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "reconcile_replace after DirSyncFailed + failed d.open() freezes and returns ReconciledNew instead of RolledBack" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let target = "$AT/$APP_DB"
+        let d = db_at(AT)?
+        defer d.close()
+        d.replace([put_text("k", "old")], About { schema: DB_SCHEMA_LEGACY })?
+        let st = Shared.new_mutex<DirSyncAndReopenState>(DirSyncAndReopenState {
+            renamed: false
+            dir_fails: 4u32
+            reopen_fails: 4u32
+        })
+        defer Shared.release_mutex<DirSyncAndReopenState>(move st)
+
+        let outcome = provide { DirSyncAndReopenFailFs(st, target, AT) } {
+            d.rebuild_outcome([put_text("k", "new")], redact.CleanWorkflowBatch.empty(), false, .Some(DB_SCHEMA_DURABLE))
+        }
+        // Rename already replaced `clawban.bdb` on disk: MUST freeze and return ReconciledNew (NEVER RolledBack!).
+        assert outcome is .ReconciledNew { .. }
+        assert d.is_frozen && d.is_doubtful && !d.is_open()
+        assert d.about.schema == DB_SCHEMA_DURABLE
+
+        // Without fault injection, reopening confirms disk actually has NEW (matching reconciled state).
+        d.open()?
+        assert !d.is_frozen && !d.is_doubtful && d.is_open()
+        assert d.about.schema == DB_SCHEMA_DURABLE
+        assert d.get("k")? == .Some(std.bytes.of_str("new"))
+    }
+}
