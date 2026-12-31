@@ -132,6 +132,11 @@ class Chosen(unittest.TestCase):
     ALWAYS = {"check", "lint"}
     ALL = {"check", "lint", "test", "asan", "ubsan", *facts.ABOUT, *facts.PROGRAMS}
 
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"CLAWBAN_CHECK_REACH": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_a_change_runs_what_it_can_have_broken(self):
         native = {"asan", "ubsan"}
         # The packages with native code that changed, and those whose tests run: None is none, [] is all.
@@ -849,6 +854,10 @@ class Again(unittest.TestCase):
                     program(pathlib.Path(folder, "scripts", name), f"#!/bin/bash\ntouch began.{n}; {first if n == 0 else ''}echo \"{name} ${{CLAWBAN_GUARD:-}}\"; exit {one}\n")
                 done = subprocess.run(["/bin/bash", "-c", f"set -uo pipefail\n{guards}CLAWBAN_GUARD=tree guards; echo $?"], cwd=folder, capture_output=True, text=True, timeout=60)
                 self.assertEqual(done.stdout.splitlines(), [*(f"{name} tree" for name in names), str(wants)], done.stderr)
+        # own() strips CLAWBAN_CHECK_REACH from child steps (so guard's tests don't inherit it) while keeping it in check.sh itself.
+        own_line = next(line for line in script.splitlines() if line.startswith("own() "))
+        done = subprocess.run(["/bin/bash", "-c", f"set -uo pipefail\n{own_line}\nexport CLAWBAN_CHECK_REACH=abc\nown bash -c 'echo child:${{CLAWBAN_CHECK_REACH:-}}'\necho parent:$CLAWBAN_CHECK_REACH\n"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.stdout.splitlines(), ["child:", "parent:abc"], done.stderr)
 
     def test_a_timed_step_keeps_its_output_and_its_code_and_notes_when_it_ran_and_its_processor_time(self):
         script = (facts.ROOT / "scripts/check.sh").read_text()

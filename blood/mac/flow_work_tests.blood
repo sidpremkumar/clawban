@@ -24,7 +24,7 @@ fn working() -> Rig {
 }
 priv fn Rig.orders_of(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
 
-test "clicking a card on a board opens the full-pane Work-like view, Card details toggles beside it, and Back returns to the board" {
+test "clicking a card on a board opens the full-pane Work-like view with inline header chips, Notes tab, and Card actions, and Back returns to the board" {
     let r = working()
     let page = samples.board()
     page.board.id = samples.pier()
@@ -34,24 +34,30 @@ test "clicking a card on a board opens the full-pane Work-like view, Card detail
     let card_id = samples.id<base.of.Card>(30)
     assert r.says("Count the ropes") && !r.a.window.shows_board_task()
 
-    // Clicking the card on the board opens the full-pane Work-like view (with Chat + Result/Plan/Changes + Card details button).
+    // Clicking the card on the board opens the full-pane Work-like view (with Chat + Result/Notes/Changes, no Card details drawer button).
     r.a.window.cards.screen.outs.push(.Go(.Card(card_id)))
     r.hear(.Minute)
     assert r.a.window.side.on == .Board(samples.pier()) && r.a.window.shows_board_task()
-    assert r.a.window.reads.contains(.Card(card_id)) && r.says("Back to board") && r.says("Card details") && r.says("Result") && r.says("Plan") && r.says("Changes")
+    assert r.a.window.reads.contains(.Card(card_id)) && r.says("Back to board") && !r.says("Card details") && r.says("Result") && r.says("Notes") && r.says("Changes")
 
-    // Clicking Card details opens the Card inspector drawer beside the Work-like view.
+    // Delivering the CardPage brings inline header chips (Column, Priority, Due), editable title, Card actions menu, and Notes/Photos inline.
     let cpage = data.CardPage {
-        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", sort_order: json.Order {} }
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "Check every knot.", sort_order: json.Order {} }
         row: page.cards[0].clone()
     }
     r.brings(.Card(card_id), .Card(cpage))
-    r.press("Card details")
-    assert r.a.window.card.on == .Some(card_id) && r.says("Card: Count the ropes") && r.a.window.shows_board_task()
+    assert r.a.window.card.on.is_none() && r.says("Card title, Count the ropes") && r.says("On the quay") && r.says("Priority") && r.says("Due") && r.says("Card actions")
 
-    // Closing Card details keeps the Work-like view open; pressing Back returns to the board columns.
-    r.press("Close panel")
-    assert r.a.window.card.on.is_none() && r.a.window.shows_board_task()
+    // Clicking Card actions opens the overflow menu inline over the Work-like view.
+    r.press("Card actions")
+    assert r.says("Delete card")
+    r.presses_key(.Escape)
+
+    // Switching to Notes shows editable notes and photos inline without opening a separate drawer.
+    r.press("Notes")
+    assert r.says("Edit notes") && r.says("Add photo…") && r.a.window.card.on.is_none()
+
+    // Pressing Back returns to the board columns.
     r.press("Back to board")
     assert !r.a.window.shows_board_task() && r.a.window.has_cards() && r.says("On the quay") && !r.a.window.reads.contains(.Card(card_id))
 }
@@ -143,7 +149,86 @@ test "a board task view hides captain inbox and missions behind it, NewCard clos
     assert !r.a.window.shows_board_task() && r.a.window.work.board_task.is_none()
 }
 
-test "opening a card via a link or when its CardPage is already held shows its Plan tab immediately without waiting for another read" {
+test "embedded Work card_ui flushes unsaved notes on quit, survives crash recovery, drops secrets on Apart, and reports tooltip timers" {
+    let r = working()
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo })]
+    r.press("Harbour, ")
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    let card_id = samples.id<base.of.Card>(30)
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    let sec = data.Request { id: "sec-q", kind: .Secret, text: "Token?" }
+    let agent = data.Agent { started_at: samples.FLOW_NOW, status: .Waiting, thread_id: base.TextId { text: "t-rope" }, waiting_request: .Some("Token?") }
+    let cpage = data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "Initial", sort_order: json.Order {}, agent: .Some(json.keep(agent)) }
+        row: data.CardRow { thread: .Some(base.TextId { text: "t-rope" }), can_chat: true, ..page.cards[0].clone() }
+        requests: [sec]
+    }
+    r.brings(.Card(card_id), .Card(cpage.clone()))
+    let _ = r.commands()
+
+    // Type unsaved notes via WORK_CARD_SLOT and a secret answer into embedded card_ui.
+    if shell.App.typed(r.a, Win.Main, WORK_CARD_SLOT, .Text { edit: 100_000, text: "Updated notes before quit", links: [], from: 25, to: 25, height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+    r.hear(.Work { what: .Card { what: .Form { ask: "sec-q", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "top-secret-tok" } } } } } })
+    assert r.a.window.work.screen.card_ui.has_answer("top-secret-tok")
+
+    // Crash recovery persists embedded card_ui drafts (without secrets) and restores them into a fresh Mac rig.
+    let saved_work = r.a.work()
+    assert saved_work.work.contains("Updated notes before quit") && !saved_work.work.contains("top-secret-tok")
+
+    // Engine disconnect (.Apart -> drop_secrets -> Work.leave) clears embedded card_ui secrets.
+    r.came(.Apart { why: data.Refused { why: "Engine stopped." }, gave_up: false })
+    assert !r.a.window.work.screen.card_ui.has_answer("top-secret-tok")
+    r.came(.Joined)
+
+    // Tooltip timer on embedded card_ui surfaces through Window.next_due().
+    assert r.says("Card actions")
+    let tip_at = hands.rect(r.w, hands.find(r.w, "Card actions"))
+    r.w.input_with(mut r.a, .Move { x: tip_at.x + 4.0, y: tip_at.y + 4.0 }, shown, heard)
+    let _ = r.a.window.work.screen.measured(r.w, 1_000)
+    assert r.a.window.work.screen.next_due().is_some() && r.a.window.next_due().is_some()
+
+    // Quitting flushes unsaved embedded card_ui notes to the engine.
+    r.hear(.Quit)
+    let quit_cmds = r.orders_of()
+    assert quit_cmds.any({ cmd => cmd is .Card(.Edit { card, edits }) && card == card_id && edits == [.Notes("Updated notes before quit")] })
+}
+
+test "Result Proof CaptureRecipeMissing banner routes Configure Capture Recipe and Capture Paired Native Proof through Mac.heed_card_out" {
+    let r = working()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo })]
+    r.press("Harbour, ")
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    let card_id = samples.id<base.of.Card>(30)
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    r.brings(.Card(card_id), .Card(data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "Initial", sort_order: json.Order {} }
+        row: page.cards[0].clone()
+        capture_recipe: .Some(.Missing {
+            reason: "No ui_verify capture recipe configured."
+            ui_paths: ["src/Card.tsx"]
+            motion_paths: []
+        })
+    }))
+    let _ = r.commands()
+
+    assert r.says("CaptureRecipeMissing") && r.says("Configure Capture Recipe") && r.says("Capture Paired Native Proof")
+
+    r.press("Configure Capture Recipe")
+    assert r.a.window.board_prefs.is_open() && r.a.window.board_prefs.page is .Some((bp, _)) && bp.board.id == samples.pier()
+
+    r.press("Cancel")
+    r.press("Capture Paired Native Proof")
+    assert r.a.window.chats.picks_for == CARD_NATIVE_PROOF && r.a.window.card.photos_for == .Some(card_id)
+}
+
+test "opening a card via a link or when its CardPage is already held shows its Notes tab immediately without waiting for another read" {
     let r = working()
     let page = samples.board()
     page.board.id = samples.pier()
@@ -161,20 +246,20 @@ test "opening a card via a link or when its CardPage is already held shows its P
     r.brings(.Card(card_id), .Card(cpage.clone()))
     r.brings(.Board(samples.pier()), .Board(page.clone()))
     assert r.a.window.shows_board_task() && r.a.window.work.screen.has_card(card_id)
-    r.press("Plan")
-    assert r.says("Check every coil against the manifest.") && !r.says("Opening the plan")
+    r.press("Notes")
+    assert r.says("Check every coil against the manifest.") && !r.says("Opening the notes")
 
-    // Pressing Back and reopening the card shows the cached plan immediately before any fresh CardPage arrives.
+    // Pressing Back and reopening the card shows the cached notes immediately before any fresh CardPage arrives.
     r.press("Back to board")
     assert !r.a.window.shows_board_task() && !r.a.window.reads.contains(.Card(card_id))
     r.a.window.open_board_task(.Card(card_id))
     r.hear(.Minute)
-    r.press("Plan")
+    r.press("Notes")
     assert !r.a.window.work.screen.has_card(card_id)
-    assert r.says("Check every coil against the manifest.") && !r.says("Opening the plan")
+    assert r.says("Check every coil against the manifest.") && !r.says("Opening the notes")
 }
 
-test "transitioning from Home Still Going or Card details preserves already-held Work.hooks on the Plan tab" {
+test "transitioning from Home Still Going or Card details preserves already-held Work.hooks on the Notes tab" {
     let r = working()
     let page = samples.board()
     page.board.id = samples.pier()
@@ -201,7 +286,7 @@ test "transitioning from Home Still Going or Card details preserves already-held
     r.a.window.work.screen.outs.push(.Show(.Card(card_id)))
     r.hear(.Minute)
     assert r.a.window.shows_board_task() && r.a.window.reads.contains(hooks_read.clone()) && r.a.window.work.screen.has_hooks()
-    r.press("Plan")
+    r.press("Notes")
     assert r.says("Strict · repo") && r.says("Invalid .clawban/hooks.json")
 
     // 3. Opening Work from a board where Card details already holds `.Hooks` also seeds `Work.hooks` immediately.
@@ -215,6 +300,36 @@ test "transitioning from Home Still Going or Card details preserves already-held
     r.a.window.open_board_task(.Card(card_id))
     r.hear(.Minute)
     assert r.a.window.shows_board_task() && r.a.window.work.screen.has_hooks()
-    r.press("Plan")
+    r.press("Notes")
     assert r.says("Strict · repo") && r.says("Invalid .clawban/hooks.json")
+}
+
+test "Work card view and standalone Card drawer stay mutually exclusive, and FolderFor routes picked folders to the requesting CardHost alone" {
+    let r = working()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } }))
+    let page = samples.board()
+    page.board.id = samples.pier()
+    page.board.t3 = .None
+    page.board.columns = [json.keep(data.Column { id: samples.id(8), name: "On the quay", role: .Todo })]
+    r.press("Harbour, ")
+    r.brings(.Board(samples.pier()), .Board(page.clone()))
+    let card_id = samples.id<base.of.Card>(30)
+    r.a.window.open_board_task(.Card(card_id))
+    r.hear(.Minute)
+    r.brings(.Card(card_id), .Card(data.CardPage {
+        card: data.Card { id: card_id, board_id: samples.pier(), column_id: samples.id(8), created_at: samples.FLOW_NOW, updated_at: samples.FLOW_NOW, title: "Count the ropes", notes: "", sort_order: json.Order {} }
+        row: page.cards[0].clone()
+    }))
+    let _ = r.commands()
+
+    // Picking a Rex folder from Work's embedded card_ui tags FolderFor.Card(.Work, card_id) and records .WorkCard alone.
+    for name in ["Rex", "Choose Rex repository", "Choose folder"] { r.press(name) }
+    r.hear(.Folder { path: "/Users/me/harbour" })
+    assert [one.1.clone() for one in r.commands()] == [data.Command.App(.AddRepo { folder: "/Users/me/harbour" })]
+    assert r.a.window.asked_by.any({ one => one.1.0 is .WorkCard }) && !r.a.window.asked_by.any({ one => one.1.0 is .Card })
+
+    // Opening the standalone Card drawer closes board_task so two card surfaces never coexist on the same card.
+    r.a.window.open_card(card_id)
+    r.hear(.Minute)
+    assert r.a.window.card.on == .Some(card_id) && r.a.window.work.board_task.is_none() && r.a.window.work.screen.open.is_none()
 }

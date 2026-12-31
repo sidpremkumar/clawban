@@ -1,0 +1,231 @@
+/// Compact card-editing surfaces embedded inside the Work-like card view (`screens.work`):
+/// editable title, header `⋯` menu, compact wrapping property chip strip, Notes/Photos/Runs tab,
+/// and chat-pane agent start / failure / secret-request controls.
+namespace screens.card
+
+/// Width below which secondary header chips (Due, Ticket, Subtasks, Agent/branch) fold behind a `+N` toggle chip.
+priv const CHIPS_WIDE: f32 = 760.0
+
+/// Editable card title for the Work-like header bar: click to edit inline with debounced save.
+pub fn draw_work_title(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let .Some(k) = s.known else { return }
+    if s.title_was is .Some(_) {
+        v.row("title", ui.Box { w: .Fill }) { mut v => s.title.draw_plain("field", s.slot + 2, 1, t, mut v, .Focus { at: 2 }) }
+        return
+    }
+    let title = s.shown_title(k)
+    v.stack("title", ui.Box { w: .Fill }) { mut v =>
+        kit.pressable(mut v, "Card title, $title", kit.RowLook { help: "Edit the title" }, t, .EditTitle)
+        v.row("face", ui.Box { align: .Center, pad: ui.Insets.xy(4.0, 1.0) }) { mut v =>
+            v.decorative()
+            kit.one_line(mut v, "words", title, t.strong(mut v, .Title, .Text))
+        }
+    }
+}
+
+/// Header `⋯` overflow menu button for rare/destructive card actions (worktree, settle, detach, labels, Linear, delete).
+pub fn draw_work_more(mut v: ui.View<In>, _s: Screen, t: kit.Theme) {
+    let from = v.scope_id().child("more").child("press")
+    kit.icon_button(mut v, "more", "Card actions", "ellipsis", kit.ButtonLook { kind: .Bare, tip: "More: hands-off, settle, detach, PR labels, delete…" }, t, .Under { which: .More, what: .Open { from } })
+}
+
+/// Compact editable property chip strip under the title (`Column`, `Priority`, `Due`, `Ticket`, `Subtasks`, `Agent/branch`).
+/// On narrow panels (`< 760px`), keeps Column and Priority on row 1 and folds secondary chips behind a `+N` toggle.
+pub fn draw_work_chips(mut v: ui.View<In>, s: Screen, wide: f32, t: kit.Theme) {
+    let .Some(k) = s.known else { return }
+    let issue = data.issue_of(k.card)
+    let has_family = k.parent.is_some() || k.card.parent_identifier.is_some() || !k.children.is_empty()
+    let has_agent = k.card.agent.is_some()
+    let secondary_count: u64 = 1 + (if issue.is_some() { 1u64 } else { 0 }) + (if has_family { 1u64 } else { 0 }) + (if has_agent { 1u64 } else { 0 })
+    let narrow = wide < CHIPS_WIDE
+
+    v.col("chips", ui.Box { gap: 4.0, pad: ui.Insets { left: 14.0, right: 14.0, top: 2.0, bottom: 8.0 } }) { mut v =>
+        v.row("bar", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            // Primary chips: Column and Priority are always 1 click away.
+            let col_name = if s.column(k) is .Some(column) { column.name.clone() } else { "Column" }
+            let col_w = std.num.min(t.scaled(140.0), std.num.max(wide * 0.28, 86.0))
+            v.row("col-wrap", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                kit.dot(mut v, "dot", 6.0, s.color_of(k.card.column_id, t))
+                kit.menu_button(mut v, "column", "Card column", col_name, kit.pt(col_w), s.layers, t, { what => In.Under { which: .Column, what } })
+            }
+            let prio_label = if k.card.priority == 0 { "Priority" } else { priority_word(k.card.priority) }
+            let prio_w = std.num.min(t.scaled(108.0), std.num.max(wide * 0.20, 74.0))
+            kit.menu_button(mut v, "priority", "Card priority", prio_label, kit.pt(prio_w), s.layers, t, { what => In.Under { which: .Priority, what } })
+            if !narrow {
+                draw_due_and_ticket_chips(mut v, s, k, issue, t)
+                if wide >= 1060.0 {
+                    draw_family_and_agent_chips(mut v, k, t)
+                }
+            } else {
+                let toggle_label = if s.chips_more { "Less" } else { "+$secondary_count" }
+                kit.button(mut v, "more-chips", toggle_label, kit.ButtonLook { kind: .Bare, icon: if s.chips_more { "chevron.up" } else { "chevron.down" }, tip: "Show due date, ticket, subtasks, and runtime" }, t, .ToggleChips)
+            }
+        }
+        if !narrow && wide < 1060.0 && (has_family || has_agent) {
+            v.row("sub-bar", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                draw_family_and_agent_chips(mut v, k, t)
+            }
+        }
+        if narrow && s.chips_more {
+            v.row("extra-top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                draw_due_and_ticket_chips(mut v, s, k, issue, t)
+            }
+            if has_family || has_agent {
+                v.row("extra-more", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    draw_family_and_agent_chips(mut v, k, t)
+                }
+            }
+        }
+        if s.trouble is .Some(why) && why.about != .Answers { draw_trouble(mut v, s, k, why, t) }
+    }
+}
+
+priv fn draw_due_and_ticket_chips(mut v: ui.View<In>, s: Screen, k: Known, issue: Option<json.Kept<data.IssueLink>>, t: kit.Theme) {
+    let due_from = v.scope_id().child("due").child("press")
+    let open_due = In.Under { which: .Due, what: .Open { from: due_from } }
+    if k.card.due_date is .Some(due) {
+        let late = due.is_late(s.now, s.zone)
+        kit.button(mut v, "due", due.due_words(s.now, s.zone), kit.ButtonLook { kind: .Bare, icon: "calendar", tint: if late { .Some(t.shade(.RedText)) } else { .None }, tip: "Due date" }, t, open_due)
+        kit.icon_button(mut v, "clear-due", "Remove due date", "xmark.circle.fill", kit.ButtonLook { kind: .Bare }, t, .ClearDue)
+    } else {
+        kit.button(mut v, "due", "Due", kit.ButtonLook { kind: .Bare, icon: "calendar", tip: "Set due date" }, t, open_due)
+    }
+    if issue is .Some(link) {
+        let name = link.value.identifier.clone()
+        if k.ticket_url().is_some() {
+            kit.button(mut v, "ticket", name.clone(), kit.ButtonLook { kind: .Bare, icon: "arrow.up.right", tip: if k.card.linear.is_some() { "Open $name" } else { "Open ticket (not synced)" } }, t, .OpenIssue)
+        } else {
+            kit.badge(mut v, "ticket", name, kit.BadgeLook { as_: .Mono }, t)
+        }
+    }
+}
+
+priv fn draw_family_and_agent_chips(mut v: ui.View<In>, k: Known, t: kit.Theme) {
+    if k.parent is .Some(row) {
+        kit.button(mut v, "parent", "↳ ${row.issue.clone() ?? base.first_chars(row.title, 18)}", kit.ButtonLook { kind: .Bare, tip: "Subtask of ${row.title}" }, t, .ShowParent)
+    } else if k.card.parent_identifier is .Some(name) {
+        kit.badge(mut v, "parent", "↳ $name", kit.BadgeLook { as_: .Mono }, t)
+    }
+    if !k.children.is_empty() {
+        let (says, tip) = k.subtasks()
+        kit.badge(mut v, "subtasks", says, kit.BadgeLook { as_: .Mono, icon: "checklist", tip }, t)
+    }
+    if k.card.agent is .Some(agent) {
+        let a: view data.Agent = agent.value
+        let runtime_tag: str = if a.runs_in() is .Rex {
+            if a.rex is .Some(r) { r.value.cli.word() } else { "Rex" }
+        } else { "T3" }
+        let branch: str = if a.branch is .Some(b) && !b.trim().is_empty() { base.cut(b.trim(), 20) }
+            else if k.row.branch is .Some(b) && !b.trim().is_empty() { base.cut(b.trim(), 20) }
+            else { "" }
+        let label = if branch != "" { "$runtime_tag · $branch" } else { runtime_tag }
+        if can_open(a) {
+            kit.button(mut v, "runtime", label, kit.ButtonLook { kind: .Bare, icon: "arrow.up.right.square", tip: "Open in ${if in_rex(a) { "Rex" } else { "T3 Code" }}" }, t, .Act { act: .App })
+        } else {
+            kit.badge(mut v, "runtime", label, kit.BadgeLook { as_: .Mono }, t)
+        }
+        if k.take_over_target().is_some() {
+            kit.button(mut v, "take-over", "Take Over", kit.ButtonLook { kind: .Bare, icon: "wrench.and.screwdriver", tip: "Boot and open this card's branch World in Workshop as Owned" }, t, .Act { act: .TakeOver })
+        }
+    }
+}
+
+/// Content of the `Notes` tab on a plain card: editable Markdown notes, Photos (with add/remove/undo),
+/// Deckhand runs, and agent runtime/Take Over details.
+pub fn draw_work_notes(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let .Some(k) = s.known else { return }
+    v.col("notes-tab", ui.Box { gap: 14.0 }) { mut v =>
+        // 1. Editable Markdown notes
+        v.col("notes-section", ui.Box { gap: 6.0 }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.text("title", "Notes", t.strong(mut v, .Meta, .TextDim))
+                v.space()
+                if s.notes_read() {
+                    kit.button(mut v, "edit", "Edit notes", kit.ButtonLook { kind: .Bare, icon: "pencil", tip: "Markdown: # headings, - lists, - [ ] checklists and links" }, t, .EditNotes)
+                }
+            }
+            if s.notes_read() {
+                draw_read_notes(mut v, s, t)
+            } else {
+                s.notes.draw_plain("box", s.slot, 8, t, mut v, .Focus { at: 0 })
+            }
+        }
+        // 2. Photos (local add/remove/undo + PR & chat photos)
+        kit.rule(mut v, "after-notes", t)
+        v.col("photos-section", ui.Box { gap: 6.0 }) { mut v =>
+            draw_photos(mut v, s, k, t)
+        }
+        // 3. Agent runtime & Take Over / Deckhand runs (when present)
+        if k.card.agent is .Some(agent) {
+            let a: view data.Agent = agent.value
+            kit.rule(mut v, "after-photos", t)
+            v.col("agent-section", ui.Box { gap: 6.0 }) { mut v =>
+                v.text("title", "Agent", t.strong(mut v, .Meta, .TextDim))
+                v.row("runtime-row", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    draw_runtime(mut v, s, a, t)
+                    v.space()
+                    if can_open(a) {
+                        let app = if in_rex(a) { "Rex" } else { "T3 Code" }
+                        kit.button(mut v, "open-app", "Open in $app", kit.ButtonLook { kind: .Plain, icon: "arrow.up.right.square" }, t, .Act { act: .App })
+                    }
+                    if k.take_over_target().is_some() {
+                        kit.button(mut v, "take-over", "Take Over", kit.ButtonLook { kind: .Plain, icon: "wrench.and.screwdriver", tip: "Boot and open this card's branch World in Workshop as Owned" }, t, .Act { act: .TakeOver })
+                    }
+                }
+                draw_runs(mut v, s, k, t)
+            }
+        } else if !k.card.deckhand_runs.is_empty() {
+            kit.rule(mut v, "after-photos", t)
+            v.col("runs-section", ui.Box { gap: 6.0 }) { mut v => draw_runs(mut v, s, k, t) }
+        }
+    }
+}
+
+/// True when the embedded card has chat-pane controls that `Work`'s own chat does not render:
+/// starting a new agent, failure/missing recovery in Rex, Rex input prompt, or Secret/Link requests.
+pub fn Screen.has_card_controls(s: Screen) -> bool {
+    let .Some(k) = s.known else { return false }
+    let .Some(kept) = k.card.agent else { return true }
+    let a: view data.Agent = kept.value
+    if a.status is .Failed || (in_rex(a) && a.status is .Missing) { return true }
+    if in_rex(a) && a.needs_input() { return true }
+    if asks_here(a) && !k.requests.is_empty() && (k.requests[0].kind is .Secret | .Link) { return true }
+    false
+}
+
+/// Renders the unique card-agent controls inside `Work`'s Chat pane (Start Agent, Rex failure/restart, Secret/Link forms).
+pub fn draw_work_chat_controls(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let .Some(k) = s.known else { return }
+    let .Some(kept) = k.card.agent else {
+        v.col("start", ui.Box { gap: 6.0, pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
+            draw_start(mut v, s, k, t)
+        }
+        return
+    }
+    let agent: data.Agent = kept.value.clone()
+    let rex = in_rex(agent)
+    let gone = rex && agent.status is .Missing
+    v.col("controls", ui.Box { gap: 8.0, pad: ui.Insets.xy(14.0, 6.0) }) { mut v =>
+        if asks_here(agent) && !k.requests.is_empty() && (k.requests[0].kind is .Secret | .Link) {
+            callout(mut v, "asks", t.asking_tone(), t) { mut v => draw_request(mut v, s, k, agent, t) }
+        }
+        if rex && agent.needs_input() {
+            callout(mut v, "waits", t.asking_tone(), t) { mut v =>
+                note(mut v, "says", agent.waiting_request.clone() ?? "Waiting for your input in Rex", t.asking_tone(.AmberText), t)
+                kit.button(mut v, "answer", "Answer in Rex", kit.ButtonLook { kind: .Primary, disabled: !can_open(agent) }, t, .Act { act: .App })
+            }
+        }
+        if agent.status is .Failed || gone {
+            callout(mut v, "failed", .Red, t) { mut v =>
+                note(mut v, "why", if gone { "Rex pane no longer exists." } else { base.first_chars(agent.failure ?? data.NO_DETAILS, 140) }, .RedText, t)
+                if rex {
+                    v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
+                        if k.has_rex { kit.button(mut v, "restart", "Restart in Rex", kit.ButtonLook { kind: .Primary, busy: k.starting || s.is_at(k, .Starts) }, t, .Act { act: .Do(.Agent(.Start { card: k.card.id, how: data.Start {} })) }) }
+                        if agent.worktree_path is .Some(path) && path != "" { kit.button(mut v, "worktree", "Open Worktree", kit.ButtonLook { tip: "Show it in the Finder" }, t, .Act { act: .Reveal { path: path.clone() } }) }
+                        kit.button(mut v, "detach", "Detach pane", kit.ButtonLook { disabled: s.is_at(k, .LetsGo) }, t, .Act { act: .Do(.Agent(.Detach { card: k.card.id })) })
+                    }
+                }
+            }
+        }
+    }
+}

@@ -121,7 +121,10 @@ pub fn key_of(row: data.BridgeRow) -> str {
         .Card { row: card, .. } => "${if card.needs == .Some(.Answer) { "agent" } else { "card" }}-${card.id.text()}"
         .Inbox { item, .. } => "inbox-${item.id.text}"
         .Question { question, .. } => "question-${question.id.text()}"
-        .Continue { mission, wave, .. } => "continue-${mission.text()}-$wave"
+        .Continue { mission, wave, stages, .. } => {
+            let suffix: str = if stages.is_empty() { "$wave" } else { "$wave-${std.text.join(stages, ",")}" }
+            "continue-${mission.text()}-$suffix"
+        }
         .Approve { mission, revision, amendment, .. } => "approve-${mission.text()}-$revision-${amendment ?? 0}"
         .SendBack { mission, revision, .. } => "blocked-${mission.text()}-$revision"
         .Seat { seat, thread, .. } => match seat {

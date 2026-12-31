@@ -359,7 +359,7 @@ pub fn Seat.name(seat: Seat) -> str { match seat { .Captain => "captain", .Minio
 
 /// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
 /// earlier one, or none, is sent the whole once.
-pub const INSTRUCTIONS: u32 = 30
+pub const INSTRUCTIONS: u32 = 31
 
 @derive(std.Json, Eq) pub enum CrewCommand {
     Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
@@ -488,7 +488,7 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
 
 /// What the user does comes first, then what a mission mate or the minion reports.
 @derive(std.Json, Eq) pub enum MissionCommand {
-    Propose { board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<Autonomy>, milestone: Option<str> }
+    Propose { board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<Autonomy>, milestone: Option<str>, stack_prs: Option<bool> = .None }
     Plan { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
     ShowLive { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>> }
     /// This and `SendBack` name the `Mission.plan_revision` the user has on screen. For another one they are refused.
@@ -505,6 +505,8 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     MarkDone { mission: base.Id<base.of.Mission> }, Reopen { mission: base.Id<base.of.Mission> }
     /// Whether it stops for the user after each stage, also while it is being built.
     SetAutonomy { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
+    /// Whether dependent stages may stack on an open prerequisite PR before it merges.
+    SetStackPrs { mission: base.Id<base.of.Mission>, on: bool }
     SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
     Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
     Ask { mission: base.Id<base.of.Mission>, question: QuestionDraft }
@@ -528,7 +530,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     match what {
         .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
         .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
-        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } | .MarkDone { mission } | .Reopen { mission } | .SetAutonomy { mission, .. } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } | .MarkDone { mission } | .Reopen { mission } | .SetAutonomy { mission, .. } | .SetStackPrs { mission, .. } => .Some(mission)
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)
@@ -814,7 +816,7 @@ pub struct BarReply {
     /// A new agent runs for that card. `was` is the thread the card had when the start began. When it is refused, the card isn't the one
     /// the agent was started for any more, and whoever started it stops it. Said again it changes nothing. `by_user` is whether the user
     /// asked for the start, `worktree` whether the agent got one of its own, and with `waits_for_title` T3 still makes up a title.
-    Started { card: base.Id<base.of.Card>, was: Option<base.TextId<base.of.Thread>>, agent: Agent, waits_for_title: bool, by_user: bool, worktree: bool }
+    Started { card: base.Id<base.of.Card>, was: Option<base.TextId<base.of.Thread>>, agent: Agent, waits_for_title: bool, by_user: bool, worktree: bool, @std.Json(omit_empty: true) base_branch: Option<str> = .None }
     /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
     /// it is refused.
     Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }

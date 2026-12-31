@@ -190,13 +190,13 @@ priv fn clean_short_token(raw: str, max_len: u64, fallback: str, redactor: keys.
 
 priv fn clean_wf_status(raw: str) -> str {
     match std.text.lower(raw.trim()) {
-        "pending" | "running" | "waiting" | "completed" | "failed" | "canceled" | "suspended" | "open" | "resolved" | "approved" | "timed_out" | "passed" | "rejected" => std.text.lower(raw.trim())
+        "pending" | "running" | "waiting" | "completed" | "failed" | "canceled" | "suspended" | "open" | "resolved" | "approved" | "timed_out" | "passed" | "succeeded" | "rejected" => std.text.lower(raw.trim())
         _ => "pending"
     }
 }
 
 pub fn is_terminal_status(status: str) -> bool {
-    status == "completed" || status == "failed" || status == "canceled" || status == "resolved" || status == "approved" || status == "rejected" || status == "timed_out"
+    status == "completed" || status == "failed" || status == "canceled" || status == "resolved" || status == "approved" || status == "rejected" || status == "timed_out" || status == "passed" || status == "succeeded"
 }
 
 // ============================================================================
@@ -348,6 +348,7 @@ pub struct RawWorkflowProof {
     msg_id: i64
     run_id: str
     epoch: u64
+    @std.Json(omit_empty: true) shard_key: Option<str> = .None
 }
 
 @derive(std.Json, Eq) pub struct CleanGateDoc {
@@ -504,14 +505,16 @@ pub fn clean_wf_exit(raw: RawWorkflowExit, redactor: keys.Redactor) -> CleanWork
 }
 
 /// Constructs an opaque `wf:due:<when20>:<seq20>` ready-queue record.
-pub fn clean_wf_due(when_ms: i64, seq: u64, msg_id: i64, run_id: str, epoch: u64, redactor: keys.Redactor) -> CleanWorkflowRecord {
+pub fn clean_wf_due(when_ms: i64, seq: u64, msg_id: i64, run_id: str, epoch: u64, redactor: keys.Redactor, shard_key: Option<str> = .None) -> CleanWorkflowRecord {
     let key = wf_due_key(when_ms, seq)
+    let clean_shard: Option<str> = shard_key.clone().map({ move sk => clean_short_token(sk, 128u64, "", redactor) }).filter({ sk => !sk.is_empty() })
     let doc = CleanDueDoc {
         when_ms
         seq
         msg_id
         run_id: clean_short_token(run_id, 128u64, "run", redactor)
         epoch
+        shard_key: clean_shard
     }
     CleanWorkflowRecord {
         key
@@ -589,6 +592,7 @@ pub fn clean_wf_op(raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflow
 pub fn clean_wf_proof(raw: RawWorkflowProof, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
     let key = wf_scoped_key("wf:proof:", raw.proof_id)
     let status = clean_wf_status(raw.status)
+    let terminal = is_terminal_status(status)
     let doc = CleanProofDoc {
         proof_id: clean_short_token(raw.proof_id, 128u64, "proof", redactor)
         run_id: clean_short_token(raw.run_id, 128u64, "run", redactor)
@@ -601,8 +605,8 @@ pub fn clean_wf_proof(raw: RawWorkflowProof, redactor: keys.Redactor) -> CleanWo
         key
         payload: .Some(Clean { json: std.json.encode<CleanProofDoc>(doc) })
         reserved: raw.reserved
-        is_terminal: true
-        terminal_at_ms: .Some(raw.recorded_at_ms)
+        is_terminal: terminal
+        terminal_at_ms: if terminal { .Some(raw.recorded_at_ms) } else { .None }
     }
 }
 

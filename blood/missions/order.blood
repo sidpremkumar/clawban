@@ -2,28 +2,19 @@
 namespace missions
 
 /// `S1` for the first stage.
-fn tag(at: u64) -> str { "S${at + 1}" }
+fn tag(at: u64) -> str { data.stage_tag_at(at) }
 
 /// `S2, S3`.
 fn tags(stages: Vec<u64>) -> str { std.text.join(stages.map { i => tag(i) }, ", ") }
 
 /// The stages that a stage names as those it builds on, in order. `.None` in a plan that says nothing about order.
-priv fn named(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Option<Vec<u64>> {
-    let .Some(deps) = stages[at].value.deps else { return .None }
-    let out: Vec<u64> = []
-    for i in 0..stages.len() { if i != at && deps.contains(stages[i].value.id) { out.push(i) } }
-    .Some(out)
-}
+priv fn named(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Option<Vec<u64>> { data.stage_named(stages, at) }
 
 /// Every stage that has to be merged before this one may start: without an order, all before it.
-fn prerequisites(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<u64> {
-    if named(stages, at) is .Some(all) { all } else { Vec.from_fn(at, { i => i }) }
-}
+fn prerequisites(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<u64> { data.stage_prereqs(stages, at) }
 
 /// The stages it builds on directly: without an order, the one before it.
-fn direct(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<u64> {
-    if named(stages, at) is .Some(all) { all } else if at == 0 { [] } else { [at - 1] }
-}
+fn direct(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<u64> { data.stage_direct(stages, at) }
 
 /// The tags of the stages a stage names, none when the plan has no order.
 fn named_tags(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<str> {
@@ -85,16 +76,4 @@ fn cycles(before: Vec<Vec<u64>>) -> Vec<Vec<u64>> {
 }
 
 /// Whether `later` builds on `earlier`, directly or not.
-fn builds_on(before: Vec<Vec<u64>>, later: u64, earlier: u64) -> bool {
-    let seen: Vec<u64> = [later]
-    let at: u64 = 0
-    while at < seen.len() {
-        let next: u64 = seen[at]
-        at += 1
-        for i in before[next] {
-            if i == earlier { return true }
-            if !seen.contains(i) { seen.push(i) }
-        }
-    }
-    false
-}
+fn builds_on(before: Vec<Vec<u64>>, later: u64, earlier: u64) -> bool { data.deps_builds_on(before, later, earlier) }

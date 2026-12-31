@@ -427,19 +427,28 @@ takes no screenshots and runs nothing itself. The checkpoint note says when the
 proof was taken from the PR description, and the captain's mission info marks it
 (`proof_source: pr`). The Build card in the mission tray lists S1..Sn with
 status, proof ("proof", "proof · from PR", or "no proof"; a click shows the
-whole text) and PR number. Stages build on top of each other
-and `clawban_start_agent` has no base branch, so **the next stage never starts
-before the previous stage's PR is merged**. A mission whose staged PRs land on
+whole text) and PR number. By default (`Mission.stackPrs`, on by default and
+configurable per mission in Mission settings or per board under New missions),
+dependent stages with a single unmerged prerequisite tip **stack on that open
+non-draft PR's branch** once its agent finishes instead of waiting for the PR
+to merge: Clawban cuts the child worktree from the parent PR's branch
+automatically and tells the agent to open its PR targeting that branch. When a
+stage depends on 2+ unmerged PRs (a diamond join), it waits until at most 1
+remains unmerged so it can stack cleanly (or a coordinator can pass an explicit
+`base_branch` on `clawban_start_agent`). Under *pause after each stage*, stages
+unlock for Continue as soon as their own prerequisites deliver rather than
+blocking on unrelated slow siblings in the same wave, and pressing Continue
+starts ready stages immediately (stacked) without waiting for merges. Turning
+**Stack PRs** off restores strict merge-gated waves. A mission whose staged PRs land on
 an integration branch names it with `clawban_update_mission` `base_branch`
 (`Mission.baseBranch`): its cards then start their worktrees from that branch
 instead of the board's base branch (empty clears it). Clawban tells the captain once per
 stage when its PR is up (record proof if missing, tell the user). With *pause
 after each stage* the captain then stops, the Build card offers **Continue to S<n>**
-once the previous PR is up, and the Continue message tells the captain to start the
-next agent only after the previous PR has merged (if it hasn't, the captain says it
-is waiting on that merge; if the user already pressed Continue, Clawban tells it
-when the merge lands). With *run to the end* the captain is told once when a stage
-has merged and starts the next one then. When every stage is merged the mission
+once prerequisites are up, and Continue starts ready stages right away (or waits
+on a merge when stacking is off or a diamond join still has 2+ unmerged PRs).
+With *run to the end* the captain is told once when dependent stages can stack
+or their prerequisites merge and starts them right away. When every stage is merged the mission
 moves to Checks and the captain is told once. Merging is never automated. If the
 build shows the plan is wrong, the captain stops the card and asks a new decision
 with `clawban_mission_ask`; the stepper shows Plan and the Build card says

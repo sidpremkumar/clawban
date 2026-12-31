@@ -139,7 +139,7 @@ fn Work.talk_wide(s: Work) -> f32 {
 fn Work.detail_wide(s: Work) -> f32 { if s.is_split() { s.width - s.talk_wide() - 1.0 } else { s.width } }
 
 fn draw_page(mut v: ui.View<In>, s: Work, t: kit.Theme) {
-    if s.details_on != .Some(true) { v.key(.Escape, ui.Mods {}, In.Back) }
+    if !s.card_ui.has_open_layer() { v.key(.Escape, ui.Mods {}, In.Back) }
     if s.open_stuck().is_some() { v.key(.Enter, ui.Mods { cmd: true, shift: true }, In.Do { act: .ResetLoop }) }
     draw_page_top(mut v, s, t)
     if s.open_card().is_none() && s.open_mission().is_none() { return kit.empty_state(mut v, "coming", .Loading, "", "Opening it", "", t) { _ => } }
@@ -154,23 +154,37 @@ priv fn draw_page_top(mut v: ui.View<In>, s: Work, t: kit.Theme) {
     let (title, stands, place): (str, Option<Stands>, Option<Place>) = if s.open_mission() is .Some(row) && s.open is .Some(subject) && subject is .Mission { board, mission } {
         (row.mission.title.clone(), .Some(of_mission(row, s.asks_of(subject).is_some())), .Some(.Mission { board, mission }))
     } else if s.open_card() is .Some(row) { (card_title(row), .Some(s.card_stands(row)), .Some(if row.can_chat { .Chat(row.id) } else { .Card(row.id) })) } else { ("", .None, .None) }
-    v.row("top", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets { left: INSIDE, right: INSIDE, top: 12.0, bottom: 10.0 } }) { mut v =>
+    let has_card_ui = s.open is .Some(.Card(id)) && s.card_ui.card() == .Some(id)
+    v.row("top", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets { left: INSIDE, right: INSIDE, top: 12.0, bottom: if has_card_ui { 4.0 } else { 10.0 } } }) { mut v =>
         kit.icon_button(mut v, "back", s.back_label, "chevron.left", kit.ButtonLook { kind: .Bare, tip: s.back_label.clone() }, t, .Back)
         v.row("words", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             if stands is .Some(it) { kit.dot(mut v, "dot", 7.0, t.color(it.state.tone(t))) }
-            kit.one_line(mut v, "title", title, t.strong(mut v, .Title, .Text))
+            if has_card_ui {
+                v.scope("card-title", { move what: screens.card.In => In.Card { what: move what } }) { mut v =>
+                    screens.card.draw_work_title(mut v, s.card_ui, t)
+                }
+            } else {
+                kit.one_line(mut v, "title", title, t.strong(mut v, .Title, .Text))
+            }
             if stands is .Some(it) { v.text("state", it.state.label(), t.words(mut v, .Meta, .TextDim)); if it.pill != "" && s.width >= 620.0 { draw_pill(mut v, it, t) } }
         }
         if !s.is_split() { kit.segmented(mut v, "half", "Which half shows", ["Chat", "Details"], if s.is_talk { 0 } else { 1 }, t, { pick => In.Half { pick } }) }
-        if s.open is .Some(.Card(_)) && s.details_on is .Some(open) {
-            kit.button(mut v, "card-details", "Card details", kit.ButtonLook { kind: .Bare, icon: "slider.horizontal.3", on: .Some(open), tip: if open { "Hide card details" } else { "Edit title, column, notes, labels, photos, or agent" } }, t, .ToggleDetails)
-        }
-        if place is .Some(there) {
+        if place is .Some(there) && !(has_card_ui && there is .Card(_) && s.open_label == "") {
             let full_label = if s.open_label != "" { s.open_label.clone() } else { match there { .Card(_) => "Open the card", .Mission { .. } => "Open the mission", _ => "Open full chat" } }
             kit.icon_button(mut v, "full", full_label.clone(), "arrow.up.forward.square", kit.ButtonLook { kind: .Bare, tip: full_label }, t, .Show(there.clone()))
         }
+        if has_card_ui {
+            v.scope("card-more", { move what: screens.card.In => In.Card { what: move what } }) { mut v =>
+                screens.card.draw_work_more(mut v, s.card_ui, t)
+            }
+        }
         if s.can_close {
             kit.icon_button(mut v, "close", "Close right panel", "xmark", kit.ButtonLook { kind: .Bare, tip: "Close panel" }, t, .Close)
+        }
+    }
+    if has_card_ui {
+        v.scope("chips", { move what: screens.card.In => In.Card { what: move what } }) { mut v =>
+            screens.card.draw_work_chips(mut v, s.card_ui, s.width, t)
         }
     }
     kit.rule(mut v, "under", t)
@@ -183,6 +197,11 @@ priv fn draw_talk(mut v: ui.View<In>, s: Work, t: kit.Theme) {
         kit.scroll(mut v, "list", "What was said and done", s.talk, kit.ScrollLook {}, t, { what => In.Talk { what } }) { mut v, i =>
             let line = s.talk_lines[i].clone()
             kit.held(mut v, talk_key(line), s.talk, i, ui.Insets { left: INSIDE, right: INSIDE, top: if i == 0 { INSIDE } else { 0.0 }, bottom: 10.0 }) { mut v => draw_talk_line(mut v, s, line, t) }
+        }
+        if s.open is .Some(.Card(id)) && s.card_ui.card() == .Some(id) && s.card_ui.has_card_controls() {
+            v.scope("agent-ctl", { move what: screens.card.In => In.Card { what: move what } }) { mut v =>
+                screens.card.draw_work_chat_controls(mut v, s.card_ui, t)
+            }
         }
         if s.open_card() is .Some(row) { draw_steering(mut v, s, row, t) }
         draw_composer(mut v, s, t)

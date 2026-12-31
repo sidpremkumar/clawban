@@ -357,3 +357,18 @@ test "DiveInIssue imports the Linear issue onto the chosen board and optionally 
     let refused: Result<data.Outcome, data.Refused> = try { provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, cmd, .Captain(n<base.of.Board>(GARDEN)), data.Now { seen, ..now() })? } }
     assert refused.is_err()
 }
+
+test "partial-wave Continue prompts for the same wave carry distinct stage-scoped ActionId generations" {
+    let w: data.Workspace = world()
+    let mid: base.Id<base.of.Mission> = n<base.of.Mission>(12)
+    let base_row: data.BridgeRow = data.BridgeRow { blocking: true, board: n<base.of.Board>(GARDEN), board_name: "Garden", what: .Continue { mission: mid, title: "Fence", wave: 2, stages: ["S3"] } }
+    let s3: data.NeedsYouPage = waiting_now(w, [base_row.clone()], [])
+    let s4: data.NeedsYouPage = waiting_now(w, [data.BridgeRow { what: .Continue { mission: mid, title: "Fence", wave: 2, stages: ["S4"] }, ..base_row.clone() }], [])
+    let both: data.NeedsYouPage = waiting_now(w, [data.BridgeRow { what: .Continue { mission: mid, title: "Fence", wave: 2, stages: ["S3", "S4"] }, ..base_row.clone() }], [])
+    let empty: data.NeedsYouPage = waiting_now(w, [data.BridgeRow { what: .Continue { mission: mid, title: "Fence", wave: 2, stages: [] }, ..base_row }], [])
+    assert s3.items[0].id == data.ActionId { subject: "continue:${mid.text()}", generation: "2:S3" }
+    assert s4.items[0].id == data.ActionId { subject: "continue:${mid.text()}", generation: "2:S4" }
+    assert s3.items[0].id != s4.items[0].id
+    assert both.items[0].id.generation == "2:S3,S4"
+    assert empty.items[0].id.generation == "2"
+}

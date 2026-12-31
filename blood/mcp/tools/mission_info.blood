@@ -2,7 +2,7 @@
 namespace mcp.tools
 
 @derive(std.Json) struct MissionInfo {
-    id: str, title: str, goal: str, phase: data.Phase, autonomy: data.Autonomy, link: str
+    id: str, title: str, goal: str, phase: data.Phase, autonomy: data.Autonomy, stack_prs: bool, link: str
     @std.Json(omit_empty: true) milestone: Option<str>
     @std.Json(omit_empty: true) base_branch: Option<str>
     @std.Json(omit_empty: true) notes: Option<str>
@@ -55,6 +55,7 @@ namespace mcp.tools
     @std.Json(omit_empty: true) card: Option<str>
     @std.Json(omit_empty: true) card_title: Option<str> = .None
     @std.Json(omit_empty: true) status: Option<str>
+    @std.Json(omit_empty: true) stacks_on: Option<str> = .None
     @std.Json(omit_empty: true) pr: Option<u64> = .None
     @std.Json(omit_empty: true) pr_url: Option<str> = .None
     /// All of them, and the card's title above, only for whoever runs the closing checks.
@@ -142,7 +143,7 @@ fn mission_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
         })
     }
     MissionInfo {
-        id: m.id.text(), title: m.title.clone(), goal: m.goal.clone(), phase: m.phase, autonomy: m.autonomy, link: mission_link(m.id)
+        id: m.id.text(), title: m.title.clone(), goal: m.goal.clone(), phase: m.phase, autonomy: m.autonomy, stack_prs: m.stacks_prs(), link: mission_link(m.id)
         milestone: m.milestone.clone(), base_branch: m.base_branch.clone(), notes: m.notes.clone(), canvas: text_of(m.canvas_id)
         decisions: [DecisionInfo { id: "D${d.value.number}", question: d.value.question.clone(), answer: d.value.answer.clone() } for d in m.decisions]
         agent_defaults: m.agent_defaults.clone(), waiting_on_user: [q.value.question.clone() for q in m.questions]
@@ -202,7 +203,7 @@ priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> Stag
     let deps: Option<Vec<str>> = if stage.deps is .Some(ids) { .Some([other.tag.clone() for other in row.stages if ids.contains(other.stage.id)]) } else { .None }
     let info: StageInfo = StageInfo {
         id: on.tag.clone(), title: stage.title.clone(), wave: on.wave, deps, write_scopes: stage.write_scopes ?? [], size: stage.size
-        card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: .Some(stand_name(on.stands))
+        card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: .Some(stand_name(on.stands)), stacks_on: on.stacks_on.clone()
         capsule_id: stage.capsule_id.clone(), capsule_check_digest: stage.capsule_check_digest.clone(), capsule_verdict: stage.capsule_verdict.clone()
     }
     if cards.find({ card => stage.card_id == .Some(card.id) }) is .Some(card) && card.agent is .Some(agent) && agent.value.shown_pull() is .Some(pull) {

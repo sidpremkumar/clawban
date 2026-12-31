@@ -16,14 +16,12 @@ only_from_main
 out="$work/out" && mkdir "$out"
 
 # 1. Which build. It has to be one of this app, and not a release yet.
-gh api "repos/$repo/releases?per_page=30" --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0] // {} | {tag: (.tag_name // ""), beta: .prerelease, text: (.body // "")}' \
-    >"$work/newest.json" || die "GitHub doesn't say which build is the newest"
-newest() { plutil -extract "$1" raw "$work/newest.json" 2>/dev/null | tr -d '\r'; }
+read_newest || die "GitHub doesn't say which build is the newest"
 tag="$(newest tag)" text="$(newest text)"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "there is no build to release"
 [ "$(newest beta)" = true ] || { echo "$tag, the newest build, is released already."; exit 0; }
 grep -qx "App: blood" <<<"$text" || die "$tag, the newest build, isn't one of this app"
-sha="$(sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' <<<"$text" | head -1)"
+sha="$(newest sha)"
 [ -n "$sha" ] && git cat-file -e "$sha^{commit}" 2>/dev/null || die "the commit that $tag was built from isn't here"
 git merge-base --is-ancestor "$sha" HEAD || die "HEAD hasn't got the commit that $tag was built from"
 
@@ -38,7 +36,11 @@ latest="$(gh api "repos/$repo/releases/latest" --jq '.tag_name // ""')" && [ -n 
 the_release_key
 version="${tag#v}" team="$(project DEVELOPMENT_TEAM)" zip="$work/Clawban-${tag#v}.zip"
 sparkle="$(blood/pack/sparkle.sh)"
-gh release download "$tag" --repo "$repo" --pattern "Clawban-$version.zip" --dir "$work" && gh release download "$tag" --repo "$repo" --pattern appcast.xml --dir "$out" ||
+gh release download "$tag" --repo "$repo" --pattern "Clawban-$version.zip" --dir "$work" ||
+    die "the files of $tag can't be fetched"
+# If an earlier promote failed after --clobber removed appcast.xml from $tag, beta-feed still holds the signed copy for it.
+gh release download "$tag" --repo "$repo" --pattern appcast.xml --dir "$out" 2>/dev/null ||
+    gh release download "$beta_feed" --repo "$repo" --pattern appcast.xml --dir "$out" ||
     die "the files of $tag can't be fetched"
 was="$(offers "$out/appcast.xml")" || die "the feed of $tag can't be read"
 { read -r of && read -r build && read -r url && read -r length && read -r signature; } <<<"$was" || die "the feed of $tag isn't whole"
@@ -67,6 +69,6 @@ echo "$tag, built from ${sha:0:9}, goes to everybody:"
 printf '%s\n' "$notes"
 
 # 5. The feed first, so that the release track never gets the beta's.
-gh release upload "$tag" "$out/appcast.xml" "$out/stable.json" --repo "$repo" --clobber
-gh release edit "$tag" --repo "$repo" --prerelease=false --latest --notes-file "$work/text.md"
+retrying gh release upload "$tag" "$out/appcast.xml" "$out/stable.json" --repo "$repo" --clobber
+retrying gh release edit "$tag" --repo "$repo" --prerelease=false --latest --notes-file "$work/text.md"
 echo "$tag is released."

@@ -1,0 +1,34 @@
+/// Shared Markdown Proof / Verify / Evidence heading recognizer used by Home ("What to test")
+/// and Work ("Proof" on the Result tab) so both surfaces stay aligned.
+namespace screens.sent
+
+/// True when `raw` is a Markdown heading or bold/colon label introducing a Proof, Verify, Evidence, or Test Plan section.
+pub fn is_proof_heading(raw: str) -> bool {
+    let s = raw.trim().clone()
+    if s.is_empty() { return false }
+    let is_header = s.starts_with("#") || (s.starts_with("**") && s.ends_with("**")) || s.ends_with(":")
+    if !is_header { return false }
+    let clean = s.replace("#", "").replace("*", "").replace(":", "").trim().clone()
+    let low = std.text.lower(clean)
+    low == "proof"
+        || low == "verify"
+        || low == "verification"
+        || low == "evidence"
+        || low == "screenshots"
+        || low == "ui proof"
+        || low == "visual proof"
+        || low == "what to test"
+        || low == "how to test"
+        || low == "test plan"
+        || low == "testing"
+        || low == "manual testing"
+        || low == "acceptance criteria"
+        || low.starts_with("proof ")
+        || low.starts_with("verify ")
+        || low.starts_with("verification ")
+        || low.starts_with("evidence ")
+        || low.starts_with("ui proof")
+        || low.starts_with("what to test")
+        || low.starts_with("how to test")
+        || low.starts_with("test plan")
+}

@@ -148,6 +148,15 @@ fn World.pr(mut w: World, at: u64, state: data.PrState) {
     for pull in mut w.pulls { if pull.url == url(at) { pull.state = state } }
 }
 
+/// The stage's agent has stopped with a pull request on a known branch.
+fn World.pr_on(mut w: World, at: u64, state: data.PrState, branch: str) {
+    w.pr(at, state)
+    if w.boards.cards[at].value.agent.clone() is .Some(agent) {
+        w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { branch: .Some(branch.clone()), ..agent.value }))
+    }
+    for pull in mut w.pulls { if pull.url == url(at) { pull.branch = .Some(branch.clone()) } }
+}
+
 /// What GitHub says about it. `body` is the whole description, of which only what GitHub's own reader takes out gets here.
 fn World.read_pr(mut w: World, at: u64, body: str, head: Option<str>) {
     w.pulls = w.pulls.filter { p => p.url != url(at) }
@@ -191,8 +200,10 @@ fn World.leaves(w: World, by: data.Caller, command: data.Command) -> str {
 }
 
 /// Why no agent may start on a stage's card, or nothing.
-fn World.start(w: World, at: u64, worktree: Option<bool>) -> str {
-    let how: data.Start = data.Start { worktree }
+fn World.start(w: World, at: u64, worktree: Option<bool>) -> str { w.start_from(at, worktree, .None) }
+
+fn World.start_from(w: World, at: u64, worktree: Option<bool>, base_branch: Option<str>) -> str {
+    let how: data.Start = data.Start { base_branch: base_branch.clone(), worktree }
     provide { Folded, Rules } {
         let asked: data.Command = .Agent(.Start { card: w.card_id(at), how })
         if (try data.MissionRules.allows(w.boards, w.settings, w.seen(), asked, .Captain { board: board_id() })) is .Err(refused) { "${refused.why} [${refused.quoted}]" } else { "" }

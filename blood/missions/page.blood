@@ -60,14 +60,16 @@ fn row(m: data.Mission, site: Site) -> data.MissionRow {
     for i in 0..m.stages.len() {
         let head: Option<str> = site.open_head(m.stages[i].value)
         for (id, diff) in stale_criteria(m, i, head) { stale.insert(id.clone(), diff.clone()) }
-        let unblocked: bool = prerequisites(m.stages, i).all { p => stands[p] == .Merged }
+        let readiness: data.StageReady = site.readiness(m, i)
+        let unblocked: bool = !(readiness is .Blocked { .. })
+        let stacks_on: Option<str> = if readiness is .Stacked(sb) { .Some(sb.stage_tag) } else { .None }
         let (queued, queue_place): (bool, Option<u32>) = if stands[i] == .PrOpen { site.stage_queued(m.stages[i].value) } else { (false, .None) }
         stages.push(data.StageRow {
-            after: direct(m.stages, i).filter({ p => stands[p] != .Merged }).map({ p => tag(p) }), head, queued, queue_place, stage: m.stages[i].value.clone(), stale: site.stale(m, i), stale_proof: moved_past(m.stages[i].value, head).is_some()
+            after: if unblocked { [] } else { direct(m.stages, i).filter({ p => stands[p] != .Merged }).map({ p => tag(p) }) }, head, queued, queue_place, stacks_on, stage: m.stages[i].value.clone(), stale: site.stale(m, i), stale_proof: moved_past(m.stages[i].value, head).is_some()
             stands: stands[i], tag: tag(i), unblocked, wave: waves[i].to_u32()
         })
     }
-    let next: Option<Next> = next_wave(m, stands)
+    let next: Option<Next> = next_wave(m, site, stands)
     let (done, cards): (u32, u32) = (0, 0)
     for kept in site.cards[..] { if kept.value.mission_id == .Some(m.id) && !kept.value.pending_archive { cards += 1; if site.is_done(kept.value) { done += 1 } } }
     data.MissionRow { done, cards, let_go: if next is .Some(wave) && wave.pressed { .Some(wave.press()) } else { .None }, mission: m.clone(), next: presses(m, site, next), stages, stale, verdict: counted(m) }

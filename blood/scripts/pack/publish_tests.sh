@@ -53,7 +53,8 @@ exec /usr/bin/codesign "\$@"
 END
 stand_in "$B/bin/gh" <<'END'
 printf '%q ' "$@" >>"$W/calls"; echo >>"$W/calls"
-case " ${FAIL:-} " in *" gh-$1-$2 "*) exit 1 ;; esac
+case " ${FAIL_ONCE:-} " in *" gh-$1-$2 "*) if [ ! -e "$W/failed-$1-$2" ]; then : >"$W/failed-$1-$2"; [ "$1 $2" != "release upload" ] || rm -f "$W/gh/$3/appcast.xml"; exit 1; fi ;; esac
+case " ${FAIL:-} " in *" gh-$1-$2 "*) [ "$1 $2" != "release upload" ] || rm -f "$W/gh/$3/appcast.xml"; exit 1 ;; esac
 G="$W/gh" tag="$3"; list() { for d in "$G"/*/; do [ ! -d "$d" ] || jq --arg has "$(ls "$d")" '.assets = [$has | split("\n")[] | {name: .}]' "$d/about.json"; done | jq -s 'sort_by(.n) | reverse'; }
 set_to() { jq "${@:2}" "$G/$1/about.json" >"$G/new" && mv "$G/new" "$G/$1/about.json"; }
 jq=. notes="" pre=false at="" pattern=()
@@ -85,7 +86,7 @@ touch "$B/calls" && git init -q --bare -b main "$B/origin" && git -C "$R" init -
     git -C "$R" remote add origin ../origin && git -C "$R" push -q origin main || exit 1
 
 # in_world SCRIPT ARGS..: runs it in this case's world, $W. What it says is in $W/said.
-in_world() { local script="$1"; shift; (cd "$W/repo" && W="$W" PATH="$W/bin:$PATH" TMPDIR="$W/tmp" BLOOD="$W/bin/blood" CLAWBAN_SPARKLE_KEY_FILE="$W/${KEY:-key}" "blood/pack/$script" "$@") >"$W/said" 2>&1; }
+in_world() { local script="$1"; shift; (cd "$W/repo" && W="$W" PATH="$W/bin:$PATH" TMPDIR="$W/tmp" BLOOD="$W/bin/blood" CLAWBAN_RETRY_WAIT=0 CLAWBAN_SPARKLE_KEY_FILE="$W/${KEY:-key}" "blood/pack/$script" "$@") >"$W/said" 2>&1; }
 writes() { grep -E '^release (create|upload|edit) ' "$W/calls" 2>/dev/null | cut -d' ' -f1-3; }
 # Nothing of whose certificate it is, nothing of the key, and nothing left behind.
 clean() {
@@ -175,6 +176,22 @@ wrong_key() { KEY=other stops "isn't the key of" publish.sh; }
 case_of "with another key: no beta" wrong_key
 again() { at tag v0.1.2 && at push -q origin v0.1.2 && stops "published already" publish.sh; }
 B="$P" case_of "a second time: no beta" again
+beta_retry() {
+    FAIL_ONCE=gh-release-upload in_world publish.sh && [ "$(writes | paste -sd ';' -)" = "release create v0.1.2;release create beta-feed;release upload beta-feed;release upload beta-feed" ] &&
+        cmp "$W/gh/v0.1.2/appcast.xml" "$W/gh/beta-feed/appcast.xml" && signed_by_app "$W/gh/beta-feed/appcast.xml"
+}
+case_of "a transient error while replacing beta-feed is retried and leaves the feed intact" fine beta_retry
+beta_recover() {
+    ! FAIL=gh-release-upload in_world publish.sh && [ ! -e "$W/gh/beta-feed/appcast.xml" ] && [ -e "$W/gh/v0.1.2/appcast.xml" ] &&
+        at tag v0.1.2 && at push -q origin v0.1.2 && : >"$W/calls" && in_world publish.sh &&
+        [ "$(writes | paste -sd ';' -)" = "release upload beta-feed" ] && cmp "$W/gh/v0.1.2/appcast.xml" "$W/gh/beta-feed/appcast.xml" && signed_by_app "$W/gh/beta-feed/appcast.xml"
+}
+case_of "when beta-feed upload failed after creating the tag, re-running publish.sh finishes beta-feed" fine beta_recover
+no_downgrade() {
+    at tag v0.1.2 && at push -q origin v0.1.2 && at commit -q --allow-empty -m Newer && at push -q origin main && in_world publish.sh &&
+        at checkout -q HEAD^ && : >"$W/calls" && stops "published already" publish.sh && cmp "$W/gh/v0.1.3/appcast.xml" "$W/gh/beta-feed/appcast.xml"
+}
+B="$P" case_of "re-running publish.sh on an older commit never downgrades beta-feed" no_downgrade
 fails() { FAIL="$1" stops "$2" publish.sh; }
 case_of "no usable certificate: no beta" fails certificate-find "no certificate that"
 case_of "codesign refuses: no beta, and it isn't said whose certificate it is" fails codesign "codesign refused .*the certificate"
@@ -194,11 +211,22 @@ released() {
 case_of "a release: the feed first, signed again with the new notes, then the release; a second time does nothing" fine released
 half() { ! FAIL=gh-release-edit in_world promote.sh && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = true ] && in_world promote.sh && signed_by_app "$W/gh/v0.1.2/appcast.xml" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ]; }
 case_of "one that ended between the uploads is done by the next run" fine half
+promote_retry() {
+    FAIL_ONCE=gh-release-upload in_world promote.sh && [ "$(writes | paste -sd ';' -)" = "release upload v0.1.2;release upload v0.1.2;release edit v0.1.2" ] &&
+        signed_by_app "$W/gh/v0.1.2/appcast.xml" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ]
+}
+case_of "promote retries a transient error while replacing the feed" fine promote_retry
 # notes_are TAG LINES: the page and the feed have exactly these.
 notes_are() {
     [ "$(jq -r .body "$W/gh/$1/about.json" | sed '/^$/,$d')" = "$2" ] && cmp "$W/older" "$W/gh/$1/stable.json" && signed_by_app "$W/gh/$1/appcast.xml" &&
         [ "$(sed -n 's|^<li>\(.*\)</li>$|- \1|p' "$W/gh/$1/appcast.xml")" = "$(sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$2")" ]
 }
+promote_recover() {
+    ! FAIL=gh-release-upload in_world promote.sh && [ ! -e "$W/gh/v0.1.2/appcast.xml" ] && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = true ] &&
+        : >"$W/calls" && in_world promote.sh && [ "$(writes | paste -sd ';' -)" = "release upload v0.1.2;release edit v0.1.2" ] &&
+        signed_by_app "$W/gh/v0.1.2/appcast.xml" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = false ] && notes_are v0.1.2 "$TEXT"
+}
+case_of "when promote failed after clobbering the tag's feed, re-running recovers from beta-feed" fine promote_recover
 by_hand() { in_world promote.sh && notes_are v0.1.2 "$TEXT"; }
 case_of "a release has its text by hand as its notes, and none of its commits" fine by_hand
 # After that release comes another beta, and the text is still the one from before.
@@ -222,8 +250,10 @@ case_of "the newest isn't one of this app: no release" stays "isn't one of this 
 case_of "a feed changed by a byte since the beta: no release" stays "isn't signed as it was" changed 's/<title>Clawban</<title>Clawbam</' appcast.xml
 swapped() { printf x >>"$W/gh/v0.1.2/Clawban-0.1.2.zip"; }
 case_of "another zip: no release" stays "offers something else" swapped
-gone() { rm "$W/gh/v0.1.2/appcast.xml"; }
+gone() { rm "$W/gh/v0.1.2/appcast.xml" "$W/gh/beta-feed/appcast.xml"; }
 case_of "a file is missing: no release" stays "can't be fetched" gone
+bad_fallback() { rm "$W/gh/v0.1.2/appcast.xml" && sed -i '' 's/<title>Clawban</<title>Clawbam</' "$W/gh/beta-feed/appcast.xml"; }
+case_of "  fallback from beta-feed still refuses a tampered feed" stays "isn't signed as it was" bad_fallback
 # goes_along: a release has what older copies read, byte for byte as in $W/older.
 goes_along() { "$@" && in_world promote.sh && cmp "$W/older" "$W/gh/v0.1.2/stable.json"; }
 its_own() { echo '{"channel":"stable", "sequence": 2}' | tee "$W/older" >"$W/gh/v0.1.2/stable.json"; }

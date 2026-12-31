@@ -50,10 +50,24 @@ priv fn Bridge.answers(mut s: Bridge, row: data.BridgeRow, ask: screens.sent.Ask
     }
 }
 
-/// Each stage a Continue lets go, and what it still waits for then.
+/// Each stage a Continue lets go, and what it stacks on or still waits for then.
 fn Bridge.stages_of(s: Bridge, mission: base.Id<base.of.Mission>, stages: Vec<str>) -> Vec<str> {
     let .Some(on) = s.mission_of(mission) else { return [] }
-    ["${one.tag}: ${one.stage.title}${if one.after.is_empty() { "" } else { " · starts once ${std.text.join(one.after, ", ")} ${if one.after.len() > 1 { "are" } else { "is" }} merged" }}" for one in on.stages if stages.contains(one.tag)]
+    let out: Vec<str> = []
+    for one in on.stages {
+        if !stages.contains(one.tag) { continue }
+        let note: str = if !one.after.is_empty() {
+            if on.mission.stacks_prs() && one.after.len() > 1 {
+                " · starts once at most one of ${std.text.join(one.after, ", ")} remains unmerged"
+            } else {
+                " · starts once ${std.text.join(one.after, ", ")} ${if one.after.len() > 1 { "are" } else { "is" }} merged"
+            }
+        } else if one.stacks_on is .Some(parent) {
+            " · stacks on $parent's open PR"
+        } else { "" }
+        out.push("${one.tag}: ${one.stage.title}$note")
+    }
+    out
 }
 
 /// ⌘Return: a Continue goes, and typed words or marks do. An approval takes a press on what it offers.

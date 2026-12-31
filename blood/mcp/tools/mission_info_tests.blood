@@ -4,7 +4,7 @@ fn shown(row: data.MissionRow, cards: Vec<data.Card> = []) -> Did { Did { said: 
 
 test "a mission that was only proposed says no more than there is" {
     let did: Did = shown(row(data.Mission { phase: .Proposed, ..planned(1, "Beds") }))
-    assert did.at("decisions") == "[]" && did.at("agent_defaults") == "[]" && did.at("waiting_on_user") == "[]" && did.at("autonomy") == "pause_each_stage"
+    assert did.at("decisions") == "[]" && did.at("agent_defaults") == "[]" && did.at("waiting_on_user") == "[]" && did.at("autonomy") == "pause_each_stage" && did.at("stack_prs") == "true"
     for key in [
         "milestone", "base_branch", "notes", "canvas", "plan", "plan_revision", "stages", "replanning", "checks", "review", "scoping", "acceptance"
         "original_plan_digest", "effective_plan_digest", "frozen_at", "amendments", "escapes"
@@ -42,6 +42,12 @@ test "a mission shows where its stages stand, and which proof is out of date" {
     let did: Did = shown(r, w.cards)
     std.test.assert_eq("S1", did.at("stages.0"), "{\"id\":\"S1\",\"title\":\"Dig\",\"wave\":1,\"deps\":[],\"write_scopes\":[\"beds/**\"],\"size\":\"XS\",\"card\":\"${card_id(11)}\",\"status\":\"prOpen\",\"pr\":7,\"pr_url\":\"https://github.com/acme/garden/pull/7\",\"proof\":\"Dug.\",\"proof_source\":\"pr\",\"proof_head_sha\":\"aaa1111\",\"proof_pr_url\":\"https://github.com/acme/garden/pull/7\",\"proof_stale\":true,\"current_head_sha\":\"bbb2222\"}")
     std.test.assert_eq("S2", did.at("stages.1"), r#"{"id":"S2","title":"Fill","wave":2,"deps":["S1"],"status":"notStarted","proof":"missing"}"#)
+    r.stages[1].stacks_on = .Some("S1")
+    r.mission.stack_prs = .Some(false)
+    let stacked_view: Did = shown(r, w.cards)
+    assert stacked_view.at("stack_prs") == "false" && stacked_view.at("stages.1.stacks_on") == "S1"
+    r.stages[1].stacks_on = .None
+    r.mission.stack_prs = .None
     assert did.at("replanning") == "true" && did.at("waiting_on_user.0") == "How deep?" && did.at("checks") == ""
     std.test.assert_eq("AC-1", did.at("acceptance.0"), "{\"id\":\"AC-1\",\"text\":\"It holds\",\"stage\":\"s1\",\"proof_signal\":\"Seen\",\"status\":\"passing\",\"evidence\":\"e\",\"verified_at\":\"${iso(NOW)}\",\"effective_status\":\"stale\",\"stale_diff\":\"aaa1111 → bbb2222\",\"proof_stale\":true,\"current_head_sha\":\"bbb2222\"}")
     std.test.assert_eq("AC-2", did.at("acceptance.1"), r#"{"id":"AC-2","text":"It grows","stage":"S2","proof_signal":"Seen","status":"failing"}"#)

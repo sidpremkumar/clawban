@@ -14,11 +14,18 @@ test "a mission is proposed once, and only so many at a time" {
     let made: Vec<data.Place> = w.last.answer.made.clone()
     let all: Vec<json.Kept<data.Mission>> = w.boards.missions.values_view()[0].clone()
     assert all.len() == 2 && all[1].value.phase == .Proposed && all[1].value.title == "Hikers find water near a trail"
-    assert all[1].value.autonomy == .RunToEnd && all[1].value.milestone.is_none()
+    assert all[1].value.autonomy == .RunToEnd && all[1].value.milestone.is_none() && all[1].value.stacks_prs()
+    // Board MissionDefaults.stack_prs is inherited by new proposals unless explicitly overridden.
+    w.boards.boards[0].value.mission_defaults = .Some(json.keep(data.MissionDefaults { stack_prs: .Some(false) }))
+    assert w.does(.Agent, .Propose { board: board_id(), goal: "Inherits board stacking off", title: .None, autonomy: .None, milestone: .None }) == ""
+    assert !w.boards.missions.values_view()[0][2].value.stacks_prs()
+    assert w.does(.Agent, .Propose { board: board_id(), goal: "Explicit stacking on", title: .None, autonomy: .None, milestone: .None, stack_prs: .Some(true) }) == ""
+    assert w.boards.missions.values_view()[0][3].value.stacks_prs()
+    w.boards.boards[0].value.mission_defaults = .None
     assert w.does(.Agent, .Propose { board: board_id(), goal: "hikers find WATER near a trail on the map!", title: .None, autonomy: .None, milestone: .None }) == ""
-    assert w.last.answer.made == made && w.boards.missions.values_view()[0].len() == 2
+    assert w.last.answer.made == made && w.boards.missions.values_view()[0].len() == 4
     assert w.does(.Agent, .Propose { board: board_id(), goal: "  ", title: .None, autonomy: .None, milestone: .None }).starts_with("Missing `goal`")
-    for i in 0..6u64 { assert w.does(.Agent, .Propose { board: board_id(), goal: "Goal $i", title: .None, autonomy: .None, milestone: .None }) == "" }
+    for i in 0..4u64 { assert w.does(.Agent, .Propose { board: board_id(), goal: "Goal $i", title: .None, autonomy: .None, milestone: .None }) == "" }
     assert w.does(.Agent, .Propose { board: board_id(), goal: "One more", title: .None, autonomy: .None, milestone: .None }).contains("already has 8 open missions")
     assert w.does(.Agent, .Propose { board: nil<base.of.Board>(), goal: "Elsewhere", title: .None, autonomy: .None, milestone: .None }).contains("board no longer exists")
 }
@@ -28,7 +35,7 @@ test "what the user alone decides, and whose word may pass on their Answer or Co
     for by in [data.Caller.Agent, .Captain { board: board_id() }, mate(), .Minion { board: board_id() }, .CardAgent { board: board_id(), card: nil<base.of.Card>() }, .Clawban] {
         for what in [
             data.MissionCommand.Plan { mission: id, autonomy: .RunToEnd }, .Approve { mission: id, plan_revision: .Some(1), skip_review: true }, .SendBack { mission: id, plan_revision: .Some(1), note: .None }
-            .ResolveAmendment { mission: id, seq: 1, approved: true }, .Rerun { mission: id }, .FinishAnyway { mission: id }, .MarkDone { mission: id }, .Reopen { mission: id }, .SetAutonomy { mission: id, autonomy: .RunToEnd }
+            .ResolveAmendment { mission: id, seq: 1, approved: true }, .Rerun { mission: id }, .FinishAnyway { mission: id }, .MarkDone { mission: id }, .Reopen { mission: id }, .SetAutonomy { mission: id, autonomy: .RunToEnd }, .SetStackPrs { mission: id, on: false }
             .Cancel { mission: id, delete_unstarted: false }, .SyncToLinear { mission: id, on: true }
         ] {
             let w: World = World.new()?
