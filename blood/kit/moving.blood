@@ -82,6 +82,12 @@ pub fn moving_slot(motion: Motion, tone: Tone) -> u32 {
     MOVING_SLOTS + (std.arena.Ordinal.index(motion) * 256 + std.arena.Ordinal.index(tone)).to_u32()
 }
 
+/// The tone of a spinner in this slot. None for all else.
+pub fn spinner_tone(slot: u32) -> Option<Tone> {
+    for tone in std.Variants.values<Tone>() { if slot == moving_slot(.Spinner, tone) { return .Some(tone) } }
+    .None
+}
+
 /// Whether this slot is for a `Focus`.
 pub fn is_focus_slot(slot: u32) -> bool { slot >= MOVING_SLOTS && (slot - MOVING_SLOTS) / 256 == std.arena.Ordinal.index(Motion.Focus).to_u32() }
 

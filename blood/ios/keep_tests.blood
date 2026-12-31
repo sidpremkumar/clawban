@@ -263,3 +263,17 @@ test "a sheet that is pulled down at its title goes, once, and what is under it 
         }
     }
 }
+
+test "what turns is said to the phone with its place, only on the screen that has it and not under a sheet" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = at_chat()
+        let out: [f32; 48] = [0.0; 48]
+        assert h.spins(mut out) == 0
+        h.phone.on(.OpenMission { mission: ios.made_up.mission_id(0) }, mut ui.Cmds.new<ios.In>())
+        for n in 0..8u64 { let _ = h.turn(0, 20 + n) }
+        assert h.spins(mut out) == 2 && out[2] > 5.0 && out[2] == out[3] && out[11] > 0.0 && out[1] > out[5]
+        h.phone.on(.Sheet { which: .Some(.Settings) }, mut ui.Cmds.new<ios.In>())
+        for n in 0..8u64 { let _ = h.turn(0, 40 + n) }
+        assert h.spins(mut out) == 0
+    }
+}

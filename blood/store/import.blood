@@ -11,6 +11,8 @@ pub const RUST_OUTBOX: str = "rust-outbox"
 pub const RESTARTS: str = "restarts/threads"
 /// What the threads used, by day. No file had it.
 pub const SPENT: str = "spent/threads"
+/// Agent-reported paper cuts across all boards and Clawban itself.
+pub const PAPERCUTS: str = "papercuts"
 /// How the window was left, in [[WINDOW_DB]].
 const UI_STATE: str = "ui-state"
 
@@ -170,7 +172,11 @@ priv fn gone() -> NotSaved { .Disk(files.Failed { doing: .Load, name: APP_DB, wh
 pub fn Held.doc(h: Held, key: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.Notes } fails { NotSaved } {
     if is_wf_key(key) { fail .Reserved { key: key.clone() } }
     if !h.folder.is_same() { fail gone() }
+    if h.db.is_frozen || h.db.is_doubtful {
+        fail no_db(.Frozen { name: h.db.name.clone(), why: "read refused while database is frozen pending recovery" })
+    }
     if h.db.is_open() { return h.db.get(key) catch { e => fail no_db(e) } }
+    if h.boards is .Open { fail no_db(.Broken { name: h.db.name.clone(), code: "ERR_CLOSED" }) }
     let name: str = if key.starts_with("canvases/") { key.clone() } else { "" }
     for (file, of) in FORMER { if of == key { name = file.clone() } }
     if name.is_empty() { return .None }
@@ -195,6 +201,9 @@ pub fn Held.keep(mut h: Held, changes: [Change], under: str = "") needs { std.sy
 /// Writes an export/diagnostic copy of `clawban.bdb` under `name`, preserving source `About.schema`
 /// and stripping `journal/` + all `wf:` keys BEFORE payload fetch.
 pub fn Held.export_copy(h: Held, name: str) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
+    if h.db.is_frozen || h.db.is_doubtful {
+        fail no_db(.Frozen { name: h.db.name.clone(), why: "export refused while database is frozen pending recovery" })
+    }
     if !(h.boards is .Open) || !h.db.is_open() { fail .NotOpened }
     if !h.folder.is_same() { fail .Moved }
     h.db.export_to(name) catch { e => fail no_db(e) }
@@ -206,11 +215,15 @@ pub fn Held.journal(h: Held, boards: Vec<base.Id<base.of.Board>>, last: Option<u
     let (found, long, unread): (Vec<JournalFiles>, Vec<base.Id<base.of.Board>>, Vec<base.Id<base.of.Board>>) = ([], [], [])
     for board in boards {
         try {
-            if h.db.is_open() {
+            if h.db.is_frozen || h.db.is_doubtful {
+                fail NoDb.Frozen { name: h.db.name.clone(), why: "journal read refused while database is frozen pending recovery" }
+            } else if h.db.is_open() {
                 let rows = std.bytes.Bytes.new()
                 for key in h.db.keys(journal_prefix(board))? { for b in h.db.get(key)? ?? [] { rows.push_byte(b) }; rows.push_byte('\n') }
                 if rows.len() > 2 * JOURNAL_BYTES { long.push(board) }
                 found.push(JournalFiles { board, newer: .Some(std.bytes.Bytes.into_vec(move rows)) })
+            } else if h.boards is .Open {
+                fail NoDb.Broken { name: h.db.name.clone(), code: "ERR_CLOSED" }
             } else { found.push(JournalFiles { board, older: h.former("journal/${journal_file(board)}.1")?, newer: h.former("journal/${journal_file(board)}")? }) }
         } catch { files.Failed { .. } | NoDb.Disk(_) | NoDb.Broken { .. } | NoDb.Held { .. } | NoDb.Newer { .. } | NoDb.Reserved { .. } | NoDb.Frozen { .. } => unread.push(board) }
     }
@@ -233,6 +246,12 @@ pub fn Held.set_rows(mut h: Held, journal: Journal, board: base.Id<base.of.Board
 /// All that the boards say, as one text. Empty when none were saved.
 pub fn Held.words(h: Held) -> str needs { std.sys.Fs, files.Notes } fails { NotSaved } {
     if !h.folder.is_same() { fail gone() }
-    if !h.db.is_open() { return std.text.from_utf8((h.former(BOARDS) catch { e => fail unsaved(e) }) ?? return "") catch { _ => fail .NoJson } }
+    if h.db.is_frozen || h.db.is_doubtful {
+        fail no_db(.Frozen { name: h.db.name.clone(), why: "read refused while database is frozen pending recovery" })
+    }
+    if !h.db.is_open() {
+        if h.boards is .Open { fail no_db(.Broken { name: h.db.name.clone(), code: "ERR_CLOSED" }) }
+        return std.text.from_utf8((h.former(BOARDS) catch { e => fail unsaved(e) }) ?? return "") catch { _ => fail .NoJson }
+    }
     joined_up(h.boards_there() catch { e => fail no_db(e) }) catch { _ => fail .NoJson }
 }

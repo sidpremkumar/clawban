@@ -200,8 +200,8 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
     let m: view data.Mission = row.mission
     let by: Option<data.RunBy> = if m.checks.len() > 0 { m.checks[0].value.by } else { .None }
     let runner = by ?? (if s.board is .Some(page) && page.board.minion.is_some() { data.RunBy.Minion } else { .Mate })
-    let any_timed_out = m.checks.any({ c => c.value.state == .Failed && c.value.timed_out == .Some(true) })
-    let any_hard_failed = m.checks.any({ c => c.value.state == .Failed && c.value.timed_out != .Some(true) })
+    let any_timed_out = m.has_timed_out_check()
+    let any_hard_failed = row.is_fixing()
     boxed(mut v, "checks", "Closing checks of ${m.title}", .None, t) { mut v =>
         let run = "Run by the ${runner_name(runner)}"
         kit.flow(mut v, "heading", s.inside(), 6.0, [v.measure_text("Closing checks", t.font(.Title)) + 1.0, v.measure_text(run, t.font(.Meta)) + 1.0], { mut v, i =>
@@ -227,15 +227,55 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
                 draw_points(mut v, s, m.id, "findings-$name", check.findings, .TextDim, t)
             }
         }
-        draw_pair(mut v, "acts", s.inside(), ("Run checks again", if offers(row, .FinishAnyway) { "Finish anyway" } else { "" }), t) { mut v, i =>
-            if i == 0 { act_button(mut v, "again", "Run checks again", kit.ButtonLook { kind: s.kind(row, .Rerun), tip: if m.check_requested_at.is_none() { "The mate hasn't got the last request yet." } else { "" } }, s, m.id, .Rerun, t); return }
-            let from = v.scope_id().child("finish").child("press")
-            let busy = s.own_at(m.id) is .Some(i) && s.own[i].waits == .Some(.FinishAnyway)
-            kit.button(mut v, "finish", "Finish anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(m.id, .FinishAnyway) }, t, .Ask { mission: m.id, act: .FinishAnyway, from })
+        if any_hard_failed {
+            let now = s.now(row)
+            let tone: kit.Tone = if now.who is .You { t.asking_tone() } else { .Accent }
+            boxed(mut v, "fixing", "Fixing findings", .Some(tone), t) { mut v =>
+                v.row("heading", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    if now.is_busy { kit.spinner(mut v, "busy", tone, t.icon(.Meta)) }
+                    else { kit.symbol(mut v, "icon", "wrench.and.screwdriver.fill", t.icon(.Meta), t.written(t.shade(tone))) }
+                    v.text_box("words", if now.is_busy { "Fixing findings in progress" } else { now.title.clone() }, .Fill, .Hug, t.strong(mut v, .Meta, .Text))
+                }
+                small(mut v, "about", "Closing checks rerun automatically once fix PRs merge.", .TextDim, t)
+                let fixes = if s.board is .Some(page) { row.fix_cards(page.cards) } else { [] }
+                if !fixes.is_empty() {
+                    let done_cols: Vec<base.Id<base.of.Column>> = if s.board is .Some(page) { [c.value.id for c in page.board.columns if c.value.role == .Done] } else { [] }
+                    v.col("fixes", ui.Box { gap: 4.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+                        for card in fixes { draw_fix_card(mut v, card, done_cols, t) }
+                    }
+                }
+            }
+        } else if any_timed_out {
+            v.row("acts", ui.Box {}) { mut v =>
+                act_button(mut v, "again", "Run checks again", kit.ButtonLook { kind: s.kind(row, .Rerun), tip: if m.check_requested_at.is_none() { "The mate hasn't got the last request yet." } else { "" } }, s, m.id, .Rerun, t)
+            }
+            small(mut v, "foot", "A closing check timed out before reporting. Run checks again to start a fresh sweep round.", .TextFaint, t)
+        } else {
+            small(mut v, "foot", "Done when both pass. Checks never open or merge anything.", .TextFaint, t)
         }
-        small(mut v, "foot", if any_hard_failed { "A check failed: the mate proposes fixes as new cards. When their PRs have merged, run the checks again." }
-            else if any_timed_out { "A closing check timed out before reporting. Run checks again to start a fresh sweep round." }
-            else { "Done when both pass. Checks never open or merge anything." }, .TextFaint, t)
+    }
+}
+
+priv fn draw_fix_card(mut v: ui.View<In>, card: data.CardRow, done_cols: [base.Id<base.of.Column>], t: kit.Theme) {
+    let pull: Option<data.Pull> = .None
+    for p in card.pulls { if p.state == .Open || !(pull is .Some(had) && had.state == .Open) { pull = .Some(p.clone()) } }
+    let (is, tone): (str, kit.Tone) = if card.is_done_or_merged(done_cols) {
+        (if card.pulls.is_empty() { "Done" } else { "Merged" }, .Green)
+    } else if pull is .Some(p) && p.state == .Open {
+        if p.queued { (data.queue_label(p.place), .Amber) } else { ("PR open", .Accent) }
+    } else if card.agent is .Some(st) && st.is_active() {
+        ("Agent working", .Amber)
+    } else {
+        ("Not started", .TextFaint)
+    }
+    v.row("fix-${card.id.text()}", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        v.describe(0, "Fix, $is: ${card.title}")
+        code(mut v, "kind", "Fix", "", t)
+        v.text_box("title", card.title, .Fill, .Hug, t.words(mut v, .Meta, .Text))
+        if pull is .Some(p) {
+            kit.button(mut v, "pull", "#${p.number} ↗", kit.ButtonLook { kind: .Bare, tip: "Open PR #${p.number}: ${p.title}" }, t, .Wish(.Web(p.url.clone())))
+        }
+        tag(mut v, "is", is, tone, t)
     }
 }
 

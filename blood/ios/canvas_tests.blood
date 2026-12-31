@@ -33,11 +33,13 @@ test "a wide screen has the canvas beside the captain, and a narrow one over eve
     assert r.p.web()[0].version > load
     on(mut r, .OpenMission { mission: ios.made_up.mission_id(2) })
     assert !r.p.is_over
-    r.tap("Canvas")
+    let ways = captain_id(r.p.at).child("top").child("ways")
+    assert r.button_in(ways, "Canvas").is_some()
+    on(mut r, .Over { on: true })
     assert r.says("Canvases on the phone") && r.p.web_html(SLOT_CANVAS).contains("One decision is open")
     // A mission without one has no button for it.
     on(mut r, .OpenMission { mission: ios.made_up.mission_id(1) })
-    assert r.p.canvas_of() is .None && r.spot("Canvas") is .None
+    assert r.p.canvas_of() is .None && r.button_in(ways, "Shipping Yard").is_some() && r.button_in(ways, "Canvas") is .None
     on(mut r, .Over { on: true })
     assert !r.p.is_over && r.p.web().is_empty()
 }
@@ -161,8 +163,9 @@ test "a board is found by its name and picked, and a search that finds none says
     assert r.p.found_boards().len() == 3
     r.input(.Key { key: .Escape })
     assert r.p.sheet is .None
+    r.tap("Switch board")
     r.tap("Settings")
-    assert r.says("Sync, notifications and the Mac connection will live here.")
+    assert r.says("These are sample boards. Try anything: nothing here reaches your real work.")
     r.tap("Close")
     assert r.p.sheet is .None
 }

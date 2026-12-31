@@ -342,3 +342,52 @@ test "cross-wave fan-in S1/S2 -> S3 and S2 -> S4 emits exactly one S3 start in b
     fake_done.finish(1)
     assert !fake_done.looks().contains("Start S4")
 }
+
+test "Site.active counts already-told NotStarted stages so repeated polls never over-dispatch or strand queued stages" {
+    // 3 ready Wave 2 stages (S2, S3, S4) behind S1 with max_parallel_stages = 2.
+    let w: World = World.building(diamond(), .RunToEnd, [])?
+    w.settings.missions.value.max_parallel_stages = 2
+    w.pr(0, .Merged)
+
+    // Poll 1 tells S2 and S3, leaving S4 queued with start_note_at still unset.
+    let first: str = w.looks()
+    assert missing(first, ["Start these 2 non-overlapping stages", "S2 \"Stage 2\"", "S3 \"Stage 3\"", "Remaining authorized stage (S4)", "cap 2"]) == []
+    assert w.m().stages[1].value.start_note_at.is_some() && w.m().stages[2].value.start_note_at.is_some()
+    assert w.m().stages[3].value.start_note_at.is_none()
+    assert w.stands() == [.Merged, .NotStarted, .NotStarted, .NotStarted, .NotStarted]
+
+    // Poll 2 before S2/S3 transition out of .NotStarted must tell 0 additional stages and leave S4 unburned.
+    assert w.looks() == ""
+    assert w.m().stages[3].value.start_note_at.is_none()
+    // S2 and S3 themselves may still start in parallel, while S4 is blocked by cap (2).
+    assert w.start(1, .Some(true)) == "" && w.start(2, .Some(true)) == ""
+    assert w.start(3, .Some(true)).contains("parallel stage cap (2) reached (S2, S3 already active or starting)")
+
+    // Once S2 and S3 attach agents, another poll still tells nothing; once S2 merges, S4 is told exactly once.
+    w.agent(1, .Running)
+    w.agent(2, .Running)
+    assert w.looks() == "" && w.m().stages[3].value.start_note_at.is_none()
+    w.pr(1, .Merged)
+    let refill: str = w.looks()
+    assert refill.contains("Start S4") && count_occurrences(refill, "Start S4") == 1
+    assert !refill.contains("Start S2") && !refill.contains("Start S3")
+    assert w.m().stages[3].value.start_note_at.is_some() && w.m().stages[3].value.start_note_revision == .Some(1)
+    // Follow-up poll before S4 attaches its agent tells 0 additional stages.
+    assert w.looks() == ""
+
+    // Also verify Wave 1 with 3 ready root stages under cap 2: approve tells S1 and S2; polling before agents attach never strands S3.
+    let roots: Vec<data.StageDraft> = [
+        staged(0, [], ["Sources/A/*.swift"])
+        staged(1, [], ["Sources/B/*.swift"])
+        staged(2, [], ["Sources/C/*.swift"])
+    ]
+    let w1: World = World.building(roots, .RunToEnd, [])?
+    w1.settings.missions.value.max_parallel_stages = 2
+    assert w1.m().stages[0].value.start_note_at.is_some() && w1.m().stages[1].value.start_note_at.is_some()
+    assert w1.m().stages[2].value.start_note_at.is_none()
+    assert w1.looks() == "" && w1.m().stages[2].value.start_note_at.is_none()
+    w1.pr(0, .Merged)
+    let w1_refill: str = w1.looks()
+    assert w1_refill.contains("Start S3") && count_occurrences(w1_refill, "Start S3") == 1
+    assert w1.looks() == ""
+}

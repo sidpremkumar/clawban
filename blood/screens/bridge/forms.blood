@@ -81,17 +81,35 @@ fn Bridge.to_form(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 
 fn Bridge.form_id(s: Bridge, key: str, ask: str) -> ui.Id { s.whole_id(key).child("form").child("ask-$ask") }
 
+/// What its own button does, where it has one.
+priv fn act_of(row: data.BridgeRow) -> screens.sent.Act { if row.what is .Rerun { .. } { .Rerun } else if row.what is .SendBack { .. } { .KeepPlanning } else { .Continue } }
+
 /// What is answered here, or where it lives.
-fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
+fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, origin: str = "", short: bool = false) {
     let (key, place, ask) = (key_of(row), place_of(row), s.asked(row))
     // The agent's app is on the Mac. A phone has its chat.
     let on_phone = t.device is .IPhone
     let (open, app): (str, str) = match place { .Mission { .. } => ("Open Mission", ""), .Seat { seat, .. } => (match seat { .Captain => "Open Captain", .Minion => "Open Minion", .MissionMate(_) => "Open Mission" }, ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => { let app: str = if is_rex { "Rex" } else { "T3 Code" }; (if on_phone { "Open Chat" } else { "Open in $app" }, app) }, .Pull { .. } => ("Open Pull Request", ""), _ => ("Open Card", "") }
     let look = if ask is .Some(it) { s.sent.look(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
     look.room = s.inside()
-    draw_form(mut v, t) { mut v =>
-        v.text("title", title_of(row), t.words(mut v, .Title, .Text))
-        v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { t.asking_tone(.AmberText) } else { .TextDim }))
+    // Short, what opens it has no line of its own when something else answers it.
+    let above = short && !screens.sent.acts_of(row.what).contains(.ResetLoop) && screens.sent.act_words(act_of(row), row.what) == "" && ask is .Some(it) && it.kind != .Link && (it.url ?? "") == ""
+    let top: f32 = if above { 0.0 } else { 14.0 }
+    draw_form(mut v, t, { mut v =>
+        if above { v.col("first", ui.Box { w: .Fill }) { mut v =>
+            let widths = [v.measure_text(origin, t.font(.Meta)), kit.button_width(mut v, open, t)]
+            let room = s.inside()
+            kit.flow(mut v, "origin", room, SIDE, widths) { mut v, i =>
+                if i == 0 { v.text_box("words", origin, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) } else { kit.button(mut v, "main", open, kit.ButtonLook { kind: .Bare, room }, t, .Show(place.clone())) }
+            }
+            v.text("title", title_of(row), t.words(mut v, .Title, .Text))
+        } } else {
+            if origin != "" { v.text("origin", origin, t.words(mut v, .Meta, .TextDim)) }
+            v.text("title", title_of(row), t.words(mut v, .Title, .Text))
+        }
+        // A card says what its agent asks, and the question itself is right under that.
+        let twice = short && row.what is .Card { .. } && ask is .Some(it) && it.text.trim() == s.sort_of(row).trim()
+        if !twice { v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { t.asking_tone(.AmberText) } else { .TextDim })) }
         if row.what is .Question { question, .. } {
             if question.blocks is .Some(blocks) { v.text("blocks", "Blocks $blocks", t.words(mut v, .Meta, .TextDim)) }
             if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
@@ -116,9 +134,11 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
         }
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", if on_phone { "Answer it in $app on your Mac" } else { "Answer it in $app" }, t.words(mut v, .Body, .Text)) }
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
+        if above { return }
+        let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(act_of(row), row.what))
+        let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
         if row.what is .Gate { .. } {
             let busy = s.sent.is_busy(key)
-            let room = s.inside()
             let approve_lbl = if busy { screens.sent.CONFIRMING.clone() } else { "Approve" }
             let names: Vec<str> = [approve_lbl.clone(), "Reject", open.clone()]
             let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
@@ -128,9 +148,6 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
                 else { kit.button(mut v, "main", open, kit.ButtonLook { kind: .Plain, room }, t, .Show(place.clone())) }
             }, .Whole)
         } else {
-            let act: screens.sent.Act = if row.what is .Rerun { .. } { .Rerun } else if row.what is .SendBack { .. } { .KeepPlanning } else { .Continue }
-            let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(act, row.what))
-            let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
             let has_reset = screens.sent.acts_of(row.what).contains(.ResetLoop)
             let names: Vec<str> = [name.clone() for name in [if has_reset { "Reset Loop & Resume" } else { "" }, go.clone(), if page == "" { "" } else { "Open Page" }, open.clone()] if name != ""]
             let widths: Vec<f32> = [kit.button_width(mut v, name, t, name == "Reset Loop & Resume") for name in names]
@@ -142,5 +159,5 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
                 else { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: page.clone(), room }, t, .Show(.Page { url: page.clone() })) }
             }, .Whole)
         }
-    }
+    }, top)
 }

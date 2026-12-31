@@ -110,6 +110,7 @@ priv fn Near.markdown(mut n: Near, source: str, x: f32, y: f32, room: Room, c: T
     n.h = y
     let first = true
     for block in move kit.text.parse_blocks(source) {
+        if c.is_below(n.row.seq, block) { continue }
         match move block {
             .Picture { media } => {
                 n.text_run(mut run, x, mut first, room, index, mut sizes, measure)

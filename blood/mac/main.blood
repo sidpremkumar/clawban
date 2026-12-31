@@ -15,7 +15,7 @@ pub enum Msg {
     Home { what: screens.home.In }
     HomeGraph { what: screens.graph.In }
     HomeChat { what: HomeChatIn }
-    Work { what: screens.work.In }, Memory { what: screens.memory.In }
+    Work { what: screens.work.In }, Memory { what: screens.memory.In }, PaperCuts { what: screens.papercuts.In }
     TryIt { act: screens.work.TrialAct }
     Command { what: screens.command.In }
     /// What was heard, from whatever listens.
@@ -152,13 +152,14 @@ pub struct Mac {
 
 fn Mac.work(a: Mac) -> recover.Work {
     recover.Work {
-        screen: if a.window.side.on is .Workshop { "workshop" } else { "" }, draft: a.window.workshop.screen.draft_url()
-        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.sent.written(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), command: a.window.command.bar.unsent(), bridge: a.window.bridge.sent.written(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
+        screen: if a.window.side.on is .Workshop { "workshop" } else if a.window.side.on is .PaperCuts { "papercuts" } else { "" }, draft: a.window.workshop.screen.draft_url()
+        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.sent.written(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), command: a.window.command.bar.unsent(), bridge: a.window.bridge.sent.written(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent(), papercuts: a.window.papercuts.screen.unsent()
     }
 }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     if back.work.screen == "workshop" { a.window.side.on = .Workshop }
+    else if back.work.screen == "papercuts" { a.window.side.on = .PaperCuts }
     a.window.workshop.screen.restore_draft(back.work.draft)
     a.window.chats.bring_back(back.work.chats)
     a.window.cards.bring_back(back.work.cards)
@@ -171,6 +172,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
     a.window.quick.bring_back(back.work.quick)
+    a.window.papercuts.screen.bring_back(back.work.papercuts)
     a.notice = "${back.notice} ${back.work.left} ${a.window.pulls.bring_back(back.work.pulls)}".trim().clone()
 }
 
@@ -269,6 +271,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
         .ToggleWorkshop => return if a.window.tryit.full { a.on_tryit(.Leave) } else { a.toggle_workshop(mut cmds) }
+        .PaperCuts => return a.goes(.PaperCuts(.None), mut cmds)
         .TogglePinMode => return a.on_workshop(.TogglePinMode, mut cmds)
         .Back => return if a.window.tryit.full { a.on_tryit(.Leave) } else if a.window.side.on is .Workshop { a.workshop_back(mut cmds) } else { a.on_side(.Give(.Back), mut cmds) }
         .Forward => return a.on_side(.Give(.Forward), mut cmds)
@@ -356,6 +359,7 @@ impl shell.App<Win, Msg> for Mac {
             a.window.work.screen.sized(if a.window.card.on.is_some() { room_w } else { size.w }, room_w)
         }
         a.window.memory.screen.width = a.window.panel.room
+        a.window.papercuts.screen.width = std.num.max(a.window.panel.room, 320.0)
         a.window.bridge.sized(a.window.panel.room)
         a.window.show_bench()
         // Also T3 Code's, for the pages in a chat and for the canvases.
@@ -469,6 +473,7 @@ impl shell.App<Win, Msg> for Mac {
             .HomeChat { what } => a.on_home_chat(what, mut cmds)
             .Work { what } => a.on_work(what, mut cmds)
             .Memory { what } => a.on_memory(what, mut cmds)
+            .PaperCuts { what } => a.on_papercuts(what, mut cmds)
             .TryIt { act } => a.on_tryit(act)
             .Command { what } => a.on_command(what, mut cmds)
             .Voice { what } => a.on_voice(what, mut cmds)
@@ -523,6 +528,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.home_takes(it)
                 a.window.command_takes(it)
                 a.window.memory_takes(it)
+                a.window.papercuts_takes(it)
                 a.work_came(it, mut cmds)
                 a.bridge_reads(it, mut cmds)
                 a.cards_came(it, mut cmds)
@@ -619,6 +625,7 @@ impl shell.App<Win, Msg> for Mac {
         a.heed_home(msg, on, mut cmds)
         a.heed_work(msg, mut cmds)
         a.heed_memory(mut cmds)
+        a.heed_papercuts(mut cmds)
         a.window.heed_bridge()
         // Before the missions, which it may tell to open another.
         a.window.heed_yard()
@@ -740,6 +747,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.shows_home_graph() && a.window.home.graph.measured(scene, now_ns) { moved = true }
         if a.window.work.screen.measured(scene, now_ns) { moved = true }
         if a.window.memory.screen.measured(scene) { moved = true }
+        if a.window.papercuts.screen.measured(scene, now_ns) { moved = true }
         if a.window.workshop.screen.measured(scene) { moved = true }
         if a.window.bridge.measured(scene) { moved = true }
         if a.window.has_yard() && a.window.yard.measured(scene) { moved = true }

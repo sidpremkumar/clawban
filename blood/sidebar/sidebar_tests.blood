@@ -146,10 +146,10 @@ test "a section goes only before another section" {
 
 test "boards stand in their groups, and one whose section is gone in none" {
     let r = rig(page())
-    assert r.names() == "[home] [pulls] [workshop] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
+    assert r.names() == "[home] [pulls] [workshop] [papercuts] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
     let _ = r.p.sections.remove(0)?
     r.news()
-    assert r.names() == "[home] [pulls] [workshop] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
+    assert r.names() == "[home] [pulls] [workshop] [papercuts] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
 }
 
 test "a review board stands among the projects" {
@@ -169,10 +169,13 @@ test "a click on a board shows it, and it is marked" {
 
 test "the three places are at the top, each with its own count, and a project is added right below the others" {
     let r = rig(page())
-    for (key, on) in [("pulls", On.Pulls), ("workshop", On.Workshop)] {
+    for (key, on) in [("pulls", On.Pulls), ("workshop", On.Workshop), ("papercuts", On.PaperCuts)] {
         r.click(r.a.s.press_id(key))
         assert r.outs() == [Out.Show(on)]
     }
+    r.p.open_paper_cuts = 4
+    r.news()
+    assert r.says().contains("Paper Cuts, 4 open paper cuts to triage, button") && !r.has(r.a.s.row_id("papercuts").child("face").child("badge"))
     r.click(r.a.s.press_id("add"))
     assert r.outs() == [Out.NewBoard]
     assert !r.has(r.a.s.press_id("work")) && r.says().contains("Reviews, button") && r.says().contains("Workshop, button") && !r.says().contains("Graph, button")
@@ -648,8 +651,8 @@ test "everything in the sidebar is reached with Tab, and has a name" {
         count += 1
         assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")
     }
-    // Back, Forward and New, the services and the settings, Home, Reviews, Workshop, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
-    assert count == 23 && stops.contains(r.a.s.edge_id())
+    // Back, Forward and New, the services and the settings, Home, Reviews, Workshop, Paper Cuts, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
+    assert count == 24 && stops.contains(r.a.s.edge_id())
 }
 
 // Services and history.
@@ -735,9 +738,11 @@ test "open missions nest under their board in the sidebar, click to open workben
     let p = page()
     let m1 = id<base.of.Mission>(41)
     let m2 = id<base.of.Mission>(42)
+    let m3 = id<base.of.Mission>(44)
     p.boards[0].missions = [
         data.BoardMission { id: m1, title: "Auth migration", phase: .Build, cards: 4, done: 2, stages: 4, merged: 2, working: true }
         data.BoardMission { id: m2, title: "API redesign", phase: .Planning, needs_user: true }
+        data.BoardMission { id: m3, title: "Cache sweep", phase: .Checks, stages: 2, merged: 2, is_fixing: true }
     ]
     // Completed boards never show nested missions.
     p.boards[4].missions = [data.BoardMission { id: id<base.of.Mission>(43), title: "Old mission", phase: .Build }]
@@ -745,6 +750,7 @@ test "open missions nest under their board in the sidebar, click to open workben
     let spoken = r.says()
     assert spoken.contains("Mission Auth migration, Build, 2 of 4 stages merged, working")
     assert spoken.contains("Mission API redesign, Plan, waiting for you")
+    assert spoken.contains("Mission Cache sweep, Fixing, 2 of 2 stages merged, working")
     assert !spoken.contains("Old mission")
     // Clicking a nested mission opens its Shipping Yard workbench.
     r.click(r.a.s.mission_id(m1))

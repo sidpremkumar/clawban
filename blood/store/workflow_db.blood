@@ -33,6 +33,7 @@ pub struct DueEntry {
     pub msg_id: i64
     pub run_id: str
     pub epoch: u64
+    pub shard_key: str = ""
 }
 
 impl std.Ord for DueEntry {
@@ -93,6 +94,7 @@ impl std.Ord for DueEntry {
     msg_id: i64
     run_id: str
     epoch: u64
+    @std.Json(omit_empty: true) shard_key: Option<str> = .None
 }
 
 @derive(std.Json, Copy, Eq) priv struct StoredMetaRow {
@@ -112,17 +114,23 @@ impl std.Ord for DueEntry {
     @std.Json(omit_empty: true) updated_at_ms: Option<i64> = .None
 }
 
-/// In-memory index of live `wf:` quota usage, startup-loaded ready-heap, and terminal rows.
+/// In-memory index of live `wf:` quota usage, startup-loaded per-shard ready-heaps, and terminal rows.
 /// Stays completely empty (0 rows, 0 bytes) on Legacy boards so 5,000-card memory stays untouched.
 pub struct WorkflowIndex {
     live_sizes: Map<str, u64> = Map.new()
     live_bytes: u64 = 0u64
     live_rows: u64 = 0u64
-    ready_heap: std.BinaryHeap<DueEntry> = std.BinaryHeap.new()
+    /// Per-shard min-heaps of due workflow messages (`shard_key -> BinaryHeap<DueEntry>`).
+    /// Key `""` holds only legacy `wf:due:` rows whose shard could not be resolved.
+    ready_heaps: Map<str, std.BinaryHeap<DueEntry>> = Map.new()
     live_due: Map<str, DueEntry> = Map.new()
+    msg_shards: Map<i64, str> = Map.new()
+    key_to_msg: Map<str, i64> = Map.new()
+    msg_to_keys: Map<i64, Vec<str>> = Map.new()
     terminal_rows: Map<str, i64> = Map.new()
     meta: data.WorkflowMetaDto = data.WorkflowMetaDto {}
     startup_loads: u64 = 0u64
+    msg_reads: u64 = 0u64
     loaded: bool = false
 }
 
@@ -132,8 +140,11 @@ pub fn WorkflowIndex.reset(mut idx: WorkflowIndex) {
     idx.live_sizes = Map.new()
     idx.live_bytes = 0u64
     idx.live_rows = 0u64
-    idx.ready_heap = std.BinaryHeap.new()
+    idx.ready_heaps = Map.new()
     idx.live_due = Map.new()
+    idx.msg_shards = Map.new()
+    idx.key_to_msg = Map.new()
+    idx.msg_to_keys = Map.new()
     idx.terminal_rows = Map.new()
     idx.meta = data.WorkflowMetaDto {}
     idx.loaded = false
@@ -154,10 +165,11 @@ pub fn WorkflowIndex.quota(idx: WorkflowIndex) -> data.WorkflowQuotaDto {
 
 pub fn WorkflowIndex.meta(idx: WorkflowIndex) -> data.WorkflowMetaDto { idx.meta }
 pub fn WorkflowIndex.startup_loads(idx: WorkflowIndex) -> u64 { idx.startup_loads }
+pub fn WorkflowIndex.msg_reads(idx: WorkflowIndex) -> u64 { idx.msg_reads }
 pub fn WorkflowIndex.ready_count(idx: WorkflowIndex) -> u64 { idx.live_due.len() }
 pub fn WorkflowIndex.has_any(idx: WorkflowIndex) -> bool { idx.live_rows > 0u64 }
 
-/// One-time startup load of all `wf:` rows into `live_sizes`, `meta`, `ready_heap`, and `terminal_rows`.
+/// One-time startup load of all `wf:` rows into `live_sizes`, `meta`, per-shard `ready_heaps`, and `terminal_rows`.
 /// When the file contains zero `wf:` keys (Legacy boards), does zero value reads.
 fn WorkflowIndex.load_from(mut idx: WorkflowIndex, db: AppDb) needs { std.sys.Fs } fails { NoDb } {
     idx.reset()
@@ -173,11 +185,92 @@ fn WorkflowIndex.load_from(mut idx: WorkflowIndex, db: AppDb) needs { std.sys.Fs
         idx.live_bytes += sz
         idx.live_rows += 1u64
         let text = std.text.from_utf8_lossy(bytes)
-        idx.index_value(key, text)
+        let _ = idx.index_value(key, text)
+    }
+    idx.reconcile_due_shards()
+    idx.reconcile_key_terminals()
+}
+
+priv fn WorkflowIndex.push_due_heap(mut idx: WorkflowIndex, entry: DueEntry) {
+    let sk = entry.shard_key.clone()
+    let heap: std.BinaryHeap<DueEntry> = idx.ready_heaps.remove(sk) ?? std.BinaryHeap.new()
+    heap.push(entry.clone())
+    idx.ready_heaps.insert(sk, heap)
+}
+
+priv fn WorkflowIndex.link_key_msg(mut idx: WorkflowIndex, key: str, msg_id: i64) {
+    if idx.key_to_msg.lookup(key) is .Some(old_mid) && old_mid != msg_id {
+        idx.unlink_key_msg(key)
+    }
+    idx.key_to_msg.insert(key.clone(), msg_id)
+    let list: Vec<str> = idx.msg_to_keys.remove(msg_id) ?? []
+    if !list.contains(key) { list.push(key.clone()) }
+    idx.msg_to_keys.insert(msg_id, list)
+}
+
+priv fn WorkflowIndex.unlink_key_msg(mut idx: WorkflowIndex, key: str) {
+    let .Some(mid) = idx.key_to_msg.remove(key) else { return }
+    if idx.msg_to_keys.remove(mid) is .Some(list) {
+        list.retain({ k => k != key })
+        if !list.is_empty() { idx.msg_to_keys.insert(mid, list) }
     }
 }
 
-priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: str) {
+priv fn WorkflowIndex.reconcile_msg_keys(mut idx: WorkflowIndex, msg_id: i64) {
+    let .Some(keys) = idx.msg_to_keys.lookup(msg_id) else { return }
+    let exit_key = "wf:exit:$msg_id"
+    let msg_key = "wf:msg:$msg_id"
+    let term_ts: Option<i64> = if idx.terminal_rows.lookup(exit_key) is .Some(ts) {
+        .Some(ts)
+    } else if idx.terminal_rows.lookup(msg_key) is .Some(ts) {
+        .Some(ts)
+    } else if !idx.live_sizes.contains_str(msg_key) && !idx.live_sizes.contains_str(exit_key) {
+        // Orphaned wf:key: whose request and exit rows are already gone.
+        .Some(0i64)
+    } else {
+        .None
+    }
+    for k in keys {
+        if term_ts is .Some(ts) {
+            idx.terminal_rows.insert(k.clone(), ts)
+        } else {
+            let _ = idx.terminal_rows.remove(k)
+        }
+    }
+}
+
+priv fn WorkflowIndex.reconcile_key_terminals(mut idx: WorkflowIndex) {
+    let mids: Vec<i64> = [mid for mid in idx.msg_to_keys.keys()]
+    for mid in mids { idx.reconcile_msg_keys(mid) }
+}
+
+priv fn WorkflowIndex.reconcile_due_shards(mut idx: WorkflowIndex) {
+    let .Some(unknown_heap) = idx.ready_heaps.remove("") else { return }
+    let still_unknown: std.BinaryHeap<DueEntry> = std.BinaryHeap.new()
+    while unknown_heap.pop() is .Some(entry) {
+        let is_current = idx.live_due.get_view(entry.key) is .Some(live)
+            && live.when_ms == entry.when_ms
+            && live.seq == entry.seq
+            && live.shard_key.is_empty()
+        if !is_current { continue }
+        if idx.msg_shards.lookup(entry.msg_id) is .Some(sk) && !sk.is_empty() {
+            let moved = DueEntry { shard_key: sk, ..entry }
+            idx.live_due.insert(moved.key.clone(), moved.clone())
+            idx.push_due_heap(moved)
+        } else {
+            still_unknown.push(entry)
+        }
+    }
+    if !still_unknown.is_empty() { idx.ready_heaps.insert("", still_unknown) }
+}
+
+priv fn parse_wf_id_suffix(key: str, prefix: str) -> Option<i64> {
+    if !key.starts_with(prefix) { return .None }
+    let raw = key[prefix.len()..].clone()
+    try { .Some(std.num.parse_i64(raw)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: str) -> Option<i64> {
     if key == redact.WF_META_KEY {
         if (try std.json.decode<StoredMetaRow>(json_text)) is .Ok(m) {
             idx.meta = data.WorkflowMetaDto {
@@ -188,10 +281,14 @@ priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: s
                 version: m.version
             }
         }
-        return
+        return .None
     }
     if key.starts_with("wf:due:") {
         if (try std.json.decode<StoredDueRow>(json_text)) is .Ok(due) {
+            let sk: str = match due.shard_key {
+                .Some(s) => s
+                .None => idx.msg_shards.lookup(due.msg_id) ?? ""
+            }
             let entry = DueEntry {
                 when_ms: due.when_ms
                 seq: due.seq
@@ -199,17 +296,39 @@ priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: s
                 msg_id: due.msg_id
                 run_id: due.run_id
                 epoch: due.epoch
+                shard_key: sk
             }
-            idx.live_due.insert(key.clone(), entry.clone())
-            idx.ready_heap.push(entry)
+            idx.push_due(entry)
         }
-        return
+        return .None
+    }
+    if key.starts_with("wf:key:") {
+        if (try std.json.decode<StoredKeyRow>(json_text)) is .Ok(krow) {
+            idx.link_key_msg(key, krow.msg_id)
+            return .Some(krow.msg_id)
+        }
+        return .None
     }
     if key.starts_with("wf:exit:") {
         if (try std.json.decode<StoredExitRow>(json_text)) is .Ok(ex) {
             idx.terminal_rows.insert(key.clone(), ex.recorded_at_ms)
+            return .Some(ex.request_id)
         }
-        return
+        return .None
+    }
+    if key.starts_with("wf:msg:") {
+        if (try std.json.decode<StoredMsgRow>(json_text)) is .Ok(row) {
+            let sk = blood_cluster_core.ShardId { group: row.shard_group.clone(), id: row.shard_id }.to_key()
+            idx.msg_shards.insert(row.id, sk)
+            if row.processed {
+                let ts = row.terminal_at_ms ?? row.last_read_ms ?? row.deliver_at_ms ?? 0i64
+                idx.terminal_rows.insert(key.clone(), ts)
+            } else {
+                let _ = idx.terminal_rows.remove(key)
+            }
+            return .Some(row.id)
+        }
+        return .None
     }
     if (try std.json.decode<StoredTerminalProbe>(json_text)) is .Ok(probe) {
         let is_term: bool = (probe.processed ?? false)
@@ -224,6 +343,7 @@ priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: s
             let _ = idx.terminal_rows.remove(key)
         }
     }
+    .None
 }
 
 /// Validates per-delta (<=64 KiB / <=64 ops counting deletes), <=256B key, and live (4 MiB / 4,096 rows;
@@ -279,6 +399,8 @@ pub fn WorkflowIndex.validate_batch(idx: WorkflowIndex, batch: redact.CleanWorkf
 
 /// Applies an already-committed `CleanWorkflowBatch` to the in-memory `WorkflowIndex`.
 fn WorkflowIndex.apply_committed(mut idx: WorkflowIndex, batch: redact.CleanWorkflowBatch) {
+    let touched_msgs: Set<i64> = Set.new()
+    let saw_unknown_due: bool = false
     for rec in batch.records() {
         let key = rec.key()
         if idx.live_sizes.remove(key) is .Some(old_sz) {
@@ -288,34 +410,60 @@ fn WorkflowIndex.apply_committed(mut idx: WorkflowIndex, batch: redact.CleanWork
         if rec.is_delete() {
             let _ = idx.live_due.remove(key)
             let _ = idx.terminal_rows.remove(key)
+            if key.starts_with("wf:key:") {
+                idx.unlink_key_msg(key)
+            } else if key.starts_with("wf:msg:") {
+                if parse_wf_id_suffix(key, "wf:msg:") is .Some(mid) {
+                    let _ = idx.msg_shards.remove(mid)
+                    let _ = touched_msgs.insert(mid)
+                }
+            } else if key.starts_with("wf:exit:") {
+                if parse_wf_id_suffix(key, "wf:exit:") is .Some(mid) {
+                    let _ = touched_msgs.insert(mid)
+                }
+            }
         } else {
             let sz = rec.physical_bytes()
             idx.live_sizes.insert(key.clone(), sz)
             idx.live_bytes += sz
             idx.live_rows += 1u64
             if rec.json_str() is .Some(text) {
-                idx.index_value(key, text)
+                if idx.index_value(key, text) is .Some(mid) {
+                    let _ = touched_msgs.insert(mid)
+                }
+                if key.starts_with("wf:due:") && idx.ready_heaps.contains_str("") {
+                    saw_unknown_due = true
+                }
             }
         }
     }
+    if saw_unknown_due { idx.reconcile_due_shards() }
+    for mid in touched_msgs.items_view() { idx.reconcile_msg_keys(mid) }
 }
 
 /// Plans one bounded pruning turn (<= 64 ops and <= 64 KiB) for terminal rows older than 14 days
-/// or exceeding the 10,000 terminal-row ceiling, oldest first.
+/// or exceeding the 10,000 terminal-row ceiling, oldest first (deleting `wf:key:` before/with its exit/msg on ties).
 pub fn WorkflowIndex.plan_prune(idx: WorkflowIndex, now_ms: i64, max_ops: u64 = WF_PRUNE_MAX_OPS, max_bytes: u64 = WF_PRUNE_MAX_BYTES) -> redact.CleanWorkflowBatch {
     let op_limit = std.num.min(max_ops, WF_PRUNE_MAX_OPS)
     let byte_limit = std.num.min(max_bytes, WF_PRUNE_MAX_BYTES)
-    let candidates: Vec<(i64, str)> = []
+    let candidates: Vec<(i64, u8, str)> = []
     for (k, ts) in idx.terminal_rows.entries() {
-        candidates.push((ts, k.clone()))
+        let prio: u8 = if k.starts_with("wf:key:") { 0u8 } else { 1u8 }
+        candidates.push((ts, prio, k.clone()))
     }
-    candidates.sort_by({ a, b => match a.0.cmp(b.0) { .Equal => a.1.cmp(b.1), other => other } })
+    candidates.sort_by({ a, b => match a.0.cmp(b.0) {
+        .Equal => match a.1.cmp(b.1) {
+            .Equal => a.2.cmp(b.2)
+            other => other
+        }
+        other => other
+    } })
     let total = candidates.len()
     let excess: u64 = if total > WF_PRUNE_MAX_TERMINAL_ROWS { total - WF_PRUNE_MAX_TERMINAL_ROWS } else { 0u64 }
     let cutoff_ms = now_ms - WF_PRUNE_AGE_MS
     let batch = redact.CleanWorkflowBatch.reserved_empty()
     let (ops, bytes): (u64, u64) = (0u64, 0u64)
-    for (ts, key) in candidates {
+    for (ts, _, key) in candidates {
         if ops >= op_limit { break }
         let eligible = ops < excess || ts <= cutoff_ms
         if !eligible { break }
@@ -329,22 +477,54 @@ pub fn WorkflowIndex.plan_prune(idx: WorkflowIndex, now_ms: i64, max_ops: u64 = 
     batch
 }
 
-/// Pops all live `DueEntry` items from the ready-heap with `when_ms <= now_ms` (zero DB scan).
-fn WorkflowIndex.pop_due_ready(mut idx: WorkflowIndex, now_ms: i64) -> Vec<DueEntry> {
-    let ready: Vec<DueEntry> = []
-    while idx.ready_heap.peek_cloned() is .Some(top) {
-        if top.when_ms > now_ms { break }
-        let _ = idx.ready_heap.pop()
-        if idx.live_due.get_view(top.key) is .Some(live) && live.when_ms == top.when_ms && live.seq == top.seq {
-            ready.push(top)
+/// Pops live `DueEntry` items with `when_ms <= now_ms` ONLY from heaps for `shard_keys` (plus legacy `""` if present).
+/// Zero heap ops and zero DB reads for non-matching shards. Does NOT mutate `live_due`.
+fn WorkflowIndex.pop_due_ready_for_shards(mut idx: WorkflowIndex, shard_keys: [str], now_ms: i64) -> Vec<DueEntry> {
+    let heap_keys: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for sk in shard_keys {
+        if seen.insert(sk.clone()) && idx.ready_heaps.contains_str(sk) {
+            heap_keys.push(sk.clone())
         }
     }
+    if idx.ready_heaps.contains_str("") && seen.insert("") {
+        heap_keys.push("")
+    }
+    let ready: Vec<DueEntry> = []
+    for hk in heap_keys {
+        let .Some(heap) = idx.ready_heaps.remove(hk) else { continue }
+        while heap.peek_cloned() is .Some(top) {
+            if top.when_ms > now_ms { break }
+            let _ = heap.pop()
+            if idx.live_due.get_view(top.key) is .Some(live)
+                && live.when_ms == top.when_ms
+                && live.seq == top.seq
+                && live.shard_key == top.shard_key
+            {
+                ready.push(top)
+            }
+        }
+        if !heap.is_empty() { idx.ready_heaps.insert(hk.clone(), heap) }
+    }
+    ready.sort_by({ a, b => match a.when_ms.cmp(b.when_ms) {
+        .Equal => match a.seq.cmp(b.seq) {
+            .Equal => a.key.cmp(b.key)
+            other => other
+        }
+        other => other
+    } })
     ready
+}
+
+fn WorkflowIndex.restore_due_entries(mut idx: WorkflowIndex, entries: [DueEntry]) {
+    for entry in entries {
+        idx.push_due_heap(entry)
+    }
 }
 
 fn WorkflowIndex.push_due(mut idx: WorkflowIndex, entry: DueEntry) {
     idx.live_due.insert(entry.key.clone(), entry.clone())
-    idx.ready_heap.push(entry.clone())
+    idx.push_due_heap(entry)
 }
 
 // ============================================================================
@@ -354,16 +534,29 @@ fn WorkflowIndex.push_due(mut idx: WorkflowIndex, entry: DueEntry) {
 pub fn Held.wf_quota(h: Held) -> data.WorkflowQuotaDto { h.wf.quota() }
 pub fn Held.wf_meta(h: Held) -> data.WorkflowMetaDto { h.wf.meta() }
 pub fn Held.wf_startup_loads(h: Held) -> u64 { h.wf.startup_loads() }
+pub fn Held.wf_msg_reads(h: Held) -> u64 { h.wf.msg_reads() }
 pub fn Held.wf_ready_count(h: Held) -> u64 { h.wf.ready_count() }
 pub fn Held.wf_has_any(h: Held) -> bool { h.wf.has_any() }
 pub fn Held.wf_plan_prune(h: Held, now_ms: i64, max_ops: u64 = WF_PRUNE_MAX_OPS, max_bytes: u64 = WF_PRUNE_MAX_BYTES) -> redact.CleanWorkflowBatch {
     h.wf.plan_prune(now_ms, max_ops, max_bytes)
 }
 
+/// Refuses workflow reads whenever the underlying BloodDB handle is frozen, doubtful, or closed,
+/// eliminating silent empty reads after `ReconciledNew` freeze faults.
+priv fn Held.check_wf_readable(h: Held) fails { NoDb } {
+    if h.db.is_frozen || h.db.is_doubtful {
+        fail .Frozen { name: h.db.name.clone(), why: "workflow read refused while database is frozen pending recovery" }
+    }
+    if !h.db.is_open() {
+        fail .Broken { name: h.db.name.clone(), code: "ERR_CLOSED" }
+    }
+}
+
 /// Package-internal read of a `wf:` key from `AppDb` (only valid `wf:` keys).
+/// Fails explicitly if the DB is frozen, doubtful, or closed.
 fn Held.wf_get_raw(h: Held, key: str) -> Option<str> needs { std.sys.Fs } fails { NoDb } {
     if !redact.is_valid_wf_key(key) { fail .Reserved { key: key.clone() } }
-    if !h.db.is_open() { return .None }
+    h.check_wf_readable()?
     h.db.get(key)?.map({ move bytes => std.text.from_utf8_lossy(bytes) })
 }
 
@@ -373,31 +566,30 @@ pub fn Held.wf_inspect(h: Held, key: str) -> Option<str> needs { std.sys.Fs } fa
 }
 
 /// Lists live `wf:` keys under `prefix` (must start with `wf:`).
+/// Fails explicitly if the DB is frozen, doubtful, or closed.
 pub fn Held.wf_keys(h: Held, prefix: str = WF_PREFIX) -> Vec<str> needs { std.sys.Fs } fails { NotSaved } {
     if !is_wf_key(prefix) { fail .Reserved { key: prefix.clone() } }
-    if !h.db.is_open() { return [] }
+    h.check_wf_readable() catch { e => fail no_db(e) }
     h.db.keys(prefix) catch { e => fail no_db(e) }
 }
 
-/// Builds a reserved cleanup batch that cancels open `wf:run:` rows and removes pending `wf:due:` rows
-/// for `board_id` while retaining all `wf:exit:` and `wf:proof:` receipts intact.
-pub fn Held.wf_plan_board_rollback(
+priv fn Held.collect_board_rollback_records(
     h: Held
     board_id: base.Id<base.of.Board>
     next_epoch: u64
     at_ms: i64
     redactor: keys.Redactor
-) -> redact.CleanWorkflowBatch needs { std.sys.Fs } fails { NotSaved } {
-    let batch = redact.CleanWorkflowBatch.reserved_empty()
-    if !h.db.is_open() { return batch }
+) -> Vec<redact.CleanWorkflowRecord> needs { std.sys.Fs } fails { NotSaved } {
+    h.check_wf_readable() catch { e => fail no_db(e) }
     let bid = board_id.text()
-    let canceled_runs: Set<str> = Set.new()
+    let board_runs: Set<str> = Set.new()
+    let run_cancels: Vec<redact.CleanWorkflowRecord> = []
     let run_keys = h.wf_keys("wf:run:")?
     for key in run_keys {
         let .Some(text) = h.wf_inspect(key)? else { continue }
         let .Ok(doc) = try std.json.decode<redact.CleanRunDoc>(text) else { continue }
         if doc.board_id != bid { continue }
-        let _ = canceled_runs.insert(doc.run_id.clone())
+        let _ = board_runs.insert(doc.run_id.clone())
         if redact.is_terminal_status(doc.status) { continue }
         if redact.clean_wf_cancel_run(key, redact.RawWorkflowRun {
             run_id: doc.run_id
@@ -410,8 +602,9 @@ pub fn Held.wf_plan_board_rollback(
             due_at_ms: .None
             terminal_at_ms: .Some(at_ms)
             reserved: true
-        }, redactor) is .Some(rec) { batch.push(rec) }
+        }, redactor) is .Some(rec) { run_cancels.push(rec) }
     }
+    let gate_cancels: Vec<redact.CleanWorkflowRecord> = []
     let gate_keys = h.wf_keys("wf:gate:")?
     for key in gate_keys {
         let .Some(text) = h.wf_inspect(key)? else { continue }
@@ -434,18 +627,139 @@ pub fn Held.wf_plan_board_rollback(
             successor_id: doc.successor_id
             resolved_change_id: doc.resolved_change_id
             reserved: true
-        }, redactor) is .Some(rec) { batch.push(rec) }
+        }, redactor) is .Some(rec) { gate_cancels.push(rec) }
     }
+    let ordered: Vec<redact.CleanWorkflowRecord> = []
     let due_keys = h.wf_keys("wf:due:")?
     for key in due_keys {
         let .Some(text) = h.wf_inspect(key)? else { continue }
         let .Ok(due) = try std.json.decode<StoredDueRow>(text) else { continue }
-        if canceled_runs.contains_str(due.run_id) || due.run_id.contains(bid) {
-            if redact.clean_wf_delete(key) is .Some(del) { batch.push(del) }
+        if board_runs.contains_str(due.run_id) || due.run_id.contains(bid) {
+            if redact.clean_wf_delete(key) is .Some(del) { ordered.push(del) }
         }
     }
-    if redact.clean_wf_rollback_op(bid, next_epoch, at_ms, redactor) is .Some(rec) { batch.push(rec) }
-    batch
+    for rec in run_cancels { ordered.push(rec.clone()) }
+    for rec in gate_cancels { ordered.push(rec.clone()) }
+    ordered
+}
+
+priv fn pack_rollback_chunks(
+    records: Vec<redact.CleanWorkflowRecord>
+    rollback_op: Option<redact.CleanWorkflowRecord>
+    max_ops: u64
+    max_bytes: u64
+    reserve_tail_ops: u64
+    reserve_tail_bytes: u64
+) -> Vec<redact.CleanWorkflowBatch> {
+    let op_cap = std.num.max<u64>(1u64, std.num.min(max_ops, WF_MAX_DELTA_OPS))
+    let byte_cap = std.num.max<u64>(1024u64, std.num.min(max_bytes, WF_MAX_DELTA_BYTES))
+    let tail_ops = std.num.min(reserve_tail_ops, op_cap.saturating_sub(1u64))
+    let tail_bytes = std.num.min(reserve_tail_bytes, byte_cap.saturating_sub(1024u64))
+    let chunks: Vec<redact.CleanWorkflowBatch> = []
+    let cur = redact.CleanWorkflowBatch.reserved_empty()
+    let cur_bytes: u64 = 0u64
+    for rec in records {
+        let cost = rec.physical_bytes()
+        if !cur.is_empty() && (cur.len() >= op_cap || cur_bytes + cost > byte_cap) {
+            chunks.push(cur)
+            cur = redact.CleanWorkflowBatch.reserved_empty()
+            cur_bytes = 0u64
+        }
+        cur.push(rec)
+        cur_bytes += cost
+    }
+    let final_op_cap = std.num.max<u64>(1u64, op_cap.saturating_sub(tail_ops))
+    let final_byte_cap = std.num.max<u64>(1024u64, byte_cap.saturating_sub(tail_bytes))
+    if rollback_op is .Some(op_rec) {
+        let op_cost = op_rec.physical_bytes()
+        if !cur.is_empty() && (cur.len() + 1u64 > final_op_cap || cur_bytes + op_cost > final_byte_cap) {
+            chunks.push(cur)
+            cur = redact.CleanWorkflowBatch.reserved_empty()
+            cur_bytes = 0u64
+        }
+        cur.push(op_rec)
+        cur_bytes += op_cost
+    } else if !cur.is_empty() && (cur.len() > final_op_cap || cur_bytes > final_byte_cap) {
+        chunks.push(cur)
+        cur = redact.CleanWorkflowBatch.reserved_empty()
+    }
+    if !cur.is_empty() || chunks.is_empty() {
+        chunks.push(cur)
+    }
+    chunks
+}
+
+/// Plans all reserved rollback batches for `board_id` such that EVERY batch obeys
+/// `<= WF_MAX_DELTA_OPS` (64) and `<= WF_MAX_DELTA_BYTES` (64 KiB), placing the rollback
+/// audit op in the final batch with optional headroom (`reserve_tail_ops` / `reserve_tail_bytes`)
+/// for caller-appended `wf:meta` / kill-switch records. Retains all `wf:exit:` and `wf:proof:` receipts.
+pub fn Held.wf_plan_board_rollback_chunks(
+    h: Held
+    board_id: base.Id<base.of.Board>
+    next_epoch: u64
+    at_ms: i64
+    redactor: keys.Redactor
+    reserve_tail_ops: u64 = 0u64
+    reserve_tail_bytes: u64 = 0u64
+) -> Vec<redact.CleanWorkflowBatch> needs { std.sys.Fs } fails { NotSaved } {
+    let records = h.collect_board_rollback_records(board_id, next_epoch, at_ms, redactor)?
+    let rollback_op = redact.clean_wf_rollback_op(board_id.text(), next_epoch, at_ms, redactor)
+    pack_rollback_chunks(records, rollback_op, WF_MAX_DELTA_OPS, WF_MAX_DELTA_BYTES, reserve_tail_ops, reserve_tail_bytes)
+}
+
+/// Commits all chunked rollback batches for `board_id` until drained, placing `final_boards` and
+/// `final_extra` (such as `wf:meta` rotation) atomically into the final chunk.
+pub fn Held.wf_commit_board_rollback(
+    mut h: Held
+    board_id: base.Id<base.of.Board>
+    next_epoch: u64
+    at_ms: i64
+    redactor: keys.Redactor
+    final_boards: Option<json.Kept<data.Workspace>> = .None
+    final_extra: redact.CleanWorkflowBatch = redact.CleanWorkflowBatch.reserved_empty()
+) -> SaveOutcome needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    if final_extra.len() >= WF_MAX_DELTA_OPS || final_extra.physical_bytes() >= WF_MAX_DELTA_BYTES {
+        fail .WorkflowLimit { why: "final rollback extra batch exceeds delta limit" }
+    }
+    let chunks = h.wf_plan_board_rollback_chunks(
+        board_id
+        next_epoch
+        at_ms
+        redactor
+        final_extra.len()
+        final_extra.physical_bytes()
+    )?
+    let total = chunks.len()
+    for i in 0u64..total {
+        let is_last = i + 1u64 == total
+        let batch = chunks[i].clone()
+        if is_last {
+            for rec in final_extra.records() { batch.push(rec) }
+            return h.save_with_workflows(final_boards, batch)?
+        }
+        let outcome = h.save_with_workflows(.None, batch)?
+        if outcome is .ReconciledNew(e) { return .ReconciledNew(e) }
+    }
+    .Installed
+}
+
+/// Builds a single reserved cleanup batch (leaving 2 ops / 1 KiB headroom for `wf:meta` + kill-switch)
+/// that cancels open `wf:run:`/`wf:gate:` rows and removes pending `wf:due:` rows for `board_id` while
+/// retaining all `wf:exit:` and `wf:proof:` receipts intact.
+/// Fails explicitly with `NotSaved.WorkflowLimit` if the board requires more than one bounded batch;
+/// callers handling large boards must use `wf_plan_board_rollback_chunks` or `wf_commit_board_rollback`.
+pub fn Held.wf_plan_board_rollback(
+    h: Held
+    board_id: base.Id<base.of.Board>
+    next_epoch: u64
+    at_ms: i64
+    redactor: keys.Redactor
+) -> redact.CleanWorkflowBatch needs { std.sys.Fs } fails { NotSaved } {
+    let chunks = h.wf_plan_board_rollback_chunks(board_id, next_epoch, at_ms, redactor, 2u64, 1024u64)?
+    if chunks.len() > 1u64 {
+        fail .WorkflowLimit { why: "board rollback requires ${chunks.len()} chunks; use wf_plan_board_rollback_chunks or wf_commit_board_rollback" }
+    }
+    if chunks.is_empty() { redact.CleanWorkflowBatch.reserved_empty() } else { chunks[0].clone() }
 }
 
 // ============================================================================
@@ -559,7 +873,7 @@ pub layer BloodDbMessageStorageLayer(
                 if key_rec_opt is .Some(krec) {
                     batch.push(krec)
                 }
-                batch.push(redact.clean_wf_due(when_ms, seq, msg.id, msg.entity_id, epoch, redactor))
+                batch.push(redact.clean_wf_due(when_ms, seq, msg.id, msg.entity_id, epoch, redactor, .Some(msg.shard_id.to_key())))
                 let restored_ms = h.wf.meta.restored_at.map({ move m => m.ms })
                 batch.push(redact.clean_wf_meta(h.wf.meta.version, epoch, seq + 1u64, h.wf.meta.restored_from_backup, restored_ms))
                 commit_wf_batch(mut h, batch)?
@@ -630,27 +944,42 @@ pub layer BloodDbMessageStorageLayer(
     ) -> Vec<blood_cluster_core.PersistedMessage> fails { blood_cluster_core.StorageError } {
         if shard_ids.is_empty() { return [] }
         let shard_set: Set<str> = Set.new()
-        for sid in shard_ids { let _ = shard_set.insert(sid.to_key()) }
+        let shard_keys: Vec<str> = []
+        for sid in shard_ids {
+            let sk = sid.to_key()
+            if shard_set.insert(sk.clone()) { shard_keys.push(sk) }
+        }
         let max_n: u64 = if limit <= 0i32 { WF_MAX_DELTA_OPS } else { std.num.min(limit.to_u64(), WF_MAX_DELTA_OPS) }
         let res: Result<Vec<blood_cluster_core.PersistedMessage>, blood_cluster_core.StorageError> = Shared.with_mutex(held) { mut h =>
+            let loads_before = h.wf.startup_loads
+            // Pop due entries ONLY from matching shard heaps (zero DB reads or heap ops for other shards).
+            let ready = h.wf.pop_due_ready_for_shards(shard_keys, now_ms)
             try {
-                // Pop due entries from the startup-loaded ready-heap (zero BloodDB prefix scans).
-                let ready = h.wf.pop_due_ready(now_ms)
                 let out: Vec<blood_cluster_core.PersistedMessage> = []
-                let put_back: Vec<DueEntry> = []
+                let next_live: Vec<DueEntry> = []
+                let drop_keys: Vec<str> = []
                 let batch = redact.CleanWorkflowBatch.reserved_empty()
+                let batch_bytes: u64 = 0u64
+                let hit_limit: bool = false
                 for entry in ready {
-                    if out.len() >= max_n {
-                        put_back.push(entry.clone())
+                    if hit_limit || out.len() >= max_n || batch.len() >= WF_MAX_DELTA_OPS {
+                        next_live.push(entry.clone())
                         continue
                     }
+                    h.wf.msg_reads += 1u64
                     let raw_opt = h.wf_get_raw("wf:msg:${entry.msg_id}") catch { e => fail to_storage_err(no_db(e)) }
-                    let .Some(raw_text) = raw_opt else { continue }
+                    let .Some(raw_text) = raw_opt else {
+                        drop_keys.push(entry.key.clone())
+                        continue
+                    }
                     let row = decode_msg_row(raw_text)?
-                    if row.processed { continue }
-                    let shard = blood_cluster_core.ShardId { group: row.shard_group.clone(), id: row.shard_id }
-                    if !shard_set.contains(shard.to_key()) {
-                        put_back.push(entry.clone())
+                    if row.processed {
+                        drop_keys.push(entry.key.clone())
+                        continue
+                    }
+                    let shard_key = blood_cluster_core.ShardId { group: row.shard_group.clone(), id: row.shard_id }.to_key()
+                    if !shard_set.contains(shard_key) {
+                        next_live.push(DueEntry { shard_key, ..entry.clone() })
                         continue
                     }
                     let due_ok = match row.deliver_at_ms { .Some(t) => t <= now_ms, .None => true }
@@ -663,11 +992,11 @@ pub layer BloodDbMessageStorageLayer(
                             .Some(lr) => lr + blood_cluster_core.LEASE_TIMEOUT_MS
                             .None => row.deliver_at_ms ?? now_ms
                         }
-                        put_back.push(DueEntry { when_ms: next_wake, ..entry.clone() })
+                        next_live.push(DueEntry { when_ms: next_wake, shard_key, ..entry.clone() })
                         continue
                     }
-                    out.push(stored_to_persisted(row))
-                    batch.push(redact.clean_wf_msg(redact.RawWorkflowMsg {
+                    let persisted = stored_to_persisted(row)
+                    let lease_rec = redact.clean_wf_msg(redact.RawWorkflowMsg {
                         id: row.id
                         request_id: row.request_id
                         shard_group: row.shard_group
@@ -689,16 +1018,38 @@ pub layer BloodDbMessageStorageLayer(
                         last_reply_id: row.last_reply_id
                         epoch: row.epoch
                         reserved: true
-                    }, redactor))
-                    // Re-schedule in ready-heap for lease expiry so abandoned leases can be reclaimed without a DB scan.
-                    put_back.push(DueEntry { when_ms: now_ms + blood_cluster_core.LEASE_TIMEOUT_MS, ..entry.clone() })
+                    }, redactor)
+                    let rec_bytes = lease_rec.physical_bytes()
+                    if batch_bytes + rec_bytes > WF_MAX_DELTA_BYTES {
+                        if batch.is_empty() {
+                            fail blood_cluster_core.StorageError.QuotaExceeded {
+                                message: "workflow message lease exceeds $WF_MAX_DELTA_BYTES bytes ($rec_bytes)"
+                            }
+                        }
+                        hit_limit = true
+                        next_live.push(DueEntry { shard_key, ..entry.clone() })
+                        continue
+                    }
+                    batch.push(lease_rec)
+                    batch_bytes += rec_bytes
+                    out.push(persisted)
+                    // Re-schedule in ready-heap for lease expiry AFTER commit succeeds.
+                    next_live.push(DueEntry { when_ms: now_ms + blood_cluster_core.LEASE_TIMEOUT_MS, shard_key, ..entry.clone() })
                 }
-                for back in put_back { h.wf.push_due(back) }
                 if !batch.is_empty() {
                     commit_wf_batch(mut h, batch)?
                 }
+                // Commit succeeded (or nothing to commit): now update in-memory ready-heaps and live_due.
+                for dk in drop_keys { let _ = h.wf.live_due.remove(dk) }
+                for back in next_live { h.wf.push_due(back) }
                 .Ok(out)
-            } catch { e => .Err(e) }
+            } catch { e => {
+                // Never leave ready-heaps mutated when read/decode/commit failed.
+                if h.wf.startup_loads == loads_before {
+                    h.wf.restore_due_entries(ready)
+                }
+                .Err(e)
+            } }
         }
         match res {
             .Ok(v) => v
@@ -780,13 +1131,17 @@ pub layer BloodDbMessageStorageLayer(
             try {
                 let entries: Vec<DueEntry> = [e.clone() for e in h.wf.live_due.values()]
                 let batch = redact.CleanWorkflowBatch.reserved_empty()
+                let batch_bytes: u64 = 0u64
+                let pending_due: Vec<DueEntry> = []
                 for entry in entries {
+                    if !entry.shard_key.is_empty() && !shard_set.contains(entry.shard_key) { continue }
+                    h.wf.msg_reads += 1u64
                     let raw_opt = h.wf_get_raw("wf:msg:${entry.msg_id}") catch { e => fail to_storage_err(no_db(e)) }
                     let .Some(text) = raw_opt else { continue }
                     let row = decode_msg_row(text)?
-                    let shard = blood_cluster_core.ShardId { group: row.shard_group.clone(), id: row.shard_id }
-                    if row.processed || row.last_read_ms.is_none() || !shard_set.contains(shard.to_key()) { continue }
-                    batch.push(redact.clean_wf_msg(redact.RawWorkflowMsg {
+                    let shard_key = blood_cluster_core.ShardId { group: row.shard_group.clone(), id: row.shard_id }.to_key()
+                    if row.processed || row.last_read_ms.is_none() || !shard_set.contains(shard_key) { continue }
+                    let rec = redact.clean_wf_msg(redact.RawWorkflowMsg {
                         id: row.id
                         request_id: row.request_id
                         shard_group: row.shard_group
@@ -808,15 +1163,22 @@ pub layer BloodDbMessageStorageLayer(
                         last_reply_id: row.last_reply_id
                         epoch: row.epoch
                         reserved: true
-                    }, redactor))
-                    h.wf.push_due(DueEntry { when_ms: row.deliver_at_ms ?? 0i64, ..entry.clone() })
-                    if batch.len() >= WF_MAX_DELTA_OPS {
+                    }, redactor)
+                    let rec_bytes = rec.physical_bytes()
+                    if !batch.is_empty() && (batch.len() >= WF_MAX_DELTA_OPS || batch_bytes + rec_bytes > WF_MAX_DELTA_BYTES) {
                         commit_wf_batch(mut h, batch)?
+                        for d in pending_due { h.wf.push_due(d) }
                         batch = redact.CleanWorkflowBatch.reserved_empty()
+                        batch_bytes = 0u64
+                        pending_due = []
                     }
+                    batch.push(rec)
+                    batch_bytes += rec_bytes
+                    pending_due.push(DueEntry { when_ms: row.deliver_at_ms ?? 0i64, shard_key, ..entry.clone() })
                 }
                 if !batch.is_empty() {
                     commit_wf_batch(mut h, batch)?
+                    for d in pending_due { h.wf.push_due(d) }
                 }
                 .Ok(())
             } catch { e => .Err(e) }

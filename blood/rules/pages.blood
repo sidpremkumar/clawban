@@ -153,6 +153,7 @@ priv fn board_missions(boards: data.Workspace, board: data.Board, turns: Vec<(u6
             id: m.id, title: m.title.clone(), phase: m.phase, cards, done, stages: m.stages.len().to_u32(), merged
             needs_user: m.phase == .Proposed || !m.questions.is_empty() || m.amendments.any({ a => a.value.status == .Pending })
             working
+            is_fixing: m.has_hard_failed_check()
         })
     }
     out

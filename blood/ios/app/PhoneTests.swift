@@ -118,6 +118,37 @@ final class PhoneTests: XCTestCase {
         XCTAssertFalse(app.buttons["Back"].exists, "a swipe opens nothing")
     }
 
+    /// From the edge a finger goes back; on the board, where there is nothing to go back to, it moves the columns, and one of them ends at the edge.
+    func testAFingerFromTheEdgeGoesBackAndColumnsSettle() {
+        open()
+        place("Board").tap()
+        let first = card("Add review step to the ship flow")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let was = first.frame.minX
+        func drag(_ from: CGFloat, _ to: CGFloat) {
+            let at = { (x: CGFloat) in self.app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.7)) }
+            at(from).press(forDuration: 0.05, thenDragTo: at(to), withVelocity: .default, thenHoldForDuration: 0)
+        }
+        first.tap()
+        XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5))
+        drag(0.001, 0.6)
+        XCTAssertTrue(app.buttons["Back"].waitForNonExistence(timeout: 5), "the card went")
+        // Too short a way to get to the next column.
+        drag(0.6, 0.5)
+        sleep(1)
+        XCTAssertEqual(first.frame.minX, was, accuracy: 1)
+        drag(0.8, 0.2)
+        sleep(1)
+        XCTAssertEqual(card("Canvas links open in the wrong board").frame.minX, was, accuracy: 1)
+        // Left of the captain's chat is the Shipping Yard, and the same finger puts it away.
+        place("Captain").tap()
+        let chat = app.buttons["Board chat"]
+        drag(0.001, 0.6)
+        XCTAssertTrue(chat.waitForExistence(timeout: 5), "the yard came")
+        drag(0.001, 0.6)
+        XCTAssertTrue(chat.waitForNonExistence(timeout: 5), "the yard went")
+    }
+
     func testWordsAreTypedKeptAndSent() {
         open()
         place("Board").tap()
@@ -146,7 +177,7 @@ final class PhoneTests: XCTestCase {
     func testTheCaptainsChatScrollsAndHearsWhatIsWritten() {
         open()
         let first = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Where are we?'")).firstMatch
-        XCTAssertTrue(app.buttons["Open Chat"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Reviewed"].firstMatch.waitForExistence(timeout: 5))
         keep("captain")
         for _ in 0..<40 where !first.exists { chatGoes(by: 120) }
         XCTAssertTrue(first.waitForExistence(timeout: 5), "the list goes with the finger")
@@ -164,16 +195,18 @@ final class PhoneTests: XCTestCase {
     /// What a message is about stands under it, and its question is answered there: with the keyboard, which leaves the field in view.
     func testAQuestionUnderAMessageIsAnsweredThere() {
         open()
-        XCTAssertTrue(app.buttons["Open Chat"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Reviewed"].firstMatch.waitForExistence(timeout: 5))
         keep("live")
-        // The missions over the chat have a field too, which is the first. The one here is the agent's on CLW-212, under its options, and
-        // both together are higher than what shows of the chat.
+        // A mission's question stands under a message too, with a field of its own. The one here is the agent's on CLW-212, right under its options.
         let option = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Only warn, and let me merge anyway'")).firstMatch
         for _ in 0..<30 where !option.waitForExistence(timeout: 0.5) { chatGoes(by: 90) }
         XCTAssertTrue(option.exists, "its options stand under the message")
-        let top = app.windows.firstMatch.frame.height * 0.59
         let fields = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Your answer'"))
-        func field() -> XCUIElement? { fields.allElementsBoundByIndex.first { $0.frame.minY > top && $0.isHittable } }
+        func field() -> XCUIElement? {
+            still(option)
+            let under = option.frame.maxY
+            return fields.allElementsBoundByIndex.first { $0.exists && $0.frame.minY >= under - 1 && $0.frame.minY < under + 60 && $0.isHittable }
+        }
         for _ in 0..<20 where field() == nil { chatGoes(by: -40) }
         guard let under = field() else { return XCTFail("no field under the message") }
         still(under)
@@ -262,8 +295,11 @@ final class PhoneTests: XCTestCase {
 
         // One that moves scrolls, also from the text itself, and the list may glide on.
         open()
+        // What stands under the messages comes after them, and moves them.
+        XCTAssertTrue(app.buttons["Reviewed"].firstMatch.waitForExistence(timeout: 5))
+        still(app.buttons["Reviewed"].firstMatch)
         let high = app.windows.firstMatch.frame.height, other = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Two PRs are ready'")).firstMatch
-        for _ in 0..<40 where !other.exists || other.frame.minY < high * 0.64 { chatGoes(by: 50) }
+        for _ in 0..<40 where !other.exists || other.frame.minY < high * 0.3 { chatGoes(by: 50) }
         still(other)
         let was = other.frame.minY, from = other.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2))
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 40)))
@@ -312,7 +348,11 @@ final class PhoneTests: XCTestCase {
 
     func testTheMessageBoardIsWrittenToAndASheetIsPulledDown() {
         open()
-        app.buttons["Message board"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Shipping Yard'")).firstMatch.tap()
+        let crew = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Crew'")).firstMatch
+        XCTAssertTrue(crew.waitForExistence(timeout: 5))
+        keep("yard")
+        crew.tap()
         XCTAssertTrue(app.staticTexts["Message board"].waitForExistence(timeout: 5))
         keep("wall")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'To '")).firstMatch.tap()
@@ -602,7 +642,11 @@ final class PhoneTests: XCTestCase {
         var kinds: XCUIAccessibilityAuditType = [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
         var found: [String] = []
         func look(_ screen: String) throws {
+            // What scrolls is cut off where its list ends: under the missions, and a little over the end of the screen.
+            let strip = app.buttons["All"].firstMatch
+            let ends = (strip.exists ? strip.frame.maxY : -1, app.frame.maxY - 12)
             try app.performAccessibilityAudit(for: kinds) { issue in
+                if issue.auditType == .hitRegion, let at = issue.element?.frame, at.width >= 44, abs(at.minY - ends.0) < 2 || abs(at.maxY - ends.1) < 1 { return true }
                 found.append("\(screen): \(issue.compactDescription) \(issue.element?.label ?? "?") \(issue.element?.frame ?? .zero)")
                 return true
             }
@@ -615,6 +659,8 @@ final class PhoneTests: XCTestCase {
         try look("inbox")
         place("Board").tap()
         try look("board")
+        app.buttons["Switch board, current board Clawban"].tap()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
         app.buttons["Settings"].tap()
         XCTAssertFalse(place("Board").exists, "what is under a sheet isn't read")
         // The texts that shimmer through from under it are on the screen and rightly aren't read.

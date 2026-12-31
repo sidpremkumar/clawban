@@ -655,6 +655,24 @@ test "BoardsPage carries open mission summaries with progress, working and waiti
     let .Some(.Boards(after_merge)) = page_for(w, .Boards, seen_merged) else { assert false; return }
     let .Some(g2) = after_merge.boards.find({ b => b.id == n<base.of.Board>(GARDEN) }) else { assert false; return }
     assert g2.missions.len() == 1 && g2.missions[0].merged == 1
+
+    // Closing checks with a hard failure set `is_fixing = true` (phase_label == "Fixing"); a timeout does not.
+    let m_fix = n<base.of.Mission>(14)
+    let m_timeout = n<base.of.Mission>(15)
+    let fixing = data.Mission {
+        goal: "Fix", id: m_fix, phase: .Checks, title: "Fixing sweep"
+        checks: [json.keep(data.Check { kind: .Bugs, state: .Failed, summary: "Crash" })]
+    }
+    let timed_out = data.Mission {
+        goal: "Retry", id: m_timeout, phase: .Checks, title: "Timed out sweep"
+        checks: [json.keep(data.Check { kind: .Bugs, state: .Failed, timed_out: .Some(true), summary: "Timed out" })]
+    }
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(fixing), json.keep(timed_out)])
+    let .Some(.Boards(checks_page)) = page_for(w, .Boards, now().seen) else { assert false; return }
+    let .Some(g3) = checks_page.boards.find({ b => b.id == n<base.of.Board>(GARDEN) }) else { assert false; return }
+    assert g3.missions.len() == 2
+    assert g3.missions[0].is_fixing && g3.missions[0].phase_label() == "Fixing"
+    assert !g3.missions[1].is_fixing && g3.missions[1].phase_label() == "Checks"
 }
 
 test "card_capture_recipe stays None for ordinary non-UI open PRs on Durable boards and Missing only for unverified visual checkpoints" {

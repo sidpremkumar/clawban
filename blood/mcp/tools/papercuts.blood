@@ -1,0 +1,324 @@
+/// `clawban_report_papercut`, `clawban_list_papercuts`, and `clawban_resolve_papercut`:
+/// let agents record friction (project-specific or generic Clawban feedback), query/filter recorded cuts,
+/// and mark cuts resolved, planned (linked to a fix card), or dismissed (interactive/user only).
+namespace mcp.tools
+
+@derive(std.Json) struct PaperCutSourceInfo {
+    @std.Json(omit_empty: true) board_id: Option<str> = .None
+    @std.Json(omit_empty: true) board_name: str = ""
+    @std.Json(omit_empty: true) project: str = ""
+    @std.Json(omit_empty: true) mission_id: Option<str> = .None
+    @std.Json(omit_empty: true) mission_title: str = ""
+    @std.Json(omit_empty: true) card_id: Option<str> = .None
+    @std.Json(omit_empty: true) card_title: str = ""
+    @std.Json(omit_empty: true) thread_id: Option<str> = .None
+    @std.Json(omit_empty: true) role: str = ""
+}
+
+@derive(std.Json) struct PaperCutInfo {
+    id: str
+    scope: data.PaperCutScope
+    category: data.PaperCutCategory
+    severity: data.PaperCutSeverity
+    status: data.PaperCutStatus
+    title: str
+    detail: str
+    @std.Json(omit_empty: true) suggested_fix: str = ""
+    @std.Json(omit_empty: true) evidence: str = ""
+    @std.Json(omit_empty: true) workaround: str = ""
+    hits: u32
+    threads: u32
+    reopened: bool
+    @std.Json(omit_empty: true) reopen_reason: str = ""
+    first_at: str
+    last_at: str
+    source: PaperCutSourceInfo
+    @std.Json(omit_empty: true) fix_card_id: Option<str> = .None
+    @std.Json(omit_empty: true) fix_card_title: str = ""
+    @std.Json(omit_empty: true) fix_card_link: Option<str> = .None
+    @std.Json(omit_empty: true) resolution_note: str = ""
+    @std.Json(omit_empty: true) resolved_by: str = ""
+    @std.Json(omit_empty: true) resolved_at: Option<str> = .None
+}
+
+@derive(std.Json) struct PaperCutReportResult {
+    action: str
+    papercut: PaperCutInfo
+}
+
+@derive(std.Json) struct PaperCutListResult {
+    count: u64
+    open_count: u32
+    clawban_open: u32
+    project_open: u32
+    papercuts: Vec<PaperCutInfo>
+}
+
+@derive(std.Json) struct PaperCutResolveResult {
+    papercut: PaperCutInfo
+}
+
+priv fn papercuts_page() -> data.PaperCutsPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.PaperCuts)? is .Own(.PaperCuts(page)) { page } else { fail unexpected() }
+}
+
+priv fn info_of_papercut(row: data.PaperCutRow) -> PaperCutInfo {
+    let cut: data.PaperCut = row.cut
+    let src: PaperCutSourceInfo = PaperCutSourceInfo {
+        board_id: if cut.source.board is .Some(bid) { .Some(bid.text()) } else { .None }
+        board_name: cut.source.board_name.clone()
+        project: cut.source.project.clone()
+        mission_id: if cut.source.mission is .Some(mid) { .Some(mid.text()) } else { .None }
+        mission_title: cut.source.mission_title.clone()
+        card_id: if cut.source.card is .Some(cid) { .Some(cid.text()) } else { .None }
+        card_title: cut.source.card_title.clone()
+        thread_id: if cut.source.thread is .Some(tid) { .Some(tid.text.clone()) } else { .None }
+        role: cut.source.role.clone()
+    }
+    let (res_note, res_by, res_at): (str, str, Option<str>) = if cut.closed is .Some(closed) {
+        (closed.note.clone(), closed.by.clone(), .Some(iso(closed.at)))
+    } else { ("", "", .None) }
+    PaperCutInfo {
+        id: cut.id.clone(), scope: cut.scope, category: cut.category, severity: cut.severity, status: row.status
+        title: cut.title.clone(), detail: cut.detail.clone(), suggested_fix: cut.suggested_fix.clone()
+        evidence: cut.evidence.clone(), workaround: cut.workaround.clone()
+        hits: cut.hits, threads: cut.threads, reopened: cut.reopened, reopen_reason: cut.reopen_reason.clone()
+        first_at: iso(cut.first_at), last_at: iso(cut.last_at), source: src
+        fix_card_id: if cut.card_id is .Some(cid) { .Some(cid.text()) } else { .None }
+        fix_card_title: row.fix_card_title.clone()
+        fix_card_link: if cut.card_id is .Some(cid) { .Some(card_link(cid)) } else { .None }
+        resolution_note: res_note, resolved_by: res_by, resolved_at: res_at
+    }
+}
+
+/// Resolves an optional `mission` argument on `board` via `Call.mission` (following `Call.drawn_for`).
+/// A `MissionMate` is pinned to its own mission (other missions are refused); other callers fall back to `.None`.
+priv fn Call.papercut_mission(call: Call, named: str, board: data.Board) -> Option<data.Mission> needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.by is .MissionMate { .. } { return .Some(call.mission(.Some(named.clone()), board)?) }
+    .Some(call.mission(.Some(named.clone()), board) catch { data.Refused { .. } => return .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } })
+}
+
+priv fn report_papercut(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let title: str = call.needed("title")?
+    let detail: str = call.needed("detail")?
+    let raw_scope: str = call.needed("scope")?
+    let .Some(scope) = data.PaperCutScope.parse(raw_scope) else {
+        fail call.wrong("scope", "one of clawban, project")
+    }
+    let raw_cat: str = call.needed("category")?
+    let .Some(category) = data.PaperCutCategory.parse(raw_cat) else {
+        fail call.wrong("category", "one of bug, ux, tooling, workflow, docs, other")
+    }
+    let severity: data.PaperCutSeverity = match call.words("severity")? {
+        .Some(raw) => data.PaperCutSeverity.parse(raw) ?? { fail call.wrong("severity", "one of blocked, misled, slowed, annoyed") }
+        .None => .Slowed
+    }
+    let suggested_fix: str = call.words("suggested_fix")? ?? ""
+    let evidence: str = call.words("evidence")? ?? ""
+    let workaround: str = call.words("workaround")? ?? ""
+    let project_arg: str = call.words("project")? ?? ""
+    let same_as: Option<str> = call.words("same_as")?
+    let board_arg: Option<str> = call.words("board")?
+    let mission_arg: Option<str> = call.words("mission")?
+    let card_arg: Option<str> = call.words("card")?
+
+    let source: data.PaperCutSource = data.PaperCutSource {
+        project: project_arg
+        thread: call.thread.clone()
+    }
+    let board_obj: Option<data.Board> = .None
+    // Pin board/card context for CardAgent so a card agent cannot spoof another board/card.
+    match call.by {
+        .CardAgent { board, card } => {
+            if board_arg is .Some(named) {
+                board_obj = .Some(call.board(named)?.board)
+            }
+            if card_arg is .Some(named) {
+                let page: data.BoardPage = board_page(board)?
+                board_obj = .Some(page.board.clone())
+                let picked: data.Card = find_card(named, .Some(page))?
+                if picked.id != card { fail refused(OTHER_CARD) }
+            }
+            source.board = .Some(board)
+            source.card = .Some(card)
+        }
+        .MissionMate { board, mission } => {
+            let page: data.BoardPage = if board_arg is .Some(named) { call.board(named)? } else { board_page(board)? }
+            board_obj = .Some(page.board.clone())
+            source.board = .Some(page.board.id)
+            source.board_name = page.board.name.clone()
+            source.mission = .Some(mission)
+        }
+        .Captain { board } | .Minion { board } => {
+            let page: data.BoardPage = if board_arg is .Some(named) { call.board(named)? } else { board_page(board)? }
+            board_obj = .Some(page.board.clone())
+            source.board = .Some(page.board.id)
+            source.board_name = page.board.name.clone()
+        }
+        _ => {
+            if board_arg is .Some(named) {
+                let page: data.BoardPage = call.board(named)?
+                board_obj = .Some(page.board.clone())
+                source.board = .Some(page.board.id)
+                source.board_name = page.board.name.clone()
+            }
+        }
+    }
+    // Optional explicit card lookup for non-card callers.
+    if !(call.by is .CardAgent { .. }) && card_arg is .Some(named) {
+        let narrow: Option<data.BoardPage> = if source.board is .Some(bid) { .Some(board_page(bid)?) } else { .None }
+        let found_card: data.Card = find_card(named, narrow)?
+        source.card = .Some(found_card.id)
+        source.card_title = found_card.title.clone()
+        if source.board.is_none() { source.board = .Some(found_card.board_id) }
+    }
+    // Optional explicit mission lookup when board is known; uses `Call.mission` so links, `base.letters_of`,
+    // and `MissionMate` pinning all follow the shared lookup rules.
+    if mission_arg is .Some(named) {
+        let target_board: Option<data.Board> = if board_obj is .Some(b) { .Some(b) } else if source.board is .Some(bid) { .Some(board_page(bid)?.board) } else { .None }
+        if target_board is .Some(b) {
+            if call.papercut_mission(named, b)? is .Some(m) {
+                source.mission = .Some(m.id)
+                source.mission_title = m.title
+            } else {
+                source.mission_title = named
+            }
+        } else {
+            source.mission_title = named
+        }
+    }
+
+    let answer: data.Answer = call.act("report-papercut", .PaperCut(.Report {
+        scope, category, severity, title, detail, suggested_fix, evidence, workaround, source, same_as
+    }))?
+    let cut_id: str = answer.notes.get_cloned(0) ?? ""
+    let kind_note: str = answer.notes.get_cloned(1) ?? "created"
+    let page: data.PaperCutsPage = papercuts_page()?
+    let .Some(row) = page.rows.find({ r => r.cut.id == cut_id }) else {
+        return Said { words: "Recorded paper cut `$cut_id`." }
+    }
+    let info: PaperCutInfo = info_of_papercut(row)
+    let verb: str = match kind_note {
+        "reopened" => "Reopened paper cut `${info.id}` (${info.reopen_reason}) — ${info.hits}× across ${info.threads} thread(s)"
+        "duplicate" => "Added sighting to existing paper cut `${info.id}` — now ${info.hits}× across ${info.threads} thread(s)"
+        _ => "Recorded paper cut `${info.id}` (${info.scope.label()} · ${info.category.label()} · ${info.severity.label()})"
+    }
+    let words: str = "$verb: \"${call.fence.inline(info.title)}\"."
+    said(words, PaperCutReportResult { action: kind_note, papercut: info })?
+}
+
+priv fn list_papercuts(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let scope_filter: Option<data.PaperCutScope> = match call.words("scope")? {
+        .Some(raw) => .Some(data.PaperCutScope.parse(raw) ?? { fail call.wrong("scope", "one of clawban, project") })
+        .None => .None
+    }
+    let cat_filter: Option<data.PaperCutCategory> = match call.words("category")? {
+        .Some(raw) => .Some(data.PaperCutCategory.parse(raw) ?? { fail call.wrong("category", "one of bug, ux, tooling, workflow, docs, other") })
+        .None => .None
+    }
+    let sev_filter: Option<data.PaperCutSeverity> = match call.words("severity")? {
+        .Some(raw) => .Some(data.PaperCutSeverity.parse(raw) ?? { fail call.wrong("severity", "one of blocked, misled, slowed, annoyed") })
+        .None => .None
+    }
+    let status_arg: Option<str> = call.words("status")?
+    let show_all_statuses: bool = status_arg is .Some(raw) && std.text.lower(raw) == "all"
+    let status_filter: Option<data.PaperCutStatus> = if show_all_statuses { .None } else if status_arg is .Some(raw) {
+        .Some(data.PaperCutStatus.parse(raw) ?? { fail call.wrong("status", "one of open, planned, fixed, resolved, dismissed, all") })
+    } else { .None }
+    let board_filter: Option<base.Id<base.of.Board>> = if call.words("board")? is .Some(named) {
+        .Some(call.board(named)?.board.id)
+    } else { .None }
+    let mission_filter: Option<str> = call.words("mission")?
+    let project_filter: Option<str> = call.words("project")?
+    let query_filter: Option<str> = call.words("query")?
+    let limit: u64 = match call.number("limit")? {
+        .Some(n) => {
+            if n < 1 || n > 100 { fail call.wrong("limit", "a whole number between 1 and 100") }
+            n.to_u64()
+        }
+        .None => 50
+    }
+
+    let page: data.PaperCutsPage = papercuts_page()?
+    let matched: Vec<PaperCutInfo> = []
+    for row in page.rows {
+        if call.by is .CardAgent { card: caller_card, .. } && !row.cut.touches_card(caller_card) { continue }
+        if scope_filter is .Some(s) && row.cut.scope != s { continue }
+        if cat_filter is .Some(c) && row.cut.category != c { continue }
+        if sev_filter is .Some(sev) && row.cut.severity != sev { continue }
+        if !show_all_statuses {
+            if status_filter is .Some(st) {
+                if row.status != st { continue }
+            } else if !row.status.is_active() { continue }
+        }
+        if board_filter is .Some(bid) && row.cut.source.board != .Some(bid) && row.fix_card_board != .Some(bid) { continue }
+        if mission_filter is .Some(m) {
+            let low_m: str = std.text.lower(m)
+            let id_match: bool = row.cut.source.mission is .Some(mid) && std.text.eq_ignore_ascii_case(mid.text(), m)
+            let title_match: bool = std.text.lower(row.cut.source.mission_title).contains(low_m)
+            if !id_match && !title_match { continue }
+        }
+        if project_filter is .Some(p) {
+            let low_p: str = std.text.lower(p)
+            if !std.text.lower(row.cut.source.project).contains(low_p) && !std.text.lower(row.cut.source.board_name).contains(low_p) { continue }
+        }
+        if query_filter is .Some(q) {
+            let low_q: str = std.text.lower(q)
+            let hits_q: bool = std.text.lower(row.cut.title).contains(low_q)
+                || std.text.lower(row.cut.detail).contains(low_q)
+                || std.text.lower(row.cut.suggested_fix).contains(low_q)
+                || std.text.lower(row.cut.source.project).contains(low_q)
+                || std.text.lower(row.cut.source.board_name).contains(low_q)
+            if !hits_q { continue }
+        }
+        matched.push(info_of_papercut(row))
+        if matched.len() >= limit { break }
+    }
+
+    let lines: Vec<str> = []
+    for item in matched {
+        let count_tag: str = if item.threads > 1 { " · ×${item.threads}" } else { "" }
+        let where_tag: str = if item.scope == .Clawban { "Clawban" } else if !item.source.board_name.is_empty() { item.source.board_name.clone() } else if !item.source.project.is_empty() { item.source.project.clone() } else { "Project" }
+        let reopen_tag: str = if item.reopened { " [${item.reopen_reason}]" } else { "" }
+        lines.push("- `${item.id}` [${item.severity.label()} · ${item.category.label()} · ${item.status.label()}$reopen_tag] ($where_tag$count_tag) ${call.fence.inline(item.title)}")
+    }
+    let words: str = if matched.is_empty() {
+        "No matching paper cuts (${page.open_count} open total: ${page.clawban_open} Clawban, ${page.project_open} project)."
+    } else {
+        "${matched.len()} paper cut(s) (${page.open_count} open total: ${page.clawban_open} Clawban, ${page.project_open} project):\n${std.text.join(lines, "\n")}"
+    }
+    said(words, PaperCutListResult {
+        count: matched.len(), open_count: page.open_count, clawban_open: page.clawban_open, project_open: page.project_open, papercuts: matched
+    })?
+}
+
+priv fn resolve_papercut(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let id: str = call.needed("id")?
+    let status: data.PaperCutResolveKind = match call.words("status")? {
+        .Some(raw) => match std.text.lower(raw) {
+            "resolved" => .Resolved
+            "planned" => .Planned
+            "dismissed" => .Dismissed
+            _ => fail call.wrong("status", "one of resolved, planned, dismissed")
+        }
+        .None => .Resolved
+    }
+    let note: str = call.words("note")? ?? ""
+    let (card_id, card_board): (Option<base.Id<base.of.Card>>, Option<base.Id<base.of.Board>>) = if call.words("card")? is .Some(named) {
+        let narrow: Option<data.BoardPage> = if call.words("board")? is .Some(b) { .Some(call.board(b)?) } else if call.only_board() is .Some(own) { .Some(board_page(own)?) } else { .None }
+        let found: data.Card = find_card(named, narrow)?
+        (.Some(found.id), .Some(found.board_id))
+    } else { (.None, .None) }
+
+    let answer: data.Answer = call.act("resolve-papercut", .PaperCut(.Resolve {
+        id: id.clone(), status, note, card: card_id, card_board
+    }))?
+    let updated_id: str = answer.notes.get_cloned(0) ?? id
+    let page: data.PaperCutsPage = papercuts_page()?
+    let .Some(row) = page.rows.find({ r => std.text.eq_ignore_ascii_case(r.cut.id, updated_id) }) else {
+        return Said { words: "Updated paper cut `$updated_id`." }
+    }
+    let info: PaperCutInfo = info_of_papercut(row)
+    let words: str = "Marked paper cut `${info.id}` as ${info.status.label()}: \"${call.fence.inline(info.title)}\"."
+    said(words, PaperCutResolveResult { papercut: info })?
+}

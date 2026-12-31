@@ -43,6 +43,33 @@ priv fn card_pulls_for_digest(site: Site, card: Option<data.Card>) -> Vec<SweepP
     out
 }
 
+/// Non-stage cards attached to this mission (e.g. fix cards created after a closing check failed).
+fn fix_cards(m: data.Mission, site: Site) -> Vec<data.Card> {
+    let stage_cards: Vec<base.Id<base.of.Card>> = []
+    for i in 0..m.stages.len() {
+        if m.stages[i].value.card_id is .Some(cid) { stage_cards.push(cid) }
+    }
+    let out: Vec<data.Card> = []
+    for kept in site.cards[..] {
+        let c: view data.Card = kept.value
+        if c.pending_archive || c.mission_id != .Some(m.id) || stage_cards.contains(c.id) { continue }
+        out.push(kept.value.clone())
+    }
+    out
+}
+
+/// Whether closing checks should automatically rerun: both checks settled with a hard failure, no questions or amendments wait,
+/// at least one fix card is attached and every fix card is merged, and the integration digest moved past the failed round's digest.
+fn should_auto_rerun(m: data.Mission, site: Site) -> bool needs { outside.Hashes } {
+    if !m.has_hard_failed_check() || m.check_requested_at.is_none() { return false }
+    if !m.questions.is_empty() || m.amendments.any({ a => a.value.status == .Pending }) { return false }
+    if m.checks.is_empty() || m.checks.any({ c => c.value.state is .Pending | .Running }) { return false }
+    let fixes: Vec<data.Card> = fix_cards(m, site)
+    if fixes.is_empty() || !fixes.all({ c => site.is_merged(.Some(c.clone())) }) { return false }
+    let .Some(prev) = m.check_integration_digest else { return false }
+    integration_digest(m, site) != prev
+}
+
 /// Fingerprint of the integrated mission state being swept: plan digest, stages' merged PRs/heads, and attached fix cards.
 fn integration_digest(m: data.Mission, site: Site) -> str needs { outside.Hashes } {
     let stage_cards: Vec<base.Id<base.of.Card>> = []
@@ -306,12 +333,23 @@ fn check_request(m: data.Mission, site: Site, by: data.RunBy, fence: base.Fence)
         }
         lines.push("${tag(i)} \"${base.noted(stage.title)}\"${card_of(stage)}$pull$proof")
     }
+    let fixes: Vec<data.Card> = fix_cards(m, site)
+    fixes.sort_by { a, b => a.id.text().cmp(b.id.text()) }
+    let fix_lines: Vec<str> = []
+    for card in fixes {
+        let card_pulls: Vec<data.PullRequest> = pulls_of(.Some(card.clone()))
+        let pr_text: str = if card_pulls.is_empty() { ", no PR recorded" } else {
+            ", ${std.text.join(card_pulls.map({ p => "PR #${p.number} (${site.state_word(p)}) ${p.url}" }), ", ")}"
+        }
+        fix_lines.push("\"${base.noted(card.title)}\" (card ${card.id.text()})$pr_text")
+    }
     let s: str = "[Clawban] Run the closing checks for mission \"${base.noted(m.title)}\" (id ${m.id.text()}). Every stage is merged. "
     s.push(if by == .Minion { "You didn't build it, so read it with fresh eyes, as a reviewer looking for what the build got wrong. " }
         else { "This board has no minion, so run them yourself, rereading the build cold as a reviewer would. " })
     s.push("Goal: ${base.in_a_line(m.goal)}.")
     if !m.decisions.is_empty() { s.push(" The user's decisions (binding): ${decisions(m)}.") }
     s.push(" Stages: ${std.text.join(lines, " | ")}.")
+    if !fix_lines.is_empty() { s.push(" Fix cards: ${std.text.join(fix_lines, " | ")}.") }
     s.push(if has_proof { "\n${fence.instruction()}\n" } else { " " })
     s.push("The checks: ${data.CheckKind.Performance.means()} ${data.CheckKind.Bugs.means()}")
     if m.check_round is .Some(round) {
@@ -336,7 +374,7 @@ fn reported(m: data.Mission, c: data.Check) -> str {
     let s: str = "[Clawban] The ${who_runs(c.by ?? .Minion)} ran the ${std.text.lower(c.kind.label())} for mission \"${base.noted(m.title)}\": ${if c.state == .Passed { "PASS" } else { "FAIL" }}. ${base.noted(c.summary, SAID_MOST)}"
     if !c.findings.is_empty() { s.push(" Findings: ${noted_all(c.findings, " | ")}") }
     if c.state == .Failed {
-        s.push(" Tell the user what it found and propose fixes. Fixes are new cards: make them with `clawban_add_cards` and attach them with `clawban_update_mission` add_cards; start their agents only once the user agrees. Never merge. When the fix PRs have merged the user presses Run checks again; the mission is done only when both checks pass or the user finishes it.")
+        s.push(" Start fixing right away: create fix card(s) with `clawban_add_cards`, attach them with `clawban_update_mission` add_cards, and start their agents with `clawban_start_agent` (merging PRs stays the user's call; never merge). Tell the user briefly what failed and what fixes are in progress. Once every fix card's PR merges, Clawban reruns both closing checks automatically; the mission is done only when both checks pass or the user finishes it.")
         return s
     }
     for other in m.checks { if other.value.kind != c.kind && other.value.state != .Passed { s.push(" ${result_line(other.value)}.") } }
@@ -361,6 +399,10 @@ fn reopened(m: data.Mission) -> str {
 
 fn asked_again(m: data.Mission, by: data.RunBy) -> str {
     "[Clawban] The user pressed Run checks again on mission \"${base.noted(m.title)}\" (after fixes). Clawban has asked the ${who_runs(by)} ${if by == .Mate { "(you) " } else { "" }}to run both checks again from the start; earlier results are cleared. Tell the user they are running."
+}
+
+fn auto_reran(m: data.Mission, by: data.RunBy) -> str {
+    "[Clawban] Every fix card on mission \"${base.noted(m.title)}\" has merged. Clawban has automatically asked the ${who_runs(by)} ${if by == .Mate { "(you) " } else { "" }}to run both closing checks again from the start; earlier results are cleared. Tell the user the closing checks are running again."
 }
 
 /// Its cards, and what cancelling it would touch.

@@ -236,6 +236,7 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     o.older = older.copy.clone()
     o.reads_journal()
     o.reads_spent()
+    o.reads_papercuts()
     o.wf.schema = Shared.with_mutex(held) { h => h.db_schema() }
     o.wf.owner_epoch = std.num.max<u64>(next_meta_epoch, 1u64)
     o.wf.trial_enabled = !is_quiet && trial_wf == .Throwaway && is_throwaway_home(place.path())

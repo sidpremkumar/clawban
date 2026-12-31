@@ -265,9 +265,34 @@ priv fn Screen.takes_index(mut s: Screen) {
 /// Where what `card` draws for that entry stands, while its row is near the view.
 pub fn Screen.room_of(s: Screen, item: str) -> Option<ui.Id> {
     let c = s.talks[s.now]
-    for n in c.near { if n.drawn is .Some(_) && c.item(n.row.seq).id == item { return .Some(s.list_id().child("rows").child("strip").index(n.row.key()).child("drawn").child("room")) } }
+    for n in c.near { if n.drawn is .Some(_) && c.item(n.row.seq).id == item { return .Some(s.row_id(n.row).child("drawn").child("room")) } }
     .None
 }
+
+/// What has the views of a row's own.
+priv fn Screen.row_id(s: Screen, row: Row) -> ui.Id {
+    let c = s.talks[s.now]
+    let at = s.list_id().child("rows").child("strip").index(row.key())
+    if c.over(c.row_of(row.seq, row.part)) > 0.0 { at.child("below") } else { at }
+}
+
+/// Room of that height over the first message, which scrolls with them. `draw_talk` has it filled. With 0 there is none.
+pub fn Screen.set_head(mut s: Screen, h: f32) {
+    let now = s.now
+    let by = h - s.talks[now].head
+    s.talks[now].head = h
+    s.talks[now].shift_first(by)
+}
+pub fn Screen.head(s: Screen) -> f32 { s.talks[s.now].head }
+
+/// Where that stands, while there are messages under it.
+pub fn Screen.head_id(s: Screen) -> Option<ui.Id> {
+    let c = s.talks[s.now]
+    if c.head > 0.0 && c.rows.len() > 0 { .Some(s.list_id().child("rows").child("strip").index(c.rows[0].key()).child("head").child("room")) } else { .None }
+}
+
+/// To the first message, or what stands over it.
+pub fn Screen.to_top(mut s: Screen) { s.talks[s.now].scroll.to(0.0) }
 
 pub fn Screen.list_id(s: Screen) -> ui.Id { s.id.child("chat").child("body").child("messages") }
 
@@ -327,7 +352,9 @@ pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
     // The rows moved under a pointer that didn't.
     if changed && s.talks[s.now].sel.dragging { s.drag() }
     let c = s.talks[s.now]
-    if c.has_older && !c.asked_older && c.scroll.offset() < c.scroll.view() {
+    // Not for who looks at what stands over the messages: that would go on to the very first one.
+    let looks = c.scroll.offset() < c.head && c.scroll.most() > c.head
+    if c.has_older && !c.asked_older && !looks && c.scroll.offset() < c.head + c.scroll.view() {
         s.outs.push(.Older { chat: c.key.clone() })
         s.talks[s.now].asked_older = true
     }
@@ -360,9 +387,11 @@ fn Screen.spot(s: Screen, x: f32, y: f32) -> Option<Spot> {
     let c = s.talks[s.now]
     if c.rows.len() == 0 { return .None }
     let inside = std.num.clamp(y - s.view.y, 0.0, std.num.max(s.view.h - 1.0, 0.0)) + c.scroll.offset()
+    // What stands over the messages is none.
+    if inside < c.head { return .None }
     let low = c.row_at(inside)
     let left = s.view.x + ((s.view.w - c.laid_for.w) / 2.0).round()
-    .Some(Spot { seq: c.rows[low].seq, part: c.rows[low].part, x: x - left, y: inside - c.scroll.top(low) })
+    .Some(Spot { seq: c.rows[low].seq, part: c.rows[low].part, x: x - left, y: inside - c.top(low) })
 }
 
 fn Screen.drag(mut s: Screen) {

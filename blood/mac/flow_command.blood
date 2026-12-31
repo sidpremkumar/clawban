@@ -207,6 +207,7 @@ fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>
         .Reviews(.Some(key)) => { a.window.heads(.None); a.open_pull(key.url(), mut cmds) }
         .Workshop => { a.ensure_workshop_route(false); a.window.land_on(.Workshop) }
         .Memory(board) => a.window.shows_memory(board)
+        .PaperCuts(board) => a.window.shows_papercuts(board, .None)
         .Setting(id) => a.window.prefs.to = .Some(id.clone())
         .Tour => a.window.tour.to = true
     }
@@ -241,6 +242,7 @@ fn Mac.navigate(mut a: Mac, target: data.NavigateTarget, mut cmds: ui.Cmds<Msg>)
             let pick: Option<base.Id<base.of.Board>> = if board.is_some() { board } else if a.window.here() is .Some(id) { .Some(id) } else if a.window.boards.boards.find({ b => !b.completed && b.review.is_none() }) is .Some(first) { .Some(first.id) } else { .None }
             if pick is .Some(id) { a.goes(.Memory(id), mut cmds) } else { a.goes(.Home, mut cmds) }
         }
+        .PaperCuts { board, id } => a.window.shows_papercuts(board, id)
         .Settings { section } => a.goes(.Setting(section.clone() ?? ""), mut cmds)
     }
 }
