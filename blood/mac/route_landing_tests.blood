@@ -101,13 +101,19 @@ test "clicking a Board lands on its cards even when already on that board with a
     let r = on_board()
     assert r.a.window.side.on == .Board(number(1)) && r.a.window.has_cards()
 
-    // 1. Open Card Work-like view + Card details panel -> re-click Board 1 -> closes both and returns to columns.
+    // 1a. Open Card Work-like view -> re-click Board 1 -> closes it and returns to columns.
     r.a.window.open_board_task(.Card(number(21)))
+    r.hear(.Minute)
+    assert r.a.window.shows_board_task() && r.a.window.card.on.is_none()
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert !r.a.window.shows_board_task() && r.a.window.has_cards()
+
+    // 1b. Open standalone Card drawer -> re-click Board 1 -> closes it and returns to columns.
     r.a.window.open_card(number(21))
     r.hear(.Minute)
-    assert r.a.window.shows_board_task() && r.a.window.card.on == .Some(number(21))
+    assert r.a.window.card.on == .Some(number(21)) && !r.a.window.shows_board_task()
     r.hear(.Side { what: .Go(.Board(number(1))) })
-    assert !r.a.window.shows_board_task() && r.a.window.card.on.is_none() && r.a.window.has_cards()
+    assert r.a.window.card.on.is_none() && r.a.window.has_cards()
 
     // 2. Open Inbox -> re-click Board 1 -> returns to Cards.
     r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })

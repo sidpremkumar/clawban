@@ -297,7 +297,10 @@ priv fn Window.weight(w: Window, id: u64) -> u64 {
 /// The user picked files for the box that asked last. One that is gone gets none.
 fn Window.took_files(mut w: Window, paths: Vec<str>) {
     if w.chats.picks_for == CARD_PHOTOS {
-        if std.mem.replace(mut w.card.photos_for, .None) is .Some(card) { w.card.screen.add_photos(card, paths) }
+        if std.mem.replace(mut w.card.photos_for, .None) is .Some(card) {
+            if w.work.screen.card_ui.card() == .Some(card) { w.work.screen.card_ui.add_photos(card, paths) }
+            else { w.card.screen.add_photos(card, paths) }
+        }
     } else if w.chats.picks_for == CARD_NATIVE_PROOF {
         if std.mem.replace(mut w.card.photos_for, .None) is .Some(card) { w.capture_native_proof(card, paths) }
     } else if w.chats.picks_for == NEW_SESSION { for s in mut w.making.session { s.attach(paths) } } else { w.chats.screen.attach(w.chats.picks_for, paths) }

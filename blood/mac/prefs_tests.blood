@@ -71,7 +71,7 @@ test "Settings hear which apps for links aren't on this Mac each time they open,
 test "a folder that is picked for a repository goes to Settings alone" {
     let r = at_settings()
     // A card asked before, and the user picked none.
-    r.a.window.ask_folder(.Card(number(21)))
+    r.a.window.ask_folder(.Card(.Drawer, number(21)))
     r.sets(.Press(.AddRepo))
     assert r.asked_shell() == ["pick a folder", "pick a folder"] && r.commands().is_empty()
     let was = (r.a.work().chats, r.a.work().cards)
@@ -87,7 +87,7 @@ test "a folder that is picked for a repository goes to Settings alone" {
     assert r.a.toasts.is_empty()
     // It goes there once, and not at all when a card asked last or Settings were closed meanwhile.
     r.hear(.Folder { path: FOLDER.clone() })
-    r.a.window.ask_folder(.Card(number(21)))
+    r.a.window.ask_folder(.Card(.Drawer, number(21)))
     r.hear(.Folder { path: FOLDER.clone() })
     assert r.commands().is_empty()
     r.sets(.Press(.AddRepo))

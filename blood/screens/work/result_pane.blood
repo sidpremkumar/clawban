@@ -1,0 +1,857 @@
+/// The Result tab's Proof and Checks sections: Proof first organized by PR (plus card-level visual checkpoints,
+/// capsule proof, and Copy PR Proof Table), followed by Checks collapsed by default and organized by PR
+/// (dropping the per-PR wrapper for a single PR) while peeking failing check names right under collapsed rows.
+namespace screens.work
+
+/// Maximum local thumbnail images decoded at once for visual checkpoints and PR proof photos.
+priv const MAX_PROOF_THUMBS: u64 = 20
+/// Maximum PR photos shown inline per PR before "Show all N".
+priv const PROOF_PHOTOS_PREVIEW: u64 = 4
+/// Maximum failing check names peeked under a collapsed row before "+N more".
+priv const MAX_PEEK_FAILURES: u64 = 4
+/// Gallery bounds for cached PR screenshots.
+priv const PR_PROOF_SINGLE: (f32, f32) = (460.0, 280.0)
+priv const PR_PROOF_GRID: (f32, f32) = (220.0, 148.0)
+
+/// Keys in `Work.turned` owned by the Result tab's disclosures (cleared when opening another subject).
+pub const CHECKS_KEY: str = "checks"
+pub const CHECKS_OTHER_KEY: str = "checks-other"
+
+pub fn checks_pr_key(url: str) -> str { "checks-pr-${data.pull_key(url)}" }
+pub fn proof_text_key(url: str) -> str { "proof-text-${data.pull_key(url)}" }
+pub fn proof_photos_key(url: str) -> str { "proof-photos-${data.pull_key(url)}" }
+priv fn proof_comment_key(url: str, i: u64) -> str { "proof-comment-${data.pull_key(url)}-$i" }
+
+/// Unique pull requests of the open card or mission, preserving order and deduplicating by normalized PR key.
+fn Work.unique_open_pulls(s: Work) -> Vec<data.Pull> {
+    let out: Vec<data.Pull> = []
+    let seen: Vec<str> = []
+    for p in s.open_pulls() {
+        let k = data.pull_key(p.url)
+        if !seen.contains(k) {
+            seen.push(k)
+            out.push(p.clone())
+        }
+    }
+    out
+}
+
+/// Finds the loaded `PullPage` for `url`, matching by normalized PR key.
+priv fn Work.pull_page_of(s: Work, url: str) -> Option<data.PullPage> {
+    let k = data.pull_key(url)
+    s.pulls.find({ one => data.pull_key(one.pull.url) == k })
+}
+
+/// Finds any read failure recorded for `url`, matching by normalized PR key.
+priv fn Work.pull_error_of(s: Work, url: str) -> Option<str> {
+    let k = data.pull_key(url)
+    if s.unread.find({ one => data.pull_key(one.0) == k }) is .Some((_, why)) { .Some(why.clone()) } else { .None }
+}
+
+/// Cached local PR photos for `url`, deduplicated by canonical path.
+fn Work.pull_photos_of(s: Work, url: str) -> Vec<data.PullPhoto> {
+    let k = data.pull_key(url)
+    let .Some(page) = s.pull_photos.find({ one => data.pull_key(one.url) == k }) else { return [] }
+    let out: Vec<data.PullPhoto> = []
+    let seen: Vec<str> = []
+    for photo in page.photos {
+        if !photo.path.starts_with("/") { continue }
+        let canon = screens.sent.canonical_photo_path(photo.path)
+        if !seen.contains(canon) {
+            seen.push(canon)
+            out.push(photo.clone())
+        }
+    }
+    out
+}
+
+/// Decoded thumbnail texture and dimensions for a local proof path, if ready.
+fn Work.proof_thumb(s: Work, path: str) -> Option<(ui.ImageId, f32, f32)> {
+    s.proof_thumbs.find({ one => one.0 == path })?.1
+}
+
+/// Local image paths that should stay decoded while the open Result tab is visible.
+priv fn Work.wanted_proof_thumbs(s: Work) -> Vec<str> {
+    if s.open.is_none() || s.tab != .Result { return [] }
+    let wanted: Vec<str> = []
+    if s.card is .Some(page) {
+        for kept in page.card.visual_checkpoints {
+            let cp: view data.VisualCheckpoint = kept.value
+            for raw in [cp.image_path.clone(), cp.baseline_path.clone() ?? ""] {
+                let clean: str = raw.trim().clone()
+                if wanted.len() >= MAX_PROOF_THUMBS { return wanted }
+                if !clean.is_empty() && !base.is_web(clean) && !wanted.contains(clean) { wanted.push(clean) }
+            }
+        }
+    }
+    for p in s.unique_open_pulls() {
+        let all = s.pull_photos_of(p.url)
+        let cap = if all.len() <= PROOF_PHOTOS_PREVIEW || s.turned.contains(proof_photos_key(p.url)) { all.len() } else { PROOF_PHOTOS_PREVIEW }
+        for i in 0..cap {
+            if wanted.len() >= MAX_PROOF_THUMBS { return wanted }
+            if !wanted.contains(all[i].path) { wanted.push(all[i].path.clone()) }
+        }
+    }
+    wanted
+}
+
+/// Synchronizes requested local proof thumbnails with the open Result tab's checkpoints and PR photos.
+fn Work.sync_proof_thumbs(mut s: Work) {
+    let wanted = s.wanted_proof_thumbs()
+    let kept: Vec<(str, Option<(ui.ImageId, f32, f32)>)> = []
+    for entry in s.proof_thumbs {
+        if wanted.contains(entry.0) { kept.push(entry.clone()) }
+        else { s.outs.push(.DropPicture { path: entry.0.clone() }) }
+    }
+    for path in wanted {
+        if !kept.any({ one => one.0 == path }) {
+            kept.push((path.clone(), .None))
+            s.outs.push(.Picture { path: path.clone() })
+        }
+    }
+    s.proof_thumbs = kept
+}
+
+/// Records decoded pixels returned by the shell for a requested proof thumbnail.
+fn Work.pictured(mut s: Work, path: str, image: Option<ui.ImageId>, w: f32, h: f32) {
+    for i in 0..s.proof_thumbs.len() {
+        if s.proof_thumbs[i].0 == path {
+            s.proof_thumbs[i].1 = if image is .Some(id) && w > 0.0 && h > 0.0 { .Some((id, w, h)) } else { .None }
+            return
+        }
+    }
+}
+
+/// Copies the open card's visual checkpoints as a GitHub PR / Linear markdown proof table.
+fn Work.copy_proof_table(mut s: Work, mut cmds: ui.Cmds<In>) {
+    let .Some(page) = s.card else { return }
+    let cps: Vec<data.VisualCheckpoint> = [one.value.clone() for one in page.card.visual_checkpoints]
+    let md: str = data.pr_proof_markdown(page.card.title, cps)
+    if md.is_empty() { return }
+    s.outs.push(.Copy { text: md })
+    s.outs.push(.Say { text: "Copied PR proof table" })
+    s.proof_copied.shows(page.card.id, mut cmds, { turn => In.ProofCopied { turn } })
+}
+
+/// Opens a proof artifact: web URLs in the browser/page view, local files in macOS Preview / Reveal.
+fn Work.open_proof_artifact(mut s: Work, path: str) {
+    let clean: str = path.trim().clone()
+    if clean.is_empty() { return }
+    if base.is_web(clean) { s.outs.push(.Show(.Page { url: clean })) }
+    else { s.outs.push(.Reveal { path: clean }) }
+}
+
+// --- Checks organization ---
+
+struct CheckSummary { proof: Proof, text: str }
+
+struct PrCheckGroup {
+    pull: data.Pull
+    loaded: bool
+    loading: bool
+    checks_cut: bool
+    error: str
+    lacks: Vec<str>
+    items: Vec<Tested>
+    passed: u64
+    failed: u64
+    running: u64
+    skipped: u64
+}
+
+priv fn format_took(ms: u64) -> str {
+    let secs = ms / 1000
+    if secs < 60 { "${secs}s" } else if secs < 3600 { "${secs / 60}m ${secs % 60}s" } else { "${secs / 3600}h ${secs / 60 % 60}m" }
+}
+
+priv fn check_note_of(c: data.PullCheck) -> str {
+    let parts: Vec<str> = []
+    if c.note is .Some(n) && !n.trim().is_empty() { parts.push(n.trim().clone()) }
+    if c.required { parts.push("required") }
+    if c.took_ms is .Some(ms) { parts.push(format_took(ms)) }
+    std.text.join(parts, " · ")
+}
+
+priv fn proof_rank(p: Proof) -> u8 {
+    match p { .Failed => 0, .TimedOut => 1, .Running => 2, .NotTested => 3, .Passed => 4 }
+}
+
+priv fn Work.pr_check_groups(s: Work) -> Vec<PrCheckGroup> {
+    let pulls = s.unique_open_pulls()
+    let reading = s.pull_urls()
+    let out: Vec<PrCheckGroup> = []
+    for p in pulls {
+        let page = s.pull_page_of(p.url)
+        let err = s.pull_error_of(p.url) ?? ""
+        let items: Vec<Tested> = []
+        let (passed, failed, running, skipped): (u64, u64, u64, u64) = (0, 0, 0, 0)
+        let checks_cut = false
+        let lacks: Vec<str> = []
+        let pull_shown = p.clone()
+        if page is .Some(pp) {
+            pull_shown = pp.pull.clone()
+            checks_cut = pp.checks_cut
+            lacks = pp.lacks.clone()
+            for check in pp.checks {
+                let proof: Proof = match check.end { .Passed => .Passed, .Failed => .Failed, .Pending => .Running, .Skipped => .NotTested }
+                match check.end { .Passed => passed += 1, .Failed => failed += 1, .Pending => running += 1, .Skipped => skipped += 1 }
+                items.push(Tested { name: check.name.clone(), proof, note: check_note_of(check), url: check.url.clone() })
+            }
+            // Failures first, then running, skipped, passed.
+            items.sort_by({ a, b => proof_rank(a.proof).cmp(proof_rank(b.proof)) })
+        }
+        let loaded = page.is_some()
+        let loading = !loaded && err.is_empty() && reading.any({ u => data.pull_key(u) == data.pull_key(p.url) })
+        out.push(PrCheckGroup { pull: pull_shown, loaded, loading, checks_cut, error: err, lacks, items, passed, failed, running, skipped })
+    }
+    out
+}
+
+/// Non-PR checks: mission acceptance criteria (stage-scoped for a card, all for a mission) and mission closing checks.
+fn Work.non_pr_checks(s: Work) -> Vec<Tested> {
+    let out: Vec<Tested> = []
+    let (row, tag): (Option<data.MissionRow>, str) = if s.open_mission() is .Some(row) { (.Some(row), "") } else if s.open is .Some(.Card(id)) && s.stage_of(id) is .Some((row, tag)) { (.Some(row), tag) } else { (.None, "") }
+    if row is .Some(it) {
+        for one in it.mission.acceptance {
+            if one.value.status != .Superseded && (tag == "" || one.value.stage_tag == tag) {
+                out.push(Tested { name: "${one.value.id} ${one.value.text}", proof: proof_of_criterion(one.value), note: one.value.evidence.clone() ?? one.value.proof_signal.clone() })
+            }
+        }
+        if tag == "" {
+            for one in it.mission.checks {
+                out.push(Tested {
+                    name: if one.value.kind is .Performance { "Closing check: performance" } else { "Closing check: bugs" }
+                    proof: match one.value.state {
+                        .Pending => .NotTested
+                        .Running => .Running
+                        .Passed => .Passed
+                        .Failed => if one.value.timed_out == .Some(true) { .TimedOut } else { .Failed }
+                    }
+                    note: one.value.summary.clone()
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn PrCheckGroup.summary(g: PrCheckGroup) -> CheckSummary {
+    if !g.items.is_empty() {
+        let parts: Vec<str> = []
+        if g.failed > 0 { parts.push("${g.failed} failed") }
+        if g.running > 0 { parts.push("${g.running} running") }
+        if g.skipped > 0 { parts.push("${g.skipped} skipped") }
+        if g.passed > 0 { parts.push("${g.passed} passed") }
+        let proof: Proof = if g.failed > 0 { .Failed } else if g.running > 0 { .Running } else if g.passed > 0 { .Passed } else { .NotTested }
+        let joined = std.text.join(parts, " · ")
+        return CheckSummary { proof, text: if g.checks_cut { "$joined, and more" } else { joined } }
+    }
+    let fallback = proof_of(g.pull.checks)
+    if g.loaded {
+        if g.checks_cut || g.pull.checks == .Unknown { return CheckSummary { proof: fallback, text: "checks not known" } }
+        if g.pull.checks == .None { return CheckSummary { proof: .NotTested, text: "no checks" } }
+        return CheckSummary { proof: fallback, text: fallback.word() }
+    }
+    if !g.error.is_empty() {
+        let text = if fallback != .NotTested { "${fallback.word()} · unread" } else { "couldn't read" }
+        return CheckSummary { proof: fallback, text }
+    }
+    if g.loading {
+        let text = if fallback != .NotTested { "${fallback.word()} · loading…" } else { "loading…" }
+        return CheckSummary { proof: fallback, text }
+    }
+    CheckSummary { proof: fallback, text: if g.pull.checks == .None { "no checks" } else { fallback.word() } }
+}
+
+priv fn non_pr_summary(items: [Tested]) -> CheckSummary {
+    let (passed, failed, timed_out, running, untested): (u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0)
+    for one in items {
+        match one.proof { .Passed => passed += 1, .Failed => failed += 1, .TimedOut => timed_out += 1, .Running => running += 1, .NotTested => untested += 1 }
+    }
+    let parts: Vec<str> = []
+    if failed > 0 { parts.push("$failed failed") }
+    if timed_out > 0 { parts.push("$timed_out timed out") }
+    if running > 0 { parts.push("$running running") }
+    if passed > 0 { parts.push("$passed passed") }
+    if untested > 0 { parts.push("$untested not tested") }
+    let proof: Proof = if failed > 0 { .Failed } else if timed_out > 0 { .TimedOut } else if running > 0 { .Running } else if passed > 0 { .Passed } else { .NotTested }
+    CheckSummary { proof, text: if parts.is_empty() { "not tested" } else { std.text.join(parts, " · ") } }
+}
+
+priv fn overall_checks_summary(groups: [PrCheckGroup], non_pr: [Tested]) -> CheckSummary {
+    if groups.is_empty() && non_pr.is_empty() { return CheckSummary { proof: .NotTested, text: "not tested" } }
+    if groups.is_empty() { return non_pr_summary(non_pr) }
+    if groups.len() == 1 && non_pr.is_empty() { return groups[0].summary() }
+    let (passed, failed, timed_out, running, skipped, untested): (u64, u64, u64, u64, u64, u64) = (0, 0, 0, 0, 0, 0)
+    let (pr_failed, pr_running, pr_passed, pr_loading): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let any_cut = false
+    for g in groups {
+        if g.checks_cut { any_cut = true }
+        if !g.items.is_empty() {
+            passed += g.passed
+            failed += g.failed
+            running += g.running
+            skipped += g.skipped
+        } else {
+            if g.loading { pr_loading += 1 }
+            match proof_of(g.pull.checks) { .Failed => pr_failed += 1, .Running => pr_running += 1, .Passed => pr_passed += 1, _ => () }
+        }
+    }
+    for one in non_pr {
+        match one.proof { .Passed => passed += 1, .Failed => failed += 1, .TimedOut => timed_out += 1, .Running => running += 1, .NotTested => untested += 1 }
+    }
+    let proof: Proof = if failed > 0 || pr_failed > 0 { .Failed } else if timed_out > 0 { .TimedOut } else if running > 0 || pr_running > 0 { .Running } else if passed > 0 || pr_passed > 0 { .Passed } else { .NotTested }
+    let parts: Vec<str> = []
+    if groups.len() > 1 { parts.push("${groups.len()} PRs") }
+    let detailed = passed + failed + timed_out + running + skipped + untested
+    if detailed > 0 {
+        if failed > 0 { parts.push("$failed failed") }
+        if timed_out > 0 { parts.push("$timed_out timed out") }
+        if running > 0 { parts.push("$running running") }
+        if skipped > 0 { parts.push("$skipped skipped") }
+        if passed > 0 { parts.push("$passed passed") }
+        if untested > 0 { parts.push("$untested not tested") }
+        if pr_loading > 0 { parts.push("loading…") }
+    } else {
+        if pr_failed > 0 { parts.push("$pr_failed failing") }
+        if pr_running > 0 { parts.push("$pr_running running") }
+        if pr_passed > 0 { parts.push("$pr_passed passing") }
+        if pr_loading > 0 && pr_failed == 0 && pr_running == 0 && pr_passed == 0 { parts.push("loading…") }
+        if pr_failed == 0 && pr_running == 0 && pr_passed == 0 && pr_loading == 0 { parts.push("no checks") }
+    }
+    let joined = std.text.join(parts, " · ")
+    CheckSummary { proof, text: if any_cut { "$joined, and more" } else { joined } }
+}
+
+priv fn summary_tone(proof: Proof) -> kit.Tone {
+    match proof { .Passed => .Green, .Failed => .RedText, .TimedOut => .AmberText, .Running => .AmberText, .NotTested => .TextFaint }
+}
+
+priv struct FoldRowSpec {
+    key: str
+    title: str
+    spoken: str
+    open: bool
+    summary: CheckSummary
+    turn_key: str
+    strong_title: bool = false
+}
+
+/// Accessible disclosure header row showing chevron, title, status icon, and concise summary counts.
+priv fn draw_fold_row(mut v: ui.View<In>, spec: FoldRowSpec, t: kit.Theme) {
+    let (icon, icon_tone) = spec.summary.proof.look()
+    let text_tone = summary_tone(spec.summary.proof)
+    v.stack(spec.key, ui.Box { min_h: std.num.max(t.control(), t.touch()) }) { mut v =>
+        let clear = ui.Color.clear()
+        let style = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(t.wash(0.05)), pressed_bg: .Some(t.wash(0.08)), radius: kit.RADIUS_MD, focus_for: v.scope_id().child("press") }
+        v.button_box("press", spec.spoken, .Fill, .Fill, v.style(style), .Turn { key: spec.turn_key.clone() })
+        v.describe(if spec.open { ui.EXPANDED } else { 0u8 }, "")
+        v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+            v.decorative()
+            kit.symbol(mut v, "arrow", if spec.open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextDim))
+            kit.one_line(mut v, "title", spec.title, if spec.strong_title { t.strong(mut v, .Meta, .Text) } else { t.strong(mut v, .Meta, .TextDim) })
+            kit.symbol(mut v, "status", icon, t.icon(.Meta), t.color(icon_tone))
+            v.text("counts", spec.summary.text, t.strong(mut v, .Meta, text_tone))
+        }
+    }
+}
+
+/// Peeks failing or timed-out check names directly under a collapsed disclosure row so failures never hide behind a click.
+priv fn draw_peek_failures(mut v: ui.View<In>, key: str, items: [Tested], t: kit.Theme) {
+    let failing: Vec<Tested> = [one.clone() for one in items if one.proof == .Failed || one.proof == .TimedOut]
+    if failing.is_empty() { return }
+    let shown = std.num.min(failing.len(), MAX_PEEK_FAILURES)
+    v.col(key, ui.Box { gap: 4.0, pad: ui.Insets { left: 18.0, top: 2.0, bottom: 2.0 } }) { mut v =>
+        for i in 0..shown {
+            draw_tested(mut v, "fail-$i", failing[i], t)
+        }
+        if failing.len() > shown {
+            v.text("more-fail", "+${failing.len() - shown} more failing", t.words(mut v, .Meta, .RedText))
+        }
+    }
+}
+
+/// Collapsible Checks section for the Result tab:
+/// - Collapsed by default with accurate pass/fail/running/timed-out summary counts.
+/// - Single PR drops the per-PR wrapper (1 click opens its checks directly).
+/// - Multi-PR (or PRs + mission checks) gives each PR and non-PR group one flat collapsible row (no double-nesting).
+/// - Failing / timed-out check names peek right under their collapsed row so failures stay immediately visible.
+fn draw_checks_part(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    let groups = s.pr_check_groups()
+    let non_pr = s.non_pr_checks()
+    let overall = overall_checks_summary(groups, non_pr)
+    let total_groups = groups.len() + (if non_pr.is_empty() { 0u64 } else { 1 })
+
+    // 0 groups, 1 PR only, or non-PR checks only: single top-level collapsible Checks card (no double-nesting).
+    if total_groups <= 1 {
+        let is_open = s.turned.contains(CHECKS_KEY)
+        let title: str = if groups.len() == 1 { "Checks · #${groups[0].pull.number} · ${screens.pulls.title_of(groups[0].pull)}" } else { "Checks" }
+        v.col("checks", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 6.0), style: v.style(well(t)) }) { mut v =>
+            draw_fold_row(mut v, FoldRowSpec {
+                key: "head"
+                title: title.clone()
+                spoken: "$title, ${overall.text}"
+                open: is_open
+                summary: overall
+                turn_key: CHECKS_KEY.clone()
+                strong_title: true
+            }, t)
+            if !is_open {
+                if groups.len() == 1 { draw_peek_failures(mut v, "peek", groups[0].items, t) }
+                else if !non_pr.is_empty() { draw_peek_failures(mut v, "peek", non_pr, t) }
+                return
+            }
+            kit.rule(mut v, "rule", t)
+            if total_groups == 0 {
+                draw_tested(mut v, "none", Tested { name: "This work", proof: .NotTested, note: "No check has run, and no criterion is written down for it." }, t)
+            } else if groups.len() == 1 {
+                draw_pr_checks_body(mut v, "pr-0", groups[0], t)
+            } else {
+                for i in 0..non_pr.len() { draw_tested(mut v, "other-$i", non_pr[i], t) }
+            }
+        }
+        return
+    }
+
+    // Multiple PRs, or PR(s) alongside non-PR mission checks: section header with overall summary + one collapsible row per group (1 click to expand).
+    let (oicon, otone) = overall.proof.look()
+    v.col("checks", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(well(t)) }) { mut v =>
+        v.row("summary-head", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+            v.text("title", "Checks", t.strong(mut v, .Meta, .Text))
+            v.space()
+            kit.symbol(mut v, "icon", oicon, t.icon(.Meta), t.color(otone))
+            v.text("counts", overall.text, t.strong(mut v, .Meta, summary_tone(overall.proof)))
+        }
+        kit.rule(mut v, "rule", t)
+        for i in 0..groups.len() {
+            let g = groups[i]
+            let gkey = checks_pr_key(g.pull.url)
+            let gopen = s.turned.contains(gkey)
+            let title = "#${g.pull.number} · ${screens.pulls.title_of(g.pull)}"
+            let sum = g.summary()
+            if i > 0 { kit.rule(mut v, "sep-pr-$i", t) }
+            v.col("pr-group-$i", ui.Box { gap: 4.0 }) { mut v =>
+                draw_fold_row(mut v, FoldRowSpec {
+                    key: "fold"
+                    title: title.clone()
+                    spoken: "$title, ${sum.text}"
+                    open: gopen
+                    summary: sum
+                    turn_key: gkey
+                }, t)
+                if gopen {
+                    v.col("rows", ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, top: 2.0, bottom: 4.0 } }) { mut v =>
+                        draw_pr_checks_body(mut v, "body", g, t)
+                    }
+                } else {
+                    draw_peek_failures(mut v, "peek", g.items, t)
+                }
+            }
+        }
+        if !non_pr.is_empty() {
+            let nsum = non_pr_summary(non_pr)
+            let nopen = s.turned.contains(CHECKS_OTHER_KEY)
+            if !groups.is_empty() { kit.rule(mut v, "sep-other", t) }
+            v.col("other-group", ui.Box { gap: 4.0 }) { mut v =>
+                draw_fold_row(mut v, FoldRowSpec {
+                    key: "fold"
+                    title: "Acceptance & closing checks"
+                    spoken: "Acceptance & closing checks, ${nsum.text}"
+                    open: nopen
+                    summary: nsum
+                    turn_key: CHECKS_OTHER_KEY.clone()
+                }, t)
+                if nopen {
+                    v.col("rows", ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, top: 2.0, bottom: 4.0 } }) { mut v =>
+                        for i in 0..non_pr.len() { draw_tested(mut v, "other-$i", non_pr[i], t) }
+                    }
+                } else {
+                    draw_peek_failures(mut v, "peek", non_pr, t)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_pr_checks_body(mut v: ui.View<In>, key: str, g: PrCheckGroup, t: kit.Theme) {
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        if !g.items.is_empty() {
+            for i in 0..g.items.len() { draw_tested(mut v, "check-$i", g.items[i], t) }
+            if g.checks_cut {
+                let why = if !g.lacks.is_empty() { g.lacks[0].clone() } else { "GitHub returned only part of the checks. Open the PR to see all of them." }
+                v.text_box("cut", why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+            }
+            return
+        }
+        if g.loaded {
+            let msg = if g.checks_cut || g.pull.checks == .Unknown {
+                "GitHub didn't report individual checks for pull request #${g.pull.number}."
+            } else if g.pull.checks == .None {
+                "No CI checks have reported on pull request #${g.pull.number}."
+            } else {
+                "Individual checks weren't listed for pull request #${g.pull.number}."
+            }
+            draw_tested(mut v, "summary", Tested { name: "Checks of pull request #${g.pull.number}", proof: proof_of(g.pull.checks), note: msg }, t)
+            return
+        }
+        if !g.error.is_empty() {
+            draw_tested(mut v, "err", Tested { name: "Checks of pull request #${g.pull.number}", proof: proof_of(g.pull.checks), note: "Couldn't read checks: ${g.error}" }, t)
+            return
+        }
+        let note = if g.loading { "Loading individual checks…" } else { screens.pulls.title_of(g.pull) }
+        draw_tested(mut v, "pending", Tested { name: "Checks of pull request #${g.pull.number}", proof: proof_of(g.pull.checks), note }, t)
+    }
+}
+
+// --- Proof organization ---
+
+priv fn same_sha(a: str, b: str) -> bool {
+    let x: str = std.text.lower(a.trim())
+    let y: str = std.text.lower(b.trim())
+    if x.is_empty() || y.is_empty() { return false }
+    x == y || (x.len() >= 7 && y.starts_with(x)) || (y.len() >= 7 && x.starts_with(y))
+}
+
+priv fn is_ascii_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+priv fn is_ascii_alnum(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+/// True when `text` references `#<number>` as a standalone PR token (so `#1` does not match `#12`).
+priv fn contains_pr_number(text: str, number: u64) -> bool {
+    let needle = "#$number"
+    let nlen = needle.len()
+    let tlen = text.len()
+    if nlen == 0 || nlen > tlen { return false }
+    for at in 0..(tlen - nlen + 1) {
+        if text.byte(at) != 35 || text[at..at + nlen] != needle { continue }
+        let after = at + nlen
+        let ok_before = at == 0 || !is_ascii_alnum(text.byte(at - 1))
+        let ok_after = after >= tlen || !is_ascii_digit(text.byte(after))
+        if ok_before && ok_after { return true }
+    }
+    false
+}
+
+/// True when a card's visual checkpoint explicitly references this PR by number, URL, or head SHA.
+priv fn checkpoint_matches_pull(cp: data.VisualCheckpoint, p: data.Pull) -> bool {
+    if contains_pr_number(cp.label, p.number) || contains_pr_number(cp.summary, p.number) { return true }
+    let pk = data.pull_key(p.url)
+    if !pk.is_empty() && (cp.summary.contains(p.url) || cp.image_path.contains(p.url)) { return true }
+    if p.head is .Some(head) {
+        let short = std.text.lower(base.first_chars(head.trim(), 7))
+        if short.len() >= 7 {
+            let hay = std.text.lower("${cp.label} ${cp.summary} ${cp.image_path}")
+            if hay.contains(short) { return true }
+        }
+    }
+    false
+}
+
+/// True when a capsule proof summary's verified head SHA matches this PR's head SHA.
+priv fn capsule_matches_pull(cap: data.CardCapsuleSummary, p: data.Pull) -> bool {
+    if cap.verdict is .Some(ver) && p.head is .Some(head) { return same_sha(ver.head_sha, head) }
+    false
+}
+
+/// Extracts the Proof / Verification / Evidence section from PR markdown if present, otherwise returns the trimmed body.
+pub fn extract_proof_text(markdown: str) -> str {
+    let trimmed = markdown.trim().clone()
+    if trimmed.is_empty() { return "" }
+    let out: Vec<str> = []
+    let in_section = false
+    let in_fence = false
+    for raw in trimmed.split("\n") {
+        let line = raw.trim().clone()
+        if line.starts_with("```") {
+            in_fence = !in_fence
+            if in_section { out.push(raw.clone()) }
+            continue
+        }
+        if !in_fence && screens.sent.is_proof_heading(line) {
+            if !in_section { in_section = true } else { out.push(raw.clone()) }
+            continue
+        }
+        if !in_fence && in_section && line.starts_with("#") { break }
+        if in_section { out.push(raw.clone()) }
+    }
+    let extracted = std.text.join(out, "\n").trim().clone()
+    if !extracted.is_empty() { extracted } else { trimmed }
+}
+
+/// True when a top-level PR comment carries visual/UI proof or evidence (e.g. `ui-evidence`, screenshots, proof headings).
+priv fn is_proof_comment(c: data.PullComment) -> bool {
+    if c.path.is_some() { return false }
+    let text = c.text.trim().clone()
+    if text.is_empty() { return false }
+    let low = std.text.lower(text)
+    low.contains("ui-evidence") || low.contains("ui proof") || low.contains("visual proof") || low.contains("visual evidence") || low.contains("before | after") || low.contains("before/after") || low.contains("## proof") || low.contains("### proof") || low.contains("## evidence") || low.contains("### evidence") || text.contains("![") || low.contains("<img")
+}
+
+struct StageProof { tag: str, text: str, stale: bool, pr_url: Option<str>, head_sha: Option<str> }
+
+priv fn Work.stage_proofs(s: Work) -> Vec<StageProof> {
+    let out: Vec<StageProof> = []
+    if s.open_mission() is .Some(row) {
+        for st in row.stages {
+            if st.stage.proof is .Some(text) && !text.trim().is_empty() {
+                out.push(StageProof { tag: st.tag.clone(), text: text.trim().clone(), stale: st.stale_proof, pr_url: st.stage.proof_pr_url.clone(), head_sha: st.stage.proof_head_sha.clone() })
+            }
+        }
+    } else if s.open is .Some(.Card(id)) && s.stage_of(id) is .Some((row, tag)) {
+        if row.stages.find({ st => st.tag == tag }) is .Some(st) && st.stage.proof is .Some(text) && !text.trim().is_empty() {
+            out.push(StageProof { tag: st.tag.clone(), text: text.trim().clone(), stale: st.stale_proof, pr_url: st.stage.proof_pr_url.clone(), head_sha: st.stage.proof_head_sha.clone() })
+        }
+    }
+    out
+}
+
+priv fn stage_proof_matches_pull(sp: StageProof, p: data.Pull, single_pr: bool) -> bool {
+    if sp.pr_url is .Some(u) && data.pull_key(u) == data.pull_key(p.url) { return true }
+    if sp.head_sha is .Some(sha) && p.head is .Some(head) && same_sha(sha, head) { return true }
+    single_pr && sp.pr_url.is_none()
+}
+
+/// Whether the Result tab should show a Proof section (any PR exists, or card/stage/capsule/capture-recipe proof state is present).
+fn Work.has_proof_section(s: Work) -> bool {
+    if !s.unique_open_pulls().is_empty() { return true }
+    if s.card is .Some(page) && (!page.card.visual_checkpoints.is_empty() || page.capsule.is_some() || page.capture_recipe is .Some(.Missing { .. })) { return true }
+    !s.stage_proofs().is_empty()
+}
+
+/// Proof section on the Result tab: grouped by PR when PRs exist, with card-level visual checkpoints, capsule proof, and a single Copy table action.
+fn draw_proof_part(mut v: ui.View<In>, s: Work, t: kit.Theme) {
+    let pulls = s.unique_open_pulls()
+    let all_cps: Vec<data.VisualCheckpoint> = if s.card is .Some(page) { [one.value.clone() for one in page.card.visual_checkpoints] } else { [] }
+    let card_capsule: Option<data.CardCapsuleSummary> = if s.card is .Some(page) { page.capsule.clone() } else { .None }
+    let capture_recipe: Option<data.CaptureRecipeState> = if s.card is .Some(page) { page.capture_recipe.clone() } else { .None }
+    let is_recipe_missing = capture_recipe is .Some(.Missing { .. })
+    let stages = s.stage_proofs()
+    if pulls.is_empty() && all_cps.is_empty() && card_capsule.is_none() && !is_recipe_missing && stages.is_empty() { return }
+
+    let matched_cp_ids: Vec<str> = []
+    let capsule_matched = false
+    let matched_stage_tags: Vec<str> = []
+    let single_pr = pulls.len() == 1
+    let is_copied = if s.card is .Some(page) { s.proof_copied.is_on(page.card.id) } else { false }
+
+    v.col("proof", ui.Box { gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("title", "Proof", t.strong(mut v, .Meta, .TextDim))
+            if !all_cps.is_empty() {
+                let (m, imp, d) = data.verdict_counts(all_cps)
+                kit.one_line(mut v, "tally", screens.card.verdict_tally(m, imp, d), t.words(mut v, .Meta, .TextFaint))
+                kit.button(mut v, "copy-table", if is_copied { "Copied PR Table" } else { "Copy PR Proof Table" }, kit.ButtonLook {
+                    kind: .Bare
+                    icon: if is_copied { "checkmark" } else { "doc.on.clipboard" }
+                    tint: if is_copied { .Some(t.shade(.Green)) } else { .None }
+                    tip: "Copy Markdown UI Proof table for a PR or Linear comment"
+                }, t, .CopyProof)
+            }
+        }
+        screens.card.draw_capture_recipe_missing(
+            mut v,
+            "recipe-missing",
+            capture_recipe,
+            t,
+            .Card { what: .Proof { what: .ConfigureCaptureRecipe } },
+            .Card { what: .Proof { what: .CaptureNativeProof } },
+        )
+        for i in 0..pulls.len() {
+            let p = pulls[i]
+            let pr_cps: Vec<data.VisualCheckpoint> = []
+            for cp in all_cps {
+                if !matched_cp_ids.contains(cp.id) && checkpoint_matches_pull(cp, p) {
+                    matched_cp_ids.push(cp.id.clone())
+                    pr_cps.push(cp.clone())
+                }
+            }
+            let pr_cap: Option<data.CardCapsuleSummary> = if !capsule_matched && card_capsule is .Some(cap) && capsule_matches_pull(cap, p) {
+                capsule_matched = true
+                .Some(cap.clone())
+            } else { .None }
+            let pr_stages: Vec<StageProof> = []
+            for sp in stages {
+                if !matched_stage_tags.contains(sp.tag) && stage_proof_matches_pull(sp, p, single_pr) {
+                    matched_stage_tags.push(sp.tag.clone())
+                    pr_stages.push(sp.clone())
+                }
+            }
+            draw_pr_proof_card(mut v, "pr-$i", s, p, pr_cps, pr_cap, pr_stages, t)
+        }
+        let unlinked_cps: Vec<data.VisualCheckpoint> = [cp.clone() for cp in all_cps if !matched_cp_ids.contains(cp.id)]
+        let unlinked_cap: Option<data.CardCapsuleSummary> = if capsule_matched { .None } else { card_capsule }
+        let unlinked_stages: Vec<StageProof> = [sp.clone() for sp in stages if !matched_stage_tags.contains(sp.tag)]
+        if !unlinked_cps.is_empty() || unlinked_cap.is_some() || !unlinked_stages.is_empty() {
+            draw_card_proof_well(mut v, s, !pulls.is_empty(), unlinked_cps, unlinked_cap, unlinked_stages, t)
+        }
+    }
+}
+
+priv fn draw_pr_proof_card(mut v: ui.View<In>, key: str, s: Work, p: data.Pull, cps: Vec<data.VisualCheckpoint>, cap: Option<data.CardCapsuleSummary>, stages: Vec<StageProof>, t: kit.Theme) {
+    let page = s.pull_page_of(p.url)
+    let err = s.pull_error_of(p.url) ?? ""
+    let loading = page.is_none() && err.is_empty() && s.pull_urls().any({ u => data.pull_key(u) == data.pull_key(p.url) })
+    let shown_pull = if page is .Some(pp) { pp.pull.clone() } else { p.clone() }
+    let (state_icon, state_tone, state_word) = screens.pulls.state_of(shown_pull)
+    let desc_raw: str = if page is .Some(pp) && !pp.text.trim().is_empty() { pp.text.clone() } else { shown_pull.text.clone() ?? "" }
+    let proof_text = extract_proof_text(desc_raw)
+    let comments: Vec<data.PullComment> = if page is .Some(pp) {
+        let found: Vec<data.PullComment> = []
+        for c in pp.comments {
+            if is_proof_comment(c) { found.push(c.clone()) }
+            if found.len() >= 3 { break }
+        }
+        found
+    } else { [] }
+    let photos = s.pull_photos_of(shown_pull.url)
+    let has_any = !proof_text.is_empty() || !comments.is_empty() || !photos.is_empty() || !cps.is_empty() || cap.is_some() || !stages.is_empty()
+
+    v.col(key, ui.Box { gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(well(t)) }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", state_icon, t.icon(.Meta), t.color(state_tone))
+            kit.one_line(mut v, "title", "#${shown_pull.number} · ${screens.pulls.title_of(shown_pull)}", t.strong(mut v, .Body, .Text))
+            kit.badge(mut v, "state", state_word, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(state_tone)) }, t)
+            if base.is_web(shown_pull.url) {
+                kit.button(mut v, "open", "Open", kit.ButtonLook { kind: .Bare, icon: "arrow.up.right" }, t, .Show(.Page { url: shown_pull.url.clone() }))
+            }
+        }
+        if !proof_text.is_empty() {
+            let tkey = proof_text_key(shown_pull.url)
+            kit.long_text(mut v, "desc", proof_text, kit.LongLook { open: s.turned.contains(tkey), chars: 240, lines: 4 }, t, .Turn { key: tkey })
+        }
+        if !photos.is_empty() {
+            draw_pr_proof_photos(mut v, s, shown_pull.url, photos, t)
+        }
+        for i in 0..comments.len() {
+            let c = comments[i]
+            let ckey = proof_comment_key(shown_pull.url, i)
+            let who = if c.by.trim().is_empty() { "Evidence comment" } else { "${c.by} · evidence" }
+            v.col("comment-$i", ui.Box { gap: 4.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.wash(0.03)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_MD }) }) { mut v =>
+                v.row("who", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    kit.symbol(mut v, "sym", "photo.on.rectangle", t.icon(.Meta), t.color(.TextDim))
+                    kit.one_line(mut v, "by", who, t.strong(mut v, .Meta, .TextDim))
+                    if c.url is .Some(u) && base.is_web(u) {
+                        kit.button(mut v, "link", "Open", kit.ButtonLook { kind: .Bare, icon: "arrow.up.right" }, t, .Show(.Page { url: u.clone() }))
+                    }
+                }
+                kit.long_text(mut v, "text", c.text, kit.LongLook { open: s.turned.contains(ckey), role: .Meta, tone: .TextDim, chars: 220, lines: 4 }, t, .Turn { key: ckey })
+            }
+        }
+        for i in 0..stages.len() {
+            let sp = stages[i]
+            if sp.text != proof_text {
+                draw_stage_proof_row(mut v, "stage-$i", sp, t)
+            }
+        }
+        if cap is .Some(c) {
+            draw_capsule_proof(mut v, "capsule", c, t)
+        }
+        if !cps.is_empty() {
+            draw_visual_checkpoints(mut v, "checkpoints", s, cps, t)
+        }
+        if !has_any {
+            let empty = if loading { "Loading PR proof…" } else if !err.is_empty() { "Couldn't read PR proof: $err" } else { "No proof recorded on this PR yet." }
+            v.text_box("empty", empty, .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
+        }
+    }
+}
+
+priv fn draw_card_proof_well(mut v: ui.View<In>, s: Work, beside_prs: bool, cps: Vec<data.VisualCheckpoint>, cap: Option<data.CardCapsuleSummary>, stages: Vec<StageProof>, t: kit.Theme) {
+    v.col("card-proof", ui.Box { gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(well(t)) }) { mut v =>
+        if beside_prs {
+            v.text("subhead", "Card proof", t.strong(mut v, .Meta, .TextDim))
+        }
+        for i in 0..stages.len() {
+            draw_stage_proof_row(mut v, "stage-$i", stages[i], t)
+        }
+        if cap is .Some(c) {
+            draw_capsule_proof(mut v, "capsule", c, t)
+        }
+        if !cps.is_empty() {
+            draw_visual_checkpoints(mut v, "checkpoints", s, cps, t)
+        }
+    }
+}
+
+priv fn draw_stage_proof_row(mut v: ui.View<In>, key: str, sp: StageProof, t: kit.Theme) {
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            kit.badge(mut v, "tag", "${sp.tag} proof", kit.BadgeLook { as_: .Mono }, t)
+            if sp.stale { kit.badge(mut v, "stale", "Proof stale", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t) }
+        }
+        v.text_box("text", base.first_chars(sp.text, 320), .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+    }
+}
+
+priv fn draw_capsule_proof(mut v: ui.View<In>, key: str, cap: data.CardCapsuleSummary, t: kit.Theme) {
+    let detail = if cap.verdict is .Some(ver) { ver.detail.trim().clone() } else { "" }
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("label", if cap.ac_id != "" { "Capsule ${cap.ac_id}" } else { "Capsule proof" }, t.strong(mut v, .Meta, .TextDim))
+            screens.card.draw_capsule_badges(mut v, cap, t)
+        }
+        if !detail.is_empty() {
+            v.text_box("detail", base.first_chars(detail, 240), .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+        }
+    }
+}
+
+priv fn draw_pr_proof_photos(mut v: ui.View<In>, s: Work, url: str, all: Vec<data.PullPhoto>, t: kit.Theme) {
+    let tkey = proof_photos_key(url)
+    let expanded = all.len() <= PROOF_PHOTOS_PREVIEW || s.turned.contains(tkey)
+    let shown = if expanded { all.clone() } else { all[..PROOF_PHOTOS_PREVIEW].to_vec() }
+    let single = shown.len() == 1
+    let room = std.num.max(s.detail_wide() - 2.0 * INSIDE - 24.0, 120.0)
+    let (safe_room, most_w, most_h) = screens.sent.photo_gallery_bounds(room, single, PR_PROOF_SINGLE, PR_PROOF_GRID, t)
+    let placeholder = if single { (std.num.min(safe_room, t.scaled(260.0)), t.scaled(160.0)) } else { (std.num.min(safe_room, t.scaled(180.0)), t.scaled(112.0)) }
+    let sizes: Vec<(f32, f32)> = [screens.sent.fit_photo_size(s.proof_thumb(one.path), most_w, most_h, placeholder) for one in shown]
+    let widths: Vec<f32> = [one.0 for one in sizes]
+    v.col("photos", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("bar", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("lbl", "Screenshots (${all.len()})", t.words(mut v, .Micro, .TextFaint))
+            v.space()
+            if all.len() > PROOF_PHOTOS_PREVIEW {
+                kit.button(mut v, "more", if expanded { "Show fewer" } else { "Show all ${all.len()}" }, kit.ButtonLook { kind: .Bare }, t, .Turn { key: tkey })
+            }
+        }
+        kit.flow(mut v, "grid", safe_room, 8.0, widths[..], { mut v, i =>
+            let (w, h) = sizes[i]
+            let photo = shown[i]
+            let name = if photo.name != "" { photo.name.clone() } else { "PR #${photo.pull_number} screenshot ${i + 1}" }
+            let frame = ui.Style { radius: kit.RADIUS_MD, clip_children: true, bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)) }
+            v.col("tile-$i", ui.Box { w: kit.pt(w), gap: 2.0 }) { mut v =>
+                v.stack("frame", ui.Box { w: kit.pt(w), h: kit.pt(h), style: v.style(frame) }) { mut v =>
+                    kit.pressable(mut v, "Open $name", kit.RowLook { help: "Open in Preview" }, t, .OpenProof { path: photo.path.clone() })
+                    if s.proof_thumb(photo.path) is .Some((image, _, _)) {
+                        v.col("pixels", ui.Box { w: kit.pt(w), h: kit.pt(h) }) { mut v =>
+                            v.decorative()
+                            v.image("img", ui.Size { w, h }, image)
+                        }
+                    } else {
+                        v.col("placeholder", ui.Box { w: kit.pt(w), h: kit.pt(h), align: .Center, justify: .Center }) { mut v =>
+                            v.decorative()
+                            kit.symbol(mut v, "icon", "photo", t.icon(.Body), t.color(.TextFaint))
+                        }
+                    }
+                }
+                if photo.name != "" {
+                    v.row("cap", ui.Box { w: kit.pt(w) }) { mut v =>
+                        v.decorative()
+                        kit.one_line(mut v, "words", photo.name, t.words(mut v, .Micro, .TextDim))
+                    }
+                }
+            }
+        }, .Top)
+    }
+}
+
+priv fn draw_visual_checkpoints(mut v: ui.View<In>, key: str, s: Work, cps: Vec<data.VisualCheckpoint>, t: kit.Theme) {
+    let (m, imp, d) = data.verdict_counts(cps)
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("name", "UI Proof", t.strong(mut v, .Meta, .TextDim))
+            kit.badge(mut v, "count", "${cps.len()}", kit.BadgeLook { as_: .Mono }, t)
+            kit.one_line(mut v, "tally", screens.card.verdict_tally(m, imp, d), t.words(mut v, .Meta, .TextFaint))
+        }
+        screens.card.draw_checkpoints_strip(mut v, "strip", cps, s.now, t, { path => s.proof_thumb(path) }, { path => In.OpenProof { path: path.clone() } })
+    }
+}

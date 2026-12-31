@@ -10,10 +10,10 @@ priv const WITH_CAPTAIN: str = "The agent finished without opening a PR, and the
 /// `Nothing` is for a pane that is gone.
 @derive(Copy, Eq, Show) enum Main { ResetLoop, Answer, AnswerInRex, Restart, Chat, App, Nothing }
 
-priv fn in_rex(agent: data.Agent) -> bool { agent.runs_in() is .Rex }
+fn in_rex(agent: data.Agent) -> bool { agent.runs_in() is .Rex }
 /// It waits in T3 for an answer that can be given here. A pane waits without saying for what.
-priv fn asks_here(agent: data.Agent) -> bool { !in_rex(agent) && agent.needs_input() && agent.waiting_request.is_some() }
-priv fn can_open(agent: data.Agent) -> bool { if in_rex(agent) { agent.rex.is_some() } else { (agent.link ?? "") != "" } }
+fn asks_here(agent: data.Agent) -> bool { !in_rex(agent) && agent.needs_input() && agent.waiting_request.is_some() }
+fn can_open(agent: data.Agent) -> bool { if in_rex(agent) { agent.rex.is_some() } else { (agent.link ?? "") != "" } }
 
 fn main_of(agent: data.Agent, has_rex: bool) -> Main {
     let rex = in_rex(agent)
@@ -30,7 +30,13 @@ priv fn Screen.opener(s: Screen, agent: data.Agent) -> ui.Id {
     if agent.can_chat() { open.child("chat").child("press") } else if can_open(agent) { open.child("app").child("press") } else { s.button(.More) }
 }
 
-fn Screen.answer_field(s: Screen) -> ui.Id { kit.form_field(s.part("agent").child("asks").child("ask-${s.ask}")) }
+fn Screen.answer_field(s: Screen) -> ui.Id {
+    if s.embedded {
+        kit.form_field(s.at.child("halves").child("talk").child("agent-ctl").child("controls").child("asks").child("ask-${s.ask}"))
+    } else {
+        kit.form_field(s.part("agent").child("asks").child("ask-${s.ask}"))
+    }
+}
 
 /// What has the keyboard when the card opens. A request with only options has none of it, so that no key meant for the card answers it.
 fn Screen.first(s: Screen, k: Known) -> ui.Id {
@@ -86,7 +92,7 @@ fn note(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) {
 priv const CALLOUT: f32 = 9.0
 
 @inline
-priv fn callout(mut v: ui.View<In>, key: str, tone: kit.Tone, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+fn callout(mut v: ui.View<In>, key: str, tone: kit.Tone, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
     let tint = t.shade(tone)
     v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.all(CALLOUT), style: v.style(ui.Style { bg: .Some(t.laid(tint, 0.06)), border_w: 1.0, border: .Some(t.laid(tint, 0.28)), radius: kit.RADIUS_MD }) }) { mut v => body(mut v) }
 }
@@ -162,7 +168,7 @@ fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
     if agent.last_message is .Some(said) && said.trim() != "" { kit.long_text(mut v, "reply", base.first_chars(said, REPLY), kit.LongLook { open: s.reply_open }, t, .FoldReply) }
 }
 
-priv fn draw_request(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent, t: kit.Theme) {
+fn draw_request(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent, t: kit.Theme) {
     let one: Option<data.Request> = if k.requests.is_empty() { .None } else { .Some(k.requests[0].clone()) }
     v.text_box("asks", if one is .Some(ask) { ask.over() } else { agent.waiting_request.clone() ?? "" }, .Fill, .Hug, t.words(mut v, .Body, .Text))
     if one is .Some(ask) && ask.kind != .Link { kit.form(mut v, "ask-${ask.id}", if ask.kind == .Secret { "The secret" } else { "Your answer" }, s.draft.words, s.look(k, ask), t, { move what => In.Form { ask: ask.id.clone(), what: move what } }) }

@@ -71,7 +71,7 @@ priv fn Seat.says(mut a: Seat, wide: f32 = 1280.0) -> str needs { std.test.Asser
     std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
 }
 /// Names those of `all` that aren't in what was read.
-priv fn holds(says: str, all: [str]) needs { std.test.Asserts } { for one in all { std.test.assert_eq(one, says.contains(one), true) } }
+priv fn holds(says: str, all: [str]) needs { std.test.Asserts } { for one in all { std.test.assert_eq(one, says.contains(hands.spoken(one)), true) } }
 priv fn row(status: Option<data.AgentStatus>) -> data.CardRow { data.CardRow { id: samples.id(1), board: samples.pier(), column: samples.id(2), title: "Rope", order: json.Order { value: 1.0 }, agent: status } }
 priv fn state_of(row: data.CardRow) -> State { of_card(row, false, .None, NOW).state }
 
@@ -394,8 +394,13 @@ test "a check that nobody ran says so, and only one that was looked at failed" {
     let a = harbour()
     a.s.opens(.Card(samples.id(30)))
     let words = a.says()
-    assert words.contains("Checks of pull request #12") && words.contains("passed")
+    // Single-PR card drops the per-PR wrapper and collapses under Checks by default.
+    assert words.contains(hands.spoken("Checks · #12")) && words.contains("passed") && !words.contains("Checks of pull request #12")
+    let _ = a.does(.Turn { key: CHECKS_KEY.clone() })
+    let open_words = a.says()
+    assert open_words.contains("Checks of pull request #12") && open_words.contains("passed")
     // Failed closing check with timed_out == .Some(true) maps to Proof.TimedOut ("timed out"), not Proof.Failed ("failed").
+    // Failing and timed-out rows peek right underneath the collapsed Checks header so failures stay immediately visible.
     let m = seated()
     let ms = samples.flow().missions
     ms.missions[0].mission.phase = .Checks
@@ -408,6 +413,7 @@ test "a check that nobody ran says so, and only one that was looked at failed" {
     m.s.tab = .Result
     m.s.relist()
     let mwords = m.says()
+    assert mwords.contains(hands.spoken("1 failed · 1 timed out"))
     assert mwords.contains("Closing check: bugs") && mwords.contains("timed out")
     assert mwords.contains("Closing check: performance") && mwords.contains("failed")
 
@@ -429,7 +435,7 @@ test "a check that nobody ran says so, and only one that was looked at failed" {
     m.s.tab = .Result
     m.s.relist()
     let fix_result = m.says()
-    assert fix_result.contains("Checks of pull request #88") && fix_result.contains("failed")
+    assert fix_result.contains(hands.spoken("#88 · Fix regression")) && fix_result.contains("failed")
     m.s.tab = .Changes
     m.s.relist()
     assert m.s.reads().contains(.Pull(fix_url.clone())) && m.says().contains("#88 Fix regression")
@@ -521,8 +527,8 @@ test "what is typed, scrolled or done on the board leaves the list alone, and wh
         a.s.on(move what, mut a.cmds)
         assert a.s.items.is_empty()
     }
-    // A tab shows its own parts all the same.
-    assert a.s.parts == [Part.Try, .Checks]
+    // A tab shows its own parts all the same (ropes has PR #12 so Proof is included).
+    assert a.s.parts == [Part.Try, .Proof, .Checks]
     a.s.on(.Tab { pick: kit.Pick { ix: 1, focus: .None } }, mut a.cmds)
     assert a.s.items.is_empty() && a.s.parts.contains(.Controls) && a.s.parts.contains(.Stages(2))
     let lively: Vec<In> = [.Turn { key: "state-Done" }, .Back, .Open(ropes()), .Mode { pick: kit.Pick { ix: 1, focus: .None } }, .Filter { what: .Pick { ix: 0 } }]
@@ -605,26 +611,310 @@ test "a loop-paused card shows Reset Loop & Resume in Work's chat view and sends
     assert a.s.went(1, .Refused(data.Refused { why: "Could not reset." })) && a.says().contains("Could not reset.")
 }
 
-test "a card's page_reads requests Card first with its board's inbox, and reopening its Plan tab shows cached notes immediately" {
+test "single-PR checks collapse by default with summary counts, peek failing check names, and expand in one click" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let url = "https://example.com/harbour/pull/12"
+    // Clear mission acceptance criteria so card 30 is a pure single-PR card with no non-PR check group.
+    let ms = a.s.missions[0].page.clone()
+    ms.missions[1].mission.acceptance = []
+    a.s.take(.Missions(a.s.reads_of[0].page.board.id), .Missions(ms), 2)
+    a.s.opens(.Card(cid))
+    let p = data.Pull { number: 12, title: "Count the ropes", url: url.clone(), state: .Open, checks: .Failing, review: .None, head: .Some("abc1234deadbeef") }
+    a.s.take(.Pull(url.clone()), .Pull(data.PullPage {
+        pull: p
+        checks_cut: true
+        lacks: ["Only the first 4 of 18 checks are here."]
+        checks: [
+            data.PullCheck { name: "unit-tests", end: .Passed, took_ms: .Some(42_000) }
+            data.PullCheck { name: "lint", end: .Failed, note: .Some("2 unused imports"), required: true, took_ms: .Some(12_000), url: .Some("https://example.com/checks/1") }
+            data.PullCheck { name: "build-mac", end: .Pending, took_ms: .Some(95_000) }
+            data.PullCheck { name: "docs-check", end: .Passed }
+        ]
+        text: "## Summary\nRefactor rope counter.\n\n## Proof\nVerified 12 ropes counted on north pier."
+    }), 1)
+
+    // Collapsed by default: summary counts + failing check peek visible, passing/running hidden until 1 click.
+    let collapsed = a.says()
+    holds(collapsed, ["Proof", "#12 · Count the ropes", "Verified 12 ropes counted on north pier.", "Checks · #12 · Count the ropes, 1 failed · 1 running · 2 passed, and more", "lint"])
+    assert !collapsed.contains("unit-tests") && !collapsed.contains("docs-check") && !collapsed.contains("build-mac")
+
+    // Single click on Checks expands straight to the flat list (no double-nested PR wrapper) with checks_cut notice.
+    let _ = a.does(.Turn { key: CHECKS_KEY.clone() })
+    let expanded = a.says()
+    holds(expanded, ["lint", "unit-tests", "docs-check", "build-mac", "Only the first 4 of 18 checks are here."])
+
+    // Clicking again collapses back to summary + peeked failure.
+    let _ = a.does(.Turn { key: CHECKS_KEY.clone() })
+    let again = a.says()
+    assert again.contains("lint") && !again.contains("unit-tests")
+}
+
+test "multiple PRs organize Proof and CI checks separately by PR, keeping mission checks in their own collapsible group" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let u12 = "https://example.com/harbour/pull/12"
+    let u13 = "https://example.com/harbour/pull/13"
+    let p12 = data.Pull { number: 12, title: "Fix parser", url: u12.clone(), state: .Open, checks: .Passing, review: .Approved, head: .Some("aaa111122223333") }
+    let p13 = data.Pull { number: 13, title: "Add UI polish", url: u13.clone(), state: .Open, checks: .Failing, review: .None, head: .Some("bbb444455556666"), text: .Some("Previewed dark and light modes.") }
+    // Attach both PRs to card 30 and link card 30 to mission stage S1 with acceptance criteria.
+    let bp = a.s.reads_of[0].page.clone()
+    bp.cards[0].pulls = [p12.clone(), p13.clone()]
+    a.s.take(.Board(bp.board.id), .Board(bp.clone()), 8)
+    let ms = a.s.missions[0].page.clone()
+    ms.missions[1].stages[0].stage.card_id = .Some(cid)
+    ms.missions[1].mission.acceptance = [
+        json.keep(data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Parser handles empty input", proof_signal: "unit test", status: .Passing, evidence: .Some("Passed in 4ms") })
+        json.keep(data.Acceptance { id: "AC-2", stage_tag: "S1", text: "Layout stays crisp at 640px", proof_signal: "screenshot", status: .Failing })
+    ]
+    a.s.take(.Missions(bp.board.id), .Missions(ms), 2)
+
+    a.s.opens(.Card(cid))
+    let cp_pr12 = data.VisualCheckpoint { id: "cp-12", label: "PR #12 parser table", image_path: "/tmp/cp-12.png", verdict: .Match, summary: "Matches spec", recorded_at: NOW }
+    let cp_card = data.VisualCheckpoint { id: "cp-card", label: "Overall board strip", image_path: "/tmp/cp-card.png", verdict: .Improved, summary: "Cleaner hierarchy", recorded_at: NOW }
+    let cap = data.CardCapsuleSummary {
+        capsule_id: "cap-1", check_digest: "deadbeef12345678", ac_id: "AC-1"
+        verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "0000000", head_sha: "aaa111122223333", check_digest: "deadbeef12345678", base_red: 3, head_green: 3 })
+    }
+    a.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: bp.cards[0].column, title: "Count the ropes", notes: "Check both PRs.", created_at: NOW, updated_at: NOW, sort_order: bp.cards[0].order, visual_checkpoints: [json.keep(cp_pr12), json.keep(cp_card)] }
+        row: bp.cards[0].clone()
+        capsule: .Some(cap)
+    }), 1)
+    a.s.take(.Pull(u12.clone()), .Pull(data.PullPage {
+        pull: p12.clone()
+        text: "## Proof\nAll parser edge cases covered."
+        checks: [data.PullCheck { name: "parser-unit", end: .Passed }, data.PullCheck { name: "parser-bench", end: .Passed }]
+    }), 1)
+    a.s.take(.Pull(u13.clone()), .Pull(data.PullPage {
+        pull: p13.clone()
+        text: ""
+        comments: [data.PullComment { by: "ui-bot", text: "### ui-evidence\nBefore | After verified on dark theme.", url: .Some("https://example.com/harbour/pull/13#c1") }]
+        checks: [data.PullCheck { name: "e2e / login", end: .Failed, note: .Some("timeout") }, data.PullCheck { name: "web-lint", end: .Passed }]
+    }), 1)
+    a.s.take(.PullPhotos(u13.clone()), .Own(.PullPhotos(data.PullPhotosPage {
+        url: u13.clone(), number: 13
+        photos: [data.PullPhoto { path: "/tmp/pr13-shot.png", name: "Dark mode", pull_url: u13.clone(), pull_number: 13 }]
+    })), 1)
+
+    let collapsed = a.says()
+    // Proof organized by PR (#12 with description + matched capsule + matched checkpoint; #13 with ui-evidence + screenshot) + Card proof for unlinked checkpoint.
+    holds(collapsed, [
+        "Proof", "Copy PR Proof Table", "#12 · Fix parser", "All parser edge cases covered.", "3x red -> 3x green", "PR #12 parser table"
+        "#13 · Add UI polish", "ui-bot · evidence", "Screenshots (1)", "Card proof", "Overall board strip"
+    ])
+    // Checks organized by PR + separate Acceptance & closing checks, all collapsed by default, with PR #13's failing check peeking immediately.
+    holds(collapsed, [
+        "2 PRs · 1 failed · 4 passed · 1 not tested"
+        "#12 · Fix parser, 2 passed"
+        "#13 · Add UI polish, 1 failed · 1 passed"
+        "e2e / login"
+        "Acceptance & closing checks, 1 passed · 1 not tested"
+    ])
+    assert !collapsed.contains("parser-unit") && !collapsed.contains("web-lint") && !collapsed.contains("AC-1 Parser handles empty input")
+
+    // Expanding PR #12 reveals only PR #12's checks; expanding non-PR checks reveals AC-1 and AC-2.
+    let _ = a.does(.Turn { key: checks_pr_key(u12) })
+    let open12 = a.says()
+    assert open12.contains("parser-unit") && open12.contains("parser-bench") && !open12.contains("web-lint") && !open12.contains("AC-1 Parser handles empty input")
+    let _ = a.does(.Turn { key: CHECKS_OTHER_KEY.clone() })
+    let open_other = a.says()
+    assert open_other.contains("AC-1 Parser handles empty input") && open_other.contains("AC-2 Layout stays crisp at 640px")
+}
+
+test "no-PR card omits empty Proof, shows card-level visual checkpoints and capsule when present, and copies PR proof markdown" {
+    let a = seated()
+    let cid = lamps()
+    a.opens(cid, "flow-115", 5)
+    // No PRs and no proof -> Proof section omitted cleanly.
+    assert !a.s.parts.contains(.Proof)
+
+    // Add visual checkpoints + capsule proof with no PR -> Proof section appears with verdict badges & Copy PR Proof Table.
+    let cp1 = data.VisualCheckpoint { id: "cp-a", label: "Header chips", image_path: "/tmp/chips.png", baseline_path: .Some("/tmp/chips-base.png"), verdict: .Match, summary: "Aligned", recorded_at: NOW }
+    let cp2 = data.VisualCheckpoint { id: "cp-b", label: "Narrow width", image_path: "https://example.com/narrow.png", verdict: .Drift, summary: "Needs tighter padding", recorded_at: NOW }
+    if a.s.card is .Some(raw) {
+        let page = raw.clone()
+        page.card.visual_checkpoints = [json.keep(cp1), json.keep(cp2)]
+        page.capsule = .Some(data.CardCapsuleSummary {
+            capsule_id: "cap-local", check_digest: "11223344aabbccdd"
+            verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "1111111", head_sha: "2222222", check_digest: "11223344aabbccdd", base_red: 3, head_green: 3 })
+        })
+        a.s.take(.Card(cid), .Card(page), 2)
+    }
+    assert a.s.parts.contains(.Proof)
+    let words = a.says()
+    holds(words, ["Proof", "1 Match · 1 Drift", "Copy PR Proof Table", "Header chips", "Narrow width", "3x red -> 3x green", "Screenshot: chips.png", "Baseline: chips-base.png"])
+
+    a.s.outs = []
+    a.s.on(.CopyProof, mut a.cmds)
+    assert a.s.outs.any({ out => out is .Copy { text } && text.contains("Header chips") && text.contains("| # | Checkpoint |") })
+    assert a.says().contains("Copied PR Table")
+}
+
+test "card view shows editable header chips, Notes tab, and Card actions without a Card details drawer, and folds chips on narrow widths" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let bp = a.s.reads_of[0].page.clone()
+    let row = bp.cards[0].clone()
+    a.s.opens(.Card(cid))
+    a.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card {
+            id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone()
+            notes: "### Checklist\n- [x] Verify rope length", priority: 2
+            created_at: NOW, updated_at: NOW, sort_order: row.order
+            linear: .Some(json.keep(data.IssueLink { identifier: "HRB-42", issue_id: base.TextId { text: "lin-42" }, url: "https://linear.app/harbour/issue/HRB-42" }))
+        }
+        row: data.CardRow { issue: .Some("HRB-42"), issue_url: .Some("https://linear.app/harbour/issue/HRB-42"), ..row }
+    }), 1)
+
+    let wide = a.says(1280.0)
+    holds(wide, ["Card title, Count the ropes", "Card actions", "High", "Due", "HRB-42", "Result", "Notes", "Changes"])
+    assert !wide.contains("Card details")
+
+    // Narrow panel (< 760px) keeps Column + Priority and folds secondary chips (Due, Ticket) behind +N without overflowing.
+    let narrow = a.says(680.0)
+    holds(narrow, ["High", "+2"])
+    assert !narrow.contains("Due")
+    a.s.on(.Card { what: .ToggleChips }, mut a.cmds)
+    assert a.says(680.0).contains("Due")
+
+    // Notes tab renders editable Notes + Photos inline.
+    a.s.on(.Tab { pick: kit.Pick { ix: 1, focus: .None } }, mut a.cmds)
+    let notes = a.says(1280.0)
+    holds(notes, ["Notes", "Edit notes", "Photos", "Add photo…"])
+}
+
+test "Result tab decodes checkpoint and PR screenshots once without duplicate card_ui Picture requests, and hands off cleanly to Notes" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let bp = a.s.reads_of[0].page.clone()
+    let row = bp.cards[0].clone()
+    let u12 = "https://example.com/harbour/pull/12"
+    a.s.opens(.Card(cid))
+    a.s.outs = []
+    a.s.card_ui.outs = []
+
+    let cp = data.VisualCheckpoint { id: "cp-1", label: "Header", image_path: "/tmp/cp-shot.png", verdict: .Match, recorded_at: NOW }
+    a.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone(), notes: "Notes.", created_at: NOW, updated_at: NOW, sort_order: row.order, visual_checkpoints: [json.keep(cp)] }
+        row: row.clone()
+    }), 1)
+    a.s.take(.PullPhotos(u12.clone()), .Own(.PullPhotos(data.PullPhotosPage {
+        url: u12.clone(), number: 12
+        photos: [data.PullPhoto { path: "/tmp/pr-shot.png", name: "PR Shot", pull_url: u12.clone(), pull_number: 12 }]
+    })), 1)
+
+    // On Result tab: Work requests each path once; embedded card_ui requests zero Pictures (no double decoding).
+    let work_pics: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .Picture { path }]
+    let card_pics: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.card_ui.outs, []) if out is .Picture { path }]
+    assert work_pics == ["/tmp/cp-shot.png", "/tmp/pr-shot.png"] && card_pics.is_empty()
+
+    // Switching to Notes drops Result thumbs from Work and activates card_ui photo decoding once.
+    a.s.on(.Tab { pick: kit.Pick { ix: 1, focus: .None } }, mut a.cmds)
+    let dropped: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.outs, []) if out is .DropPicture { path }]
+    let notes_pics: Vec<str> = [path.clone() for out in std.mem.replace(mut a.s.card_ui.outs, []) if out is .Picture { path }]
+    assert dropped.contains("/tmp/cp-shot.png") && dropped.contains("/tmp/pr-shot.png") && notes_pics == ["/tmp/pr-shot.png"]
+}
+
+test "Work.unsent and bring_back preserve embedded card_ui drafts alongside chat drafts, and Work.leave drops embedded secrets" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let bp = a.s.reads_of[0].page.clone()
+    let row = bp.cards[0].clone()
+    let secret_req = data.Request { id: "sec-1", kind: .Secret, text: "API key?" }
+    let agent = data.Agent { started_at: NOW, status: .Waiting, thread_id: base.TextId { text: "t-rope" }, waiting_request: .Some("API key?") }
+    a.s.opens(.Card(cid))
+    a.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone(), notes: "Old notes", created_at: NOW, updated_at: NOW, sort_order: row.order, agent: .Some(json.keep(agent)) }
+        row: data.CardRow { thread: .Some(base.TextId { text: "t-rope" }), can_chat: true, ..row.clone() }
+        requests: [secret_req]
+    }), 1)
+
+    // Type an unsent note edit and a secret answer into embedded card_ui.
+    a.s.on(.Card { what: .Typed { at: 0, heard: .Text { edit: 1, text: "Unsaved note draft", links: [], from: 18, to: 18, height: 20.0 } } }, mut a.cmds)
+    a.s.on(.Card { what: .Form { ask: "sec-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "sk-live-secret" } } } } }, mut a.cmds)
+    assert a.s.card_ui.has_answer("sk-live-secret")
+
+    // unsent() captures the embedded card note draft and NEVER includes the secret.
+    let kept = a.s.unsent()
+    assert kept.contains("Unsaved note draft") && !kept.contains("sk-live-secret")
+
+    // leave() drops the embedded secret draft.
+    a.s.leave()
+    assert !a.s.card_ui.has_answer("sk-live-secret")
+
+    // Restoring into a fresh Work brings back the unsaved embedded card note draft.
+    let b = harbour()
+    b.s.bring_back(kept)
+    b.s.opens(.Card(cid))
+    b.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone(), notes: "Old notes", created_at: NOW, updated_at: NOW, sort_order: row.order }
+        row: row.clone()
+    }), 1)
+    assert b.s.unsent().contains("Unsaved note draft")
+
+    // Legacy JSON array format (chat-only drafts from before WorkKept) still restores cleanly.
+    let c = seated()
+    c.opens(ferry(), "flow-114", 5)
+    let _ = c.does(typing("Legacy chat draft"))
+    let legacy = c.s.unsent()
+    assert legacy.starts_with("[")
+    let d = seated()
+    d.s.bring_back(legacy)
+    d.opens(ferry(), "flow-114", 5)
+    assert d.says().contains("Legacy chat draft")
+}
+
+test "Result Proof shows CaptureRecipeMissing recovery banner on a no-PR card and routes both CTAs through card_ui" {
+    let a = harbour()
+    let cid = samples.id<base.of.Card>(30)
+    let bp = a.s.reads_of[0].page.clone()
+    let row = bp.cards[0].clone()
+    a.s.opens(.Card(cid))
+    a.s.take(.Card(cid), .Card(data.CardPage {
+        card: data.Card { id: cid, board_id: bp.board.id, column_id: row.column, title: row.title.clone(), notes: "Notes.", created_at: NOW, updated_at: NOW, sort_order: row.order }
+        row: row.clone()
+        capture_recipe: .Some(.Missing {
+            reason: "No .clawban/hooks.json ui_verify or process-compose.yaml recipe configured."
+            ui_paths: ["src/Button.tsx"]
+            motion_paths: ["src/spring.ts"]
+        })
+    }), 1)
+
+    assert a.s.parts.contains(.Proof)
+    let words = a.says(1280.0)
+    holds(words, ["Proof", "CaptureRecipeMissing", "Host visual capture recipe required", "Configure Capture Recipe", "Capture Paired Native Proof"])
+    assert !words.contains("Skip Proof") && !words.contains("Skip proof")
+
+    a.s.card_ui.outs = []
+    a.s.on(.Card { what: .Proof { what: .ConfigureCaptureRecipe } }, mut a.cmds)
+    assert a.s.card_ui.outs.any({ out => out is .Wish { card, wish: .ConfigureCaptureRecipe } && card == cid })
+
+    a.s.card_ui.outs = []
+    a.s.on(.Card { what: .Proof { what: .CaptureNativeProof } }, mut a.cmds)
+    assert a.s.card_ui.outs.any({ out => out is .Wish { card, wish: .CaptureNativeProof } && card == cid })
+}
+
+test "a card's page_reads requests Card first with its board's inbox, and reopening its Notes tab shows cached notes immediately" {
     let a = seated()
     let cid = ferry()
     a.s.opens(.Card(cid))
     let reads = a.s.page_reads()
     assert reads.len() > 0 && reads[0] == .Card(cid)
     assert reads.contains(.Inbox(.Some(samples.pier()))) && !reads.contains(.Inbox(.None))
-    // Before any CardPage has ever been seen, the Plan tab shows the loading skeleton.
+    // Before any CardPage has ever been seen, the Notes tab shows the loading skeleton.
     let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
-    assert a.says().contains("Opening the plan")
+    assert a.says().contains("Opening the notes")
     // Once CardPage arrives, its notes appear and are cached for instant reopen.
     let .Some(row) = a.s.row_of(cid) else { assert false; return }
     a.s.take(.Card(cid), .Card(card_page(row, "flow-114", 5)), 1)
-    assert a.says().contains("Tie it to the left bollard.") && !a.says().contains("Opening the plan")
-    // Switch away and reopen the same card: Plan tab renders cached notes immediately before fresh CardPage arrives.
+    assert a.says().contains("Tie it to the left bollard.") && !a.says().contains("Opening the notes")
+    // Switch away and reopen the same card: Notes tab renders cached notes immediately before fresh CardPage arrives.
     a.s.opens(.Card(lamps()))
     a.s.opens(.Card(cid))
     let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
-    assert !a.s.has_card(cid) && a.says().contains("Tie it to the left bollard.") && !a.says().contains("Opening the plan")
-    // Fresh CardPage updates the plan when notes changed.
+    assert !a.s.has_card(cid) && a.says().contains("Tie it to the left bollard.") && !a.says().contains("Opening the notes")
+    // Fresh CardPage updates the notes when notes changed.
     let updated = card_page(row, "flow-114", 5)
     updated.card.notes = "Tie it to the starboard cleat."
     a.s.take(.Card(cid), .Card(updated), 2)
@@ -634,5 +924,5 @@ test "a card's page_reads requests Card first with its board's inbox, and reopen
     a.s.opens(.Card(lamps()))
     a.s.opens(.Card(cid))
     let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
-    assert a.says().contains("Opening the plan")
+    assert a.says().contains("Opening the notes")
 }
