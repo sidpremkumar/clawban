@@ -93,6 +93,7 @@ priv fn lane_of(command: data.Command) -> str {
             .Act { pull, act: .Run { action } } => "own $action ${data.pull_key(pull)}"
             .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull)
         }
+        .Linear(_) => "linear-inbox"
         .Card(_) => "linear"
         // One at a time, on whichever board.
         .Board(what) => if what is .Sweep { .. } { "sweep" } else { "projects" }
@@ -249,6 +250,10 @@ pub shareable service Posts {
     fn reviews_enabled() -> bool;
     /// Delivers a complete `review-requested:@me` snapshot from GitHub. False once the engine is gone.
     fn requested_reviews(pulls: Vec<data.Pull>, started_at: base.Moment) -> bool;
+    /// Whether Linear is connected (API key or OAuth sign-in).
+    fn linear_connected() -> bool;
+    /// Delivers an unread notifications and assigned issues snapshot from Linear. False once the engine is gone.
+    fn linear_inbox(snap: LinearInboxSnapshot) -> bool;
     /// What the threads used. False once the engine is gone.
     fn spent(found: data.SpentReading) -> bool;
     /// The chat threads currently open and visible in the app. Fails with `Gone` once the engine ends.
@@ -267,6 +272,8 @@ pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
     fn is_seen() -> bool { (try asked_of(desk, bell, .Wish(.IsSeen))) is .Ok(.Granted(.Done)) }
     fn reviews_enabled() -> bool { (try asked_of(desk, bell, .Wish(.ReviewsEnabled))) is .Ok(.Granted(.Done)) }
     fn requested_reviews(pulls: Vec<data.Pull>, started_at: base.Moment) -> bool { (try wished(desk, bell, .RequestedReviews { pulls: pulls.clone(), started_at })).is_ok() }
+    fn linear_connected() -> bool { (try asked_of(desk, bell, .Wish(.LinearConnected))) is .Ok(.Granted(.Done)) }
+    fn linear_inbox(snap: LinearInboxSnapshot) -> bool { (try wished(desk, bell, .LinearInbox(snap.clone()))).is_ok() }
     fn spent(found: data.SpentReading) -> bool { (try wished(desk, bell, .Spent(found.clone()))).is_ok() }
     fn watched_chats() -> Vec<base.TextId<base.of.Thread>> fails { data.Gone } {
         match asked_of(desk, bell, .Wish(.WatchedChats))? { .Granted(.Chats(threads)) => threads, _ => [] }

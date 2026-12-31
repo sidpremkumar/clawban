@@ -205,6 +205,7 @@ fn Mac.goes(mut a: Mac, place: screens.command.FlowPlace, mut cmds: ui.Cmds<Msg>
         }
         .Reviews(.None) => a.show_pulls(mut cmds)
         .Reviews(.Some(key)) => { a.window.heads(.None); a.open_pull(key.url(), mut cmds) }
+        .MyLinear => { a.window.heads(.None); a.window.side.on = .MyLinear; a.window.land_on(.MyLinear) }
         .Workshop => { a.ensure_workshop_route(false); a.window.land_on(.Workshop) }
         .Memory(board) => a.window.shows_memory(board)
         .PaperCuts(board) => a.window.shows_papercuts(board, .None)
@@ -225,6 +226,7 @@ fn Mac.navigate(mut a: Mac, target: data.NavigateTarget, mut cmds: ui.Cmds<Msg>)
             else { a.goes(.Home, mut cmds) }
         }
         .Reviews { pr } => a.goes(.Reviews(pr.clone()), mut cmds)
+        .MyLinear => a.goes(.MyLinear, mut cmds)
         .Workshop { repo, world } => {
             a.goes(.Workshop, mut cmds)
             if world is .Some(wid) && a.window.workshop.screen.worlds.any({ w => w.id == wid }) {
@@ -290,6 +292,7 @@ fn Window.rests(w: Window) -> screens.command.Rests {
     if w.diagnosing.is_open() { return .Bar }
     let writes = match w.side.on {
         .Home => w.shows_home_task() || w.home_talk().is_some()
+        .MyLinear => true
         .Pulls => !w.pulls.page.is_empty()
         .Board(_) => w.shows_board_task() || w.page.is_some() && (w.panel.is_on() || w.beside() == .Some(.Inbox) || w.card.on.is_some() || w.on_queue() && !w.pulls.page.is_empty())
         _ => false

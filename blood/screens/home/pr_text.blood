@@ -159,6 +159,14 @@ pub fn Home.prepare(mut s: Home, t: kit.Theme, measure: |str, ui.Font| -> f32) {
                 want.push(("inbox-detail-$key", detail, wide))
             }
         }
+        if item.what is .Linear { notification, .. } {
+            if !notification.comment_body.is_empty() {
+                want.push(("linear-comment-$key", notification.comment_body.clone(), wide))
+            }
+            if !notification.issue_description.is_empty() {
+                want.push(("linear-desc-$key", notification.issue_description.clone(), wide))
+            }
+        }
         let msgs = s.agent_messages_for(item)
         if !msgs.is_empty() {
             let joined = std.text.join(msgs, "\n\n---\n\n")

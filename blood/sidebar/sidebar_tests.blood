@@ -146,10 +146,10 @@ test "a section goes only before another section" {
 
 test "boards stand in their groups, and one whose section is gone in none" {
     let r = rig(page())
-    assert r.names() == "[home] [pulls] [workshop] [papercuts] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
+    assert r.names() == "[home] [pulls] [my-linear] [workshop] [papercuts] [boards] Trips Chores [add] [linear] Trailhead [Home] Garden [Work] "
     let _ = r.p.sections.remove(0)?
     r.news()
-    assert r.names() == "[home] [pulls] [workshop] [papercuts] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
+    assert r.names() == "[home] [pulls] [my-linear] [workshop] [papercuts] [boards] Trips Chores Garden [add] [linear] Trailhead [Work] "
 }
 
 test "a review board stands among the projects" {
@@ -167,14 +167,17 @@ test "a click on a board shows it, and it is marked" {
     assert r.outs() == [Out.Show(.Home)] && !r.says().contains("Trailhead, button, selected")
 }
 
-test "the three places are at the top, each with its own count, and a project is added right below the others" {
+test "the top places are at the top, each with its own count, and a project is added right below the others" {
     let r = rig(page())
-    for (key, on) in [("pulls", On.Pulls), ("workshop", On.Workshop), ("papercuts", On.PaperCuts)] {
+    for (key, on) in [("pulls", On.Pulls), ("my-linear", On.MyLinear), ("workshop", On.Workshop), ("papercuts", On.PaperCuts)] {
         r.click(r.a.s.press_id(key))
         assert r.outs() == [Out.Show(on)]
     }
+    r.a.s.can_sync = true
+    r.a.s.linear_unboarded = 3
     r.p.open_paper_cuts = 4
     r.news()
+    assert r.says().contains("My Linear, 3 assigned issues outside your boards")
     assert r.says().contains("Paper Cuts, 4 open paper cuts to triage, button") && !r.has(r.a.s.row_id("papercuts").child("face").child("badge"))
     r.click(r.a.s.press_id("add"))
     assert r.outs() == [Out.NewBoard]
@@ -651,8 +654,8 @@ test "everything in the sidebar is reached with Tab, and has a name" {
         count += 1
         assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")
     }
-    // Back, Forward and New, the services and the settings, Home, Reviews, Workshop, Paper Cuts, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
-    assert count == 24 && stops.contains(r.a.s.edge_id())
+    // Back, Forward and New, the services and the settings, Home, Reviews, My Linear, Workshop, Paper Cuts, Add project, four boards with their pencils, two sections, two folds, an offer and its cross.
+    assert count == 25 && stops.contains(r.a.s.edge_id())
 }
 
 // Services and history.

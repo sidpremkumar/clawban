@@ -1,0 +1,68 @@
+/// My Linear (Assigned) in the Mac window: keeps the assigned-issues screen hydrated while Linear is
+/// connected (so the sidebar badge stays live) and dispatches Dive in, inline comments, and Connect Linear.
+namespace mac
+
+struct AtLinear {
+    screen: screens.linear.Screen
+}
+
+fn AtLinear.new(at: ui.Id) -> AtLinear {
+    AtLinear { screen: screens.linear.Screen.new(at.child("rest").child("middle").child("my_linear").child("all")) }
+}
+
+fn Window.land_linear(mut w: Window) {
+    w.my_linear.screen.land()
+}
+
+fn Window.linear_takes(mut w: Window, came: Came) {
+    match came {
+        .Page { it } => {
+            w.my_linear.screen.take(it.page)
+            if it.page is .Own(.MyLinear(page)) {
+                w.side.linear_unboarded = page.unboarded_count.to_u64()
+            }
+        }
+        .Fresh { it: .Ok(held), .. } => {
+            w.my_linear.screen.take(held.page)
+            if held.page is .Own(.MyLinear(page)) {
+                w.side.linear_unboarded = page.unboarded_count.to_u64()
+            }
+        }
+        _ => ()
+    }
+}
+
+fn Mac.on_linear(mut a: Mac, move what: screens.linear.In, mut cmds: ui.Cmds<Msg>) {
+    kit.give(move what, mut cmds, { move what => Msg.MyLinear { what: move what } }) { move what, mut asked =>
+        a.window.my_linear.screen.on(move what, mut asked)
+    }
+}
+
+fn Mac.heed_linear(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.window.my_linear.screen.apart = if a.window.stand is .Apart { why, .. } { why.why.clone() } else { "" }
+    if a.window.side.on is .MyLinear {
+        a.window.my_linear.screen.look(a.window.side.now)
+    }
+    for out in std.mem.replace(mut a.window.my_linear.screen.outs, []) {
+        match out {
+            .Do { n, command } => {
+                a.window.act(command.clone())
+                a.window.owes(.MyLinear, n)
+            }
+            .OpenCard(cid) => a.window.heads(.Some(.Card(cid)))
+            .OpenWeb(url) => a.window.open_web(url)
+            .ConnectLinear => a.window.prefs.to = .Some(section_for(.Linear))
+            .Toast { title, detail } => {
+                let is_err: bool = std.text.lower(title).contains("failed")
+                a.show(kit.Toast { mood: if is_err { .Warning } else { .Success }, title: title.clone(), detail: detail.clone(), stays: is_err }, mut cmds)
+            }
+            .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+}
+
+fn draw_my_linear(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("my_linear", { move what: screens.linear.In => Msg.MyLinear { what: move what } }) { mut v =>
+        screens.linear.draw(mut v, "all", w.my_linear.screen, t)
+    }
+}

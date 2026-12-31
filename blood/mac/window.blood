@@ -42,6 +42,7 @@ pub struct Window {
     asked_by: Vec<(u64, (Asker, u64))> = []
     bridge: screens.bridge.Bridge
     home: AtHome
+    my_linear: AtLinear
     work: AtWork, memory: AtMemory, papercuts: AtPaperCuts
     command: AtCommand
     hears: AtVoice = AtVoice {}
@@ -151,8 +152,9 @@ fn Window.new() -> Window {
     side.on = .Home
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
     let home = AtHome.new(at)
+    let my_linear = AtLinear.new(at)
     let work = AtWork.new(at, home.screen.desk_id())
-    Window { side, home, work, memory: AtMemory.new(at), papercuts: AtPaperCuts.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT).drawn_in(at.child("rest").child("middle")), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home, my_linear, work, memory: AtMemory.new(at), papercuts: AtPaperCuts.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT).drawn_in(at.child("rest").child("middle")), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
@@ -446,6 +448,9 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some() || w.panel.left.filter_no_mission || (w.board() is .Some(b) && !b.missions.is_empty())) { reads.push(.Missions(board)) }
     w.side.active_mission = if w.has_yard() && w.on is .Some(board) && w.panel.left.mission is .Some(mid) { .Some((board, mid)) } else { .None }
+    if w.side.on is .MyLinear || w.side.can_sync {
+        if !reads.contains(.MyLinear) { reads.push(.MyLinear) }
+    }
     if w.side.on is .Home {
         for one in w.home.screen.reads() { if (w.is_open && w.is_seen || !(one is .Chat { .. })) && !reads.contains(one) { reads.push(one.clone()) } }
         if w.home.screen.shows_going() {
@@ -631,6 +636,7 @@ fn Window.land_on(mut w: Window, on: sidebar.On) {
     w.leave_special_views(on is .Workshop)
     match on {
         .Home => w.land_home()
+        .MyLinear => w.land_linear()
         .Memory(_) => ()
         .Pulls => w.land_pulls()
         .Workshop => w.land_workshop()
@@ -731,6 +737,7 @@ fn Window.place(w: Window) -> str {
     if w.tryit.full { return "" }
     match w.side.on {
         .Home => "home"
+        .MyLinear => "my-linear"
         .Memory(board) => "memory ${board.text()}"
         .Bridge => "bridge"
         .Pulls => "pulls"
@@ -753,7 +760,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if !w.diagnosing.is_open() && !w.tryit.full && w.landing() is .Some(b) { draw_banner(b, t, mut v) }
             // The panel beside a board has its own, as it stays while the board turns.
             let (fade, plain) = (w.fade.style(w.place(), v.now_ns), ui.Style {})
-            let is_board = !w.diagnosing.is_open() && !w.tryit.full && !(w.side.on is .Home | .Memory(_) | .Bridge | .Pulls | .Workshop | .PaperCuts) && !w.on_queue()
+            let is_board = !w.diagnosing.is_open() && !w.tryit.full && !(w.side.on is .Home | .MyLinear | .Memory(_) | .Bridge | .Pulls | .Workshop | .PaperCuts) && !w.on_queue()
             // Only a width slides. If the places did too, a drawing meanwhile would have a panel trail behind the board's edge.
             v.row("middle", ui.Box { w: .Fill, h: .Fill, snap: true, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
@@ -764,6 +771,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                     if w.shows_home_task() && w.card.on.is_some() { draw_page(w, t, mut v) }
                     return
                 }
+                if w.side.on is .MyLinear { return draw_my_linear(w, t, mut v) }
                 if w.side.on is .Memory(_) { return draw_memory_page(w, t, mut v) }
                 if w.side.on is .Bridge { return draw_bridge(w, t, mut v) }
                 if w.side.on is .Workshop { return draw_stage(w, t, mut v) }

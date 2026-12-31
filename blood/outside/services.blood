@@ -234,6 +234,16 @@ pub shareable service Linear {
     /// The addresses in apps that a web address opens at, the best one first: a page of Linear and a pull request, by the settings.
     /// It asks nobody but Donzo's own file under `home`, and that only for a ticket.
     fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening;
+    /// Unread notifications for the signed-in user (filtered further by Clawban's high-signal noise guard).
+    fn notifications() -> Vec<data.LinearNotification> fails { Failed };
+    /// Open issues assigned to the signed-in user across all teams and projects (excluding completed/canceled).
+    fn assigned_issues() -> Vec<data.AssignedLinearIssue> fails { Failed };
+    /// Posts a comment (or threaded reply when `parent_id` is `.Some`) on a Linear issue. Returns the created comment id.
+    fn comment(issue_id: str, body: str, parent_id: Option<str>) -> str fails { Failed };
+    /// Updates a Linear notification's `readAt` and/or `snoozedUntilAt` timestamps.
+    fn update_notification(id: str, read_at: Option<base.Moment>, snoozed_until_at: Option<base.Moment>) fails { Failed };
+    /// Archives a Linear notification.
+    fn archive_notification(id: str) fails { Failed };
 }
 
 /// A PNG. `name` is for its file, `alt` stands in where it can't be seen, and `caption` is a line above it.

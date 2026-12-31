@@ -83,6 +83,10 @@ pub const BUILD: str = "dev"
     LookAtThread(base.TextId<base.of.Thread>)
     /// The user refreshed pull lists, so the background review-request poller checks GitHub right away. Only within the process.
     LookAtReviews
+    /// Unread Linear notifications or assigned issues changed.
+    MyLinear
+    /// Force the background Linear notifications & assigned-issues poller to refresh right away. Only within the process.
+    LookAtLinear
 }
 
 @derive(std.Json, Eq) pub enum Event {
@@ -96,7 +100,7 @@ pub const BUILD: str = "dev"
 }
 
 /// Whether only what runs in the engine's own process hears of it. Over the socket it isn't said.
-pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .LabelNow { .. } | .Changed(.Pushes(_) | .Looking | .LookAtPull(_) | .LookAtThread(_) | .LookAtReviews) }
+pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .LabelNow { .. } | .Changed(.Pushes(_) | .Looking | .LookAtPull(_) | .LookAtThread(_) | .LookAtReviews | .LookAtLinear) }
 
 /// The two apps that agents run in, by their bundle ids. T3 Code's shows the pages of its web app. No other app is ever opened.
 pub const T3_BUNDLE: str = "com.t3tools.t3code"

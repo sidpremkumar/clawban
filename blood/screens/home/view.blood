@@ -283,10 +283,10 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
     let stuck = s.stuck_for(item)
     let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || (stuck is .Some(g) && g.paused_at.is_some())
     let busy = s.sent.is_busy(key)
-    let board_label = if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }
+    let board_label = if item.board_id.is_some() { item.board_name.clone() } else if item.what is .Linear { notification, .. } { if !notification.team_key.is_empty() { "Linear · ${notification.team_key}" } else { "Linear" } } else { "Reviews" }
     let under = "$board_label · ${sort_words(item)}"
     let wait = if item.waiting_since is .Some(since) { s.now.since(since).compact() } else { "" }
-    let dot_tone: kit.Tone = if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }
+    let dot_tone: kit.Tone = if failed { .Red } else if item.what is .Linear { .. } { .Purple } else if item.blocking { t.asking_tone() } else { .Blue }
     let clear = ui.Color.clear()
     let (rest, over) = if chosen { (t.color(.SelectionFill), t.color(.SelectionFill)) } else { (clear, t.color(.CardHover)) }
     let press_style = ui.Style {
@@ -328,6 +328,9 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                         if stuck is .Some(guard) {
                             let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
                             kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(st_tone)) }, t)
+                        } else if item.what is .Linear { notification, .. } {
+                            let (llabel, ltint) = linear_verb_badge(notification, t)
+                            kit.badge(mut v, "lin", llabel, kit.BadgeLook { as_: .Pill, tint: ltint }, t)
                         } else if s.pull_for(item) is .Some(p) {
                             let ctone = if p.queued { kit.Tone.Amber } else { checks_badge_info(p.checks).1 }
                             kit.badge(mut v, "pr", "#${p.number}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ctone)) }, t)
@@ -368,6 +371,7 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
             "$names timed out after 20 minutes (round $round). Press Run checks again to start a fresh sweep round."
         }
         .Review { url, .. } => if !s.is_split() && s.pull_of(url) is .Some(pp) { clean_pr_markdown(pp.text) } else { "" }
+        .Linear { notification, .. } => if !notification.comment_body.is_empty() { notification.comment_body.clone() } else { notification.issue_description.clone() }
         _ => ""
     }
     words.trim().clone()
@@ -408,6 +412,11 @@ priv fn Home.buttons(s: Home, item: data.ActionItem) -> Vec<(str, In)> {
         let sum_lbl = if s.is_summarizing(url) { "Summarizing…" } else if s.summary_of(url).is_some() { "Re-summarize" } else { "Summarize" }
         acts.push((sum_lbl, .SummarizePull { url: url.clone() }))
     }
+    if item.what is .Linear { .. } {
+        acts.push(("Mark Read", .LinearMarkRead { key: key.clone() }))
+        acts.push(("Snooze 2h", .LinearSnooze { key: key.clone(), hours: 2 }))
+        acts.push(("Archive", .LinearArchive { key: key.clone() }))
+    }
     if open is .Some(does) { acts.push((open_label, does)) }
     acts
 }
@@ -417,7 +426,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
     let stuck = s.stuck_for(item)
     let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || (stuck is .Some(g) && g.paused_at.is_some())
     draw_card(mut v, s, title, t) { mut v =>
-        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.blocking { t.asking_tone() } else { .Blue }, t)
+        draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else if item.what is .Linear { .. } { "Linear" } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.what is .Linear { .. } { .Purple } else if item.blocking { t.asking_tone() } else { .Blue }, t)
         if stuck is .Some(guard) {
             let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
             v.row("loop-info", ui.Box { align: .Center, gap: 8.0 }) { mut v =>

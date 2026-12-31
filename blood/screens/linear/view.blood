@@ -1,0 +1,308 @@
+/// Draws the dedicated My Linear (Assigned) view: grouped open issues assigned to the user outside
+/// synced boards on the left, and full issue context, recent comments, inline reply, and 1-click Dive in on the right.
+namespace screens.linear
+
+priv const AROUND: f32 = 20.0
+priv const INSIDE: f32 = 14.0
+priv const DETAIL_MAX: f32 = 720.0
+
+@inline
+priv fn well(mut v: ui.View<In>, key: str, label: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }
+    v.col(key, ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(INSIDE), style: v.style(look) }) { mut v =>
+        if label != "" { v.describe(0, label) }
+        body(mut v)
+    }
+}
+
+pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: t.page() }) }) { mut v =>
+        v.describe(0, "My Linear")
+        if !s.has_page && s.apart != "" {
+            return kit.empty_state(mut v, "apart", .Empty, "wifi.slash", "Clawban's engine isn't connected", "My Linear loads as soon as it is back.", t) { _ => }
+        }
+        if !s.has_page {
+            return v.row("coming", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v =>
+                v.col("whole", ui.Box { max_w: DETAIL_MAX }) { mut v => kit.skeleton(mut v, "rows", "Loading My Linear", 4, t.scaled(56.0), DETAIL_MAX, t) }
+            }
+        }
+        if !s.page.connected {
+            return kit.empty_state(
+                mut v, "connect", .Empty, "tray.full", "Connect Linear to see your assigned issues",
+                "Sign in or add a Linear API key in Settings. Unread @mentions land in Home, and open issues outside your boards show up here.",
+                t,
+            ) { mut v =>
+                kit.button(mut v, "open-settings", "Connect Linear in Settings", kit.ButtonLook { kind: .Primary, icon: "gearshape" }, t, .ConnectLinear)
+            }
+        }
+
+        if !s.is_typing {
+            v.key(.Down, ui.Mods {}, .Step { down: true })
+            v.key(.Up, ui.Mods {}, .Step { down: false })
+            v.key(.Char { ch: 'j' }, ui.Mods {}, .Step { down: true })
+            v.key(.Char { ch: 'k' }, ui.Mods {}, .Step { down: false })
+        }
+
+        draw_header(mut v, s, t)
+        kit.rule(mut v, "head-rule", t)
+
+        if s.page.loading && s.page.issues.is_empty() {
+            return v.row("loading", ui.Box { justify: .Center, pad: ui.Insets.all(AROUND) }) { mut v =>
+                v.col("whole", ui.Box { max_w: DETAIL_MAX }) { mut v => kit.skeleton(mut v, "rows", "Fetching assigned Linear issues", 4, t.scaled(56.0), DETAIL_MAX, t) }
+            }
+        }
+
+        let vis: Vec<data.AssignedLinearIssue> = s.visible_issues()
+        if vis.is_empty() {
+            let boarded_total: u64 = s.page.issues.len() - s.page.unboarded_count.to_u64()
+            let (title, detail): (str, str) = if !s.search.value.trim().is_empty() {
+                ("No matching issues", "Try clearing your search filter.")
+            } else if !s.show_boarded && boarded_total > 0 {
+                ("All assigned issues are on boards", "${kit.counted(boarded_total, "open assigned issue")} already tracked on your Clawban boards. Toggle \"Show on boards\" to view them.")
+            } else {
+                ("No open issues assigned to you", "When someone assigns a Linear issue to you outside a synced board, it will appear here for 1-click Dive in.")
+            }
+            return kit.empty_state(mut v, "empty", .Empty, "checkmark.circle", title, detail, t) { mut v =>
+                if !s.show_boarded && boarded_total > 0 {
+                    kit.button(mut v, "show-boarded", "Show on boards ($boarded_total)", kit.ButtonLook { kind: .Plain }, t, .ToggleBoarded)
+                }
+            }
+        }
+
+        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("side", ui.Box { w: if s.is_wide() { kit.pt(s.side()) } else { .Fill }, h: .Fill }) { mut v =>
+                kit.scroll(mut v, "list", "Assigned Linear issues", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i =>
+                    draw_line(mut v, s, i, t)
+                }
+            }
+            if !s.is_wide() { return }
+            v.rect("divider", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
+            v.col("detail", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
+                kit.scroll(mut v, "pane", "Issue details", s.pane, kit.ScrollLook {}, t, { what => In.Pane { what } }) { mut v, _ =>
+                    v.row(s.picked, ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(AROUND, 18.0) }) { mut v =>
+                        if s.selected_issue() is .Some(item) { draw_detail(mut v, s, item, t) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_header(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.col("header", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(18.0, 12.0) }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            kit.symbol(mut v, "icon", "tray.full", t.icon(.Title), t.color(.Purple))
+            v.text("title", "My Linear", t.words(mut v, .Title, .Text))
+            if s.page.unboarded_count > 0 {
+                kit.badge(mut v, "unboarded", "${s.page.unboarded_count} unboarded", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
+            }
+            if s.page.synced_at is .Some(at) && s.now.ms > 0 {
+                v.text("synced", "synced ${s.now.since(at).ago()}", t.words(mut v, .Micro, .TextFaint))
+            }
+            v.space()
+            kit.segmented(
+                mut v, "group-by", "Group by", ["State", "Priority"], if s.by_priority { 1 } else { 0 }, t,
+                { pick => In.GroupBy { by_priority: pick.ix == 1 } }, 170.0,
+            )
+            kit.toggle(mut v, "show-boarded", "Show on boards", kit.ToggleLook { on: s.show_boarded }, t, .ToggleBoarded)
+            kit.button(mut v, "refresh", "Refresh", kit.ButtonLook { kind: .Plain, icon: "arrow.clockwise", disabled: s.apart != "" }, t, .Refresh)
+        }
+        if s.page.trouble is .Some(why) && !why.is_empty() {
+            v.text("trouble", why, t.words(mut v, .Meta, .AmberText))
+        }
+        v.row("search-row", ui.Box { w: .Fill, max_w: 440.0 }) { mut v =>
+            kit.field(mut v, "search", "Filter assigned issues", s.search, kit.FieldLook { hint: "Filter by key, title, team, project, label…" }, t, { move what => In.Search { what: move what } })
+        }
+    }
+}
+
+priv fn draw_line(mut v: ui.View<In>, s: Screen, i: u64, t: kit.Theme) {
+    match s.lines[i] {
+        .Heading { title, count } => v.row("heading-$i", ui.Box { gap: 6.0, pad: ui.Insets { left: 14.0, right: 12.0, top: 12.0, bottom: 4.0 } }) { mut v =>
+            v.text("title", std.text.upper(title), t.strong(mut v, .Micro, .TextDim))
+            v.text("count", "$count", t.words(mut v, .Mono, .TextFaint))
+        }
+        .Issue(iid) => {
+            let .Some(item) = s.issue_by_id(iid) else { return }
+            let pad = ui.Insets { left: 8.0, right: 8.0, bottom: 3.0 }
+            kit.held(mut v, "issue-$iid", s.list, i, pad) { mut v => draw_row(mut v, s, item, t) }
+        }
+    }
+}
+
+priv fn priority_tone(priority: u8) -> kit.Tone {
+    match priority { 1 => .Red, 2 => .Amber, 3 => .Blue, _ => .TextFaint }
+}
+
+priv fn draw_row(mut v: ui.View<In>, s: Screen, item: data.AssignedLinearIssue, t: kit.Theme) {
+    let iid: str = item.issue.link.issue_id.text.clone()
+    let chosen: bool = iid == s.picked
+    let clear = ui.Color.clear()
+    let (rest, over) = if chosen { (t.color(.SelectionFill), t.color(.SelectionFill)) } else { (clear, t.color(.CardHover)) }
+    let press_style = ui.Style {
+        font: ui.Font.sized(0.0, 0), color: .Some(clear), radius: kit.RADIUS_MD, border_w: 1.0
+        border: .Some(if chosen { t.color(.SelectionBorder) } else { clear })
+        bg: .Some(rest), hover_bg: .Some(over), pressed_bg: .Some(over), focus_for: v.scope_id().child("row").child("press")
+    }
+    let meta_parts: Vec<str> = []
+    if !item.team_name.is_empty() { meta_parts.push(item.team_name.clone()) }
+    if !item.project_name.is_empty() { meta_parts.push(item.project_name.clone()) }
+    if !item.state_name.is_empty() { meta_parts.push(item.state_name.clone()) }
+    let under: str = std.text.join(meta_parts, " · ")
+    let a11y: str = "${item.issue.link.identifier} ${item.issue.title}, $under"
+
+    v.stack("row", ui.Box { w: .Fill, h: kit.pt(t.scaled(36.0) + 16.0) }) { mut v =>
+        v.button_box("press", a11y, .Fill, .Fill, v.style(press_style), .Select { issue_id: iid.clone() })
+        v.describe(ui.SELECTABLE | (if chosen { ui.SELECTED } else { 0u8 }), "")
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 9.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.decorative()
+            kit.dot(mut v, "dot", 7.0, t.color(if item.issue.priority > 0 { priority_tone(item.issue.priority) } else { .Purple }))
+            v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.row("first", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    kit.badge(mut v, "key", item.issue.link.identifier, kit.BadgeLook { as_: .Mono }, t)
+                    kit.one_line(mut v, "title", item.issue.title, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
+                }
+                v.row("second", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    kit.one_line(mut v, "under", under, t.words(mut v, .Meta, .TextDim))
+                    if item.is_on_board() {
+                        kit.badge(mut v, "boarded", "On ${item.on_board_name}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)) }, t)
+                    } else if item.issue.priority == 1 || item.issue.priority == 2 {
+                        kit.badge(mut v, "prio", data.linear_priority_label(item.issue.priority), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(priority_tone(item.issue.priority))) }, t)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_detail(mut v: ui.View<In>, s: Screen, item: data.AssignedLinearIssue, t: kit.Theme) {
+    let iid: str = item.issue.link.issue_id.text.clone()
+    let dive_key: str = "dive-$iid"
+    let reply_key: str = "reply-$iid"
+    let dive_busy: bool = s.sent.is_busy(dive_key)
+    let reply_busy: bool = s.sent.is_busy(reply_key)
+    let room: f32 = std.num.max(std.num.min(DETAIL_MAX, s.pane_room() - 2.0 * AROUND) - 2.0 * (INSIDE + 1.0), 180.0)
+
+    v.col("whole", ui.Box { w: .Fill, max_w: DETAIL_MAX, gap: 14.0 }) { mut v =>
+        v.describe(0, "Issue ${item.issue.link.identifier}: ${item.issue.title}")
+
+        // 1. Header & metadata.
+        v.col("head", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.row("meta", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                kit.badge(mut v, "id", item.issue.link.identifier, kit.BadgeLook { as_: .Mono }, t)
+                if !item.state_name.is_empty() {
+                    kit.badge(mut v, "state", item.state_name, kit.BadgeLook { as_: .Pill }, t)
+                }
+                if item.issue.priority > 0 {
+                    kit.badge(mut v, "prio", data.linear_priority_label(item.issue.priority), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(priority_tone(item.issue.priority))) }, t)
+                }
+                if item.issue.due is .Some(day) {
+                    kit.badge(mut v, "due", "Due $day", kit.BadgeLook { as_: .Mono }, t)
+                }
+                v.space()
+                if base.is_web(item.issue.link.url) {
+                    kit.button(mut v, "open-linear", "Open in Linear", kit.ButtonLook { kind: .Bare, icon: "arrow.up.forward.square" }, t, .OpenLinear(item.issue.link.url.clone()))
+                }
+            }
+            v.text("title", item.issue.title, v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
+            v.row("sub", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                let parts: Vec<str> = []
+                if !item.team_name.is_empty() { parts.push(item.team_name.clone()) }
+                if !item.project_name.is_empty() { parts.push(item.project_name.clone()) }
+                if !parts.is_empty() { v.text("place", std.text.join(parts, " · "), t.words(mut v, .Meta, .TextDim)) }
+                for li in 0..std.num.min(item.issue.labels.len(), 5) {
+                    kit.badge(mut v, "lbl-$li", item.issue.labels[li], kit.BadgeLook { as_: .Pill }, t)
+                }
+            }
+        }
+
+        // 2. One-click Dive in card (or link-back badge if already on a board).
+        well(mut v, "dive-well", "Dive in", t) { mut v =>
+            if item.on_card is .Some(cid) {
+                v.row("boarded", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                    kit.symbol(mut v, "ic", "rectangle.stack.fill", t.icon(.Meta), t.color(.Green))
+                    v.text("msg", "Already tracked on ${item.on_board_name}.", t.strong(mut v, .Body, .Text))
+                    v.space()
+                    kit.button(mut v, "open-card", "Open card", kit.ButtonLook { kind: .Primary, icon: "arrow.up.forward.square" }, t, .OpenCard(cid))
+                }
+            } else {
+                v.text("lbl", "DIVE IN · SEND TO BOARD", t.strong(mut v, .Micro, .TextDim))
+                let boards: Vec<data.BoardRow> = s.active_boards()
+                let picked: Option<data.BoardRow> = s.target_board(item)
+                if picked is .Some(target) {
+                    if boards.len() > 1 {
+                        let bwidths: Vec<f32> = [kit.button_width(mut v, b.name, t) for b in boards]
+                        kit.flow(mut v, "boards", room, 6.0, bwidths, { mut v, bi =>
+                            let b: view data.BoardRow = boards[bi]
+                            kit.button(
+                                mut v, "board-$bi", b.name.clone(),
+                                kit.ButtonLook { kind: if b.id == target.id { .Primary } else { .Plain }, disabled: s.apart != "" || dive_busy },
+                                t, .PickBoard { issue_id: iid.clone(), board: b.id },
+                            )
+                        }, .Whole)
+                    }
+                    if s.sent.trouble_of(dive_key) is .Some(err) {
+                        v.text("trouble", err.line(), t.words(mut v, .Meta, .RedText))
+                    }
+                    v.row("actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                        kit.button(
+                            mut v, "dive-only", "Dive in (${target.name})",
+                            kit.ButtonLook { kind: .Plain, icon: "tray.and.arrow.down", busy: dive_busy, disabled: s.apart != "" || dive_busy, tip: "Import ${item.issue.link.identifier} onto ${target.name} and jump to card" },
+                            t, .DiveIn { issue_id: iid.clone(), start_agent: false },
+                        )
+                        kit.button(
+                            mut v, "dive-start", "Dive in & Start Agent",
+                            kit.ButtonLook { kind: .Primary, icon: "bolt.fill", busy: dive_busy, disabled: s.apart != "" || dive_busy, tip: "Import ${item.issue.link.identifier} onto ${target.name}, start an agent, and jump to card" },
+                            t, .DiveIn { issue_id: iid.clone(), start_agent: true },
+                        )
+                    }
+                } else {
+                    v.text("none", "Add a project board first to dive into this issue.", t.words(mut v, .Meta, .TextFaint))
+                }
+            }
+        }
+
+        // 3. Issue description.
+        well(mut v, "desc-well", "Description", t) { mut v =>
+            v.text("lbl", "DESCRIPTION", t.words(mut v, .Micro, .TextFaint))
+            if item.issue.description.trim().is_empty() {
+                v.text("empty", "No description.", t.words(mut v, .Meta, .TextFaint))
+            } else {
+                v.text("body", item.issue.description, t.words(mut v, .Body, .Text))
+            }
+        }
+
+        // 4. Recent comments + inline comment reply.
+        well(mut v, "comments-well", "Comments", t) { mut v =>
+            v.text("lbl", "COMMENTS (${item.issue.comments.len()})", t.words(mut v, .Micro, .TextFaint))
+            if item.issue.comments.is_empty() {
+                v.text("none", "No recent comments.", t.words(mut v, .Meta, .TextFaint))
+            } else {
+                for ci in 0..item.issue.comments.len() {
+                    let c: view data.IssueComment = item.issue.comments[ci]
+                    v.col("c-$ci", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)), radius: kit.RADIUS_MD }) }) { mut v =>
+                        v.row("ch", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                            v.text("by", c.by ?? "Linear", t.strong(mut v, .Meta, .Text))
+                            if c.at is .Some(at) && s.now.ms > 0 {
+                                v.text("at", s.now.since(at).ago(), t.words(mut v, .Micro, .TextFaint))
+                            }
+                        }
+                        v.text("body", c.text, t.words(mut v, .Body, .Text))
+                    }
+                }
+            }
+            let draft: ui.TextField = s.reply_field(iid)
+            kit.field(mut v, "reply-input", "Comment on ${item.issue.link.identifier}", draft, kit.FieldLook { hint: "Add a comment on ${item.issue.link.identifier}…", disabled: s.apart != "" || reply_busy }, t, { move what => In.ReplyField { issue_id: iid.clone(), what: move what } })
+            if s.sent.trouble_of(reply_key) is .Some(err) {
+                v.text("reply-trouble", err.line(), t.words(mut v, .Meta, .RedText))
+            }
+            v.row("reply-foot", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                kit.button(
+                    mut v, "post-comment", "Post Comment",
+                    kit.ButtonLook { kind: .Primary, icon: "paperplane.fill", busy: reply_busy, disabled: s.apart != "" || reply_busy || draft.value.trim().is_empty() },
+                    t, .SendReply { issue_id: iid.clone() },
+                )
+            }
+        }
+    }
+}

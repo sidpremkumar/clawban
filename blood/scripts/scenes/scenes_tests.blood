@@ -219,7 +219,7 @@ test "the scene of Home answers what is pressed, and its menu has each of its st
     assert settle(mut a, mut scene, mut sh) && a.s.home.s.waiting() == 4
     shell.App.update(mut a.s, Msg.Home { what: .Do { key: "mission-beds@1", act: .Approve } }, mut cmds)
     assert a.s.home.s.waiting() == 3
-    let words: [str; 5] = ["4 things need you", "Keep planning", "Add your first project", "Not connected.", "Nothing needs you"]
+    let words: [str; 6] = ["4 things need you", "ENG-418", "Keep planning", "Add your first project", "Not connected.", "Nothing needs you"]
     for i in 0..HOME_STATES.len() {
         shell.App.update(mut a.s, Msg.HomeIs { state: HOME_STATES[i].0 }, mut cmds)
         assert settle(mut a, mut scene, mut sh)
@@ -281,9 +281,9 @@ test "the scene of the Bridge has each kind of item, and one that is dismissed g
 
 test "each scene is drawn, and says what it shows" {
     // In the order of `SCENES`.
-    let words: [str; 18] = ["Write the harbour guide", "Is the harbour board ready?", "The pier is ready", "Lighthouse", "Lighthouse", "Harbour lights", "Appearance", "Save", "Kind of board", "Light the lamps", "Light the pier", "Tide", "Needs You", "Water the beds by themselves", "posts to GitHub", "To: Moor the ferry", "White paint for whatever stands in the sun", "Ask before a berth is deleted"]
+    let words: [str; 19] = ["Write the harbour guide", "Is the harbour board ready?", "The pier is ready", "Lighthouse", "Lighthouse", "Harbour lights", "Appearance", "Save", "Kind of board", "Light the lamps", "Light the pier", "Tide", "Needs You", "My Linear", "Water the beds by themselves", "posts to GitHub", "To: Moor the ferry", "White paint for whatever stands in the sun", "Ask before a berth is deleted"]
     let missing: Vec<str> = []
-    for i in 0..18 {
+    for i in 0..19 {
         let sh = ui.Window.headless(.Dark)
         let a = Seat { s: Scenes.new(.Some(SCENES[i].0), few_columns(), true) }
         let scene = still(8192)

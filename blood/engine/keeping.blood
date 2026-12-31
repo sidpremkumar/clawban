@@ -26,7 +26,7 @@ pub enum Wish {
     ChatEnded { board: base.Id<base.of.Board>, chat: str }
     Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
     CardEnded(base.Id<base.of.Card>)
-    Acted(data.Topic), PullActed { pull: str, act: data.PullAct }, Answering { thread: base.TextId<base.of.Thread>, request: str, went: bool, said: str = "" }
+    Acted(data.Topic), PullActed { pull: str, act: data.PullAct }, LinearActed(data.LinearCommand), Answering { thread: base.TextId<base.of.Thread>, request: str, went: bool, said: str = "" }
     SendEnded(u64), Noted(str)
     /// For `InPosts`: something couldn't be done outside.
     Failed(str), HeldBack
@@ -36,6 +36,8 @@ pub enum Wish {
     Spent(data.SpentReading), IsSeen
     /// Authoritative review-requested PR snapshot across GitHub, and whether Reviews are enabled.
     RequestedReviews { pulls: Vec<data.Pull>, started_at: base.Moment }, ReviewsEnabled
+    /// Unread Linear notifications and open assigned issues snapshot, and whether Linear is connected.
+    LinearInbox(LinearInboxSnapshot), LinearConnected
     /// For live chat sync: which chat threads the app currently has open.
     WatchedChats
     /// For `InDrawer`.
@@ -176,6 +178,7 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .CardEnded(card) => { o.end_card(card); .Done }
         .Acted(on) => { o.tell(o.answered(on)); o.tell([on.clone()]); .Done }
         .PullActed { pull, act } => { o.pull_acted(pull, act, at); .Done }
+        .LinearActed(cmd) => { o.linear_acted(cmd, at); .Done }
         .Answering { thread, request, went, said } => {
             if !went && o.hides(thread, request) { return .Not(outside.failed(.Refused, "That was answered a moment ago, so nothing was sent again. If the agent still asks in a minute, answer it then.")) }
             if went {
@@ -202,6 +205,8 @@ fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rul
         .IsSeen => if o.is_seen { .Done } else { .Not(outside.failed(.NotReady, "The window isn't in sight.")) }
         .RequestedReviews { pulls, started_at } => { o.heard_requested_reviews(pulls, started_at, at); .Done }
         .ReviewsEnabled => if o.settings.value.review.value.enabled { .Done } else { .Not(outside.failed(.NotReady, "Reviews are turned off.")) }
+        .LinearInbox(snap) => { o.heard_linear_inbox(snap, at); .Done }
+        .LinearConnected => if o.is_linear_connected() { .Done } else { .Not(outside.failed(.NotReady, "Linear isn't connected.")) }
         .WatchedChats => .Chats(o.watched_chats.clone())
         .Canvas { board, canvas } => o.canvas(board, canvas)
         .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }

@@ -35,6 +35,8 @@ layer Played(state: Shared<std.sync.Mutex<Rounds>>): Meters, Posts, data.Engine,
     fn is_seen() -> bool { Shared.with_mutex(state) { mut s => s.now / MS_NS >= s.seen_from } }
     fn reviews_enabled() -> bool { false }
     fn requested_reviews(_pulls: Vec<data.Pull>, _started_at: base.Moment) -> bool { true }
+    fn linear_connected() -> bool { false }
+    fn linear_inbox(_snap: LinearInboxSnapshot) -> bool { true }
     fn spent(found: data.SpentReading) -> bool { true }
     fn watched_chats() -> Vec<base.TextId<base.of.Thread>> fails { data.Gone } { [] }
     fn chat_changed(_thread: base.TextId<base.of.Thread>) {}

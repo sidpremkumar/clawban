@@ -4,6 +4,7 @@ namespace sidebar
 fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
     let (name, icon, on): (str, str, On) = match r {
         .Pulls => ("Reviews", "arrow.triangle.pull", .Pulls)
+        .MyLinear => ("My Linear", "tray.full", .MyLinear)
         .Workshop => ("Workshop", "wrench.and.screwdriver", .Workshop)
         .PaperCuts => ("Paper Cuts", "flag", .PaperCuts)
         _ => ("Home", "house", .Home)
@@ -11,6 +12,12 @@ fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
     // What waits on the user is amber, as beside each project, and those add up to Home's. What goes on without them is grey.
     let (waits, quiet, help): (u64, u64, str) = match r {
         .Pulls => (s.unlinked, if s.reviews > s.unlinked { s.reviews } else { 0 }, if s.reviews > 0 { "${kit.counted(s.reviews, "review")} waiting, ${s.unlinked} in no project" } else { "Pull requests to review" })
+        .MyLinear => (
+            0, s.linear_unboarded,
+            if !s.can_sync { "Connect Linear in Settings to see issues assigned to you" }
+            else if s.linear_unboarded > 0 { "${kit.counted(s.linear_unboarded, "assigned issue")} outside your boards" }
+            else { "Open Linear issues assigned to you outside synced boards" }
+        )
         .Workshop => {
             let total = s.workshop_live + s.workshop_booting
             let tip = if total == 0 { "Run your app live, inspect with X-Ray, and verify fixes (⌥⌘W)" }

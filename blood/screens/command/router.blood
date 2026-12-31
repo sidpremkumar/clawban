@@ -16,6 +16,8 @@ namespace screens.command
     Live(base.Id<base.of.Card>, str)
     /// `.None` is the list of them.
     Reviews(Option<data.BarePrKey>)
+    /// Dedicated My Linear (Assigned) sidebar view.
+    MyLinear
     /// Workshop view (read-only switch; never boots a world).
     Workshop
     /// What Clawban knows about a project.
@@ -194,6 +196,7 @@ fn title_of(item: data.ActionItem) -> str {
         .Card { row, .. } => row.title.clone()
         .Inbox { item: it, .. } => it.summary.clone()
         .Question { title, .. } | .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Seat { title, .. } | .Rerun { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
+        .Linear { notification, .. } => if !notification.issue_identifier.is_empty() { "${notification.issue_identifier} ${notification.issue_title}" } else { notification.issue_title.clone() }
     }
 }
 
@@ -208,7 +211,7 @@ fn Known.leads_to(k: Known, item: data.ActionItem) -> Option<FlowPlace> {
             _ => .Some(.Project(item.board_id?))
         }
         .Review { url, .. } => .Some(.Reviews(.Some(data.BarePrKey.of(url)?)))
-        .Gate { .. } => .Some(.Home)
+        .Gate { .. } | .Linear { .. } => .Some(.Home)
     }
 }
 
@@ -216,6 +219,7 @@ priv fn places() -> Vec<Target> {
     [
         Target { title: "Home", about: "What needs you", shortcut: "⌘1", icon: "house", leads: .Place(.Home) }
         Target { title: "Reviews", about: "Pull requests", shortcut: "⌘2", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
+        Target { title: "My Linear", about: "Assigned issues outside boards", icon: "tray.full", words: "linear assigned issues tickets", leads: .Place(.MyLinear) }
         Target { title: "Workshop", about: "Live apps and World Graph", icon: "play.rectangle", words: "world graph live", leads: .Place(.Workshop) }
         Target { title: "Paper Cuts", about: "Agent-reported friction and feedback", icon: "flag", words: "papercut papercuts friction bug feedback", leads: .Place(.PaperCuts(.None)) }
         Target { title: "Settings", about: "How Clawban works and looks", icon: "gearshape", words: "preferences", leads: .Place(.Setting("")) }
@@ -390,6 +394,7 @@ fn Known.describe_opened(k: Known, place: FlowPlace, target_title: str = "") -> 
             }
             "Opened pull request #${key.number}."
         }
+        .MyLinear => "Opened My Linear."
         .Workshop => "Opened Workshop."
         .Memory(board) => {
             let name = k.name_of(board)

@@ -36,6 +36,7 @@ layer ItsChairs(owner: Shared<std.sync.Mutex<Owner>>, meanwhile: Meanwhile): Cha
     fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.ChatEnded { board, chat: chat.clone() }, AT) } }
     fn acted(on: data.Topic) {}
     fn pull_acted(pull: str, act: data.PullAct) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.PullActed { pull: pull.clone(), act: act.clone() }, AT) } }
+    fn linear_acted(what: data.LinearCommand) { let _ = Shared.with_mutex(owner) { mut o => o.grant(.LinearActed(what.clone()), AT) } }
     fn answering(thread: base.TextId<base.of.Thread>, request: str, went: bool, said: str) fails { outside.Failed } {
         let came: Granted = Shared.with_mutex(owner) { mut o => o.grant(.Answering { thread: thread.clone(), request: request.clone(), went, said: said.clone() }, AT) }
         if came is .Not(why) { fail why.clone() }

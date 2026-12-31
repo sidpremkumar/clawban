@@ -581,6 +581,9 @@ test "Workshop and Memory are read-only navigation targets and Unicode arrows sp
     assert words_of("Settings › Appearance — Dark") == ["settings", "appearance", "dark"]
     let ws = a.does(.Voice(.Heard("open Workshop")))
     assert ws.places == [.Workshop] && ws.sent.is_empty()
+    let lin = a.does(.Voice(.Heard("open My Linear")))
+    assert lin.places == [.MyLinear] && lin.sent.is_empty()
+    assert a.s.known.place_from_reply(data.BarReply { kind: "go", place: "linear" }).map({ move one => one.2 }) == .Some(.MyLinear)
     let mem = a.does(.Voice(.Heard("open Memory")))
     assert mem.places == [.Memory(samples.pier())] && mem.sent.is_empty()
 }

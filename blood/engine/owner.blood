@@ -65,6 +65,13 @@ pub struct Owner {
     /// Populated on startup and refreshed periodically by `keep_reviews`. In memory only.
     requested_reviews: Vec<data.Pull> = []
     has_requested_reviews: bool = false
+    /// Unread actionable Linear notifications and open assigned issues refreshed periodically by `keep_linear_inbox`. In memory only.
+    linear_notifications: Vec<data.LinearNotification> = []
+    linear_assigned: Vec<data.AssignedLinearIssue> = []
+    linear_synced_at: Option<base.Moment> = .None
+    linear_trouble: Option<str> = .None
+    has_linear_inbox: bool = false
+    acted_linear: Vec<ActedLinear> = []
     /// The photos pulled from pull requests that were read last. In memory only.
     pull_photos: Vec<CachedPullPhotos> = []
     /// Recent pull-request reviews and merges that succeeded on GitHub, so cached lists update at once
@@ -272,6 +279,10 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
                 .Run { .. } => .Some(A_HAND)
             }
             .Watch { .. } | .Unwatch { .. } => .Some(A_HAND)
+        }
+        .Linear(what) => match what {
+            .Refresh => .None
+            .ReplyComment { .. } | .MarkNotificationRead { .. } | .SnoozeNotification { .. } | .ArchiveNotification { .. } | .DiveInIssue { .. } => .Some("Only your own press writes to Linear or GitHub.")
         }
         .App(what) => match what {
             // The only ones: another place on the screen, and pages read anew or in chunks.
@@ -939,6 +950,7 @@ pub fn is_outside(command: data.Command) -> bool {
         .App(_) | .Journal(_) | .PaperCut(_) => true
         .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. } || what is .Deckhand { .. }
         .Pull(what) => what is .Act { .. }
+        .Linear(what) => !(what is .DiveInIssue { .. } | .Refresh)
         // By name, so that a new one doesn't pass for a change of the boards unseen.
         .Card(what) => match what {
             .MoveIssue { .. } | .PushIssue(_) => true
@@ -1052,6 +1064,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Journal => return .Own(.Journal(o.journal_page()))
         .PaperCuts => return .Own(.PaperCuts(o.papercuts_page()))
         .Memory(board) => return .Own(.Memory(o.memory_page(board)))
+        .MyLinear => return .Own(.MyLinear(o.my_linear_page()))
         .Pushes { board } => return .Pushes(o.pushing(board))
         .Looking => return o.looking.clone()
         .Importable { from, board } => if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }

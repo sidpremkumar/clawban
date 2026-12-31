@@ -197,6 +197,7 @@ pub fn run(
         let live_chats = fork { if !is_quiet { engine.keep_live_chats() } }
         let quotas = fork { if !is_quiet { engine.keep_usage() } }
         let reviews = fork { if !is_quiet { engine.keep_reviews() } }
+        let linear_inbox = fork { if !is_quiet { engine.keep_linear_inbox() } }
         let refusals = fork { write_refusals(denials, panes, secrets, if is_quiet { .None } else { .Some(places.logs.clone()) }) }
         // The last, and nobody waits for them.
         let clearing = fork { if !is_quiet { engine.clear_unsent(place.path(), today(), is_dry_run, at) } }
@@ -212,6 +213,7 @@ pub fn run(
         std.tasks.Task.join_ok(move live_chats)
         std.tasks.Task.join_ok(move quotas)
         std.tasks.Task.join_ok(move reviews)
+        std.tasks.Task.join_ok(move linear_inbox)
         std.tasks.Task.join_ok(move clearing)
         std.tasks.Task.join_ok(move rex_clearing)
     }

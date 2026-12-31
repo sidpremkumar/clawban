@@ -130,6 +130,11 @@ layer NoLinear(is_quick: bool): outside.Linear needs { std.sys.Stdio, std.sys.Cl
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } { fail nothing() }
     fn who() -> str fails { outside.Failed } { fail nothing() }
     fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { data.Opening {} }
+    fn notifications() -> Vec<data.LinearNotification> fails { outside.Failed } { fail nothing() }
+    fn assigned_issues() -> Vec<data.AssignedLinearIssue> fails { outside.Failed } { fail nothing() }
+    fn comment(issue_id: str, body: str, parent_id: Option<str>) -> str fails { outside.Failed } { fail nothing() }
+    fn update_notification(id: str, read_at: Option<base.Moment>, snoozed_until_at: Option<base.Moment>) fails { outside.Failed } { fail nothing() }
+    fn archive_notification(id: str) fails { outside.Failed } { fail nothing() }
 }
 layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes, engine.SettingUp, engine.Drawer {
     fn draw(errand: engine.Errand) -> data.Drawn fails { outside.Failed } { fail nothing() }

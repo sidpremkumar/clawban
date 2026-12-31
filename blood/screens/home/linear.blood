@@ -1,0 +1,320 @@
+/// Linear notification triage controls and inspector desk inside Home Power Inbox:
+/// inline comment reply (`commentCreate` + auto-mark-read), Mark Read, Snooze (2h / Tomorrow),
+/// Archive, Open in Linear, and 1-click Send to Board / Dive in + Start Agent with optimistic removal.
+namespace screens.home
+
+priv const DAY_MS: i64 = 86_400_000
+priv const NINE_AM_MS: i64 = 9 * 3_600_000
+
+/// Tomorrow at 09:00 UTC (deterministic from `now`, always in the future).
+pub fn snooze_tomorrow(now: base.Moment) -> base.Moment {
+    let day_start: i64 = (now.ms / DAY_MS) * DAY_MS
+    let tomorrow_morning: i64 = day_start + DAY_MS + NINE_AM_MS
+    if tomorrow_morning > now.ms { base.Moment { ms: tomorrow_morning } } else { now.plus(base.Span.hours(18)) }
+}
+
+/// Whether a Linear notification id has been optimistically settled (in-flight or awaiting next NeedsYou refresh).
+fn Home.is_linear_settled(s: Home, id: str) -> bool {
+    s.optimistic_linear.any({ one => one.1 == id }) || s.settled_linear.contains(id)
+}
+
+/// Active non-review, non-today boards that can receive a Linear issue.
+fn Home.linear_boards(s: Home) -> Vec<data.BoardRow> { data.linear_target_boards(s.boards.boards) }
+
+/// Chosen or suggested target board for sending a Linear notification's issue to a board.
+fn Home.target_board_for_linear(s: Home, key: str, suggested: Option<base.Id<base.of.Board>>) -> Option<data.BoardRow> {
+    let picked: Option<base.Id<base.of.Board>> = if s.linear_board_picks.find({ p => p.0 == key }) is .Some((_, id)) { .Some(id) } else { .None }
+    data.pick_board_for_linear(s.boards.boards, picked, suggested)
+}
+
+/// Current reply draft for a Linear notification key.
+fn Home.linear_reply_field(s: Home, key: str) -> ui.TextField {
+    if s.linear_reply_drafts.find({ one => one.0 == key }) is .Some(pair) { pair.1.clone() } else { ui.TextField {} }
+}
+
+/// Sets the reply draft text for a Linear notification key (used by scenes/tests).
+pub fn Home.set_linear_reply_draft(mut s: Home, key: str, text: str) {
+    let field = ui.TextField {}
+    field.set(text)
+    s.set_linear_reply_field(key, field)
+}
+
+priv fn Home.set_linear_reply_field(mut s: Home, key: str, field: ui.TextField) {
+    if s.linear_reply_drafts.view_of().find_index({ one => one.0 == key }) is .Some(i) {
+        s.linear_reply_drafts[i].1 = field.clone()
+    } else {
+        s.linear_reply_drafts.push((key.clone(), field.clone()))
+    }
+}
+
+/// Handles inline reply composer typing and Return-to-submit.
+fn Home.on_linear_reply_field(mut s: Home, key: str, what: kit.FieldIn) {
+    match what {
+        .Change { change } => {
+            let field: ui.TextField = s.linear_reply_field(key)
+            let _ = field.apply_change(change)
+            s.set_linear_reply_field(key, field)
+        }
+        .Submit => s.send_linear_reply(key)
+        .Escape | .Leave => ()
+    }
+}
+
+/// Sends an inline comment reply (`commentCreate`) for a Linear notification item.
+fn Home.send_linear_reply(mut s: Home, key: str) {
+    let .Some(item) = s.item(key) else { return }
+    let .Linear { notification: n, .. } = item.what else { return }
+    let body: str = s.linear_reply_field(key).value.trim().clone()
+    if body.is_empty() {
+        s.sent.fails(key, "Write a reply before sending.")
+        return
+    }
+    let mark_read: Option<str> = if s.linear_reply_mark_read { .Some(n.id.clone()) } else { .None }
+    let cmd: data.Command = .Linear(.ReplyComment { issue_id: n.issue_id.clone(), body, parent_id: n.comment_id.clone(), mark_read: mark_read.clone() })
+    let .Some(cmd_n) = s.asks(key, cmd) else { return }
+    s.is_typing = false
+    if mark_read.is_some() {
+        s.optimistic_linear.push((cmd_n, n.id.clone()))
+        s.relist()
+    } else {
+        s.set_linear_reply_field(key, ui.TextField {})
+    }
+}
+
+/// Optimistically marks a Linear notification as read and sends `notificationUpdate`.
+fn Home.mark_linear_read(mut s: Home, key: str) {
+    let .Some(item) = s.item(key) else { return }
+    let .Linear { notification: n, .. } = item.what else { return }
+    let .Some(cmd_n) = s.asks(key, .Linear(.MarkNotificationRead { id: n.id.clone() })) else { return }
+    s.optimistic_linear.push((cmd_n, n.id.clone()))
+    s.relist()
+}
+
+/// Optimistically snoozes a Linear notification (`hours > 0` -> `now + hours`, `hours == 0` -> tomorrow morning).
+fn Home.snooze_linear(mut s: Home, key: str, hours: i64) {
+    let .Some(item) = s.item(key) else { return }
+    let .Linear { notification: n, .. } = item.what else { return }
+    let until: base.Moment = if hours > 0 { s.now.plus(base.Span.hours(hours)) } else { snooze_tomorrow(s.now) }
+    let .Some(cmd_n) = s.asks(key, .Linear(.SnoozeNotification { id: n.id.clone(), until })) else { return }
+    s.optimistic_linear.push((cmd_n, n.id.clone()))
+    s.relist()
+}
+
+/// Optimistically archives a Linear notification and sends `notificationArchive`.
+fn Home.archive_linear(mut s: Home, key: str) {
+    let .Some(item) = s.item(key) else { return }
+    let .Linear { notification: n, .. } = item.what else { return }
+    let .Some(cmd_n) = s.asks(key, .Linear(.ArchiveNotification { id: n.id.clone() })) else { return }
+    s.optimistic_linear.push((cmd_n, n.id.clone()))
+    s.relist()
+}
+
+/// Sends the notification's Linear issue to the selected/suggested board (and optionally starts an agent).
+fn Home.dive_in_linear(mut s: Home, key: str, start_agent: bool) {
+    let .Some(item) = s.item(key) else { return }
+    let .Linear { notification: n, suggested_board, .. } = item.what else { return }
+    let .Some(board) = s.target_board_for_linear(key, suggested_board) else {
+        s.sent.fails(key, "Add a project board first to send this issue.")
+        return
+    }
+    let issue_ref: str = if !n.issue_identifier.is_empty() { n.issue_identifier.clone() } else { n.issue_id.clone() }
+    let cmd: data.Command = .Linear(.DiveInIssue {
+        issue: issue_ref
+        board: board.id
+        column: .None
+        start_agent
+        mark_read: .Some(n.id.clone())
+    })
+    let .Some(cmd_n) = s.asks(key, cmd) else { return }
+    s.diving_linear.push((cmd_n, key.clone(), n.id.clone()))
+}
+
+/// Reconciles optimistic Linear mutation outcomes: confirms removal on success or restores item + error toast on failure.
+fn Home.linear_cmd_went(mut s: Home, n: u64, how: data.How) -> Option<bool> {
+    let opt_ix: Option<u64> = s.optimistic_linear.view_of().find_index({ one => one.0 == n })
+    let dive_ix: Option<u64> = s.diving_linear.view_of().find_index({ one => one.0 == n })
+    if opt_ix is .Some(i) {
+        let (_, nid): (u64, str) = s.optimistic_linear.try_remove(i) ?? return .None
+        let key: str = "linear:$nid@1"
+        if how.refusal() is .Some(why) {
+            let _ = s.sent.went(n, how)
+            s.relist()
+            if s.item(key).is_some() { s.picked_going = .None; s.pick_key(key) }
+            s.outs.push(.Toast { title: "Linear action failed", detail: why.words() })
+            s.outs.push(.Say { text: why.words() })
+            return .Some(true)
+        }
+        let _ = s.sent.went(n, .Done)
+        if !s.settled_linear.contains(nid) { s.settled_linear.push(nid) }
+        s.linear_reply_drafts.retain({ one => one.0 != key })
+        s.relist()
+        return .Some(true)
+    }
+    if dive_ix is .Some(i) {
+        let (_, key, nid): (u64, str, str) = s.diving_linear.try_remove(i) ?? return .None
+        if how.refusal() is .Some(why) {
+            let _ = s.sent.went(n, how)
+            s.outs.push(.Toast { title: "Could not send issue to board", detail: why.words() })
+            s.outs.push(.Say { text: why.words() })
+            return .Some(true)
+        }
+        let _ = s.sent.went(n, .Done)
+        if !s.settled_linear.contains(nid) { s.settled_linear.push(nid) }
+        s.relist()
+        return .Some(true)
+    }
+    .None
+}
+
+/// Drops settled ids once `NeedsYouPage` no longer contains them.
+fn Home.prune_settled_linear(mut s: Home) {
+    s.settled_linear.retain { nid =>
+        s.needs.items.any({ item => item.what is .Linear { notification, .. } && notification.id == nid })
+    }
+}
+
+/// Badge label and tint for a Linear notification in Home's header.
+fn linear_verb_badge(n: data.LinearNotification, t: kit.Theme) -> (str, Option<kit.Srgb>) {
+    match n.kind.trim() {
+        "issueMention" | "issueCommentMention" => ("@mention", .Some(t.shade(.Purple)))
+        "issueAssignedToYou" => ("Assigned", .Some(t.asking()))
+        "issueNewComment" | "issueCommentReply" => ("Comment", .Some(t.shade(.Blue)))
+        "issueAddedToTriage" | "triageResponsibility" | "issueTriage" => ("Triage", .Some(t.asking()))
+        _ => ("Linear", .Some(t.shade(.Purple)))
+    }
+}
+
+/// Renders the right-pane inspector desk for a Linear notification item.
+fn draw_linear_desk(
+    mut v: ui.View<In>, s: Home, key: str, n: data.LinearNotification,
+    card: Option<base.Id<base.of.Card>>, suggested_board: Option<base.Id<base.of.Board>>, t: kit.Theme
+) {
+    let busy: bool = s.sent.is_busy(key)
+    let room: f32 = s.desk_form_room()
+
+    // 1. Issue & actor context + comment Markdown body.
+    desk_well(mut v, "linear-context-well", "Linear notification", t) { mut v =>
+        v.row("ctx-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            kit.symbol(mut v, "icon", "bell.badge", t.icon(.Meta), t.color(.Purple))
+            v.text("actor", n.subtitle(), t.strong(mut v, .Body, .Text))
+            v.space()
+            if !n.issue_state.is_empty() {
+                kit.badge(mut v, "state", n.issue_state, kit.BadgeLook { as_: .Pill }, t)
+            }
+            if n.issue_priority > 0 {
+                let ptone: kit.Tone = if n.issue_priority == 1 { .Red } else if n.issue_priority == 2 { .Amber } else { .TextDim }
+                kit.badge(mut v, "prio", data.linear_priority_label(n.issue_priority), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ptone)) }, t)
+            }
+        }
+        let place_parts: Vec<str> = []
+        if !n.team_name.is_empty() { place_parts.push(n.team_name.clone()) }
+        if !n.project_name.is_empty() { place_parts.push(n.project_name.clone()) }
+        if !place_parts.is_empty() {
+            v.text("place", std.text.join(place_parts, " · "), t.words(mut v, .Meta, .TextDim))
+        }
+        if !n.comment_body.is_empty() {
+            draw_markdown_doc(mut v, s, "comment-md", "linear-comment-$key", n.comment_body, room, t)
+        } else if !n.issue_description.is_empty() {
+            draw_markdown_doc(mut v, s, "desc-md", "linear-desc-$key", n.issue_description, room, t)
+        } else {
+            v.text("empty-body", "No comment body — open in Linear or send to a board to pick it up.", t.words(mut v, .Meta, .TextFaint))
+        }
+        if !n.comment_body.is_empty() && !n.issue_description.is_empty() {
+            let desc_key: str = "linear-issue-desc-$key"
+            let open: bool = s.is_turned(desc_key)
+            v.col("issue-desc", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                v.row("desc-head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    v.text("lbl", "ISSUE DESCRIPTION", t.words(mut v, .Micro, .TextFaint))
+                    v.space()
+                    kit.button(mut v, "toggle", if open { "Hide" } else { "Show description" }, kit.ButtonLook { kind: .Bare }, t, .Turn { key: desc_key.clone() })
+                }
+                if open {
+                    draw_markdown_doc(mut v, s, "body", "linear-desc-$key", n.issue_description, room, t)
+                }
+            }
+        }
+    }
+
+    // 2. Inline comment reply composer (`commentCreate` + auto-mark-read option).
+    desk_well(mut v, "linear-reply-well", "Reply on Linear", t) { mut v =>
+        v.text("lbl", "INLINE REPLY", t.words(mut v, .Micro, .TextFaint))
+        let draft: ui.TextField = s.linear_reply_field(key)
+        let hint: str = if !n.issue_identifier.is_empty() { "Reply on ${n.issue_identifier}…" } else { "Write a reply…" }
+        kit.field(mut v, "reply-input", "Linear reply", draft, kit.FieldLook { hint, disabled: s.apart != "" || busy }, t, { move what => In.LinearReplyField { key: key.clone(), what: move what } })
+        if s.sent.trouble_of(key) is .Some(err) {
+            v.text("trouble", err.line(), t.words(mut v, .Meta, .RedText))
+        }
+        v.row("reply-foot", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            kit.toggle(mut v, "auto-read", "Mark read on reply", kit.ToggleLook { on: s.linear_reply_mark_read, disabled: s.apart != "" || busy }, t, .LinearToggleMarkRead)
+            v.space()
+            kit.button(
+                mut v, "send-reply", "Reply",
+                kit.ButtonLook { kind: .Primary, icon: "paperplane.fill", busy, disabled: s.apart != "" || busy || draft.value.trim().is_empty(), tip: "Post comment on Linear" },
+                t, .LinearSendReply { key: key.clone() },
+            )
+        }
+    }
+
+    // 3. Triage actions: Mark Read, Snooze 2h, Snooze Tomorrow, Archive, Open in Linear.
+    desk_well(mut v, "linear-triage-well", "Triage actions", t) { mut v =>
+        let actions: Vec<(str, str, In)> = [
+            ("Mark Read", "checkmark", .LinearMarkRead { key: key.clone() })
+            ("Snooze 2h", "clock", .LinearSnooze { key: key.clone(), hours: 2 })
+            ("Tomorrow", "sunrise", .LinearSnooze { key: key.clone(), hours: 0 })
+            ("Archive", "archivebox", .LinearArchive { key: key.clone() })
+        ]
+        if base.is_web(n.issue_url) {
+            actions.push(("Open in Linear", "arrow.up.forward.square", .Show(.Page { url: n.issue_url.clone() })))
+        }
+        let widths: Vec<f32> = [kit.button_width(mut v, one.0, t, true) for one in actions]
+        kit.flow(mut v, "triage-buttons", room, SIDE, widths, { mut v, i =>
+            let (label, icon, does) = actions[i].clone()
+            let mutates: bool = !(does is .Show(_))
+            kit.button(mut v, "act-$i", label, kit.ButtonLook { kind: .Plain, icon, disabled: mutates && (s.apart != "" || busy) }, t, does)
+        }, .Whole)
+    }
+
+    // 4. Send to Board / Dive in (or jump to existing card if already on a board).
+    desk_well(mut v, "linear-board-well", "Board", t) { mut v =>
+        if card is .Some(cid) {
+            v.row("on-board", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                kit.symbol(mut v, "ic", "rectangle.stack.fill", t.icon(.Meta), t.color(.Green))
+                v.text("msg", "This issue is already tracked on a Clawban board.", t.words(mut v, .Meta, .TextDim))
+                v.space()
+                kit.button(mut v, "open-card", "Open card", kit.ButtonLook { kind: .Plain, icon: "arrow.up.forward.square" }, t, .Show(.Card(cid)))
+            }
+            return
+        }
+        let boards: Vec<data.BoardRow> = s.linear_boards()
+        let picked: Option<data.BoardRow> = s.target_board_for_linear(key, suggested_board)
+        v.text("lbl", "SEND TO BOARD", t.words(mut v, .Micro, .TextFaint))
+        if picked is .Some(target) {
+            if boards.len() > 1 {
+                let bwidths: Vec<f32> = [kit.button_width(mut v, b.name, t) for b in boards]
+                kit.flow(mut v, "board-picks", room, 6.0, bwidths, { mut v, i =>
+                    let b: view data.BoardRow = boards[i]
+                    let is_chosen: bool = b.id == target.id
+                    kit.button(
+                        mut v, "board-$i", b.name.clone(),
+                        kit.ButtonLook { kind: if is_chosen { .Primary } else { .Plain }, disabled: s.apart != "" || busy },
+                        t, .LinearPickBoard { key: key.clone(), board: b.id },
+                    )
+                }, .Whole)
+            }
+            v.row("dive-actions", ui.Box { w: .Fill, align: .Center, gap: SIDE }) { mut v =>
+                kit.button(
+                    mut v, "send-board", "Send to ${target.name}",
+                    kit.ButtonLook { kind: .Plain, icon: "tray.and.arrow.down", busy, disabled: s.apart != "" || busy, tip: "Import ${n.issue_identifier} onto ${target.name}" },
+                    t, .LinearDiveIn { key: key.clone(), start_agent: false },
+                )
+                kit.button(
+                    mut v, "dive-agent", "Dive in & Start Agent",
+                    kit.ButtonLook { kind: .Primary, icon: "bolt.fill", busy, disabled: s.apart != "" || busy, tip: "Import ${n.issue_identifier} onto ${target.name} and start an agent" },
+                    t, .LinearDiveIn { key: key.clone(), start_agent: true },
+                )
+            }
+        } else {
+            v.text("no-boards", "Add a project board first to send this issue.", t.words(mut v, .Meta, .TextFaint))
+        }
+    }
+}

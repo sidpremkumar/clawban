@@ -9,6 +9,12 @@ priv fn key_now() -> Option<outside.Secret> needs { outside.Secrets } fails { ou
     .Some(outside.Secret.new(key))
 }
 
+/// The user's API key if one is saved, even when OAuth sign-in is also present (Linear's MCP server has no notifications endpoint).
+priv fn api_key_if_set() -> Option<outside.Secret> needs { outside.Secrets } fails { outside.Failed } {
+    let key: str = if outside.Secrets.get(outside.LINEAR_KEY)? is .Some(secret) { secret.expose().trim() } else { "" }
+    if key.is_empty() { .None } else { .Some(outside.Secret.new(key)) }
+}
+
 /// Each call looks up the sign-in and the key anew, so a changed one counts at once. Provide it once for the whole engine: all who
 /// use one share the refresh of a sign-in.
 pub layer Live: outside.Linear needs { outside.Web, outside.Secrets, outside.Programs, std.sys.Clock } {
@@ -28,4 +34,25 @@ pub layer Live: outside.Linear needs { outside.Web, outside.Secrets, outside.Pro
     }
     fn who() -> str fails { outside.Failed } { if key_now()? is .Some(key) { gql_who(key)? } else { mcp_who(session)? } }
     fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { opens_at(url, links, { ticket => donzo_task(home, ticket) }) }
+    fn notifications() -> Vec<data.LinearNotification> fails { outside.Failed } {
+        if api_key_if_set()? is .Some(key) { return gql_notifications(key)? }
+        if !saved_sign_in()?.is_empty() { return [] }
+        fail not_connected()
+    }
+    fn assigned_issues() -> Vec<data.AssignedLinearIssue> fails { outside.Failed } {
+        if key_now()? is .Some(key) { gql_assigned_issues(key)? } else { mcp_assigned_issues(session)? }
+    }
+    fn comment(issue_id: str, body: str, parent_id: Option<str>) -> str fails { outside.Failed } {
+        if key_now()? is .Some(key) { gql_comment(key, issue_id, body, parent_id)? } else { mcp_comment(session, issue_id, body, parent_id)? }
+    }
+    fn update_notification(id: str, read_at: Option<base.Moment>, snoozed_until_at: Option<base.Moment>) fails { outside.Failed } {
+        if api_key_if_set()? is .Some(key) { return gql_update_notification(key, id, read_at, snoozed_until_at)? }
+        if !saved_sign_in()?.is_empty() { fail mcp_notifications_unsupported() }
+        fail not_connected()
+    }
+    fn archive_notification(id: str) fails { outside.Failed } {
+        if api_key_if_set()? is .Some(key) { return gql_archive_notification(key, id)? }
+        if !saved_sign_in()?.is_empty() { fail mcp_notifications_unsupported() }
+        fail not_connected()
+    }
 }

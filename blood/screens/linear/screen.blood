@@ -1,0 +1,338 @@
+/// My Linear screen state: open Linear issues assigned to the signed-in user outside synced boards,
+/// with search, state/priority grouping, toggle for already-boarded issues, inline comment reply,
+/// and 1-click Dive in (import to chosen board + optional Start Agent + jump to card).
+namespace screens.linear
+
+pub const TWO_PANES: f32 = 700.0
+priv const GUESS: f32 = 60.0
+
+@derive(Eq) pub enum Out {
+    Do { n: u64, command: data.Command }
+    OpenCard(base.Id<base.of.Card>)
+    OpenWeb(str)
+    ConnectLinear
+    Toast { title: str, detail: str = "" }
+    Say { text: str }
+}
+
+pub enum In {
+    List { what: kit.ScrollIn }
+    Pane { what: kit.ScrollIn }
+    Search { what: kit.FieldIn }
+    ToggleBoarded
+    GroupBy { by_priority: bool }
+    Select { issue_id: str }
+    Step { down: bool }
+    PickBoard { issue_id: str, board: base.Id<base.of.Board> }
+    DiveIn { issue_id: str, start_agent: bool }
+    ReplyField { issue_id: str, what: kit.FieldIn }
+    SendReply { issue_id: str }
+    OpenCard(base.Id<base.of.Card>)
+    OpenLinear(str)
+    ConnectLinear
+    Refresh
+}
+
+@derive(Eq) enum Line { Heading { title: str, count: u64 }, Issue(str) }
+
+pub struct Screen {
+    pub at: ui.Id
+    pub width: f32 = 1000.0
+    pub apart: str = ""
+    pub outs: Vec<Out> = []
+    pub page: data.MyLinearPage = data.MyLinearPage {}
+    pub has_page: bool = false
+    boards: data.BoardsPage = data.BoardsPage {}
+    /// When false (default), shows only unboarded assigned issues; when true, also shows issues already on a board.
+    pub show_boarded: bool = false
+    /// When false (default), groups by state (In Progress / Todo / Triage / Backlog); when true, groups by priority.
+    pub by_priority: bool = false
+    pub search: ui.TextField = ui.TextField {}
+    /// Selected issue's `issue_id`.
+    pub picked: str = ""
+    lines: Vec<Line> = []
+    list: kit.Scroll
+    pane: kit.Scroll
+    board_picks: Vec<(str, base.Id<base.of.Board>)> = []
+    reply_drafts: Vec<(str, ui.TextField)> = []
+    diving: Vec<(u64, str)> = []
+    replying: Vec<(u64, str)> = []
+    now: base.Moment = base.Moment { ms: 0 }
+    pub sent: screens.sent.Sent = screens.sent.Sent.new()
+    is_typing: bool = false
+}
+
+pub fn Screen.new(at: ui.Id) -> Screen {
+    Screen { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]) }
+}
+
+pub fn Screen.reads(_s: Screen) -> Vec<data.Read> { [.MyLinear] }
+
+pub fn Screen.is_wide(s: Screen) -> bool { s.width >= TWO_PANES }
+fn Screen.side(s: Screen) -> f32 { std.num.clamp(s.width * 0.36, 270.0, 420.0) }
+fn Screen.pane_room(s: Screen) -> f32 { std.num.max(s.width - s.side() - 1.0, 220.0) }
+
+pub fn Screen.look(mut s: Screen, now: base.Moment) { s.now = now }
+
+pub fn Screen.land(mut s: Screen) {
+    s.is_typing = false
+    s.list.to(0.0)
+    s.relist()
+}
+
+pub fn Screen.take(mut s: Screen, page: data.Page) {
+    match page {
+        .Own(.MyLinear(p)) => {
+            s.page = p.clone()
+            s.has_page = true
+            s.sent.news()
+            s.relist()
+        }
+        .Boards(b) => {
+            s.boards = b.clone()
+        }
+        _ => ()
+    }
+}
+
+/// Active non-review, non-today boards that can receive a Linear issue via Dive in.
+pub fn Screen.active_boards(s: Screen) -> Vec<data.BoardRow> { data.linear_target_boards(s.boards.boards) }
+
+/// Chosen or suggested target board for diving into `item`.
+pub fn Screen.target_board(s: Screen, item: data.AssignedLinearIssue) -> Option<data.BoardRow> {
+    let iid: str = item.issue.link.issue_id.text.clone()
+    let picked: Option<base.Id<base.of.Board>> = if s.board_picks.find({ p => p.0 == iid }) is .Some((_, id)) { .Some(id) } else { .None }
+    data.pick_board_for_linear(s.boards.boards, picked, item.suggested_board)
+}
+
+/// Issues matching the current `show_boarded` toggle and `search` filter, sorted by state or priority.
+pub fn Screen.visible_issues(s: Screen) -> Vec<data.AssignedLinearIssue> {
+    let query: str = std.text.lower(s.search.value.trim())
+    let out: Vec<data.AssignedLinearIssue> = []
+    for item in s.page.issues {
+        if !s.show_boarded && item.is_on_board() { continue }
+        if !query.is_empty() && !matches_query(item, query) { continue }
+        out.push(item.clone())
+    }
+    out.sort_by { a, b =>
+        if s.by_priority {
+            let pa: u8 = data.linear_priority_rank(a.issue.priority)
+            let pb: u8 = data.linear_priority_rank(b.issue.priority)
+            if pa != pb { pa.cmp(pb) } else {
+                let sa: u32 = data.linear_state_rank(a.state_type)
+                let sb: u32 = data.linear_state_rank(b.state_type)
+                if sa != sb { sa.cmp(sb) } else { a.issue.link.identifier.cmp(b.issue.link.identifier) }
+            }
+        } else {
+            let sa: u32 = data.linear_state_rank(a.state_type)
+            let sb: u32 = data.linear_state_rank(b.state_type)
+            if sa != sb { sa.cmp(sb) } else {
+                let pa: u8 = data.linear_priority_rank(a.issue.priority)
+                let pb: u8 = data.linear_priority_rank(b.issue.priority)
+                if pa != pb { pa.cmp(pb) } else { a.issue.link.identifier.cmp(b.issue.link.identifier) }
+            }
+        }
+    }
+    out
+}
+
+priv fn matches_query(item: data.AssignedLinearIssue, query: str) -> bool {
+    let hay: str = std.text.lower("${item.issue.link.identifier} ${item.issue.title} ${item.team_name} ${item.team_key} ${item.project_name} ${item.state_name} ${std.text.join(item.issue.labels, " ")}")
+    for part in query.split(" ") {
+        let term: str = part.trim().clone()
+        if !term.is_empty() && !hay.contains(term) { return false }
+    }
+    true
+}
+
+pub fn Screen.issue_by_id(s: Screen, issue_id: str) -> Option<data.AssignedLinearIssue> {
+    s.page.issues.find({ one => one.issue.link.issue_id.text == issue_id })
+}
+
+pub fn Screen.selected_issue(s: Screen) -> Option<data.AssignedLinearIssue> {
+    if s.picked.is_empty() { return .None }
+    let vis: Vec<data.AssignedLinearIssue> = s.visible_issues()
+    vis.find({ one => one.issue.link.issue_id.text == s.picked })
+}
+
+fn Screen.reply_field(s: Screen, issue_id: str) -> ui.TextField {
+    if s.reply_drafts.find({ one => one.0 == issue_id }) is .Some(pair) { pair.1.clone() } else { ui.TextField {} }
+}
+
+priv fn Screen.set_reply_field(mut s: Screen, issue_id: str, field: ui.TextField) {
+    if s.reply_drafts.view_of().find_index({ one => one.0 == issue_id }) is .Some(i) {
+        s.reply_drafts[i].1 = field.clone()
+    } else {
+        s.reply_drafts.push((issue_id.clone(), field.clone()))
+    }
+}
+
+priv fn group_heading(item: data.AssignedLinearIssue, by_priority: bool) -> str {
+    if by_priority { data.linear_priority_label(item.issue.priority) } else { data.linear_state_group_label(item.state_type) }
+}
+
+fn Screen.relist(mut s: Screen) {
+    let vis: Vec<data.AssignedLinearIssue> = s.visible_issues()
+    let lines: Vec<Line> = []
+    let ids: Vec<str> = [one.issue.link.issue_id.text.clone() for one in vis]
+    if ids.is_empty() {
+        s.picked = ""
+    } else if s.picked.is_empty() || !ids.contains(s.picked) {
+        s.picked = ids[0].clone()
+        s.pane = kit.Scroll.new([GUESS])
+    }
+    let i: u64 = 0
+    while i < vis.len() {
+        let heading: str = group_heading(vis[i], s.by_priority)
+        let start: u64 = i
+        while i < vis.len() && group_heading(vis[i], s.by_priority) == heading { i += 1 }
+        lines.push(.Heading { title: heading, count: i - start })
+        for k in start..i { lines.push(.Issue(vis[k].issue.link.issue_id.text.clone())) }
+    }
+    if lines != s.lines {
+        let sizes: Vec<f32> = [if s.lines.view_of().find_index({ was => was == line }) is .Some(ix) { s.list.size(ix) } else { GUESS } for line in lines]
+        s.list.refill(sizes, 0)
+        s.lines = lines
+    }
+}
+
+priv fn Screen.asks(mut s: Screen, key: str, command: data.Command) -> Option<u64> {
+    if s.apart != "" { return .None }
+    let n: u64 = s.sent.asks(key)?
+    s.outs.push(.Do { n, command: command.clone() })
+    .Some(n)
+}
+
+/// How a command sent by this screen ended. True when handled here.
+pub fn Screen.went(mut s: Screen, n: u64, how: data.How, made: Vec<data.Place> = []) -> bool {
+    let dive_req: Option<(u64, str)> = s.diving.find({ one => one.0 == n })
+    s.diving.retain({ one => one.0 != n })
+    let reply_req: Option<(u64, str)> = s.replying.find({ one => one.0 == n })
+    s.replying.retain({ one => one.0 != n })
+    let .Some(err) = s.sent.went(n, how) else {
+        if dive_req is .Some(_) {
+            for place in made {
+                if place is .Card(cid) {
+                    s.outs.push(.OpenCard(cid))
+                    return true
+                }
+            }
+            return true
+        }
+        if reply_req is .Some((_, iid)) {
+            s.set_reply_field(iid, ui.TextField {})
+            s.outs.push(.Toast { title: "Comment posted to Linear" })
+            return true
+        }
+        return false
+    }
+    s.outs.push(.Toast { title: "Linear action failed", detail: err.line() })
+    s.outs.push(.Say { text: err.line() })
+    true
+}
+
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
+        .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
+        .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
+        .Search { what } => {
+            if what is .Change { change } {
+                let _ = s.search.apply_change(change)
+                s.relist()
+            }
+        }
+        .ToggleBoarded => {
+            s.show_boarded = !s.show_boarded
+            s.relist()
+        }
+        .GroupBy { by_priority } => {
+            if s.by_priority != by_priority {
+                s.by_priority = by_priority
+                s.relist()
+            }
+        }
+        .Select { issue_id } => {
+            if s.picked != issue_id {
+                s.picked = issue_id
+                s.pane = kit.Scroll.new([GUESS])
+            }
+        }
+        .Step { down } => {
+            let ids: Vec<str> = [one.issue.link.issue_id.text.clone() for one in s.visible_issues()]
+            if ids.is_empty() { return }
+            let next: str = match ids.view_of().find_index({ id => id == s.picked }) {
+                .Some(at) => if down { ids[std.num.min(at + 1, ids.len() - 1)].clone() } else if at > 0 { ids[at - 1].clone() } else { ids[0].clone() }
+                .None => ids[0].clone()
+            }
+            s.picked = next
+            s.pane = kit.Scroll.new([GUESS])
+        }
+        .PickBoard { issue_id, board } => {
+            s.board_picks.retain({ one => one.0 != issue_id })
+            s.board_picks.push((issue_id, board))
+        }
+        .DiveIn { issue_id, start_agent } => {
+            let .Some(item) = s.issue_by_id(issue_id) else { return }
+            if item.on_card is .Some(cid) {
+                s.outs.push(.OpenCard(cid))
+                return
+            }
+            let .Some(board) = s.target_board(item) else {
+                s.sent.fails("dive-$issue_id", "Add a project board first to dive in.")
+                return
+            }
+            let issue_ref: str = if !item.issue.link.identifier.is_empty() { item.issue.link.identifier.clone() } else { item.issue.link.issue_id.text.clone() }
+            let key: str = "dive-$issue_id"
+            if s.asks(key, .Linear(.DiveInIssue { issue: issue_ref, board: board.id, column: .None, start_agent, mark_read: .None })) is .Some(n) {
+                s.diving.push((n, issue_id))
+            }
+        }
+        .ReplyField { issue_id, what } => match what {
+            .Change { change } => {
+                let field: ui.TextField = s.reply_field(issue_id)
+                let _ = field.apply_change(change)
+                s.set_reply_field(issue_id, field)
+            }
+            .Submit => s.send_reply(issue_id)
+            .Escape | .Leave => ()
+        }
+        .SendReply { issue_id } => s.send_reply(issue_id)
+        .OpenCard(cid) => s.outs.push(.OpenCard(cid))
+        .OpenLinear(url) => if base.is_web(url) { s.outs.push(.OpenWeb(url)) }
+        .ConnectLinear => s.outs.push(.ConnectLinear)
+        .Refresh => {
+            let _ = s.asks("refresh", .Linear(.Refresh))
+        }
+    }
+}
+
+priv fn Screen.send_reply(mut s: Screen, issue_id: str) {
+    let .Some(item) = s.issue_by_id(issue_id) else { return }
+    let body: str = s.reply_field(issue_id).value.trim().clone()
+    let key: str = "reply-$issue_id"
+    if body.is_empty() {
+        s.sent.fails(key, "Write a comment before sending.")
+        return
+    }
+    if s.asks(key, .Linear(.ReplyComment { issue_id: item.issue.link.issue_id.text.clone(), body, parent_id: .None, mark_read: .None })) is .Some(n) {
+        s.replying.push((n, issue_id.clone()))
+    }
+}
+
+fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("body").child("side").child("list") }
+fn Screen.pane_id(s: Screen) -> ui.Id { s.at.child("body").child("detail").child("pane") }
+
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>) -> bool {
+    if !kit.is_there(w, s.at) {
+        s.is_typing = false
+        return false
+    }
+    let typing: bool = kit.has_focus_in(w, s.at) && kit.is_field_focused(w)
+    if typing != s.is_typing {
+        s.is_typing = typing
+        return true
+    }
+    let again: bool = s.list.measured(w, s.list_id())
+    if s.is_wide() && s.pane.measured(w, s.pane_id()) { again = true }
+    again
+}

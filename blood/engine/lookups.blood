@@ -9,6 +9,7 @@ fn lookups(boards: data.Workspace, command: data.Command, today: str) -> Vec<Loo
     match command {
         .Board(.DueToday { day, .. }) => if base.Moment.of_day(day ?? today).is_some() { [.Due { day: (day ?? today).clone() }] } else { [] }
         .Card(.LinkIssue { issue, .. } | .ImportIssue { issue, .. }) => [.Issue(std.text.ascii_upper_str(issue.trim()))]
+        .Linear(.DiveInIssue { issue, .. }) => [.Issue(std.text.ascii_upper_str(issue.trim()))]
         .Card(.Together(all)) => {
             let out: Vec<Lookup> = []
             for one in all { for what in lookups(boards, .Card(one.clone()), today) { out.push(what.clone()) } }

@@ -15,6 +15,7 @@ pub enum Msg {
     Home { what: screens.home.In }
     HomeGraph { what: screens.graph.In }
     HomeChat { what: HomeChatIn }
+    MyLinear { what: screens.linear.In }
     Work { what: screens.work.In }, Memory { what: screens.memory.In }, PaperCuts { what: screens.papercuts.In }
     TryIt { act: screens.work.TrialAct }
     Command { what: screens.command.In }
@@ -360,6 +361,7 @@ impl shell.App<Win, Msg> for Mac {
             a.window.work.screen.sized(if a.window.card.on.is_some() { room_w } else { size.w }, room_w)
         }
         a.window.memory.screen.width = a.window.panel.room
+        a.window.my_linear.screen.width = a.window.panel.room
         a.window.papercuts.screen.width = std.num.max(a.window.panel.room, 320.0)
         a.window.bridge.sized(a.window.panel.room)
         a.window.show_bench()
@@ -472,6 +474,7 @@ impl shell.App<Win, Msg> for Mac {
             .Home { what } => a.on_home(what, mut cmds)
             .HomeGraph { what } => a.on_home_graph(what.clone(), mut cmds)
             .HomeChat { what } => a.on_home_chat(what, mut cmds)
+            .MyLinear { what } => a.on_linear(what.clone(), mut cmds)
             .Work { what } => a.on_work(what, mut cmds)
             .Memory { what } => a.on_memory(what, mut cmds)
             .PaperCuts { what } => a.on_papercuts(what, mut cmds)
@@ -527,6 +530,7 @@ impl shell.App<Win, Msg> for Mac {
                 if a.window.cards.look != look { a.set_theme() }
                 if std.mem.replace(mut a.window.comes, false) { a.come() }
                 a.window.home_takes(it)
+                a.window.linear_takes(it)
                 a.window.command_takes(it)
                 a.window.memory_takes(it)
                 a.window.papercuts_takes(it)
@@ -567,6 +571,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.panel.now = at
                 a.window.inbox.screen.look(at)
                 a.window.home.screen.look(at)
+                a.window.my_linear.screen.look(at)
                 a.window.home.graph.look(at, a.window.shows_home_graph())
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
@@ -624,6 +629,7 @@ impl shell.App<Win, Msg> for Mac {
         }
         a.heed_command(mut cmds)
         a.heed_home(msg, on, mut cmds)
+        a.heed_linear(mut cmds)
         a.heed_work(msg, mut cmds)
         a.heed_memory(mut cmds)
         a.heed_papercuts(mut cmds)
@@ -747,6 +753,7 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.home.screen.measured(scene) { moved = true }
         if a.window.shows_home_graph() && a.window.home.graph.measured(scene, now_ns) { moved = true }
         if a.window.work.screen.measured(scene, now_ns) { moved = true }
+        if a.window.my_linear.screen.measured(scene) { moved = true }
         if a.window.memory.screen.measured(scene) { moved = true }
         if a.window.papercuts.screen.measured(scene, now_ns) { moved = true }
         if a.window.workshop.screen.measured(scene) { moved = true }

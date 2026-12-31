@@ -62,6 +62,9 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         if came.is_ok() && errands[i].command is .Pull(.Act { pull, act }) && act is .Review { .. } | .Merge { .. } {
             Chairs.pull_acted(pull, act)
         }
+        if came.is_ok() && errands[i].command is .Linear(what) {
+            Chairs.linear_acted(what)
+        }
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
             let dry: str = in_a_dry_run(errands[i])
@@ -82,6 +85,7 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
 priv fn in_a_dry_run(errand: Errand) -> str {
     match errand.command {
         .Pull(_) => "This is a dry run, so nothing was sent to GitHub."
+        .Linear(_) => "This is a dry run, so nothing was sent to Linear."
         _ if !errand.by_user => ""
         .Agent(.Start { .. }) | .Crew(_) => "This is a dry run, so nobody was started."
         .Agent(_) => "This is a dry run, so nothing was sent to the agent."
@@ -161,6 +165,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
             }
             try outside.GitHub.act(pull, act, errand.is_governed)
         }
+        .Linear(what) => try linear_done(what)
         .App(what) => try app_done(what)
         .Card(.MoveIssue { issue, role, column }) => follow(issue, role, column)?
         // By name, so that a new one doesn't end here unseen. These are the boards' alone, or done before anything comes here.
@@ -172,6 +177,24 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
 }
 
 priv fn nothing_for() -> Result<(), outside.Failed> { .Err(outside.failed(.NotReady, NOT_YET)) }
+
+/// Runs a Linear inbox mutation (`commentCreate`, `notificationUpdate`, `notificationArchive`) against `outside.Linear`.
+priv fn linear_done(what: data.LinearCommand) needs { outside.Linear } fails { outside.Failed } {
+    match what {
+        .ReplyComment { issue_id, body, parent_id, mark_read } => {
+            let trimmed: str = body.trim().clone()
+            if trimmed.is_empty() { fail outside.failed(.Refused, "Write a reply before sending.") }
+            let _ = outside.Linear.comment(issue_id, trimmed, parent_id)?
+            if mark_read is .Some(nid) && !nid.trim().is_empty() {
+                let _ = (try outside.Linear.update_notification(nid, .None, .None)).is_ok()
+            }
+        }
+        .MarkNotificationRead { id } => outside.Linear.update_notification(id, .None, .None)?
+        .SnoozeNotification { id, until } => outside.Linear.update_notification(id, .None, .Some(until))?
+        .ArchiveNotification { id } => outside.Linear.archive_notification(id)?
+        .DiveInIssue { .. } | .Refresh => fail outside.failed(.NotReady, NOT_YET)
+    }
+}
 
 /// The issue a card refers to goes to the state for the column the card went to, on a board that isn't Linear's. Nothing else of the issue
 /// changes, and the card stays where it is, whatever comes of this. The log says how it went.

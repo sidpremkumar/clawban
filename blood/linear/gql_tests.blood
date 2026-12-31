@@ -284,3 +284,62 @@ test "a server that repeats all it hears gets no key into what goes wrong" {
         assert refusals > 0
     } }
 }
+
+test "Linear V1 notifications, assigned issues, and comment/triage mutations work and respect DryRun" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        let notif_page1: str = r#"{"data":{"notifications":{"nodes":[{"id":"n-1","type":"issueCommentMention","createdAt":"2026-12-30T10:00:00Z","readAt":null,"snoozedUntilAt":null,"actor":{"name":"Maya\u0007"},"comment":{"id":"c-9","body":"@you can we ship **V1** today?\u001b[31m"},"issue":{"id":"iss-1","identifier":"CLW-101","title":"Ship Linear V1","url":"https://linear.app/acme/issue/CLW-101","priority":2,"description":"Track unread mentions.","state":{"id":"st-1","name":"In Progress","type":"started"},"team":{"id":"t-1","key":"CLW","name":"Clawban"},"project":{"id":"p-1","name":"Inbox"}}},{"id":"n-2","type":"issueStatusChanged","createdAt":"2026-12-30T09:00:00Z","readAt":null,"snoozedUntilAt":null,"actor":{"name":"Bot"},"issue":{"id":"iss-2","identifier":"CLW-102","title":"Noise","url":"https://linear.app/acme/issue/CLW-102","priority":4,"description":"","state":{"id":"st-2","name":"Done","type":"completed"},"team":{"id":"t-1","key":"CLW","name":"Clawban"},"project":null}}],"pageInfo":{"hasNextPage":true,"endCursor":"cur-2"}}}}"#
+        let notif_page2: str = r#"{"data":{"notifications":{"nodes":[{"id":"n-3","type":"issueAssignedToYou","createdAt":"2026-12-30T08:00:00Z","readAt":null,"snoozedUntilAt":"2026-12-31T09:00:00Z","actor":{"name":"Sam"},"issue":{"id":"iss-3","identifier":"ENG-77","title":"Fix timeout","url":"https://linear.app/acme/issue/ENG-77","priority":1,"description":"Retry loop","state":{"id":"st-3","name":"Todo","type":"unstarted"},"team":{"id":"t-2","key":"ENG","name":"Core"},"project":null}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}"#
+        Shared.with_mutex(state) { mut s => s.answers = [(200, notif_page1), (200, notif_page2)] }
+        let notifs: Vec<data.LinearNotification> = outside.Linear.notifications()?
+        assert notifs.len() == 3
+        assert notifs[0].id == "n-1" && notifs[0].kind == "issueCommentMention" && notifs[0].actor == "Maya" && notifs[0].comment_id == .Some("c-9")
+        assert notifs[0].comment_body == "@you can we ship **V1** today?" && notifs[0].issue_identifier == "CLW-101" && notifs[0].team_key == "CLW" && notifs[0].project_name == "Inbox"
+        assert notifs[2].snoozed_until_at == base.Moment.parse("2026-12-31T09:00:00Z")
+
+        // Assigned open issues query (`viewer.assignedIssues`).
+        let assigned_json: str = r#"{"data":{"viewer":{"assignedIssues":{"nodes":[{"id":"iss-9","identifier":"OPS-42","title":"Rotate TLS cert","url":"https://linear.app/acme/issue/OPS-42","priority":1,"description":"Expires next week.","createdAt":"2026-12-20T00:00:00Z","updatedAt":"2026-12-29T12:00:00Z","dueDate":"2027-01-05","archivedAt":null,"state":{"id":"st-1","name":"In Progress","type":"started"},"team":{"id":"t-ops","key":"OPS","name":"Ops"},"project":{"id":"p-sec","name":"Security"},"labels":{"nodes":[{"name":"infra"}]},"comments":{"nodes":[{"body":"Checked staging.","createdAt":"2026-12-29T11:00:00Z","user":{"name":"Sam"}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}"#
+        set(state, 200, assigned_json)
+        let assigned: Vec<data.AssignedLinearIssue> = outside.Linear.assigned_issues()?
+        assert assigned.len() == 1 && assigned[0].issue.link.identifier == "OPS-42" && assigned[0].state_type == "started"
+        assert assigned[0].team_key == "OPS" && assigned[0].project_name == "Security" && assigned[0].issue.comments.len() == 1
+
+        // Comment reply (`commentCreate`), notification update (`readAt` & `snoozedUntilAt`), and archive.
+        set(state, 200, r#"{"data":{"done":{"success":true,"comment":{"id":"c-new"}}}}"#)
+        assert outside.Linear.comment("iss-1", "On it!", .Some("c-9"))? == "c-new"
+        assert last(state) == r#"{"input":{"issueId":"iss-1","body":"On it!","parentId":"c-9"}}"#
+
+        let read_at: base.Moment = base.Moment.parse("2026-12-30T11:00:00Z") ?? base.Moment { ms: 0 }
+        let snooze_at: base.Moment = base.Moment.parse("2026-12-30T13:00:00Z") ?? base.Moment { ms: 0 }
+        set(state, 200, r#"{"data":{"done":{"success":true}}}"#)
+        outside.Linear.update_notification("n-1", .Some(read_at), .None)?
+        let read_vars: str = last(state)
+        assert read_vars.contains("\"id\":\"n-1\"") && read_vars.contains("\"readAt\":\"${read_at.text()}\"")
+
+        set(state, 200, r#"{"data":{"done":{"success":true}}}"#)
+        outside.Linear.update_notification("n-1", .None, .Some(snooze_at))?
+        let snooze_vars: str = last(state)
+        assert snooze_vars.contains("\"snoozedUntilAt\":\"${snooze_at.text()}\"")
+
+        set(state, 200, r#"{"data":{"done":{"success":true}}}"#)
+        outside.Linear.archive_notification("n-1")?
+        assert last(state) == r#"{"id":"n-1"}"#
+    } }
+
+    // DryRun blocks mutations while allowing reads.
+    let sys_state: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move sys_state)
+    provide { outside.FakeSystem(sys_state), std.sys.Clock.Test } { provide { outside.DryRun(.Dry) } { provide { Live } {
+        Shared.with_mutex(sys_state) { mut s => s.secrets.insert("linear-api-key", "k") }
+        let mut_errs: Vec<outside.Failed> = [
+            (try outside.Linear.comment("iss-1", "hi", .None)).error()?
+            (try outside.Linear.update_notification("n-1", .None, .None)).error()?
+            (try outside.Linear.archive_notification("n-1")).error()?
+        ]
+        assert mut_errs.all({ e => e.fault == .DryRun }) && Shared.with_mutex(sys_state) { mut s => s.asked.len() } == 0
+        let _ = try outside.Linear.notifications()
+        let _ = try outside.Linear.assigned_issues()
+        assert Shared.with_mutex(sys_state) { mut s => s.asked.len() } == 2
+    } } }
+}

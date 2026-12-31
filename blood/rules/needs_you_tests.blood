@@ -288,6 +288,76 @@ test "a waiting mission mate, captain or minion ranks at the top of NeedsYou wit
     assert second.items[0].id.subject == page.items[0].id.subject && second.items[0].id.generation == "req-2"
 }
 
+test "actionable unread Linear notifications enter NeedsYou without noise or polluting Reviews badge" {
+    let w: data.Workspace = world()
+    // Mark board 0 (Garden) as synced to Linear team t-1 / project p-1.
+    w.boards[0].value.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t-1" }, team_key: "CLW", team_name: "Clawban", project_id: .Some(base.TextId { text: "p-1" }) }))
+    // Add an existing card linked to iss-on-board so link-back card resolution is tested.
+    let ci: u64 = with_card(mut w, 40, GARDEN, 0, "Already tracked")
+    w.cards[ci].value.linear = .Some(json.keep(data.IssueLink { issue_id: base.TextId { text: "iss-on-board" }, identifier: "CLW-40", url: "https://linear.app/acme/issue/CLW-40" }))
+
+    let mention = data.LinearNotification {
+        id: "n-mention", kind: "issueCommentMention", created_at: NOW, actor: "Maya"
+        comment_id: .Some("c-1"), comment_body: "@you check this", issue_id: "iss-on-board"
+        issue_identifier: "CLW-40", issue_title: "Already tracked", team_id: "t-1", project_id: .Some("p-1")
+    }
+    let assigned = data.LinearNotification {
+        id: "n-assign", kind: "issueAssignedToYou", created_at: NOW.plus(base.Span.seconds(10)), actor: "Sam"
+        issue_id: "iss-new", issue_identifier: "CLW-99", issue_title: "New bug", team_id: "t-1", project_id: .Some("p-1")
+    }
+    let triage = data.LinearNotification {
+        id: "n-triage", kind: "issueAddedToTriage", created_at: NOW.plus(base.Span.seconds(20)), actor: "Ops"
+        issue_id: "iss-tri", issue_identifier: "OPS-5", issue_title: "Triage ping", team_id: "t-ops"
+    }
+    // High-signal noise guard: status/priority/label churn, already-read, and snoozed notifications MUST be excluded.
+    let noise_status = data.LinearNotification { id: "n-status", kind: "issueStatusChanged", created_at: NOW, issue_id: "iss-s", issue_identifier: "CLW-5" }
+    let noise_label = data.LinearNotification { id: "n-label", kind: "issueLabelAdded", created_at: NOW, issue_id: "iss-l", issue_identifier: "CLW-6" }
+    let read_mention = data.LinearNotification { id: "n-read", kind: "issueMention", created_at: NOW, read_at: .Some(NOW), issue_id: "iss-r", issue_identifier: "CLW-7" }
+    let snoozed_mention = data.LinearNotification { id: "n-snooze", kind: "issueMention", created_at: NOW, snoozed_until_at: .Some(NOW.plus(base.Span.hours(2))), issue_id: "iss-z", issue_identifier: "CLW-8" }
+
+    let seen = data.Seen { linear_notifications: [mention.clone(), mention.clone(), assigned, triage, noise_status, noise_label, read_mention, snoozed_mention], ..now().seen }
+    let page: data.NeedsYouPage = provide { Rules } { data.BoardRules.needs_you(w, seen, [], []) }
+    assert page.is_sound()
+    assert page.total == 3 && page.linear_notifications == 3 && page.unlinked_reviews == 0 && page.by_board.is_empty()
+    assert page.unlinked().is_empty()
+    let ids: Vec<str> = [it.subject_id.clone() for it in page.items]
+    assert ids == ["n-mention", "n-assign", "n-triage"]
+    // Mention links back to existing card 40; assigned suggests Garden via team+project match.
+    assert page.items[0].what is .Linear { card: .Some(cid), .. } && cid == n<base.of.Card>(40)
+    assert page.items[1].what is .Linear { card: .None, suggested_board: .Some(bid), suggested_board_name, .. } && bid == n<base.of.Board>(GARDEN) && suggested_board_name == "Garden"
+
+    // Shared BoardRow target picker respects: picked > suggested > Misc/Inbox/General > first non-Linear > first active.
+    let rows: Vec<data.BoardRow> = [
+        data.BoardRow { id: n<base.of.Board>(1), name: "Linear Synced", symbol: "sailboat", linear: true }
+        data.BoardRow { id: n<base.of.Board>(2), name: "Personal", symbol: "tray", linear: false }
+        data.BoardRow { id: n<base.of.Board>(3), name: "Misc", symbol: "tray", linear: false }
+    ]
+    assert data.pick_board_for_linear(rows, .Some(n<base.of.Board>(2)), .Some(n<base.of.Board>(1))).map({ move b => b.id }) == .Some(n<base.of.Board>(2))
+    assert data.pick_board_for_linear(rows, .None, .Some(n<base.of.Board>(1))).map({ move b => b.id }) == .Some(n<base.of.Board>(1))
+    assert data.pick_board_for_linear(rows, .None, .None).map({ move b => b.id }) == .Some(n<base.of.Board>(3))
+    assert data.pick_board_for_linear([rows[0].clone(), rows[1].clone()], .None, .None).map({ move b => b.id }) == .Some(n<base.of.Board>(2))
+    assert data.pick_board_for_linear([rows[0].clone()], .None, .None).map({ move b => b.id }) == .Some(n<base.of.Board>(1))
+}
+
+test "DiveInIssue imports the Linear issue onto the chosen board and optionally starts an agent and marks notification read" {
+    let w: data.Workspace = world()
+    let issue = data.Issue {
+        link: data.IssueLink { issue_id: base.TextId { text: "iss-dive" }, identifier: "ENG-55", url: "https://linear.app/acme/issue/ENG-55" }
+        state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-1" }
+        title: "Fix retry loop", description: "Backoff resets on timeout."
+    }
+    let seen = data.Seen { issues: [issue], ..now().seen }
+    let cmd: data.Command = .Linear(.DiveInIssue { issue: "ENG-55", board: n<base.of.Board>(GARDEN), column: .None, start_agent: true, mark_read: .Some("n-55") })
+    let out: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, cmd, .User, data.Now { seen: seen.clone(), ..now() })? }
+    assert out.answer.made.len() == 1 && out.answer.made[0] is .Card(_)
+    assert out.next.len() == 2
+    assert out.next[0] is .Agent(.Start { how, .. }) && how.from_ticket
+    assert out.next[1] == .Linear(.MarkNotificationRead { id: "n-55" })
+    // Agent/peer callers cannot invoke Linear commands.
+    let refused: Result<data.Outcome, data.Refused> = try { provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, cmd, .Captain(n<base.of.Board>(GARDEN)), data.Now { seen, ..now() })? } }
+    assert refused.is_err()
+}
+
 test "partial-wave Continue prompts for the same wave carry distinct stage-scoped ActionId generations" {
     let w: data.Workspace = world()
     let mid: base.Id<base.of.Mission> = n<base.of.Mission>(12)

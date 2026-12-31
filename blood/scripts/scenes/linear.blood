@@ -1,0 +1,106 @@
+/// My Linear (Assigned) scene on made-up data, shown beside the real sidebar for live visual proof.
+namespace scenes
+
+pub struct LinearScene {
+    pub s: screens.linear.Screen
+    pub side: sidebar.Sidebar
+}
+
+fn LinearScene.new() -> LinearScene {
+    let f = samples.flow()
+    let pier = samples.pier()
+    let beds = samples.beds_board()
+    let boards = data.BoardsPage {
+        boards: [
+            data.BoardRow { id: pier, name: "Harbour", symbol: "sailboat", linear: true, needs_user: 2, open: 6 }
+            data.BoardRow { id: beds, name: "Misc", symbol: "tray", linear: false, open: 3 }
+        ]
+    }
+    let now = samples.FLOW_NOW
+    let issues: Vec<data.AssignedLinearIssue> = [
+        data.AssignedLinearIssue {
+            issue: data.Issue {
+                link: data.IssueLink { issue_id: base.TextId { text: "lin-101" }, identifier: "ENG-418", url: "https://linear.app/acme/issue/ENG-418" }
+                state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-eng" }
+                title: "Retry webhook delivery with jitter after 502"
+                description: "Webhooks sent during rolling deploys hit a brief 502 and currently drop after one attempt. Add exponential backoff with 25% jitter and cap retries at 5 attempts."
+                priority: 1, due: .Some("2027-01-03"), labels: ["reliability", "backend"]
+                comments: [
+                    data.IssueComment { by: .Some("Maya Lin"), text: "Reproduced on staging — 3 webhooks dropped during the 14:20 rollout.", at: .Some(now.minus(base.Span.minutes(42))) }
+                    data.IssueComment { by: .Some("Sam Patel"), text: "Happy to review once there's a PR up. Might want a dead-letter counter too.", at: .Some(now.minus(base.Span.minutes(18))) }
+                ]
+            }
+            state_name: "In Progress", state_type: "started", team_name: "Core Platform", team_key: "ENG", project_name: "Webhooks"
+            suggested_board: .Some(pier), suggested_board_name: "Harbour"
+        }
+        data.AssignedLinearIssue {
+            issue: data.Issue {
+                link: data.IssueLink { issue_id: base.TextId { text: "lin-102" }, identifier: "OPS-92", url: "https://linear.app/acme/issue/OPS-92" }
+                state: base.TextId { text: "st-2" }, team: base.TextId { text: "t-ops" }
+                title: "Audit stale OAuth refresh tokens older than 30 days"
+                description: "Run a read-only audit first and confirm cleanup batch size before enabling the scheduled prune job."
+                priority: 2, labels: ["security", "ops"]
+                comments: []
+            }
+            state_name: "Todo", state_type: "unstarted", team_name: "Operations", team_key: "OPS", project_name: "Auth"
+            suggested_board: .Some(beds), suggested_board_name: "Misc"
+        }
+        data.AssignedLinearIssue {
+            issue: data.Issue {
+                link: data.IssueLink { issue_id: base.TextId { text: "lin-103" }, identifier: "ENG-425", url: "https://linear.app/acme/issue/ENG-425" }
+                state: base.TextId { text: "st-3" }, team: base.TextId { text: "t-eng" }
+                title: "Add keyboard shortcut hint to export dialog"
+                description: "Small polish item from user feedback."
+                priority: 3, labels: ["ux"]
+                comments: []
+            }
+            state_name: "Backlog", state_type: "backlog", team_name: "Core Platform", team_key: "ENG", project_name: "Webhooks"
+            suggested_board: .Some(pier), suggested_board_name: "Harbour"
+        }
+        data.AssignedLinearIssue {
+            issue: data.Issue {
+                link: data.IssueLink { issue_id: base.TextId { text: "lin-104" }, identifier: "ENG-401", url: "https://linear.app/acme/issue/ENG-401" }
+                state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-eng" }
+                title: "Moor the ferry before low tide"
+                description: "Already imported and active on Harbour."
+                priority: 2, labels: ["ops"]
+                comments: []
+            }
+            state_name: "In Progress", state_type: "started", team_name: "Core Platform", team_key: "ENG", project_name: "Harbour"
+            on_card: .Some(samples.id<base.of.Card>(0x72)), on_board: .Some(pier), on_board_name: "Harbour"
+            suggested_board: .Some(pier), suggested_board_name: "Harbour"
+        }
+    ]
+    let page = data.MyLinearPage { connected: true, synced_at: .Some(now.minus(base.Span.minutes(2))), unboarded_count: 3, issues }
+    let s = screens.linear.Screen.new(ui.key("window").child("linear_scene").child("rest").child("screen"))
+    s.look(now)
+    s.take(.Boards(boards.clone()))
+    s.take(.Own(.MyLinear(page)))
+
+    let side = sidebar.Sidebar.new(ui.key("window").child("linear_scene").child("left").child("sidebar"), ui.key("window").child("linear_over"))
+    side.on = .MyLinear
+    side.can_sync = true
+    side.waiting = 5
+    side.linear_unboarded = 3
+    side.show(boards, 1)
+    let _ = f
+    LinearScene { s, side }
+}
+
+fn LinearScene.draw(on: LinearScene, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.row("linear_scene", ui.Box.fill()) { mut v =>
+        v.scope("left", { move _ => Msg.Nothing }) { mut v => sidebar.draw(mut v, "sidebar", on.side, t) }
+        v.scope("rest", { move what: screens.linear.In => Msg.Linear { what: move what } }) { mut v =>
+            screens.linear.draw(mut v, "screen", on.s, t)
+        }
+    }
+}
+
+fn LinearScene.on(mut on: LinearScene, move what: screens.linear.In, mut cmds: ui.Cmds<Msg>) {
+    let mine = ui.Cmds.new<screens.linear.In>()
+    on.s.on(move what, mut mine)
+    mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Linear { what: move what } })) })
+    for one in std.mem.replace(mut on.s.outs, []) {
+        if one is .Do { n, .. } { let _ = on.s.went(n, .Done, []) }
+    }
+}

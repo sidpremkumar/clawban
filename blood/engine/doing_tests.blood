@@ -55,6 +55,7 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
     fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = (try outside.told(state, "chairs.chat_ended $chat")).is_ok() }
     fn acted(on: data.Topic) { let _ = (try outside.told(state, "chairs.acted ${std.json.encode<data.Topic>(on)}")).is_ok() }
     fn pull_acted(pull: str, act: data.PullAct) { let _ = (try outside.told(state, "chairs.pull_acted $pull")).is_ok() }
+    fn linear_acted(what: data.LinearCommand) { let _ = (try outside.told(state, "chairs.linear_acted ${std.json.encode(what)}")).is_ok() }
     fn answering(thread: base.TextId<base.of.Thread>, request: str, went: bool, said: str) fails { outside.Failed } { let _ = outside.told(state, "chairs.answering ${thread.text} $request $went${if said.is_empty() { "" } else { " $said" }}")? }
     fn sent(turn: u64) { let _ = (try outside.told(state, "chairs.sent $turn")).is_ok() }
     fn left(why: str) { let _ = (try outside.told(state, "chairs.left $why")).is_ok() }

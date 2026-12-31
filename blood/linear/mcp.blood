@@ -387,3 +387,44 @@ priv fn mcp_project(session: Shared<std.sync.Mutex<SignedIn>>, name: str, text: 
     let rows: Vec<data.Named> = each_row<data.Named>([found], "projects") { row => if uuid_of(row).is_some() { mcp_named(row, "") } else { .None } }
     rows.find({ p => p.name == name }) ?? { fail saved_unseen() }
 }
+
+priv fn mcp_assigned_issues(session: Shared<std.sync.Mutex<SignedIn>>) -> Vec<data.AssignedLinearIssue> needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
+    let (me, out, known): (Option<str>, Vec<data.AssignedLinearIssue>, Map<str, Vec<data.Named>>) = (viewer(session), [], Map.new())
+    let teams: Vec<data.Named> = (try mcp_teams(session)).ok() ?? []
+    for kind in KINDS[..4] {
+        let pages: Vec<std.json.Value> = all_pages(session, "list_issues", "\"assignee\":\"me\",\"state\":\"$kind\",\"limit\":250,\"fields\":$ISSUE_FIELDS", ["issues"], 4)?
+        for page in pages {
+            let rows: view std.json.Value = inner(page, ["issues"])
+            for row in json.items(rows) {
+                let .Some(team) = text_of(row, "teamId") else { continue }
+                if !known.contains(team) { known.insert(team.clone(), mcp_states(session, team)?) }
+                let .Some(issue) = mcp_issue(row, known.lookup(team) ?? [], me) else { continue }
+                if out.any({ o => o.issue.link.issue_id == issue.link.issue_id }) { continue }
+                let (team_name, team_key): (str, str) = if teams.find({ t => t.id == team }) is .Some(t) { (t.name.clone(), t.more.clone()) } else { (text_or(row, "team", ["name"]) ?? "", "") }
+                out.push(data.AssignedLinearIssue {
+                    issue
+                    state_name: text_of(row, "status") ?? ""
+                    state_type: text_of(row, "statusType") ?? kind.clone()
+                    team_name
+                    team_key
+                    project_name: text_or(row, "project", ["name"]) ?? ""
+                }.sanitized())
+            }
+        }
+    }
+    out
+}
+
+priv fn mcp_comment(session: Shared<std.sync.Mutex<SignedIn>>, issue_id: str, body: str, parent_id: Option<str>) -> str needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
+    let arguments: Fields = Fields { text: "" }
+    arguments.say("issueId", .Some(issue_id.clone()))
+    arguments.say("body", .Some(body.clone()))
+    if parent_id is .Some(pid) && !pid.trim().is_empty() { arguments.say("parentId", .Some(pid.clone())) }
+    let answer: std.json.Value = call(session, "create_comment", arguments.object(), false)?
+    let row: view std.json.Value = inner(answer, ["comment"])
+    text_of(row, "id") ?? ""
+}
+
+priv fn mcp_notifications_unsupported() -> outside.Failed {
+    outside.failed(.Refused, "Managing Linear notifications requires a Linear API key in Settings.")
+}

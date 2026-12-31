@@ -52,7 +52,7 @@ pub fn steps(board: base.Id<base.of.Board>, missions: Vec<data.MissionRow>, wait
             .SendBack { mission, title, blocked, .. } => plans.push(.SendBack { mission, title: title.clone(), blocked })
             .Rerun { mission, title, .. } => plans.push(.Rerun { mission, title: title.clone() })
             // The plans to approve come from `missions`, and the yard has no pull requests or trial gates to review.
-            .Approve { .. } | .Seat { .. } | .Review { .. } | .Gate { .. } => {}
+            .Approve { .. } | .Seat { .. } | .Review { .. } | .Gate { .. } | .Linear { .. } => {}
         }
     }
     for row in missions { if row.may_approve() && row.mission.questions.is_empty() { plans.push(.Approve { mission: row.mission.id, title: row.mission.title.clone() }) } }
