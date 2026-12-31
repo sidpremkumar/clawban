@@ -1,0 +1,172 @@
+/// Stacking rules for mission stages: resolving when a stage can branch directly from an unmerged prerequisite's open pull request.
+namespace data
+
+/// The open pull request and branch a mission stage stacks on when its prerequisite hasn't merged yet.
+@derive(Eq) pub struct StackBase {
+    /// Stage index in `mission.stages`.
+    pub stage_index: u64
+    /// Stage tag (`S1`, `S2`, ...).
+    pub stage_tag: str
+    /// Branch name to cut the worktree from and target as the pull request's base.
+    pub branch: str
+    /// Pull request number and URL, when known.
+    pub pr_number: Option<u64> = .None
+    pub pr_url: Option<str> = .None
+}
+
+/// Result of checking a stage's prerequisites for starting.
+@derive(Eq) pub enum StageReady {
+    /// All prerequisites are merged; branch from the mission or board base branch.
+    Merged
+    /// Prerequisites are delivered with one unmerged tip whose non-draft open PR has a known branch.
+    Stacked(StackBase)
+    /// Cannot start automatically yet: lists prerequisite stage indices that are not merged.
+    /// `too_many_open`: every prerequisite is delivered and stackable, but 2+ unmerged tips exist (diamond join).
+    Blocked { unmerged: Vec<u64>, too_many_open: bool }
+}
+
+/// `S1` for the first stage.
+pub fn stage_tag_at(at: u64) -> str { "S${at + 1}" }
+
+/// The stages that a stage names as those it builds on, in order. `.None` in a plan that says nothing about order.
+priv fn stage_named(stages: view Vec<json.Kept<Stage>>, at: u64) -> Option<Vec<u64>> {
+    let .Some(deps) = stages[at].value.deps else { return .None }
+    let out: Vec<u64> = []
+    for i in 0..stages.len() { if i != at && deps.contains(stages[i].value.id) { out.push(i) } }
+    .Some(out)
+}
+
+/// Every stage that must be satisfied before `at` may start: without an explicit order, all before it.
+pub fn stage_prereqs(stages: view Vec<json.Kept<Stage>>, at: u64) -> Vec<u64> {
+    if stage_named(stages, at) is .Some(all) { all } else { Vec.from_fn(at, { i => i }) }
+}
+
+/// The stages `at` builds on directly: without an explicit order, the one before it.
+pub fn stage_direct(stages: view Vec<json.Kept<Stage>>, at: u64) -> Vec<u64> {
+    if stage_named(stages, at) is .Some(all) { all } else if at == 0 { [] } else { [at - 1] }
+}
+
+/// Whether `later` builds on `earlier`, directly or transitively.
+pub fn stage_builds_on(stages: view Vec<json.Kept<Stage>>, later: u64, earlier: u64) -> bool {
+    let seen: Vec<u64> = [later]
+    let at: u64 = 0
+    while at < seen.len() {
+        let next: u64 = seen[at]
+        at += 1
+        for i in stage_direct(stages, next) {
+            if i == earlier { return true }
+            if !seen.contains(i) { seen.push(i) }
+        }
+    }
+    false
+}
+
+priv fn card_in(cards: view Vec<json.Kept<Card>>, id: Option<base.Id<base.of.Card>>) -> Option<Card> {
+    let .Some(wanted) = id else { return .None }
+    for kept in cards[..] { if kept.value.id == wanted && !kept.value.pending_archive { return .Some(kept.value.clone()) } }
+    .None
+}
+
+priv fn pull_in(pulls: view Vec<Pull>, url: str) -> Option<Pull> {
+    let key: str = pull_key(url)
+    for pull in pulls[..] { if pull_key(pull.url) == key { return .Some(pull.clone()) } }
+    .None
+}
+
+/// What GitHub says of a pull request, else its agent's app: `open`, `draft`, `merged`, `closed` or `unknown`.
+pub fn pull_state_word(pulls: view Vec<Pull>, pull: PullRequest) -> str {
+    let details: Option<Pull> = pull_in(pulls, pull.url)
+    let state: Option<PrState> = if details is .Some(d) { .Some(d.state) } else { pull.state }
+    if state == .Some(.Open) && details is .Some(d) && d.draft { return "draft" }
+    match state { .Some(.Open) => "open", .Some(.Merged) => "merged", .Some(.Closed) => "closed", .None => "unknown" }
+}
+
+/// Whether a stage's card has really merged. With pull requests GitHub has to say so: dragging to Done isn't enough.
+/// Without any pull requests, a card in a Done column counts as merged.
+pub fn card_is_merged(board: view Board, pulls: view Vec<Pull>, card: Option<Card>) -> bool {
+    let .Some(there) = card else { return false }
+    let prs: Vec<PullRequest> = if there.agent is .Some(agent) { agent.value.pull_requests.map { p => p.value.clone() } } else { [] }
+    if prs.is_empty() { return board.columns.any { c => c.value.id == there.column_id && c.value.role == .Done } }
+    let states: Vec<str> = prs.map { p => pull_state_word(pulls, p) }
+    states.contains("merged") && states.all({ w => w == "merged" || w == "closed" })
+}
+
+priv fn valid_branch(name: Option<str>) -> Option<str> {
+    let .Some(raw) = name else { return .None }
+    let trimmed: str = raw.trim().clone()
+    if !trimmed.is_empty() && base.is_branch_name(trimmed) { .Some(trimmed) } else { .None }
+}
+
+/// The branch of a card's open PR, preferring GitHub's `headRefName` and falling back to the agent's recorded branch.
+pub fn card_pr_branch(pulls: view Vec<Pull>, card: Option<Card>) -> Option<str> {
+    let .Some(there) = card else { return .None }
+    let .Some(agent) = there.agent.clone() else { return .None }
+    if agent.value.shown_pull() is .Some(pr) && pull_in(pulls, pr.url) is .Some(live) {
+        if valid_branch(live.branch) is .Some(branch) { return .Some(branch) }
+    }
+    valid_branch(agent.value.branch)
+}
+
+/// Whether a prerequisite stage has an open, non-draft PR whose agent is no longer actively holding a slot and whose branch is known.
+pub fn card_stack_base(pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, card: Option<Card>, stage_index: u64) -> Option<StackBase> {
+    let .Some(there) = card else { return .None }
+    if starting.contains(there.id) { return .None }
+    let .Some(agent) = there.agent.clone() else { return .None }
+    if agent.value.holds_a_place() { return .None }
+    let .Some(pr) = agent.value.shown_pull() else { return .None }
+    if pull_state_word(pulls, pr) != "open" { return .None }
+    let .Some(branch) = card_pr_branch(pulls, card) else { return .None }
+    .Some(StackBase { stage_index, stage_tag: stage_tag_at(stage_index), branch, pr_number: .Some(pr.number), pr_url: .Some(pr.url.clone()) })
+}
+
+/// Whether a prerequisite stage has delivered work for scheduling/Continue: either merged, or an open non-draft PR whose agent finished.
+pub fn card_is_delivered_idle(board: view Board, pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, card: Option<Card>) -> bool {
+    if card_is_merged(board, pulls, card) { return true }
+    let .Some(there) = card else { return false }
+    if starting.contains(there.id) { return false }
+    let .Some(agent) = there.agent.clone() else { return false }
+    if agent.value.holds_a_place() { return false }
+    let .Some(pr) = agent.value.shown_pull() else { return false }
+    pull_state_word(pulls, pr) == "open"
+}
+
+/// Resolves whether stage `at` of mission `m` can start now (merged prerequisites, single-tip stackable PR, or blocked).
+pub fn stage_readiness(
+    board: view Board, cards: view Vec<json.Kept<Card>>, pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, m: view Mission, at: u64
+) -> StageReady {
+    let unmerged: Vec<u64> = []
+    for k in stage_prereqs(m.stages, at) {
+        if !card_is_merged(board, pulls, card_in(cards, m.stages[k].value.card_id)) { unmerged.push(k) }
+    }
+    if unmerged.is_empty() { return .Merged }
+    if !m.stacks_prs() { return .Blocked { unmerged, too_many_open: false } }
+    let bases: Vec<(u64, StackBase)> = []
+    for k in unmerged {
+        let .Some(sb) = card_stack_base(pulls, starting, card_in(cards, m.stages[k].value.card_id), k) else {
+            return .Blocked { unmerged, too_many_open: false }
+        }
+        bases.push((k, sb))
+    }
+    // Transitive reduction: in a chain S1 -> S2 -> S3, S2 already builds on S1, so only S2 is an unmerged tip.
+    let tips: Vec<u64> = []
+    for p in unmerged[..] {
+        if !unmerged.any({ q => q != p && stage_builds_on(m.stages, q, p) }) { tips.push(p) }
+    }
+    if tips.len() == 1 {
+        let tip: u64 = tips[0]
+        if bases.find({ pair => pair.0 == tip }) is .Some((_, sb)) { return .Stacked(sb.clone()) }
+    }
+    .Blocked { unmerged: tips, too_many_open: tips.len() > 1 }
+}
+
+/// The stacked PR base for `card` when it is a stage of an open mission with PR stacking enabled and a single unmerged prerequisite tip.
+pub fn Workspace.stack_base_for(boards: Workspace, seen: Seen, card: Card) -> Option<StackBase> {
+    let mission_id: base.Id<base.of.Mission> = card.mission_id?
+    let b: u64 = boards.boards.find_index({ one => one.value.id == card.board_id })?
+    let m: Mission = boards.mission(card.board_id, mission_id)?
+    let at: u64 = m.stages.find_index({ s => s.value.card_id == .Some(card.id) })?
+    match stage_readiness(boards.boards[b].value, boards.cards, seen.pulls, seen.starting, m, at) {
+        .Stacked(sb) => .Some(sb)
+        _ => .None
+    }
+}

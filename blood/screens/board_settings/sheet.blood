@@ -61,8 +61,9 @@ pub enum In {
     ChooseImage, FetchImage
     Review
     TellsCaptain
-    /// How a new mission runs, and whether it is a milestone in Linear.
+    /// How a new mission runs, whether it stacks PRs, and whether it is a milestone in Linear.
     Autonomy { pick: kit.Pick }
+    StacksMissions
     SyncsMissions
     /// What was done in the native box of the captain's instructions, and that Tab came to it.
     Typed { heard: kit.composer.Heard }
@@ -466,6 +467,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
             if pick.focus is .Some(id) { cmds.focus(id) }
             s.draft.missions.autonomy = if pick.ix == 1 { .RunToEnd } else { .PauseEachStage }
         }
+        .StacksMissions => s.draft.missions.stack_prs = .Some(!s.draft.missions.stacks_prs())
         .SyncsMissions => s.draft.missions.sync_to_linear = !s.draft.missions.sync_to_linear
         .Typed { heard } => { let _ = s.text.hear(move heard, false) }
         .Focus => s.text.focus()

@@ -284,3 +284,39 @@ test "a card agent started with a persona injects prompt_core, lifecycle, and mo
     // Unknown persona id is refused cleanly.
     assert (try start_of(world(false), settings, data.Start { persona_id: .Some("does-not-exist") })).is_err()
 }
+
+test "a mission stage automatically stacks its worktree and prompt onto a single unmerged prerequisite PR branch" {
+    let w: data.Workspace = world(false)
+    let mid: base.Id<base.of.Mission> = id_of<base.of.Mission>(10)
+    let c1: data.Card = a_card("Stage 1", "First")
+    c1.id = id_of<base.of.Card>(1)
+    c1.mission_id = .Some(mid)
+    c1.agent = .Some(json.keep(data.Agent {
+        branch: .Some("clawban/s1-foundation"), pull_requests: [json.keep(data.PullRequest { number: 42, state: .Some(.Open), url: "https://github.com/acme/p/pull/42" })]
+        started_at: NOW, status: .Idle, thread_id: base.TextId<base.of.Thread> { text: "t-s1" }
+    }))
+    let c2: data.Card = a_card("Stage 2", "Second")
+    c2.id = id_of<base.of.Card>(2)
+    c2.mission_id = .Some(mid)
+    w.cards = [json.keep(c1), json.keep(c2)]
+    let s1: data.Stage = data.Stage { brief: "First", card_id: .Some(id_of<base.of.Card>(1)), id: id_of<base.of.Stage>(1), title: "Stage 1" }
+    let s2: data.Stage = data.Stage { brief: "Second", card_id: .Some(id_of<base.of.Card>(2)), deps: .Some([s1.id]), id: id_of<base.of.Stage>(2), title: "Stage 2" }
+    let m: data.Mission = data.Mission { goal: "Ship", id: mid, phase: .Build, stages: [json.keep(s1), json.keep(s2)], title: "Intelligence V1" }
+    w.missions.insert(w.boards[0].value.id.text(), [json.keep(m.clone())])
+
+    // Default (stack_prs on): auto-selects S1's branch and instructs the agent to open its PR targeting that branch.
+    let stacked: outside.Launch = card_launch(w, data.Settings {}, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(2), usual(), .None, fence(), true)?
+    assert stacked.base_branch == "clawban/s1-foundation"
+    assert stacked.prompt.contains("stacked on unmerged PR #42 (S1, branch `clawban/s1-foundation`)")
+    assert stacked.prompt.contains("gh pr create --base clawban/s1-foundation")
+
+    // Explicit how.base_branch overrides the auto-stacked branch.
+    let custom: outside.Launch = card_launch(w, data.Settings {}, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(2), data.Start { base_branch: .Some("feat/integration") }, .None, fence(), true)?
+    assert custom.base_branch == "feat/integration" && custom.prompt.contains("gh pr create --base feat/integration") && !custom.prompt.contains("PR #42")
+
+    // With stack_prs turned off, falls back to the board's base branch and adds no stacking prompt.
+    m.stack_prs = .Some(false)
+    w.missions.insert(w.boards[0].value.id.text(), [json.keep(m)])
+    let unstacked: outside.Launch = card_launch(w, data.Settings {}, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(2), usual(), .None, fence(), true)?
+    assert unstacked.base_branch == "main" && !unstacked.prompt.contains("stacked on unmerged")
+}

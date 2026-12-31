@@ -22,7 +22,7 @@ namespace screens.missions
 
 /// What a press does to a mission. Each is one command of the user's.
 @derive(Copy, Eq) pub enum Act {
-    Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Rerun, FinishAnyway, MarkDone, Canvas, Sync
+    Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Rerun, FinishAnyway, MarkDone, Canvas, Sync, StackPrs
     /// How it runs from now on, and the branch its agents start from as the user wrote it.
     Run(data.Autonomy), Branch
     /// A change to the approved plan, by its number.
@@ -357,6 +357,7 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
         // The workbench offers to have it drawn again.
         .Canvas => return is_started(m) && (s.is_at_bench || s.canvas_of(m).is_none()) && s.runs(m).is_some()
         .Sync => return s.has_project()
+        .StackPrs => return m.phase.is_open()
         .Run(how) => return m.phase.is_open() && how != m.autonomy
         .Branch => return m.phase.is_open() && s.own[o].branch.value.trim() != (m.base_branch ?? "")
         .Answer { question } => return s.asked_at(o, question) is .Some(a) && !s.own[o].asked[a].done
@@ -422,6 +423,7 @@ priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act, words:
         .FinishAnyway => .Mission(.FinishAnyway { mission: id })
         .MarkDone => .Mission(.MarkDone { mission: id })
         .Run(how) => .Mission(.SetAutonomy { mission: id, autonomy: how })
+        .StackPrs => .Mission(.SetStackPrs { mission: id, on: !m.stacks_prs() })
         .Branch => .Mission(.Edit { mission: id, edits: [.BaseBranch(s.own[o].branch.value.trim())] })
         .Amend { seq, approved } => .Mission(.ResolveAmendment { mission: id, seq, approved })
         .Sync => .Mission(.SyncToLinear { mission: id, on: !m.sync_to_linear })

@@ -153,7 +153,8 @@ test "a board says how its new missions run, and with a project in Linear whethe
     r.go(.Missions)
     assert !r.says().contains("Sync new missions")
     r.press("Run to the end")
-    assert r.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { autonomy: .RunToEnd })] }]
+    r.press("Stack PRs on new missions")
+    assert r.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { autonomy: .RunToEnd, stack_prs: .Some(false) })] }]
     let page = from_linear()
     page.board.linear = .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId { text: "p" }), team_id: base.TextId { text: "t1" }, team_key: "HRB", team_name: "Harbour" }))
     page.board.mission_defaults = .Some(json.keep(data.MissionDefaults { autonomy: .RunToEnd }))

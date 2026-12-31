@@ -10,8 +10,8 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
         }
     }
     fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
-        if command is .Agent(.Start { card, how }) { may_start(boards, settings, seen, card, .None, how.worktree)? }
-        if command is .Noticed(.Started { card, agent, worktree, .. }) { may_start(boards, settings, seen, card, .Some(agent.thread_id.clone()), .Some(worktree))? }
+        if command is .Agent(.Start { card, how }) { may_start(boards, settings, seen, card, .None, how.worktree, how.base_branch)? }
+        if command is .Noticed(.Started { card, agent, worktree, base_branch, .. }) { may_start(boards, settings, seen, card, .Some(agent.thread_id.clone()), .Some(worktree), base_branch)? }
         // What follows from a command comes from Clawban, and the command itself was judged.
         if by is .User | .Clawban { return }
         if command is .Card(what) { may_change(boards, what)? }
@@ -106,7 +106,7 @@ priv fn waiting_rows(boards: data.Workspace, settings: data.Settings, seen: data
         let site: Site = site_of(boards, b, settings, seen)
         for kept in missions_on(boards, board.id) {
             let m: view data.Mission = kept.value
-            let .Some(next) = waiting_wave(m, site.stands(m)) else { continue }
+            let .Some(next) = waiting_wave(m, site, site.stands(m)) else { continue }
             let what: data.Waits = .Continue { mission: m.id, title: m.title.clone(), wave: next.number.to_u32(), stages: next.stages.map { i => tag(i) } }
             rows.push(data.BridgeRow { blocking: true, board: board.id, board_name: board.name.clone(), what })
         }
@@ -133,10 +133,10 @@ priv fn in_mission(boards: data.Workspace, card: base.Id<base.of.Card>) -> Optio
 
 /// Whether an agent may start on a card, for its mission's sake: asked before, and again when it has its thread, `new`, as others may
 /// have started meanwhile. One that is on the card already was let in.
-priv fn may_start(boards: data.Workspace, settings: data.Settings, seen: data.Seen, card: base.Id<base.of.Card>, new: Option<base.TextId<base.of.Thread>>, worktree: Option<bool>) fails { data.Refused } {
+priv fn may_start(boards: data.Workspace, settings: data.Settings, seen: data.Seen, card: base.Id<base.of.Card>, new: Option<base.TextId<base.of.Thread>>, worktree: Option<bool>, base_branch: Option<str> = .None) fails { data.Refused } {
     let .Some((at, _, found)) = in_mission(boards, card) else { return }
     if new is .Some(thread) && boards.cards[at].value.agent is .Some(on) && data.same_thread(on.value.thread_id, thread) { return }
-    check_start(boards.missions.values_view()[found.list][found.at].value, site_of(boards, found.board, settings, seen), card, worktree)?
+    check_start(boards.missions.values_view()[found.list][found.at].value, site_of(boards, found.board, settings, seen), card, worktree, base_branch)?
 }
 
 /// Whether an agent may take a card out of its mission, or into another one.
@@ -240,9 +240,9 @@ priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.Miss
     if what is .RecordCapsuleVerdict { .. } { return records_verdict(mut boards, what, by, now)? }
     // What has no tool is the user's alone, so a new command is too until `has_tool` names it. `together` asks for each part.
     if by != .User && !(what is .Together(_)) && !data.Command.Mission(what.clone()).has_tool() { fail no("Only the user decides that, in Clawban.", "") }
-    if what is .Propose { board, goal, title, autonomy, milestone } {
+    if what is .Propose { board, goal, title, autonomy, milestone, stack_prs } {
         if by != .User && by != .Agent && by != (.Captain { board }) { fail no("Only the user or that board's own captain proposes a mission there.", "") }
-        return propose(mut boards, board, goal, title, autonomy, milestone, now)?
+        return propose(mut boards, board, goal, title, autonomy, milestone, stack_prs, now)?
     }
     if what is .Together(all) { return together(mut boards, settings, all, by, now)? }
     if what is .ShowLive { board, mission } { return show_live(mut boards, settings, board, mission, now)? }
@@ -335,7 +335,7 @@ priv fn move_cards(boards: data.Workspace, found: Found, id: base.Id<base.of.Mis
 
 priv fn goes_live(what: data.MissionCommand) -> bool { what is .Plan { .. } || what is .Approve { .. } || what is .Reopen { .. } }
 
-priv fn propose(mut boards: data.Workspace, board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<data.Autonomy>, milestone: Option<str>, now: data.Now) -> data.Outcome fails { data.Refused } {
+priv fn propose(mut boards: data.Workspace, board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<data.Autonomy>, milestone: Option<str>, stack_prs: Option<bool>, now: data.Now) -> data.Outcome fails { data.Refused } {
     let home: view data.Board = boards.boards[board_at(boards, board)?].value
     // Only a board with a Linear project has something to sync with.
     let has_project: bool = home.linear is .Some(link) && link.value.project_id.is_some()
@@ -343,7 +343,7 @@ priv fn propose(mut boards: data.Workspace, board: base.Id<base.of.Board>, goal:
     usual.sync_to_linear = usual.sync_to_linear && has_project
     let key: str = board.text()
     let all: Vec<json.Kept<data.Mission>> = boards.missions.get_cloned_str(key) ?? []
-    match move proposed(all, goal, title, autonomy, milestone, usual, now)? {
+    match move proposed(all, goal, title, autonomy, milestone, stack_prs, usual, now)? {
         .Ok(m) => {
             let made: data.Place = .Mission(m.id)
             all.push(json.keep(m))
@@ -547,10 +547,18 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             if !m.phase.is_open() { fail no("This mission is over.", m.title) }
             if autonomy == m.autonomy { return }
             // What waits for a Continue goes along: nobody asks for that one any more.
-            let goes: Option<str> = if autonomy == .RunToEnd && waiting_wave(m, step.site.stands(m)).is_some() { .Some(press_continue(mut m, step.site, .None, voice(step.by), step.now.seen.at)?) } else { .None }
+            let goes: Option<str> = if autonomy == .RunToEnd && waiting_wave(m, step.site, step.site.stands(m)).is_some() { .Some(press_continue(mut m, step.site, .None, voice(step.by), step.now.seen.at)?) } else { .None }
             m.autonomy = autonomy
             m.updated_at = step.now.seen.at
             if m.phase != .Proposed { step.tell(m, runs_so(m, goes)) }
+        }
+        .SetStackPrs { on, .. } => {
+            if !m.phase.is_open() { fail no("This mission is over.", m.title) }
+            if on == m.stacks_prs() { return }
+            m.stack_prs = .Some(on)
+            m.updated_at = step.now.seen.at
+            if m.phase != .Proposed { step.tell(m, stacking_so(m)) }
+            if m.phase == .Build && on { step.poll(mut m) }
         }
         .MarkDone { .. } => {
             if !m.phase.is_started() { fail no(if m.phase == .Done { "This mission is done already." } else { "Only a mission that was started can be done." }, m.title) }

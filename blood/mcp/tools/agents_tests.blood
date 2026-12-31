@@ -29,6 +29,11 @@ test "an agent starts where the card or its board says, or in the project that i
     let did: Did = start(w, r#","project":"garden","provider":"claude","model":"small-1","instructions":"Use oak.","worktree":true"#)
     let place: data.T3Workspace = data.T3Workspace { base_branch: "trunk", ..t3_place("g") }
     assert did.commands() == [.Card(.Edit { card: fence().id, edits: [.T3(.Some(place.clone()))] }), starting({ how => data.Start { prompt: .Some("Use oak."), model: .Some(data.T3Model { model: "small-1", provider: "claude" }), worktree: .Some(true), ..how.clone() } })]
+    // Optional base_branch passes through to Start, rejects invalid branch names, and cannot combine with worktree: false.
+    let stacked: Did = start(w, r#","project":"garden","base_branch":"clawban/s1""#)
+    assert stacked.commands()[1] == starting({ how => data.Start { base_branch: .Some("clawban/s1"), ..how.clone() } })
+    assert start(w, r#","project":"garden","base_branch":"--upload-pack=x""#).why.contains("Invalid `base_branch`")
+    assert start(w, r#","project":"garden","base_branch":"clawban/s1","worktree":false"#).why.contains("when `worktree` is false")
     assert did.words() == "An agent is starting on \"Mend the fence\", model claude/small-1. [Open in Clawban](clawban://card/${card_id(11)})"
     // Another project keeps what the board says, but not that agents work in the project's own folder.
     w.boards[0].t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, project_folder: .Some(true), ..t3_place("s") }))

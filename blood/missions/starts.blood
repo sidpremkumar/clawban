@@ -52,12 +52,14 @@ fn pull_word(state: Option<data.PrState>) -> str {
 
 /// Whether a stage that others build on has really merged. With pull requests GitHub has to say so: a card dragged to Done
 /// isn't enough. Without any, one in Done is.
-fn Site.is_merged(s: Site, card: Option<data.Card>) -> bool {
-    let .Some(there) = card else { return false }
-    let states: Vec<str> = pulls_of(card).map { p => s.state_word(p) }
-    if states.is_empty() { return s.is_done(there) }
-    states.contains("merged") && states.all({ w => w == "merged" || w == "closed" })
+fn Site.is_merged(s: Site, card: Option<data.Card>) -> bool { data.card_is_merged(s.board, s.pulls, card) }
+
+/// Whether stage `at` can start now: prerequisites merged, single-tip stackable open PR, or blocked.
+fn Site.readiness(s: Site, m: data.Mission, at: u64) -> data.StageReady {
+    data.stage_readiness(s.board, s.cards, s.pulls, s.starting, m, at)
 }
+
+fn Site.can_start_prereqs(s: Site, m: data.Mission, at: u64) -> bool { !(s.readiness(m, at) is .Blocked { .. }) }
 
 /// Whether an agent on this card gets a worktree of its own.
 priv fn has_own_worktree(card: Option<data.Card>, board: data.Board) -> bool {
@@ -73,9 +75,15 @@ priv fn has_own_worktree(card: Option<data.Card>, board: data.Board) -> bool {
     in_folder != .Some(true)
 }
 
+/// Formats an unmerged prerequisite stage with its pull request state.
+priv fn unmerged_label(m: data.Mission, site: Site, k: u64) -> str {
+    let before: Option<data.Card> = site.card(m.stages[k].value.card_id)
+    "${tag(k)} (${if shown_pull(before) is .Some(p) { "PR #${p.number} is ${site.state_word(p)}" } else { "not merged" }})"
+}
+
 /// Whether an agent may start on `card`. One that is no stage only waits while a decision about the plan does. `worktree`
-/// is what the caller asked for.
-fn check_start(m: data.Mission, site: Site, card: base.Id<base.of.Card>, worktree: Option<bool>) fails { data.Refused } {
+/// and `base_branch` are what the caller asked for.
+fn check_start(m: data.Mission, site: Site, card: base.Id<base.of.Card>, worktree: Option<bool>, base_branch: Option<str> = .None) fails { data.Refused } {
     let waiting: u64 = m.questions.len()
     if m.phase == .Build && waiting > 0 {
         fail no("The mission is replanning ($waiting unanswered decision${plural(waiting)} waiting on the user). Don't start new stage agents until the user answers.", m.title)
@@ -87,14 +95,33 @@ fn check_start(m: data.Mission, site: Site, card: base.Id<base.of.Card>, worktre
     if m.original_plan_digest.is_some() && own is .Some(there) && normalized(there.notes) != normalized(m.stages[i].value.brief) {
         fail no("Cannot start $me: card notes drifted from the approved frozen brief. Restore the card's notes to match the frozen stage brief, or propose a plan amendment (`clawban_update_mission` with `pending_amendment` + `updated_briefs`) for the user to approve in the Clawban UI.", names)
     }
-    let unmerged: Vec<str> = []
-    for k in prerequisites(m.stages, i) {
-        let before: Option<data.Card> = site.card(m.stages[k].value.card_id)
-        if site.is_merged(before) { continue }
-        unmerged.push("${tag(k)} (${if shown_pull(before) is .Some(p) { "PR #${p.number} is ${site.state_word(p)}" } else { "not merged" }})")
+    let explicit_base: Option<str> = filled(base_branch)
+    if explicit_base is .Some(b) && !base.is_branch_name(b) { fail no("Invalid `base_branch` \"$b\".", names) }
+    let needs_worktree: bool = false
+    let stack_reason: str = ""
+    match site.readiness(m, i) {
+        .Merged => {}
+        .Stacked(sb) => {
+            needs_worktree = true
+            stack_reason = "stacked on ${sb.stage_tag}"
+        }
+        .Blocked { unmerged, too_many_open } => {
+            if too_many_open && explicit_base.is_some() && m.stacks_prs() {
+                needs_worktree = true
+                stack_reason = "with explicit base_branch"
+            } else if too_many_open {
+                let parts: Vec<str> = unmerged.map { k => unmerged_label(m, site, k) }
+                fail no("Cannot start $me: ${parts.len()} prerequisite stages are still open and unmerged (${std.text.join(parts, ", ")}). Wait until at most 1 remains unmerged to stack automatically, or pass `base_branch` with a combined branch.", names)
+            } else {
+                let parts: Vec<str> = unmerged.map { k => unmerged_label(m, site, k) }
+                let tail: str = if m.stacks_prs() { "Wait for a prerequisite PR to open (non-draft, agent finished, branch known) to stack on, or for the user to merge." }
+                    else { "Wait for the user to merge before starting dependent stages." }
+                fail no("Cannot start $me: prerequisite stage${plural(parts.len())} not yet merged: ${std.text.join(parts, ", ")}. $tail", names)
+            }
+        }
     }
-    if !unmerged.is_empty() {
-        fail no("Cannot start $me: prerequisite stage${plural(unmerged.len())} not yet merged: ${std.text.join(unmerged, ", ")}. Wait for the user to merge before starting dependent stages.", names)
+    if needs_worktree && !(worktree ?? has_own_worktree(own, site.board)) {
+        fail no("Cannot start $me $stack_reason: isolated worktrees must be enabled (`worktree` cannot be false) when stacking on an unmerged PR.", names)
     }
     let others: Vec<u64> = site.active(m).filter { k => k != i }
     if others.is_empty() { return }

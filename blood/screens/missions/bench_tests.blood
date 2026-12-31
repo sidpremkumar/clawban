@@ -190,7 +190,16 @@ test "a mission's settings are in one place, and change it at once" {
     r.a.s.answered(samples.id(2), "")
     r.page.missions[1].mission.autonomy = .RunToEnd
     r.news()
+    assert r.shows("Each stage starts once what it builds on has an open PR to stack on or is merged.")
+    assert r.play("Stack PRs") == "stack false"
+    r.a.s.answered(samples.id(2), "")
+    r.page.missions[1].mission.stack_prs = .Some(false)
+    r.news()
     assert r.shows("Each stage starts once what it builds on is merged.")
+    assert r.play("Stack PRs") == "stack true"
+    r.a.s.answered(samples.id(2), "")
+    r.page.missions[1].mission.stack_prs = .Some(true)
+    r.news()
     assert r.play("Save") == ""
     let said = r.play("Branch; >  next-spring ; Save")
     if !said.contains("BaseBranch") || !said.contains("\"next-spring\"") { std.test.assert_eq("the branch", said, "next-spring") }

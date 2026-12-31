@@ -99,6 +99,8 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
             let own = s.draft.missions
             v.text("runs-are", "How a new mission runs", t.words(mut v, .Body, .TextDim))
             kit.segmented(mut v, "runs", "How a new mission runs", [data.Autonomy.PauseEachStage.label(), data.Autonomy.RunToEnd.label()], if own.autonomy == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { pick } })
+            kit.toggle(mut v, "stacks", "Stack PRs on new missions", kit.ToggleLook { on: own.stacks_prs() }, t, .StacksMissions)
+            draw_note(mut v, "stacks-note", "Dependent stages branch from an open prerequisite PR instead of waiting for it to merge.", t)
             // A milestone is part of a project.
             if s.draft.was.linear is .Some(link) && link.value.project_id.is_some() { kit.toggle(mut v, "syncs", "Sync new missions to Linear", kit.ToggleLook { on: own.sync_to_linear }, t, .SyncsMissions) }
         }

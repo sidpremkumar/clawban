@@ -55,7 +55,8 @@ fn start_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused,
     }
     let board: base.Id<base.of.Board> = call.runs_missions_on()?.board.id
     let autonomy: Option<data.Autonomy> = call.choice("autonomy", [data.Autonomy.PauseEachStage, .RunToEnd])?
-    let answer: data.Answer = call.act("propose", .Mission(.Propose { board, goal: call.or_blank("goal")?, title: call.words("title")?, autonomy, milestone: call.words("milestone")? }))?
+    let stack_prs: Option<bool> = call.flag("stack_prs")?
+    let answer: data.Answer = call.act("propose", .Mission(.Propose { board, goal: call.or_blank("goal")?, title: call.words("title")?, autonomy, milestone: call.words("milestone")?, stack_prs }))?
     let .Some(.Mission(id)) = answer.made.get_cloned(0) else { fail unexpected() }
     let row: data.MissionRow = mission_row(board, id)?
     // The rules say so when it was there before.

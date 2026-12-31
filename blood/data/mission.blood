@@ -188,6 +188,7 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     @std.Json(omit_empty: true) pub review: Option<json.Kept<Review>> = .None
     @std.Json(omit_empty: true) pub review_requested_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true) pub scoping: Vec<json.Kept<Scoping>> = []
+    @std.Json(omit_empty: true) pub stack_prs: Option<bool> = .None
     pub stages: Vec<json.Kept<Stage>> = []
     pub sync_to_linear: bool = false
     pub title: str
@@ -287,6 +288,9 @@ pub fn Mission.is_unsent(m: Mission, project: base.TextId<base.of.LinearProject>
 
 /// Whether a mate of its own has it. One that was settled has left it, and then the captain does.
 pub fn Mission.has_mate(m: Mission) -> bool { m.mate is .Some(mate) && !(mate.value.settled ?? false) }
+
+/// Whether dependent stages may stack on an open prerequisite PR before it merges. `.None` is true.
+pub fn Mission.stacks_prs(m: Mission) -> bool { m.stack_prs ?? true }
 
 /// The number that the user's next decision gets: the "3" of "D3".
 pub fn Mission.next_decision_number(m: Mission) -> u32 {
