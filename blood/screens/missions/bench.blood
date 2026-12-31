@@ -52,6 +52,7 @@ fn mate_words(row: data.MissionRow, mate: Mate) -> (str, Option<kit.Tone>) {
     if mate.works { return ("Mate · updating", .Some(.Accent)) }
     if row.mission.questions.len() > 0 { return ("Mate · D${row.mission.next_decision_number()}", .None) }
     if row.in_review() { return ("Minion · reviewing", .Some(.Accent)) }
+    if row.is_fixing() && !mate.waits { return ("Mate · fixing", .Some(.Accent)) }
     if row.may_approve() { return ("Mate · approve", .None) }
     if row.mission.is_blocked() { return ("Mate · plan blocked", .None) }
     ("Mate · ready", if mate.waits { .None } else { .Some(.TextFaint) })
@@ -273,8 +274,9 @@ priv fn draw_pipeline_track(mut v: ui.View<In>, row: data.MissionRow, now: data.
 
 priv fn draw_step_pill(mut v: ui.View<In>, row: data.MissionRow, now: data.MissionNow, step: PipelineStep, state: StepState, cur: Option<PipelineStep>, t: kit.Theme) {
     let is_review_warn = state == .Done && step == .Review && row.verdict is .Some(verdict) && verdict != .Pass
+    let is_checks_warn = state == .Done && step == .Checks && row.is_fixing()
     let tone: kit.Tone = match state {
-        .Done => if is_review_warn && row.verdict is .Some(verdict) { verdict_tone(verdict) } else { .Green }
+        .Done => if is_review_warn && row.verdict is .Some(verdict) { verdict_tone(verdict) } else if is_checks_warn { .Amber } else { .Green }
         .Active => if now.is_busy { .Accent } else if row.mission.is_blocked() && cur == .Some(.Approve) { .Red } else if now.who is .You { t.asking_tone() } else { .TextDim }
         .Upcoming => .TextFaint
     }
@@ -284,14 +286,14 @@ priv fn draw_step_pill(mut v: ui.View<In>, row: data.MissionRow, now: data.Missi
         .Upcoming => ui.Style { bg: .Some(t.wash(0.02)), border_w: 0.5, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_SM, pad: ui.Insets.xy(6.0, 2.5) }
     }
     let ink = match state {
-        .Done => v.style(ui.Style { font: t.font(.Micro), color: .Some(if is_review_warn { t.written(t.shade(tone)) } else { t.color(.TextDim) }) })
+        .Done => v.style(ui.Style { font: t.font(.Micro), color: .Some(if is_review_warn || is_checks_warn { t.written(t.shade(tone)) } else { t.color(.TextDim) }) })
         .Active => v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_SEMIBOLD), color: .Some(t.written(t.shade(tone))) })
         .Upcoming => t.words(mut v, .Micro, .TextFaint)
     }
     v.row("pill", ui.Box { w: .Hug, align: .Center, gap: 3.5, style: v.style(look) }) { mut v =>
         match state {
             .Done => {
-                let icon = if is_review_warn && row.verdict == .Some(.Blocked) { "xmark.octagon.fill" } else if is_review_warn { "exclamationmark.triangle.fill" } else { "checkmark.circle.fill" }
+                let icon = if is_review_warn && row.verdict == .Some(.Blocked) { "xmark.octagon.fill" } else if is_review_warn || is_checks_warn { "exclamationmark.triangle.fill" } else { "checkmark.circle.fill" }
                 kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.written(t.shade(tone)))
             }
             .Active => if now.is_busy {

@@ -112,20 +112,23 @@ fn short_scope(scope: str) -> str {
 fn row_phase_label(row: data.MissionRow) -> str { row.phase_label() }
 
 /// One step in the visual mission pipeline.
-@derive(Copy, Eq, Show) enum PipelineStep { Plan, Review, Approve, Build, Checks }
+@derive(Copy, Eq, Show) enum PipelineStep { Plan, Review, Approve, Build, Checks, Fixing }
 @derive(Copy, Eq, Show) enum StepState { Done, Active, Upcoming }
 
 fn PipelineStep.label(step: PipelineStep) -> str {
-    match step { .Plan => "Plan", .Review => "Review", .Approve => "Approve", .Build => "Build", .Checks => "Checks" }
+    match step { .Plan => "Plan", .Review => "Review", .Approve => "Approve", .Build => "Build", .Checks => "Checks", .Fixing => "Fixing" }
 }
 
-/// The steps of a mission's pipeline: includes Review when the board has a minion or the plan is/was reviewed.
+/// The steps of a mission's pipeline: includes Review when the board has a minion or the plan is/was reviewed,
+/// and Fixing once a closing check failed with findings.
 fn pipeline_steps(row: data.MissionRow, has_minion: bool) -> Vec<PipelineStep> {
-    if has_minion || row.in_review() || row.mission.review.is_some() {
+    let out: Vec<PipelineStep> = if has_minion || row.in_review() || row.mission.review.is_some() {
         [.Plan, .Review, .Approve, .Build, .Checks]
     } else {
         [.Plan, .Approve, .Build, .Checks]
     }
+    if row.is_fixing() { out.push(.Fixing) }
+    out
 }
 
 /// Which step of the pipeline the mission is currently in. `.None` once Done, Cancelled, or still Proposed.
@@ -136,7 +139,7 @@ fn active_step(row: data.MissionRow) -> Option<PipelineStep> {
         .Planning => .Some(.Plan)
         .Approve => if row.in_review() { .Some(.Review) } else { .Some(.Approve) }
         .Build => .Some(.Build)
-        .Checks => .Some(.Checks)
+        .Checks => if row.is_fixing() { .Some(.Fixing) } else { .Some(.Checks) }
         _ => .None
     }
 }

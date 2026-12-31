@@ -134,6 +134,12 @@ pub fn Theme.icon(t: Theme, role: TextRole) -> f32 { t.scaled(role.points(t.devi
 /// The least side of anything that is tapped: what a finger needs on an iPhone, and 0 for a pointer.
 pub fn Theme.touch(t: Theme) -> f32 { if t.device is .IPhone { 44.0 } else { 0.0 } }
 
+/// How high a control is drawn. A finger needs more than looks right, so on an iPhone the rest of what it can press isn't painted.
+pub fn Theme.drawn(t: Theme) -> f32 { if t.device is .IPhone { std.num.min(t.scaled(34.0), t.icon_button()) } else { t.icon_button() } }
+
+/// Whether a control takes more room than is painted.
+pub fn Theme.is_slim(t: Theme) -> bool { t.drawn() < t.icon_button() }
+
 /// The side of an icon button.
 pub fn Theme.icon_button(t: Theme) -> f32 { std.num.max(t.scaled(24.0), t.touch()) }
 

@@ -1,0 +1,66 @@
+namespace ios
+
+test "the Shipping Yard says what is next and leads to every chat of the board, and a finger from the edge brings it" {
+    let r = rig()
+    let yard = r.p.yard.at
+    assert !r.p.has_back(r.w) && r.p.leads_to_yard(r.w)
+    r.p.from_edge(r.w, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.p.sheet == .Some(.Yard) && r.p.is_covered(r.w) && r.button_in(yard, "Up next: Answer 1 question").is_some() && r.says("MISSIONS")
+    // A mission's chat, and from there the captain's again.
+    assert r.press_in(yard, "Review before merge")
+    assert r.p.sheet is .None && r.p.crew.on == .Some(ios.made_up.mission_id(0)) && r.p.place == .Captain
+    r.tap("Shipping Yard")
+    assert r.press_in(yard, "Board chat")
+    assert r.p.sheet is .None && r.p.crew.on is .None && r.p.hint() == "Message the captain"
+    // What is next opens where it is answered.
+    r.tap("Shipping Yard")
+    assert r.press_in(yard, "Up next")
+    assert r.p.sheet is .None && r.p.crew.on.is_some()
+    // An agent's chat is its card.
+    r.tap("Shipping Yard")
+    let card = r.p.board is .Some(page) && page.cards.any({ c => c.id == ios.made_up.card_id(212) })
+    assert card
+    r.input(.Wheel { x: 200.0, y: 500.0, dx: 0.0, dy: 400.0, precise: true })
+    r.settle()
+    assert r.press_in(yard, "Add review step to the ship flow")
+    assert r.p.sheet is .None && r.p.card == .Some(ios.made_up.card_id(212))
+    // Elsewhere the edge has no such list behind it.
+    on(mut r, .Go { place: .Board })
+    assert !r.p.leads_to_yard(r.w)
+}
+
+test "all of the Shipping Yard that can be pressed is wide enough for a finger, on a small phone and in large text" {
+    for text in [1.0f32, 3.1] {
+        let r = rig(.Captain, 0, 375.0, 667.0, Room { text, top: 20.0 })
+        on(mut r, .Sheet { which: .Some(.Yard) })
+        let count: u64 = 0
+        for id in r.w.slab.v.decl.id {
+            if !kit.has_in(r.w, r.p.yard.at, id) || !(r.w.a11y.node(id) is .Some(sem) && sem.role is .Button) { continue }
+            let .Some(at) = r.w.rect_of(id) else { continue }
+            count += 1
+            assert "${r.w.a11y.speak(id)} $text ${at.w >= 44.0 && at.h >= 44.0 && at.x >= 0.0 && at.x + at.w <= 375.5}" == "${r.w.a11y.speak(id)} $text true"
+        }
+        assert count >= 3
+    }
+}
+
+test "a mission says which of its cards wait for the user, and leads to them" {
+    let r = rig()
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(0) })
+    let waiting = captain_id(r.p.at).child("waiting")
+    let cards = r.p.waiting_cards()
+    assert cards.len() == 2 && cards[0].needs == .Some(.Answer)
+    for card in cards { assert r.button_in(waiting, card.title) is .Some(at) && at.h >= 44.0 }
+    assert r.press_in(waiting, "Add review step to the ship flow")
+    assert r.p.card == .Some(ios.made_up.card_id(212))
+    // Back on the captain's own chat the tray has them.
+    on(mut r, .Back)
+    on(mut r, .Missions { what: .Tab { mission: .None } })
+    assert r.w.rect_of(waiting) is .None && r.p.waiting_cards().is_empty()
+    // Over the keyboard there is no room for them.
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(0) })
+    let _ = r.p.set_room(Room { typing: true, bottom: 336.0, top: 59.0 })
+    r.settle()
+    assert r.w.rect_of(waiting) is .None
+}

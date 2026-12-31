@@ -60,3 +60,14 @@ test "the list of tools is the table's" {
     let names: Vec<str> = [json.text_in(tool, "name") ?? "" for tool in json.objects_in(all, "tools") ?? []]
     assert names == [ "clawban_${tool.name}" for tool in tables.tools()]
 }
+
+
+test "paper cut title, detail, suggested_fix, evidence, workaround, and resolution_note are all fenced" {
+    let raw: std.json.Value = json_of("{\"papercut\":{\"id\":\"pc-1\",\"title\":\"t\",\"detail\":\"d\",\"suggested_fix\":\"f\",\"evidence\":\"e\",\"workaround\":\"w\",\"resolution_note\":\"r\"}}")?
+    let out: std.json.Value = marked(raw, "", mark())
+    let pc: std.json.Value = out.get("papercut")?
+    assert json.text_in(pc, "id") == .Some("pc-1")
+    for (k, v) in [("title", "t"), ("detail", "d"), ("suggested_fix", "f"), ("evidence", "e"), ("workaround", "w"), ("resolution_note", "r")] {
+        assert json.text_in(pc, k) == .Some(block(v))
+    }
+}

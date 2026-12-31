@@ -107,6 +107,20 @@ pub fn Paint.style(p: Paint, font: ui.Font, pad: ui.Insets, opacity: f32 = 1.0) 
     }
 }
 
+/// The painted part of a control that a finger can also press above and below. It goes before the press area, and follows its press.
+fn painted<Msg>(mut v: ui.View<Msg>, look: ui.Style, id: ui.Id, w: ui.Sizing, t: Theme) {
+    v.row("paint", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        v.rect("face", ui.Box { w, h: pt(t.drawn()), style: v.style(ui.Style { inherit_hover: true, focus_for: id, ..look }) })
+    }
+}
+
+/// The style of the press area over it: its words alone.
+fn over_paint(look: ui.Style) -> ui.Style {
+    let clear = ui.Color.clear()
+    ui.Style { bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), border: .Some(clear), hover_border: .Some(clear), pressed_border: .Some(clear), focus_for: ui.NO_KEY, ..look }
+}
+
 /// A press area that draws nothing.
 fn unseen() -> ui.Style {
     let clear = ui.Color.clear()

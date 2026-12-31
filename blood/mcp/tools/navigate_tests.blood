@@ -43,6 +43,13 @@ test "clawban_navigate dispatches typed NavigateTarget for all six destinations 
     assert mem.at("board_id") == board_id(GARDEN)
     assert nav_cmds(mem) == [data.Command.App(.Navigate { target: .Memory { board: .Some(n<base.of.Board>(GARDEN)) } })]
 
+    let cuts_all: Did = does(w, "navigate", "{\"destination\":\"papercuts\"}")
+    assert nav_cmds(cuts_all) == [data.Command.App(.Navigate { target: .PaperCuts { board: .None, id: .None } })]
+
+    let cuts_board: Did = does(w, "navigate", "{\"destination\":\"papercuts\",\"board\":\"Garden\",\"id\":\"pc-3\"}")
+    assert cuts_board.at("board_id") == board_id(GARDEN) && cuts_board.at("papercut_id") == "pc-3"
+    assert nav_cmds(cuts_board) == [data.Command.App(.Navigate { target: .PaperCuts { board: .Some(n<base.of.Board>(GARDEN)), id: .Some("pc-3") } })]
+
     let settings_voice: Did = does(w, "navigate", "{\"destination\":\"settings\",\"section\":\"Voice\"}")
     assert settings_voice.at("section") == "voice" && settings_voice.words().contains("Settings · Voice")
     assert nav_cmds(settings_voice) == [data.Command.App(.Navigate { target: .Settings { section: .Some("voice") } })]

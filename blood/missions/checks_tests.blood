@@ -124,7 +124,7 @@ test "both checks have to pass, and the coordinator hears what the minion found"
     assert w.does(minion(), w.correlated(.Performance, true, "60 fps")) == "" && w.states() == [.Passed, .Running]
     assert missing(w.told(), ["The minion ran the performance sweep", "PASS. 60 fps", "Bug sweep not reported yet."]) == []
     assert w.does(minion(), w.correlated(.Bugs, false, "Crash on empty cache")) == "" && w.m().phase == .Checks
-    assert missing(w.told(), ["FAIL. Crash on empty cache", "Findings: S2: TrailCache.swift", "clawban_add_cards"]) == []
+    assert missing(w.told(), ["FAIL. Crash on empty cache", "Findings: S2: TrailCache.swift", "Start fixing right away", "clawban_add_cards", "reruns both closing checks automatically"]) == []
     // Again, from the start.
     assert w.does(.User, .Rerun { mission: mission_id() }) == "" && w.states() == [.Pending, .Pending]
     assert missing(w.told(), ["earlier results are cleared", "minion: [Clawban] Run the closing checks"]) == []
@@ -345,4 +345,91 @@ test "overdue closing sweep after 20 minutes marks only missing checks failed, p
 
     // A late reply to the timed-out round-1 check is rejected.
     assert w.does(minion(), .Check { mission: mission_id(), check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Too late", round: .Some(1), request_id: .Some(r1_bugs_id) } }).contains("already timed out")
+}
+
+priv fn World.add_fix_card(mut w: World, num: u64, state: Option<data.PrState>, done: bool) -> u64 {
+    let at: u64 = w.boards.cards.len()
+    let col_ix: u64 = if done { 1 } else { 0 }
+    let col: base.Id<base.of.Column> = w.boards.boards[0].value.columns[col_ix].value.id
+    let card: data.Card = data.Card {
+        board_id: board_id(), column_id: col, created_at: LATER
+        id: base.Id<base.of.Card> { uuid: std.Uuid { hi: 88, lo: num } }
+        mission_id: .Some(mission_id()), sort_order: w.boards.boards[0].value.sort_order
+        title: "Fix $num", updated_at: LATER
+    }
+    if state is .Some(st) {
+        let pr_url: str = "https://github.com/demo/trailhead/pull/${900 + num}"
+        card.agent = .Some(json.keep(data.Agent {
+            pull_requests: [json.keep(data.PullRequest { number: 900 + num, state: .Some(st), url: pr_url.clone() })]
+            started_at: LATER, status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t-fix-$num" }
+        }))
+    }
+    w.boards.cards.push(json.keep(card))
+    at
+}
+
+priv fn World.merge_fix(mut w: World, at: u64) {
+    if w.boards.cards[at].value.agent.clone() is .Some(kept) {
+        let a: json.Kept<data.Agent> = kept
+        a.value.pull_requests[0].value.state = .Some(.Merged)
+        w.boards.cards[at].value.agent = .Some(a)
+    }
+    w.boards.cards[at].value.column_id = w.boards.boards[0].value.columns[1].value.id
+}
+
+test "closing checks auto-rerun once every fix card merges, waiting for sibling checks and ignoring pre-existing merged cards" {
+    let w: World = checking(true)?
+    // A pre-existing merged extra card from before Checks must not trigger a spurious auto-rerun.
+    let _ = w.add_fix_card(1, .Some(.Merged), true)
+    let _ = w.looks()
+    let _ = w.looks()
+    assert w.m().check_round == .Some(1)
+
+    // Bugs hard-fails while Performance is still running.
+    assert w.does(minion(), w.correlated(.Bugs, false, "Crash on empty cache")) == ""
+    assert w.looks() == "" && w.m().check_round == .Some(1)
+
+    // Fix card 2 is created and merges while Performance is STILL running: must wait for Performance to settle.
+    let fix2: u64 = w.add_fix_card(2, .Some(.Open), false)
+    assert w.looks() == "" && w.m().check_round == .Some(1)
+    w.merge_fix(fix2)
+    assert w.looks() == "" && w.m().check_round == .Some(1)
+
+    // Performance finishes (PASS) and a second fix card 3 is still open -> still waits on fix card 3.
+    assert w.does(minion(), w.correlated(.Performance, true, "60 fps")) == ""
+    let fix3: u64 = w.add_fix_card(3, .Some(.Open), false)
+    assert w.looks() == "" && w.m().check_round == .Some(1)
+
+    // Fix card 3 merges -> every fix card is merged and digest moved past round 1 -> auto-reruns round 2!
+    w.merge_fix(fix3)
+    let sent: str = w.looks()
+    assert w.m().check_round == .Some(2) && w.states() == [.Running, .Running]
+    assert missing(sent, [
+        "Every fix card on mission", "has merged", "automatically asked the minion", "minion: [Clawban] Run the closing checks"
+        "Fix cards:", "\"Fix 2\"", "PR #902 (merged) https://github.com/demo/trailhead/pull/902"
+        "\"Fix 3\"", "PR #903 (merged) https://github.com/demo/trailhead/pull/903", "Sweep round 2"
+    ]) == []
+
+    // Round 2 fails again -> must NOT spuriously auto-rerun on fix1/2/3 because round 2's digest already includes them.
+    assert w.does(minion(), w.correlated(.Performance, true, "60 fps")) == ""
+    assert w.does(minion(), w.correlated(.Bugs, false, "Second bug")) == ""
+    assert w.looks() == "" && w.m().check_round == .Some(2)
+
+    // Round 2 fix card 4 (no PR, moved to Done) -> auto-reruns round 3!
+    let fix4: u64 = w.add_fix_card(4, .None, false)
+    assert w.looks() == "" && w.m().check_round == .Some(2)
+    w.boards.cards[fix4].value.column_id = w.boards.boards[0].value.columns[1].value.id
+    let sent3: str = w.looks()
+    assert w.m().check_round == .Some(3) && sent3.contains("Sweep round 3")
+}
+
+test "timed-out closing checks never auto-rerun even when an extra card merges" {
+    let w: World = checking(true)?
+    let _ = w.looks()
+    let _ = w.looks()
+    assert w.does(minion(), w.correlated(.Performance, true, "60 fps")) == ""
+    w.at = LATER.plus(base.Span.minutes(20))
+    assert w.looks() == "" && w.m().checks[1].value.timed_out == .Some(true)
+    let _ = w.add_fix_card(9, .Some(.Merged), true)
+    assert w.looks() == "" && w.m().check_round == .Some(1)
 }

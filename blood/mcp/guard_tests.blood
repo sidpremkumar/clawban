@@ -84,7 +84,7 @@ test "the Harbour Master is held to its own tools, on every board" {
         let said: str = try { let _ = may_use(is_by(.Harbour, true), false, wants("clawban_${tool.name}", ""), tables.all_tools())?; "" } catch { e => e.why }
         if said == "" { may.push(tool.name.clone()) } else { assert said.contains("not allowed for role \"harbour\"") || said.contains("restricted to interactive callers") }
     }
-    assert may.contains("ask_board_mate") && may.contains("tell_captain") && may.contains("board_status") && may.len() == 13
+    assert may.contains("ask_board_mate") && may.contains("tell_captain") && may.contains("board_status") && may.contains("report_papercut") && may.contains("list_papercuts") && !may.contains("resolve_papercut") && may.len() == 15
     for name in ["set_pr_labels", "start_agent", "update_card", "delete_board", "set_mate"] { assert !may.contains(name) }
 }
 
@@ -97,6 +97,12 @@ test "single-card scoped MCP bearer token refuses cross-board reads, cross-card 
 
     let own_req = Request { args: json.parsed("{\"board\":\"${b1.text()}\",\"card\":\"${c1.text()}\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
     assert (try may_use_card_scoped(own_known, true, own_req, tables.all_tools(), b1, c1)).is_ok()
+
+    // Single-card token may file generic Clawban paper cuts and resolve by pc-id, while still blocking cross-card spoofing.
+    let pc_report = Request { args: json.parsed("{\"scope\":\"clawban\",\"category\":\"bug\",\"title\":\"x\",\"detail\":\"y\"}"), tool: "clawban_report_papercut", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, pc_report, tables.all_tools(), b1, c1)).is_ok()
+    let pc_resolve = Request { args: json.parsed("{\"id\":\"pc-1\",\"status\":\"resolved\",\"note\":\"fixed\"}"), tool: "clawban_resolve_papercut", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, pc_resolve, tables.all_tools(), b1, c1)).is_ok()
 
     // Cross-board read refused immediately!
     let xboard_req = Request { args: json.parsed("{\"board\":\"${b2.text()}\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }

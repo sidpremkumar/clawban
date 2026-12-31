@@ -6,6 +6,7 @@ fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
         .Pulls => ("Reviews", "arrow.triangle.pull", .Pulls)
         .MyLinear => ("My Linear", "tray.full", .MyLinear)
         .Workshop => ("Workshop", "wrench.and.screwdriver", .Workshop)
+        .PaperCuts => ("Paper Cuts", "flag", .PaperCuts)
         _ => ("Home", "house", .Home)
     }
     // What waits on the user is amber, as beside each project, and those add up to Home's. What goes on without them is grey.
@@ -24,6 +25,11 @@ fn draw_top(mut v: ui.View<In>, s: Sidebar, r: Row, t: kit.Theme) {
                 else if s.workshop_booting > 0 { "${kit.counted(s.workshop_booting, "app")} starting (⌥⌘W)" }
                 else { "${kit.counted(s.workshop_live, "app")} running (⌥⌘W)" }
             (0, total, tip)
+        }
+        .PaperCuts => {
+            let open = s.page.open_paper_cuts.to_u64()
+            let tip = if open == 0 { "Agent-reported friction and Clawban feedback" } else { "${kit.counted(open, "open paper cut")} to triage" }
+            (0, open, tip)
         }
         _ => (s.waiting, 0, if s.waiting > 0 { "${s.waiting} waiting for you" } else { "What needs you, and what happened" })
     }

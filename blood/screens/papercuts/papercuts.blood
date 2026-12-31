@@ -1,0 +1,549 @@
+/// Paper Cuts two-pane triage desk: state, filters, keyboard navigation, menus, and resolve/dismiss sheet.
+/// Knows only plain values; `mac/flow_papercuts.blood` feeds `PaperCutsPage` and executes `outs`.
+namespace screens.papercuts
+
+/// Width threshold at which the triage desk switches from single-column to 2-pane split layout.
+pub const TWO_PANES: f32 = 700.0
+priv const ROW_GUESS: f32 = 58.0
+
+@derive(Copy, Eq, Show) pub enum ScopeFilter { All, Clawban, Project }
+@derive(Copy, Eq, Show) pub enum StatusFilter { Active, Open, Planned, Closed, All }
+@derive(Copy, Eq, Show, std.Json) pub enum CloseMode { Resolve, Dismiss }
+
+pub fn StatusFilter.label(f: StatusFilter) -> str {
+    match f {
+        .Active => "Active"
+        .Open => "Open"
+        .Planned => "Planned"
+        .Closed => "Closed"
+        .All => "All statuses"
+    }
+}
+
+/// An open board available as a target for "Create card" or board filtering.
+@derive(Eq) pub struct BoardOption {
+    pub id: base.Id<base.of.Board>
+    pub name: str
+}
+
+/// Active Resolve or Dismiss sheet state.
+pub struct CloseSheet {
+    pub id: str
+    pub title: str
+    pub mode: CloseMode
+    pub note: ui.TextField = ui.TextField {}
+}
+
+@derive(Eq) pub enum Out {
+    /// Engine command (`went` hears the result by `n`).
+    Do { n: u64, command: data.Command }
+    OpenBoard(base.Id<base.of.Board>)
+    OpenMission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    OpenCard(base.Id<base.of.Card>)
+    OpenThread(base.TextId<base.of.Thread>)
+    Copy { text: str }
+    Say { text: str }
+}
+
+pub enum In {
+    List { what: kit.ScrollIn }
+    Pane { what: kit.ScrollIn }
+    Search { what: kit.FieldIn }
+    ClearFilters
+    ClearBoardFilter
+    Scope { what: kit.Pick }
+    StatusMenu { what: kit.MenuIn }
+    CategoryMenu { what: kit.MenuIn }
+    BoardMenu { what: kit.MenuIn }
+    Layer { what: kit.LayerIn }
+    Select { id: str }
+    BackToList
+    Step { down: bool }
+    ToggleSightings
+    /// 1-click promote to the default board, or open the board picker when none is obvious.
+    PromoteDefault { id: str }
+    PromoteTo { id: str, board: base.Id<base.of.Board> }
+    OpenCloseSheet { id: str, mode: CloseMode }
+    CloseNote { what: kit.FieldIn }
+    SubmitClose
+    CancelClose
+    Reopen { id: str }
+    UndoClose
+    SwitchScope { id: str }
+    CopySelected
+    OpenSource
+    OpenBoard(base.Id<base.of.Board>)
+    OpenMission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    OpenCard(base.Id<base.of.Card>)
+    OpenThread(base.TextId<base.of.Thread>)
+    DismissNotice
+}
+
+@derive(Copy, Eq) pub enum GroupHeading { CameBack, Urgent, Open, Planned, Closed }
+
+pub fn GroupHeading.title(g: GroupHeading) -> str {
+    match g {
+        .CameBack => "CAME BACK"
+        .Urgent => "BLOCKED & MISLED"
+        .Open => "OPEN"
+        .Planned => "PLANNED"
+        .Closed => "CLOSED"
+    }
+}
+
+@derive(Eq) pub enum QueueLine {
+    Heading(GroupHeading, u64)
+    Cut(str)
+}
+
+pub struct Screen {
+    pub at: ui.Id
+    pub over: ui.Id
+    pub width: f32 = 960.0
+    pub now: base.Moment = base.Moment { ms: 0 }
+    pub apart: str = ""
+    pub trouble: str = ""
+    pub outs: Vec<Out> = []
+    pub page: Option<data.PaperCutsPage> = .None
+    pub boards: Vec<BoardOption> = []
+    pub scope: ScopeFilter = .All
+    pub status: StatusFilter = .Active
+    pub category: Option<data.PaperCutCategory> = .None
+    pub board_filter: Option<base.Id<base.of.Board>> = .None
+    pub search: ui.TextField = ui.TextField {}
+    pub picked: str = ""
+    pub narrow_detail: bool = false
+    pub sightings_open: bool = false
+    pub lines: Vec<QueueLine> = []
+    pub visible_ids: Vec<str> = []
+    pub list: kit.Scroll
+    pub pane: kit.Scroll
+    pub layers: kit.Layers
+    pub closing: Option<CloseSheet> = .None
+    pub last_closed_id: Option<str> = .None
+    pub busy_id: Option<str> = .None
+    pub busy_n: u64 = 0
+    pub missing_notice: str = ""
+    pub is_typing: bool = false
+    priv seq: u64 = 0
+}
+
+pub fn Screen.new(at: ui.Id, over: ui.Id) -> Screen {
+    Screen { at, over, list: kit.Scroll.new([]), pane: kit.Scroll.new([400.0]), layers: kit.Layers.new() }
+}
+
+pub fn Screen.is_split(s: Screen) -> bool { s.width >= TWO_PANES }
+pub fn Screen.side(s: Screen) -> f32 { std.num.clamp(s.width * 0.34, 260.0, 400.0) }
+pub fn Screen.can_send(s: Screen) -> bool { s.apart == "" && s.busy_id.is_none() }
+
+pub fn Screen.status_menu_id(s: Screen) -> ui.Id { s.at.child("top").child("filters").child("status").child("press") }
+pub fn Screen.category_menu_id(s: Screen) -> ui.Id { s.at.child("top").child("filters").child("category").child("press") }
+pub fn Screen.board_menu_id(s: Screen) -> ui.Id { s.at.child("body").child("desk").child("actions").child("pick-board").child("press") }
+pub fn Screen.narrow_board_menu_id(s: Screen) -> ui.Id { s.at.child("narrow-detail").child("actions").child("pick-board").child("press") }
+
+@derive(std.Json, Eq) priv struct KeptClose { id: str, mode: CloseMode, note: str }
+
+/// Preserves an unsent resolution or dismiss note across app crashes (`recover.Work`).
+pub fn Screen.unsent(s: Screen) -> str {
+    let .Some(sheet) = s.closing else { return "" }
+    let text: str = sheet.note.value.trim().clone()
+    if text.is_empty() { return "" }
+    std.json.encode(KeptClose { id: sheet.id.clone(), mode: sheet.mode, note: text })
+}
+
+pub fn Screen.bring_back(mut s: Screen, unsent: str) {
+    if unsent.is_empty() { return }
+    let .Ok(kept) = try std.json.decode<KeptClose>(unsent) else { return }
+    if kept.id.trim().is_empty() || kept.note.trim().is_empty() { return }
+    let title: str = if s.row(kept.id) is .Some(r) { r.cut.title.clone() } else { kept.id.clone() }
+    let field: ui.TextField = ui.TextField {}
+    field.set(kept.note)
+    s.closing = .Some(CloseSheet { id: kept.id, title, mode: kept.mode, note: field })
+}
+
+/// Applies a fresh page + open boards list from the window.
+pub fn Screen.show(mut s: Screen, page: Option<data.PaperCutsPage>, boards: Vec<BoardOption>, now: base.Moment, apart: str) {
+    s.now = now
+    s.apart = apart.clone()
+    s.boards = boards.clone()
+    if s.page != page {
+        s.page = page.clone()
+        if s.closing is .Some(sheet) && sheet.title == sheet.id {
+            if s.row(sheet.id) is .Some(r) {
+                let updated: CloseSheet = sheet.clone()
+                updated.title = r.cut.title.clone()
+                s.closing = .Some(updated)
+            }
+        }
+        s.relist()
+    } else if s.board_filter is .Some(bid) && !s.boards.any({ b => b.id == bid }) {
+        s.relist()
+    }
+}
+
+/// Called by the window when `clawban_navigate` or `⌘K` targets Paper Cuts with an optional board or cut id.
+pub fn Screen.focus(mut s: Screen, board: Option<base.Id<base.of.Board>>, id: Option<str>) {
+    s.missing_notice = ""
+    s.board_filter = board
+    if id is .Some(want) {
+        let trimmed: str = want.trim()
+        if s.page is .Some(page) {
+            if page.rows.find({ r => std.text.eq_ignore_ascii_case(r.cut.id, trimmed) }) is .Some(found) {
+                // Clear filters that would hide the requested cut.
+                s.scope = .All
+                s.category = .None
+                s.search = ui.TextField {}
+                if !found.status.is_active() { s.status = .All }
+                if board.is_some() && found.cut.source.board != board && found.fix_card_board != board { s.board_filter = .None }
+                s.picked = found.cut.id.clone()
+                s.narrow_detail = !s.is_split()
+                s.relist()
+                return
+            } else {
+                s.missing_notice = "Paper cut \"$trimmed\" was not found (it may have been pruned)."
+            }
+        } else {
+            s.picked = trimmed
+        }
+    }
+    s.relist()
+}
+
+/// Reports completion of an in-flight command back from the window.
+/// Returns true when the screen displays an error in place.
+pub fn Screen.went(mut s: Screen, n: u64, err: Option<str>) -> bool {
+    if n == s.busy_n {
+        s.busy_id = .None
+        s.busy_n = 0
+    }
+    if err is .Some(why) {
+        s.trouble = why.clone()
+        true
+    } else {
+        s.trouble = ""
+        false
+    }
+}
+
+pub fn Screen.row(s: Screen, id: str) -> Option<data.PaperCutRow> {
+    s.page?.rows.find({ r => r.cut.id == id })
+}
+
+pub fn Screen.selected(s: Screen) -> Option<data.PaperCutRow> {
+    if s.picked.is_empty() { return .None }
+    s.row(s.picked)
+}
+
+/// Picks the best default open board to promote `row` onto, if unambiguous.
+pub fn Screen.default_board_for(s: Screen, row: data.PaperCutRow) -> Option<BoardOption> {
+    if row.cut.scope == .Project {
+        if row.cut.source.board is .Some(bid) {
+            if s.boards.find({ b => b.id == bid }) is .Some(found) { return .Some(found) }
+        }
+        if !row.cut.source.board_name.is_empty() {
+            if s.boards.find({ b => std.text.eq_ignore_ascii_case(b.name, row.cut.source.board_name) }) is .Some(found) { return .Some(found) }
+        }
+        return .None
+    }
+    // Clawban scope: remember last board used for a Clawban paper cut if still open.
+    if s.page is .Some(page) && page.last_clawban_board is .Some(bid) {
+        if s.boards.find({ b => b.id == bid }) is .Some(found) { return .Some(found) }
+    }
+    if s.boards.find({ b => std.text.eq_ignore_ascii_case(b.name, "clawban") }) is .Some(found) { return .Some(found) }
+    .None
+}
+
+pub fn Screen.board_filter_name(s: Screen) -> str {
+    let .Some(bid) = s.board_filter else { return "" }
+    if s.boards.find({ b => b.id == bid }) is .Some(b) { return b.name.clone() }
+    if s.page is .Some(page) {
+        for r in page.rows {
+            if r.cut.source.board == .Some(bid) && !r.cut.source.board_name.is_empty() { return r.cut.source.board_name.clone() }
+        }
+    }
+    "Board"
+}
+
+pub fn Screen.has_active_filters(s: Screen) -> bool {
+    s.scope != .All || s.status != .Active || s.category.is_some() || s.board_filter.is_some() || !s.search.value.trim().is_empty()
+}
+
+/// Counts for the scope segmented control respecting board/status/category/search filters.
+pub fn Screen.scope_counts(s: Screen) -> (u64, u64, u64) {
+    let .Some(page) = s.page else { return (0, 0, 0) }
+    let (all_c, claw_c, proj_c): (u64, u64, u64) = (0, 0, 0)
+    for r in page.rows {
+        if !s.matches_except_scope(r) { continue }
+        all_c += 1
+        if r.cut.scope == .Clawban { claw_c += 1 } else { proj_c += 1 }
+    }
+    (all_c, claw_c, proj_c)
+}
+
+/// Summary counts for the "All sorted" empty state: `(planned, closed)`.
+pub fn Screen.progress_counts(s: Screen) -> (u64, u64) {
+    let .Some(page) = s.page else { return (0, 0) }
+    let (planned, closed): (u64, u64) = (0, 0)
+    for r in page.rows {
+        if r.status == .Planned { planned += 1 } else if !r.status.is_active() { closed += 1 }
+    }
+    (planned, closed)
+}
+
+priv fn Screen.matches_except_scope(s: Screen, row: data.PaperCutRow) -> bool {
+    let status_ok: bool = match s.status {
+        .Active => row.status.is_active()
+        .Open => row.status == .Open
+        .Planned => row.status == .Planned
+        .Closed => !row.status.is_active()
+        .All => true
+    }
+    if !status_ok { return false }
+    if s.category is .Some(cat) && row.cut.category != cat { return false }
+    if s.board_filter is .Some(bid) && row.cut.source.board != .Some(bid) && row.fix_card_board != .Some(bid) { return false }
+    let q: str = std.text.lower(s.search.value.trim())
+    if !q.is_empty() {
+        let hay: str = std.text.lower("${row.cut.id} ${row.cut.title} ${row.cut.detail} ${row.cut.suggested_fix} ${row.cut.source.board_name} ${row.cut.source.project} ${row.cut.source.mission_title} ${row.cut.category.word()}")
+        for word in q.split(" ") {
+            if !word.is_empty() && !hay.contains(word) { return false }
+        }
+    }
+    true
+}
+
+pub fn Screen.relist(mut s: Screen) {
+    let .Some(page) = s.page else {
+        s.lines = []
+        s.visible_ids = []
+        s.list = kit.Scroll.new([])
+        return
+    }
+    let (came_back, urgent, open, planned, closed): (Vec<str>, Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [], [])
+    for r in page.rows {
+        if !s.matches_except_scope(r) { continue }
+        match s.scope {
+            .Clawban => if r.cut.scope != .Clawban { continue }
+            .Project => if r.cut.scope != .Project { continue }
+            .All => ()
+        }
+        let id: str = r.cut.id.clone()
+        match r.status {
+            .Open => {
+                if r.cut.reopened { came_back.push(id) }
+                else if r.cut.severity is .Blocked | .Misled { urgent.push(id) }
+                else { open.push(id) }
+            }
+            .Planned => planned.push(id)
+            .Fixed | .Resolved | .Dismissed => closed.push(id)
+        }
+    }
+    let (lines, vis): (Vec<QueueLine>, Vec<str>) = ([], [])
+    for (heading, bucket) in [
+        (GroupHeading.CameBack, came_back)
+        (GroupHeading.Urgent, urgent)
+        (GroupHeading.Open, open)
+        (GroupHeading.Planned, planned)
+        (GroupHeading.Closed, closed)
+    ] {
+        if bucket.is_empty() { continue }
+        lines.push(.Heading(heading, bucket.len()))
+        for id in bucket {
+            lines.push(.Cut(id.clone()))
+            vis.push(id.clone())
+        }
+    }
+    if lines != s.lines {
+        let sizes: Vec<f32> = [if s.lines.view_of().find_index({ was => was == line }) is .Some(i) { s.list.size(i) } else if line is .Heading(_, _) { 28.0 } else { ROW_GUESS } for line in lines]
+        let first: u64 = s.list.first()
+        let top: u64 = if first < s.lines.len() && lines.view_of().find_index({ line => line == s.lines[first] }) is .Some(i) { i } else { 0 }
+        s.list.refill(sizes, top)
+        s.lines = lines
+    }
+    s.visible_ids = vis
+    if s.picked.is_empty() || !s.visible_ids.contains(s.picked) {
+        s.picked = s.visible_ids.get_cloned(0) ?? ""
+        if s.picked.is_empty() { s.narrow_detail = false }
+        s.sightings_open = false
+    }
+}
+
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let changed: bool = s.layers.measured(w, now_ns)
+    if !kit.is_there(w, s.at) { return changed }
+    let typing: bool = s.closing.is_some() || kit.has_focus_in(w, s.at.child("top").child("search"))
+    if typing != s.is_typing { s.is_typing = typing }
+    let list_id: ui.Id = if s.is_split() { s.at.child("body").child("queue").child("list") } else { s.at.child("narrow-list").child("list") }
+    let pane_id: ui.Id = if s.is_split() { s.at.child("body").child("desk").child("pane") } else { s.at.child("narrow-detail").child("pane") }
+    let c1: bool = s.list.measured(w, list_id)
+    let c2: bool = s.pane.measured(w, pane_id)
+    changed || c1 || c2
+}
+
+priv fn Screen.next_n(mut s: Screen) -> u64 {
+    s.seq += 1
+    s.seq
+}
+
+priv fn Screen.dispatch(mut s: Screen, id: str, command: data.Command) {
+    if !s.can_send() { return }
+    let n: u64 = s.next_n()
+    s.busy_id = .Some(id.clone())
+    s.busy_n = n
+    s.trouble = ""
+    s.outs.push(.Do { n, command: command.clone() })
+}
+
+/// Advances selection to the next item in the queue after a triage action (Superhuman style).
+priv fn Screen.step_after_triage(mut s: Screen, closed_id: str) {
+    let Some(idx) = s.visible_ids.view_of().find_index({ one => one == closed_id }) else { return }
+    if idx + 1 < s.visible_ids.len() {
+        s.picked = s.visible_ids[idx + 1].clone()
+    } else if idx > 0 {
+        s.picked = s.visible_ids[idx - 1].clone()
+    }
+    s.sightings_open = false
+}
+
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    match input {
+        .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
+        .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
+        .Search { what } => match what {
+            .Change { change } => { s.search.apply_change(change); s.relist() }
+            .Escape => { s.search = ui.TextField {}; s.relist() }
+            _ => ()
+        }
+        .ClearFilters => {
+            s.scope = .All
+            s.status = .Active
+            s.category = .None
+            s.board_filter = .None
+            s.search = ui.TextField {}
+            s.relist()
+        }
+        .ClearBoardFilter => {
+            s.board_filter = .None
+            s.relist()
+        }
+        .Scope { what } => {
+            s.scope = match what.ix { 1 => .Clawban, 2 => .Project, _ => .All }
+            if what.focus is .Some(id) { cmds.focus(id) }
+            s.relist()
+        }
+        .Layer { what } => s.layers.on(what, mut cmds)
+        .StatusMenu { what } => match what {
+            .Layer { what } => s.layers.on(what, mut cmds)
+            .Pick { ix } => {
+                s.status = match ix { 0 => .Active, 1 => .Open, 2 => .Planned, 3 => .Closed, _ => .All }
+                s.layers.on(.Close, mut cmds)
+                s.relist()
+            }
+        }
+        .CategoryMenu { what } => match what {
+            .Layer { what } => s.layers.on(what, mut cmds)
+            .Pick { ix } => {
+                s.category = if ix == 0 { .None } else if ix - 1 < data.PAPERCUT_CATEGORIES.len() { .Some(data.PAPERCUT_CATEGORIES[ix - 1]) } else { .None }
+                s.layers.on(.Close, mut cmds)
+                s.relist()
+            }
+        }
+        .BoardMenu { what } => match what {
+            .Layer { what } => s.layers.on(what, mut cmds)
+            .Pick { ix } => {
+                s.layers.on(.Close, mut cmds)
+                if ix < s.boards.len() && !s.picked.is_empty() {
+                    let bid: base.Id<base.of.Board> = s.boards[ix].id
+                    let cid: str = s.picked.clone()
+                    s.dispatch(cid.clone(), .PaperCut(.Promote { id: cid, board: bid }))
+                }
+            }
+        }
+        .Select { id } => {
+            s.picked = id
+            s.sightings_open = false
+            if !s.is_split() { s.narrow_detail = true }
+        }
+        .BackToList => s.narrow_detail = false
+        .Step { down } => {
+            if s.visible_ids.is_empty() { return }
+            let cur: u64 = s.visible_ids.view_of().find_index({ one => one == s.picked }) ?? 0
+            let next: u64 = if down { if cur + 1 < s.visible_ids.len() { cur + 1 } else { cur } } else { if cur > 0 { cur - 1 } else { 0 } }
+            s.picked = s.visible_ids[next].clone()
+            s.sightings_open = false
+        }
+        .ToggleSightings => s.sightings_open = !s.sightings_open
+        .PromoteDefault { id } => {
+            if !s.can_send() { return }
+            let .Some(row) = s.row(id) else { return }
+            if s.default_board_for(row) is .Some(b) {
+                s.dispatch(id.clone(), .PaperCut(.Promote { id, board: b.id }))
+            } else if !s.boards.is_empty() {
+                let from: ui.Id = if s.is_split() { s.board_menu_id() } else { s.narrow_board_menu_id() }
+                s.layers.on(.Open { from }, mut cmds)
+            } else {
+                s.trouble = "Add an open board first to turn this paper cut into a card."
+            }
+        }
+        .PromoteTo { id, board } => s.dispatch(id.clone(), .PaperCut(.Promote { id, board }))
+        .OpenCloseSheet { id, mode } => {
+            if !s.can_send() { return }
+            let .Some(row) = s.row(id) else { return }
+            s.closing = .Some(CloseSheet { id: row.cut.id.clone(), title: row.cut.title.clone(), mode })
+            cmds.focus(s.over.child("close-sheet").child("note").child("text"))
+        }
+        .CloseNote { what } => match what {
+            .Change { change } => if s.closing is .Some(sheet) {
+                let next: CloseSheet = sheet.clone()
+                let _ = next.note.apply_change(change)
+                s.closing = .Some(next)
+            }
+            .Submit => s.submit_close()
+            .Escape => s.closing = .None
+            .Leave => ()
+        }
+        .SubmitClose => s.submit_close()
+        .CancelClose => s.closing = .None
+        .Reopen { id } => {
+            s.dispatch(id.clone(), .PaperCut(.Reopen { id: id.clone() }))
+            if s.last_closed_id == .Some(id) { s.last_closed_id = .None }
+        }
+        .UndoClose => {
+            let .Some(id) = s.last_closed_id.clone() else { return }
+            if !s.can_send() { return }
+            s.last_closed_id = .None
+            s.dispatch(id.clone(), .PaperCut(.Reopen { id }))
+        }
+        .SwitchScope { id } => {
+            let .Some(row) = s.row(id) else { return }
+            let next: data.PaperCutScope = if row.cut.scope == .Clawban { .Project } else { .Clawban }
+            s.dispatch(id.clone(), .PaperCut(.ChangeScope { id, scope: next }))
+        }
+        .CopySelected => {
+            if s.selected() is .Some(row) {
+                s.outs.push(.Copy { text: data.papercut_copy_text(row) })
+                s.outs.push(.Say { text: "Copied paper cut report" })
+            }
+        }
+        .OpenSource => {
+            let .Some(row) = s.selected() else { return }
+            if row.card_exists && row.cut.source.card is .Some(cid) { s.outs.push(.OpenCard(cid)) }
+            else if row.mission_exists && row.cut.source.board is .Some(bid) && row.cut.source.mission is .Some(mid) { s.outs.push(.OpenMission { board: bid, mission: mid }) }
+            else if row.board_exists && row.cut.source.board is .Some(bid) { s.outs.push(.OpenBoard(bid)) }
+            else if row.cut.source.thread is .Some(tid) { s.outs.push(.OpenThread(tid)) }
+        }
+        .OpenBoard(bid) => s.outs.push(.OpenBoard(bid))
+        .OpenMission { board, mission } => s.outs.push(.OpenMission { board, mission })
+        .OpenCard(cid) => s.outs.push(.OpenCard(cid))
+        .OpenThread(tid) => s.outs.push(.OpenThread(tid))
+        .DismissNotice => s.missing_notice = ""
+    }
+}
+
+priv fn Screen.submit_close(mut s: Screen) {
+    let .Some(sheet) = std.mem.replace(mut s.closing, .None) else { return }
+    let kind: data.PaperCutResolveKind = match sheet.mode { .Resolve => .Resolved, .Dismiss => .Dismissed }
+    let note: str = sheet.note.value.trim().clone()
+    s.last_closed_id = .Some(sheet.id.clone())
+    s.step_after_triage(sheet.id)
+    s.dispatch(sheet.id.clone(), .PaperCut(.Resolve { id: sheet.id, status: kind, note }))
+}

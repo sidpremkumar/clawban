@@ -92,6 +92,7 @@ fn Owner.sidebar_changed(mut o: Owner) -> bool needs { data.BoardRules } {
     if data.BoardRules.page(o.boards.value, o.settings.value, .Boards, o.seen) is .Some(.Boards(it)) {
         let page: data.BoardsPage = it.clone()
         waits.counts_into(mut page)
+        page.open_paper_cuts = o.open_paper_cuts_count()
         now = .Some(with_suggested(.Boards(page), o.boards.value, o.projects, o.settings.value.rex.value.enabled))
     }
     // Notify subscribers whenever the sidebar OR any NeedsYou item changed (board-linked or unlinked).

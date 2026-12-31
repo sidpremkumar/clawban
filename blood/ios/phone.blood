@@ -16,6 +16,8 @@ pub enum In {
     Go { place: Place }, Open { card: base.Id<base.of.Card> }, OpenMission { mission: base.Id<base.of.Mission> }, Back
     /// The open card is right as it is.
     Approve
+    /// To what the open card is about, over its chat.
+    Top
     Send
     /// The Inbox is the Mac's Bridge, and over the captain's chat stand the board's missions.
     Bridge { what: screens.bridge.In }, Tray { what: screens.inbox.In }, Missions { what: screens.missions.In }
@@ -28,7 +30,7 @@ pub enum In {
     Wall { on: bool }, Reader { key: str }
     /// The canvas over everything or not, what is pressed in its place, and a copy of it for another app.
     Over { on: bool }, Canvas { what: kit.WebPress }, Share
-    Sheet { which: Option<Sheet> }, Found { what: kit.ScrollIn }, Search { what: kit.FieldIn }, Pick { board: base.Id<base.of.Board> }
+    Sheet { which: Option<Sheet> }, Yard { what: screens.yard.In }, Found { what: kit.ScrollIn }, Search { what: kit.FieldIn }, Pick { board: base.Id<base.of.Board> }
 }
 
 /// A card under the finger: how large it is, where in it the finger is, and where it would go now.
@@ -83,6 +85,7 @@ pub struct Phone {
     /// The message board is open, and that is the key of whom its box is for.
     pub wall: Option<str> = .None
     pub sheet: Option<Sheet> = .None
+    yard: screens.yard.Yard
     /// What is searched for in the sheet with the boards, and how far a sheet is scrolled.
     search: ui.TextField = ui.TextField {}
     found: kit.Scroll
@@ -148,12 +151,14 @@ pub struct Phone {
 /// `at` is where it is drawn: the id of the root.
 pub fn Phone.new(at: ui.Id) -> Phone {
     let main = main_id(at)
-    let (bridge, crew) = (screens.bridge.Bridge.new(main.child("inbox").child("all"), PAGE_SLOT), screens.missions.Screen.new(captain_id(at).child("missions").child("all"), at.child("asks").child("over")))
+    let (bridge, crew) = (screens.bridge.Bridge.new(main.child("inbox").child("all"), PAGE_SLOT), screens.missions.Screen.new(captain_id(at).child("top").child("missions").child("all"), at.child("asks").child("over")))
     bridge.pages.dress(palette(), 1.0)
-    let p = Phone { at, t: theme(1.0), low: theme(1.0), small: theme(1.0), tray: screens.inbox.Inbox.new(main_id(at).child("wall").child("list").child("all"), tray_id(at), SLOT_BOARD, TRAY_SLOT), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), drawn: screens.page.Holder.new(SLOT_CANVAS), found: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
+    let p = Phone { at, t: theme(1.0), low: theme(1.0), small: theme(1.0), yard: screens.yard.Yard.new(kit.sheet_inside(sheet_id(at)).child("yard").child("all")), tray: screens.inbox.Inbox.new(main_id(at).child("wall").child("list").child("all"), tray_id(at), SLOT_BOARD, TRAY_SLOT), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), drawn: screens.page.Holder.new(SLOT_CANVAS), found: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
     p.drawn.dress(palette(), 1.0)
     p.tray.pages.dress(palette(), 1.0)
     p.tray.is_crew_alone = true
+    p.crew.asks_in_tray = true
+    p.yard.is_framed = true
     p
 }
 
@@ -190,6 +195,8 @@ pub fn Phone.set_room(mut p: Phone, room: Room) -> bool {
         p.bridge.pages.dress(palette(), room.text)
         p.tray.pages.dress(palette(), room.text)
     }
+    // Who begins to write to the captain sees the chat, not what else waits. A field in the tray keeps it open.
+    if room.typing && !p.room.typing && p.field == ui.Id.none() && p.tray_open && p.is_with_captain() { p.in_tray(.Tray, mut ui.Cmds.new<In>()) }
     p.room = room
     p.crew.taken = ui.Insets { left: room.left, top: room.top, right: room.right, bottom: room.bottom }
     true
@@ -256,7 +263,7 @@ fn answers_to(command: data.Command) -> Option<Asked> {
             .Discuss { board, item, .. } => .Some(.Item { board, item: item.clone() })
             .Add { .. } | .Withdraw { .. } | .ReviseDecision { .. } => .None
         }
-        .Board(_) | .Card(_) | .Crew(_) | .Canvas(_) | .Pull(_) | .Linear(_) | .App(_) | .Journal(_) | .Workflow(_) | .Noticed(_) => .None
+        .Board(_) | .Card(_) | .Crew(_) | .Canvas(_) | .Pull(_) | .Linear(_) | .App(_) | .Journal(_) | .Workflow(_) | .Noticed(_) | .PaperCut(_) => .None
     }
 }
 
@@ -357,6 +364,7 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
         p.refills += 1
         p.draft_h = 0.0
     }
+    p.show_yard()
     changed
 }
 
@@ -613,6 +621,7 @@ pub fn Phone.on(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
     p.hears(move input, mut cmds)
     p.heed()
     p.show_tray()
+    p.show_yard()
 }
 
 fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
@@ -640,6 +649,7 @@ fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
         .Open { card } => p.goes_to(.Some(card))
         .Back => p.goes_to(.None)
         .OpenMission { mission } => p.go(.Captain, .None, .None, .Some(mission))
+        .Top => p.talk.to_top()
         .Approve => if p.card is .Some(card) && p.board is .Some(board) {
             let .Some(column) = board.board.columns.find({ c => c.value.role is .Done }) else { p.trouble = "This board has no column for what is done."; return }
             p.wants(.Card(.Move { card, column: column.value.id, before: .None }))
@@ -684,6 +694,7 @@ fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             p.search = ui.TextField {}
             p.found = kit.Scroll.new([GUESS])
         }
+        .Yard { what } => p.in_yard(move what, mut cmds)
         .Found { what } => p.found.on(what, mut cmds, { w => In.Found { what: w } })
         .Search { what } => if move what is .Change { change } { let _ = p.search.apply_change(change) }
         .Pick { board } => {
@@ -768,6 +779,7 @@ pub fn Phone.measured(mut p: Phone, w: ui.Scene<In>) -> bool {
     match p.place {
         .Captain => {
             p.crew.room = main.h
+            p.crew.tabs_end = if p.room.right < RAIL { p.ways_wide() } else { 0.0 }
             let placed = p.measured_talk(w, main)
             if p.tray.measured(w, w.now_ns) { placed = true }
             return p.crew.measured(w, w.now_ns) || placed || talked || widened || sheet

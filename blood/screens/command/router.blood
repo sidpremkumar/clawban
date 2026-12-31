@@ -22,6 +22,8 @@ namespace screens.command
     Workshop
     /// What Clawban knows about a project.
     Memory(base.Id<base.of.Board>)
+    /// Agent-reported paper cuts (optional board filter).
+    PaperCuts(Option<base.Id<base.of.Board>>)
     /// A section of Settings, by its id. "" is where they open.
     Setting(str)
     /// Getting Started, once more.
@@ -219,6 +221,7 @@ priv fn places() -> Vec<Target> {
         Target { title: "Reviews", about: "Pull requests", shortcut: "⌘2", icon: "arrow.triangle.pull", words: "prs", leads: .Place(.Reviews(.None)) }
         Target { title: "My Linear", about: "Assigned issues outside boards", icon: "tray.full", words: "linear assigned issues tickets", leads: .Place(.MyLinear) }
         Target { title: "Workshop", about: "Live apps and World Graph", icon: "play.rectangle", words: "world graph live", leads: .Place(.Workshop) }
+        Target { title: "Paper Cuts", about: "Agent-reported friction and feedback", icon: "flag", words: "papercut papercuts friction bug feedback", leads: .Place(.PaperCuts(.None)) }
         Target { title: "Settings", about: "How Clawban works and looks", icon: "gearshape", words: "preferences", leads: .Place(.Setting("")) }
         Target { title: "Replay Tour", about: "Four beats, one minute", icon: "play.circle", words: "getting started tutorial help", leads: .Place(.Tour) }
     ]
@@ -253,6 +256,7 @@ priv fn Known.targets(k: Known) -> Vec<Target> {
     }
     for board in active_mem {
         out.push(Target { title: "What Clawban knows: ${board.name}", about: "Decisions, preferences and proof", icon: "brain", words: "memory remembers", leads: .Place(.Memory(board.id)), is_second: true })
+        out.push(Target { title: "Paper cuts: ${board.name}", about: "Friction reported on ${board.name}", icon: "flag", words: "papercut papercuts friction bug feedback", leads: .Place(.PaperCuts(.Some(board.id))), is_second: true })
     }
     out
 }
@@ -395,6 +399,12 @@ fn Known.describe_opened(k: Known, place: FlowPlace, target_title: str = "") -> 
         .Memory(board) => {
             let name = k.name_of(board)
             if name != "" { "Opened Memory for $name." } else { "Opened Memory." }
+        }
+        .PaperCuts(board) => {
+            if board is .Some(id) {
+                let name = k.name_of(id)
+                if name != "" { "Opened Paper Cuts for $name." } else { "Opened Paper Cuts." }
+            } else { "Opened Paper Cuts." }
         }
         .Setting(id) => {
             if id == "" { "Opened Settings." }

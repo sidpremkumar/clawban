@@ -724,6 +724,10 @@ test "Home surfaces Missions in Progress with live status, workbench click, and 
     assert rpr.status == "A pull request waits for you" && rpr.needs_user
     let .Some(qpr) = refined.find({ one => one.id == m_queued_pr }) else { assert false; return }
     assert qpr.status == "A pull request is in the merge queue" && !qpr.needs_user && qpr.is_busy
+    // Summary-only fallback for a fixing mission (before MissionsPage has a row for it) stays in sync.
+    let m_fix_summary = samples.id<base.of.Mission>(0xB8)
+    let summary_only = home_mission_from_summary(samples.pier(), "Pier", data.BoardMission { id: m_fix_summary, title: "Fixing summary", phase: .Checks, stages: 2, merged: 2, is_fixing: true })
+    assert summary_only.phase_label == "Fixing" && summary_only.status == "Fixing what the checks found" && summary_only.is_busy && !summary_only.needs_user
     // Mission stage well on Home inspector also renders "In merge queue #2" instead of "PR open".
     a.s.take(.Own(.NeedsYou(data.NeedsYouPage.of([data.ActionItem {
         id: data.ActionId { subject: "continue:queued", generation: "2" }, verb: .Unblock, board_id: .Some(samples.pier()), board_name: "Pier"

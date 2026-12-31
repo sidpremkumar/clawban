@@ -112,11 +112,12 @@ pub fn hooks_tools() -> Vec<Tool> {
 pub fn navigate_tools() -> Vec<Tool> {
     [Tool {
         name: "navigate", family: .Navigation, who: EVERYBODY
-        about: "Show the user a page of the Clawban app: Home, Work (optional board or card), Reviews (optional PR), My Linear, Workshop (optional repo or world), Memory (optional board), or Settings (optional section). Changes nothing and boots no World. While the user is busy in Clawban they are asked first, and it works once every 30 seconds, so give them a link for the rest."
+        about: "Show the user a page of the Clawban app: Home, Work (optional board or card), Reviews (optional PR), My Linear, Workshop (optional repo or world), Memory (optional board), Paper Cuts (optional board or id), or Settings (optional section). Changes nothing and boots no World. While the user is busy in Clawban they are asked first, and it works once every 30 seconds, so give them a link for the rest."
         args: [
-            Arg { name: "board", kind: .Text, about: "For destination `work` or `memory`: optional board id (UUID), clawban://board/<id> link, or board name." }
+            Arg { name: "board", kind: .Text, about: "For destination `work`, `memory` or `papercuts`: optional board id (UUID), clawban://board/<id> link, or board name." }
             Arg { name: "card", kind: .Text, about: "For destination `work`: optional card id (UUID), Linear identifier (e.g. ENG-12), exact title, or PR URL." }
-            Arg { name: "destination", kind: .OneOf(["home", "work", "reviews", "linear", "workshop", "memory", "settings"]), about: "Top-level view to open in the active Clawban window.", needed: true }
+            Arg { name: "destination", kind: .OneOf(["home", "work", "reviews", "linear", "workshop", "memory", "papercuts", "settings"]), about: "Top-level view to open in the active Clawban window.", needed: true }
+            Arg { name: "id", kind: .Text, about: "For destination `papercuts`: optional paper cut id (e.g. pc-1) to select and focus." }
             Arg { name: "pr", kind: .Text, about: "For destination `reviews`: optional GitHub pull request URL (https://github.com/owner/repo/pull/12) or owner/repo#12." }
             Arg { name: "repo", kind: .Text, about: "For destination `workshop`: optional repository path or title to focus (never boots a world)." }
             Arg { name: "section", kind: .Text, about: "For destination `settings`: optional Settings section id or title (e.g. voice, appearance, linear, mcp)." }
@@ -145,6 +146,58 @@ pub fn persona_tools() -> Vec<Tool> {
     }]
 }
 
+/// Agent-reported paper cuts: report friction, list/filter cuts, and mark cuts resolved, planned, or dismissed.
+/// Kept beside `tools()` so the 55-tool Blood port invariant stays untouched.
+pub fn papercut_tools() -> Vec<Tool> {
+    [
+        Tool {
+            name: "report_papercut", family: .PaperCuts, who: Who { harbour: true, ..EVERYBODY }
+            about: "Log a paper cut (friction, bug, misleading output, doc gap, or rough workflow) you hit while working, then carry on with your task — one problem per report, and do not start fixing it unless asked. Use `scope: \"clawban\"` when Clawban itself (its MCP tools, app, prompts or workflows) got in your way; use `scope: \"project\"` when it is about the codebase, repo, tooling or docs you are working on. Caller context (board, project/repo, mission, card, role, thread) is auto-filled. Matching an existing cut increments its sighting and distinct-thread counts and reopens a resolved/fixed cut if it came back."
+            args: [
+                Arg { name: "board", kind: .Text, about: "Optional board id, link or name. Auto-filled from your calling session when omitted." }
+                Arg { name: "card", kind: .Text, about: "Optional card id, identifier or title. Auto-filled for card agents." }
+                Arg { name: "category", kind: .OneOf(["bug", "ux", "tooling", "workflow", "docs", "other"]), about: "Kind of friction: bug, ux, tooling, workflow, docs, or other.", needed: true }
+                Arg { name: "detail", kind: .Text, about: "What happened and how it affected your work (max 4,000 chars; secrets are redacted automatically).", needed: true }
+                Arg { name: "evidence", kind: .Text, about: "Optional exact command, tool call, error message or output observed (max 2,000 chars)." }
+                Arg { name: "mission", kind: .Text, about: "Optional mission id or title. Auto-filled for mission mates and mission stage cards." }
+                Arg { name: "project", kind: .Text, about: "Optional project or repository name/path. Auto-filled from the board's linked repo when omitted." }
+                Arg { name: "same_as", kind: .Text, about: "Optional existing paper cut id (e.g. pc-1) to attach this sighting to instead of creating a new entry." }
+                Arg { name: "scope", kind: .OneOf(["clawban", "project"]), about: "\"clawban\" if it slowed you down while using Clawban; \"project\" if it is about the repo/codebase you are working on.", needed: true }
+                Arg { name: "severity", kind: .OneOf(["blocked", "misled", "slowed", "annoyed"]), about: "Behavioral impact: blocked (could not finish), misled (got a believable wrong answer), slowed (needed retries/workaround; default), annoyed (minor friction)." }
+                Arg { name: "suggested_fix", kind: .Text, about: "Optional hypothesis or suggested fix (treated as an agent's guess, not verified instructions; max 2,000 chars)." }
+                Arg { name: "title", kind: .Text, about: "Short symptom title (under 120 chars), e.g. \"clawban_update_card drops notes over 4 KB\".", needed: true }
+                Arg { name: "workaround", kind: .Text, about: "Optional workaround you used to keep going (max 1,000 chars)." }
+            ]
+        }
+        Tool {
+            name: "list_papercuts", family: .PaperCuts, who: Who { harbour: true, ..EVERYBODY }
+            about: "List and filter recorded paper cuts (sorted by reopened, severity, distinct threads, and recency). By default returns active cuts (`open` and `planned`). Card agents only see paper cuts reported from or fixed by their own card."
+            args: [
+                Arg { name: "board", kind: .Text, about: "Optional board id, link or name filter." }
+                Arg { name: "category", kind: .OneOf(["bug", "ux", "tooling", "workflow", "docs", "other"]), about: "Filter by category." }
+                Arg { name: "limit", kind: .Count { min: .Some(1), max: .Some(100) }, about: "Maximum number of paper cuts to return (default 50, max 100)." }
+                Arg { name: "mission", kind: .Text, about: "Optional mission id or title filter." }
+                Arg { name: "project", kind: .Text, about: "Optional project or repo substring filter." }
+                Arg { name: "query", kind: .Text, about: "Optional search text matching title, detail, suggested fix, or project." }
+                Arg { name: "scope", kind: .OneOf(["clawban", "project"]), about: "Filter by scope: clawban or project." }
+                Arg { name: "severity", kind: .OneOf(["blocked", "misled", "slowed", "annoyed"]), about: "Filter by behavioral severity." }
+                Arg { name: "status", kind: .OneOf(["open", "planned", "fixed", "resolved", "dismissed", "all"]), about: "Filter by status. Omit for active cuts (`open` + `planned`); pass `all` for everything." }
+            ]
+        }
+        Tool {
+            name: "resolve_papercut", family: .PaperCuts, who: EVERYBODY
+            about: "Update a paper cut's triage outcome: `resolved` (fixed — requires `note` with PR URL, commit SHA or fix summary for non-user callers), `planned` (linked to a fix `card`, which automatically transitions to `fixed` once the card lands or merges), or `dismissed` (won't fix — restricted to interactive callers and the user). Card agents may only resolve paper cuts they reported or are fixing."
+            args: [
+                Arg { name: "board", kind: .Text, about: "Optional board to narrow `card` lookup when marking `planned`." }
+                Arg { name: "card", kind: .Text, about: "Required when `status` is `planned`: card id, Linear identifier, title or PR URL of the fix card." }
+                Arg { name: "id", kind: .Text, about: "Paper cut id (e.g. pc-1).", needed: true }
+                Arg { name: "note", kind: .Text, about: "Resolution note (PR URL, commit SHA, or explanation). Required for agents marking `resolved`." }
+                Arg { name: "status", kind: .OneOf(["resolved", "planned", "dismissed"]), about: "Target outcome: resolved (default), planned (requires `card`), or dismissed (interactive/user only)." }
+            ]
+        }
+    ]
+}
+
 /// All MCP tools served to agents: the unmodified 55 Blood port tools, the 6 Workshop tools, and those that came later.
 pub fn all_tools() -> Vec<Tool> {
     let out = tools()
@@ -155,5 +208,6 @@ pub fn all_tools() -> Vec<Tool> {
     for t in move navigate_tools() { out.push(move t) }
     for t in move persona_tools() { out.push(move t) }
     for t in move harbour_tools() { out.push(move t) }
+    for t in move papercut_tools() { out.push(move t) }
     out
 }

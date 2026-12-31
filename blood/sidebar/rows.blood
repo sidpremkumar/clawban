@@ -15,6 +15,8 @@ namespace sidebar
     MyLinear
     /// Live app workbench with Option X-Ray and checks.
     Workshop
+    /// Agent-reported paper cuts across projects and Clawban itself.
+    PaperCuts
     /// The boards in no section. The user knows a board as a project, also two of one repo.
     Boards
     Add
@@ -48,7 +50,7 @@ priv fn is_loose(page: data.BoardsPage, b: data.BoardRow) -> bool { !b.completed
 
 /// The rows that scroll: the top places, and the open boards in their groups.
 fn upper(page: data.BoardsPage, reviews_enabled: bool = true) -> Vec<Row> {
-    let out: Vec<Row> = if reviews_enabled { [.Home, .Pulls, .MyLinear, .Workshop, .Boards] } else { [.Home, .MyLinear, .Workshop, .Boards] }
+    let out: Vec<Row> = if reviews_enabled { [.Home, .Pulls, .MyLinear, .Workshop, .PaperCuts, .Boards] } else { [.Home, .MyLinear, .Workshop, .PaperCuts, .Boards] }
     boards(page, .None, mut out, { b => is_loose(page, b) && !b.linear })
     out.push(.Add)
     let before = out.len()
@@ -91,6 +93,7 @@ fn Row.key(r: Row, page: data.BoardsPage) -> str {
         .Pulls => "pulls"
         .MyLinear => "my-linear"
         .Workshop => "workshop"
+        .PaperCuts => "papercuts"
         .Add => "add"
         .Boards => "boards"
         .Linear => "linear"
@@ -123,9 +126,9 @@ fn board_words(b: data.BoardRow, now: base.Moment) -> str {
 
 /// What a screen reader says of a nested mission row.
 fn mission_words(m: data.BoardMission) -> str {
-    let says = "Mission ${m.title}, ${m.phase.label()}"
+    let says = "Mission ${m.title}, ${m.phase_label()}"
     if m.stages > 0 { says.push(", ${m.merged} of ${m.stages} stages merged") }
     else if m.cards > 0 { says.push(", ${m.done} of ${m.cards} cards done") }
-    if m.needs_user { says.push(", waiting for you") } else if m.working { says.push(", working") }
+    if m.needs_user { says.push(", waiting for you") } else if m.working || m.is_fixing { says.push(", working") }
     says
 }

@@ -125,6 +125,8 @@ pub struct Owner {
     usage: data.UsageSnapshot = data.UsageSnapshot {}
     /// What the threads used, as it is saved: `spent.blood`.
     spent: data.SpentBook = data.SpentBook {}
+    /// Agent-reported paper cuts, as saved in `clawban.bdb`: `papercuts.blood`.
+    papercuts: data.PaperCutBook = data.PaperCutBook {}
     /// The app's window is in sight, whatever it shows. In memory only.
     is_seen: bool = false
     /// In-memory Workshop supervision and world state (never saved to `clawban.bdb`).
@@ -289,6 +291,7 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .Set { .. } | .Persona(_) | .Recheck { .. } | .T3 { .. } | .Look { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .SummarizePull { .. } | .FetchIcon { .. } => .Some(A_HAND)
         }
         .Journal(what) => match what { .MarkSeen { .. } => .Some(A_HAND) }
+        .PaperCut(_) => .Some(A_HAND)
         .Workflow(_) => .Some("Only your own press resolves a decision gate.")
         .Noticed(_) => .Some(A_HAND)
     }
@@ -369,6 +372,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
     // These are in a file of their own, whatever becomes of the boards.
     let chosen: Map<u64, Result<data.Answer, data.Refused>> = o.choose(asks, at)
     o.marks_seen(asks, mut chosen)
+    o.handle_papercuts(asks, at, mut chosen)
     loop {
         let next: json.Kept<data.Workspace> = o.boards.clone()
         let (answers, after): (Vec<Result<data.Answer, data.Refused>>, Vec<Errand>) = ([], [])
@@ -626,6 +630,10 @@ fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.W
         }
     }
     let topics: Vec<data.Topic> = changed(o.boards.value, next.value)
+    if o.sync_papercuts_with_boards(o.boards.value, next.value, at) {
+        if !topics.contains(.PaperCuts) { topics.push(.PaperCuts) }
+        if !topics.contains(.Boards) { topics.push(.Boards) }
+    }
     o.names_theirs(.Ok(res.theirs.clone()), at)
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
@@ -932,7 +940,7 @@ priv fn new_ids(count: u64) -> Vec<std.Uuid> needs { std.sys.Random } fails { da
 pub fn is_outside(command: data.Command) -> bool {
     match command {
         .Agent(what) => !(what is .ResetLoop { .. })
-        .App(_) | .Journal(_) => true
+        .App(_) | .Journal(_) | .PaperCut(_) => true
         .Crew(what) => what is .Start { .. } || what is .Replace { .. } || what is .Review { .. } || what is .Settle { .. } || what is .Tell { .. } || what is .NotifyUser { .. } || what is .Deckhand { .. }
         .Pull(what) => what is .Act { .. }
         .Linear(what) => !(what is .DiveInIssue { .. } | .Refresh)
@@ -1047,6 +1055,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Bridge => return .Bridge(o.needs_you().rows())
         .NeedsYou => return .Own(.NeedsYou(o.needs_you()))
         .Journal => return .Own(.Journal(o.journal_page()))
+        .PaperCuts => return .Own(.PaperCuts(o.papercuts_page()))
         .Memory(board) => return .Own(.Memory(o.memory_page(board)))
         .MyLinear => return .Own(.MyLinear(o.my_linear_page()))
         .Pushes { board } => return .Pushes(o.pushing(board))
@@ -1077,6 +1086,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         if page is .Boards(it) {
             let own: data.BoardsPage = it.clone()
             o.needs_you().counts_into(mut own)
+            own.open_paper_cuts = o.open_paper_cuts_count()
             page = .Boards(own)
         }
         if page is .Board(it) {
