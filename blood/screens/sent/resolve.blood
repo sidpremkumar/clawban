@@ -104,6 +104,7 @@ pub fn title_of(what: data.Waits) -> str {
         .Question { question, .. } => question.question.clone()
         .Seat { title, .. } => title.clone()
         .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
+        .Linear { notification, .. } => if !notification.issue_identifier.is_empty() { "${notification.issue_identifier} ${notification.issue_title}" } else { notification.issue_title.clone() }
     }
 }
 
@@ -127,6 +128,7 @@ pub fn sort_of(what: data.Waits) -> str {
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
         .Review { .. } => "Pull request to review"
         .Gate { .. } => "Decision gate"
+        .Linear { notification, .. } => notification.subtitle()
     }
 }
 
@@ -139,5 +141,6 @@ pub fn place_of(what: data.Waits, board: base.Id<base.of.Board>) -> Place {
         .Seat { seat, .. } => .Seat { board, seat }
         .Review { url, .. } => .Pull { url: url.clone() }
         .Gate { gate, .. } => .Gate { board: gate.board }
+        .Linear { notification, card, .. } => if card is .Some(cid) { .Card(cid) } else { .Page { url: notification.issue_url.clone() } }
     }
 }

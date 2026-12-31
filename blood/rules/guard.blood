@@ -12,7 +12,7 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
         }
     }
     match command {
-        .Board(.Together(_)) | .Workflow(_) => fail no(ONLY_THE_USER)
+        .Board(.Together(_)) | .Workflow(_) | .Linear(_) => fail no(ONLY_THE_USER)
         .Board(.Edit { edits, .. } | .Create { edits, .. } | .CreateForProject { edits, .. } | .DueToday { edits, .. }) => if edits.any({ edit => edit is .Review(_) }) { fail no(ONLY_THE_USER) }
         _ => {}
     }

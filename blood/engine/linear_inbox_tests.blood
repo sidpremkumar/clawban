@@ -1,0 +1,114 @@
+/// Linear V1 engine polling, tombstone protection against stale polls, unboarded assigned-issue
+/// deduplication, disconnected zero-error degradation, and Linear mutation command execution.
+namespace engine
+
+priv fn lin_id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x9100, lo: n } } }
+
+priv fn sample_notif(id: str, kind: str = "issueCommentMention", issue_id: str = "iss-1", key: str = "CLW-1") -> data.LinearNotification {
+    data.LinearNotification {
+        id: id.clone(), kind: kind.clone(), created_at: AT, actor: "Maya"
+        comment_id: .Some("c-1"), comment_body: "@you take a look"
+        issue_id: issue_id.clone(), issue_identifier: key.clone(), issue_title: "Issue $key"
+        issue_url: "https://linear.app/acme/issue/$key", team_id: "t-1", team_key: "CLW", team_name: "Clawban"
+    }
+}
+
+priv fn sample_assigned(issue_id: str, key: str, state_type: str = "started") -> data.AssignedLinearIssue {
+    data.AssignedLinearIssue {
+        issue: data.Issue {
+            link: data.IssueLink { issue_id: base.TextId { text: issue_id.clone() }, identifier: key.clone(), url: "https://linear.app/acme/issue/$key" }
+            state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-1" }, title: "Assigned $key", priority: 2
+        }
+        state_name: if state_type == "started" { "In Progress" } else { "Todo" }, state_type: state_type.clone()
+        team_key: "CLW", team_name: "Clawban"
+    }
+}
+
+test "heard_linear_inbox populates NeedsYou and MyLinear, resists stale polls after local triage, and deduplicates boarded issues" {
+    provide { Lists } { provide { rules.Rules } {
+        let o: Owner = opened("one")?
+        // Mark Linear as connected via ready secret flag so MyLinear reports connected: true.
+        o.ready.insert(data.LINEAR_KEY.clone(), true)
+
+        // Link card on board HOME to iss-boarded so MyLinear marks it as on_board and excludes it from unboarded_count.
+        let card = data.Card {
+            id: lin_id<base.of.Card>(900), board_id: HOME, column_id: o.boards.value.cards[0].value.column_id
+            title: "Already on board", sort_order: json.Order { value: 1.0 }, created_at: AT, updated_at: AT
+            linear: .Some(json.keep(data.IssueLink { issue_id: base.TextId { text: "iss-boarded" }, identifier: "CLW-10", url: "https://linear.app/acme/issue/CLW-10" }))
+        }
+        let next: json.Kept<data.Workspace> = o.boards.clone()
+        next.value.cards.push(json.keep(card.clone()))
+        assert o.commit(next, AT).is_none()
+
+        let n1 = sample_notif("n-1", "issueCommentMention", "iss-1", "CLW-1")
+        let n2 = sample_notif("n-2", "issueAssignedToYou", "iss-2", "CLW-2")
+        let a1 = sample_assigned("iss-boarded", "CLW-10", "started")
+        let a2 = sample_assigned("iss-unboarded", "CLW-11", "unstarted")
+        let before: u64 = o.last()
+        o.heard_linear_inbox(LinearInboxSnapshot { connected: true, notifications: .Some([n1.clone(), n2.clone()]), assigned: .Some([a1.clone(), a2.clone()]), started_at: AT }, AT)
+
+        let events = o.news("one", before).events
+        assert events.contains(.Changed(.MyLinear)) && events.contains(.Changed(.Boards))
+        assert o.needs_you().total == 2 && o.needs_you().linear_notifications == 2 && o.needs_you().unlinked_reviews == 0
+
+        let .Own(.MyLinear(page)) = o.read(.MyLinear)? else { assert false; return }
+        assert page.connected && page.issues.len() == 2 && page.unboarded_count == 1
+        let boarded = page.issues.find({ i => i.issue.link.issue_id.text == "iss-boarded" })
+        let unboarded = page.issues.find({ i => i.issue.link.issue_id.text == "iss-unboarded" })
+        assert boarded is .Some(b) && b.on_card == .Some(card.id) && b.on_board == .Some(HOME)
+        assert unboarded is .Some(u) && u.on_card.is_none() && u.suggested_board == .Some(HOME)
+
+        // Marking n-1 read locally removes it immediately and creates a tombstone that blocks stale polls.
+        let acted_at: base.Moment = AT.plus(base.Span { ms: 5_000 })
+        o.linear_acted(.MarkNotificationRead { id: "n-1" }, acted_at)
+        assert o.needs_you().total == 1 && o.needs_you().items[0].subject_id == "n-2"
+
+        // Stale poll started BEFORE acted_at cannot resurrect n-1.
+        o.heard_linear_inbox(LinearInboxSnapshot { connected: true, notifications: .Some([n1.clone(), n2.clone()]), assigned: .Some([a1.clone(), a2.clone()]), started_at: AT.plus(base.Span { ms: 1_000 }) }, AT.plus(base.Span { ms: 6_000 }))
+        assert o.needs_you().total == 1 && o.needs_you().items[0].subject_id == "n-2"
+
+        // Snoozing n-2 drops the last notification.
+        o.linear_acted(.SnoozeNotification { id: "n-2", until: AT.plus(base.Span.hours(2)) }, AT.plus(base.Span { ms: 7_000 }))
+        assert o.needs_you().total == 0 && o.needs_you().linear_notifications == 0
+    } }
+}
+
+test "disconnected Linear degrades cleanly with zero errors and connects once API key is present" {
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {
+        linear_notifications: [sample_notif("n-live", "issueMention", "iss-7", "CLW-7")]
+        assigned_issues: [sample_assigned("iss-7", "CLW-7", "started")]
+    })
+    defer Shared.release_mutex<outside.Known>(move known)
+
+    provide { Lists, outside.FakeLinear(known), std.sys.Clock.Test } { provide { rules.Rules } {
+        let o: Owner = opened("one")?
+        // Disconnected: no secret & no OAuth -> is_linear_connected is false, zero errors, MyLinear says connected: false.
+        assert !o.is_linear_connected()
+        let .Own(.MyLinear(p0)) = o.read(.MyLinear)? else { assert false; return }
+        assert !p0.connected && p0.issues.is_empty() && p0.trouble.is_none()
+
+        // Connect Linear via API key -> is_linear_connected becomes true and poll hydrates NeedsYou + MyLinear.
+        o.ready.insert(data.LINEAR_KEY.clone(), true)
+        assert o.is_linear_connected()
+        let notifs = outside.Linear.notifications()?
+        let assigned = outside.Linear.assigned_issues()?
+        o.heard_linear_inbox(LinearInboxSnapshot { connected: true, notifications: .Some(notifs), assigned: .Some(assigned), started_at: AT }, AT)
+        let .Own(.MyLinear(p1)) = o.read(.MyLinear)? else { assert false; return }
+        assert p1.connected && p1.unboarded_count == 1 && o.needs_you().linear_notifications == 1
+    } }
+}
+
+test "carry_out executes Linear reply, mark-read, snooze, and archive mutations against outside.Linear" {
+    let errands: Vec<Errand> = [
+        Errand { command: .Linear(.ReplyComment { issue_id: "iss-1", body: "Shipped!", parent_id: .Some("c-1"), mark_read: .Some("n-1") }), by_user: true }
+        Errand { command: .Linear(.SnoozeNotification { id: "n-2", until: AT.plus(base.Span.hours(2)) }), by_user: true }
+        Errand { command: .Linear(.ArchiveNotification { id: "n-3" }), by_user: true }
+    ]
+    let seen: Seen = does(errands, false, outside.Known {})?
+    assert seen.failed.is_empty()
+    assert seen.asked.any({ a => a.starts_with("linear.comment iss-1 c-1") })
+    assert seen.asked.any({ a => a.starts_with("linear.update_notification n-1") })
+    assert seen.asked.any({ a => a.starts_with("linear.update_notification n-2") })
+    assert seen.asked.any({ a => a == "linear.archive_notification n-3" })
+    assert seen.asked.any({ a => a.starts_with("chairs.linear_acted") })
+}

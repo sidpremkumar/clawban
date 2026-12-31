@@ -3,9 +3,13 @@
 namespace engine
 
 /// All that waits on the user. The Bridge, the sidebar, the Dock and the menu bar show no other number than one of this page.
+fn Owner.seen_now(o: Owner) -> data.Seen {
+    data.Seen { linear_notifications: o.linear_notifications.clone(), ..o.seen.clone() }
+}
+
 fn Owner.needs_you(o: Owner) -> data.NeedsYouPage needs { Rules } {
     if o.waits_at == .Some(o.revision) { return o.waits.clone() }
-    data.BoardRules.needs_you(o.boards.value, o.seen, o.paused_now(), o.asked_pulls())
+    data.BoardRules.needs_you(o.boards.value, o.seen_now(), o.paused_now(), o.asked_pulls())
 }
 
 priv fn Owner.paused_now(o: Owner) -> Vec<data.BridgeRow> needs { Rules } {
@@ -115,7 +119,7 @@ fn Owner.tell_waits(mut o: Owner) needs { Rules } {
         if o.sidebar_changed() { o.tell([.Boards]) }
     } else if is_other || o.waits_at.is_none() {
         // The page is made already, by a setting that also decides which missions go on by themselves. Only its numbers are others.
-        let was: data.NeedsYouPage = std.mem.replace(mut o.waits, data.BoardRules.needs_you(o.boards.value, o.seen, o.paused, o.asked_pulls()))
+        let was: data.NeedsYouPage = std.mem.replace(mut o.waits, data.BoardRules.needs_you(o.boards.value, o.seen_now(), o.paused, o.asked_pulls()))
         if o.sidebar is .Some(.Boards(it)) {
             let page: data.BoardsPage = it.clone()
             o.waits.counts_into(mut page)

@@ -8,6 +8,8 @@ pub struct Known {
     pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
     pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub at_work: Vec<AtWork> = [], pub links: Vec<(str, str, str)> = [], pub chats: Vec<data.ChatPage> = []
     pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
+    pub linear_notifications: Vec<data.LinearNotification> = []
+    pub assigned_issues: Vec<data.AssignedLinearIssue> = []
     /// Signed raw download URLs returned by `FakeGitHub.raw_url`, keyed by original URL.
     pub raw_urls: Map<str, str> = Map.new()
     /// Why a search for pull requests finds only some.
@@ -126,6 +128,24 @@ pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { Failed } {
         let _ = told(state, "linear.new_project $name in ${std.text.join(teams, " ")}: ${text ?? "-"}")?
         data.Named { id: "p-new", name: name.clone() }
+    }
+    fn notifications() -> Vec<data.LinearNotification> fails { Failed } {
+        told(state, "linear.notifications")?.linear_notifications
+    }
+    fn assigned_issues() -> Vec<data.AssignedLinearIssue> fails { Failed } {
+        told(state, "linear.assigned_issues")?.assigned_issues
+    }
+    fn comment(issue_id: str, body: str, parent_id: Option<str>) -> str fails { Failed } {
+        let _ = told(state, "linear.comment $issue_id ${parent_id ?? "-"} $body")?
+        "c-new"
+    }
+    fn update_notification(id: str, read_at: Option<base.Moment>, snoozed_until_at: Option<base.Moment>) fails { Failed } {
+        let r: str = if read_at is .Some(at) { at.text() } else { "-" }
+        let s: str = if snoozed_until_at is .Some(at) { at.text() } else { "-" }
+        let _ = told(state, "linear.update_notification $id read=$r snooze=$s")?
+    }
+    fn archive_notification(id: str) fails { Failed } {
+        let _ = told(state, "linear.archive_notification $id")?
     }
 }
 
@@ -270,4 +290,30 @@ test "what stirs in Rex comes in time, one after the other, and not before" {
         for want in [first, Stirs {}, then, Stirs {}] { assert RexStirs.next(1_000)? == want }
         assert base.Moment.at(std.sys.Clock.wall()).ms == 2_500
     } }
+}
+
+test "FakeLinear serves notifications, assigned issues, and comment/triage mutations with failure injection" {
+    let notif = data.LinearNotification { id: "n-1", kind: "issueMention", created_at: base.Moment { ms: 1_000 }, issue_id: "i-1", issue_identifier: "CLW-1", issue_title: "Fix" }
+    let assigned = data.AssignedLinearIssue {
+        issue: data.Issue {
+            link: data.IssueLink { issue_id: base.TextId { text: "i-2" }, identifier: "CLW-2", url: "https://linear.app/acme/issue/CLW-2" }
+            state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-1" }, title: "Ship"
+        }
+        state_type: "started"
+    }
+    let busy: Failed = Failed { fault: .Busy { until: .None }, why: "Rate limited." }
+    let state: Shared<std.sync.Mutex<Known>> = Shared.new_mutex<Known>(Known {
+        linear_notifications: [notif.clone()], assigned_issues: [assigned.clone()]
+        fails: [("linear.archive_notification", busy)]
+    })
+    defer Shared.release_mutex<Known>(move state)
+    provide { FakeLinear(state) } {
+        assert Linear.notifications()? == [notif]
+        assert Linear.assigned_issues()? == [assigned]
+        assert Linear.comment("i-1", "Looks good", .Some("c-1"))? == "c-new"
+        Linear.update_notification("n-1", .Some(base.Moment { ms: 1_000 }), .None)?
+        assert (try Linear.archive_notification("n-1")).is_err()
+    }
+    let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+    assert asked.len() == 5 && asked[2].contains("linear.comment i-1 c-1") && asked[4] == "linear.archive_notification n-1"
 }

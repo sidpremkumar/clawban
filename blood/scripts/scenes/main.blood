@@ -6,10 +6,10 @@ pub const WIDTH: f32 = 1400.0
 pub const HEIGHT: f32 = 900.0
 
 @derive(Copy, Eq, Show)
-pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, NewBoard, Worktrees, Missions, Canvases, Home, Work, Reviews, Command, Memory, Busy, Harbour }
+pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, NewBoard, Worktrees, Missions, Canvases, Home, MyLinear, Work, Reviews, Command, Memory, Busy, Harbour }
 
 /// The word that picks each scene, and what it shows.
-priv const SCENES: [(Scene, str, str); 19] = [
+priv const SCENES: [(Scene, str, str); 20] = [
     (.Board, "board", "Columns of cards, each scrolling by itself"),
     (.Chat, "chat", "The captain's chat, at its end"),
     (.Spinner, "spinner", "The same chat with a turn running"),
@@ -23,6 +23,7 @@ priv const SCENES: [(Scene, str, str); 19] = [
     (.Missions, "missions", "A plan to approve, a build that waits and a proposal, as they stand over the chat"),
     (.Canvases, "canvases", "A board's canvases as a list and one of them open, with their menus and sheets"),
     (.Home, "home", "Needs-You triage workspace; the Home menu has its other states"),
+    (.MyLinear, "my-linear", "My Linear (Assigned) sidebar view with unboarded issues and 1-click Dive in"),
     (.Work, "work", "Work, with the plan of a mission that waits for its approval"),
     (.Reviews, "reviews", "Reviews, with a pull request open and the chat beside it"),
     (.Command, "command", "The Command Bar with a message to confirm, and as it rests"),
@@ -67,6 +68,7 @@ pub enum Msg {
     Canvases { what: screens.canvases.In }
     Home { what: screens.home.In }
     HomeIs { state: HomeState }
+    Linear { what: screens.linear.In }
     Page { slot: u32, it: kit.WebEvent }
     /// What the Mac is set to.
     System { bars: kit.Bars, less_motion: bool }
@@ -104,10 +106,11 @@ pub struct Scenes {
     missions: MissionsScene
     canvases: CanvasesScene
     home: HomeScene
+    linear: LinearScene
 }
 
 pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
-    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), canvases: CanvasesScene.new(), home: HomeScene.new(.Triage), picks }
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), canvases: CanvasesScene.new(), home: HomeScene.new(.Triage), linear: LinearScene.new(), picks }
     s.show(scene)
     s
 }
@@ -224,6 +227,7 @@ impl shell.App<Win, Msg> for Scenes {
                 .Some(.Missions) => s.missions.draw(s.theme, mut v)
                 .Some(.Canvases) => draw_canvases(s.theme, s.canvases, mut v)
                 .Some(.Home) => s.home.draw(s.theme, mut v)
+                .Some(.MyLinear) => s.linear.draw(s.theme, mut v)
                 .Some(.Work) => draw_work(s.theme, mut v)
                 .Some(.Reviews) => draw_reviews(s.theme, mut v)
                 .Some(.Command) => draw_command(s.theme, mut v)
@@ -312,6 +316,7 @@ impl shell.App<Win, Msg> for Scenes {
             .Missions { what } => s.missions.on(what.clone(), mut cmds)
             .Home { what } => s.home.on(what.clone(), mut cmds)
             .HomeIs { state } => s.home = HomeScene.new(state)
+            .Linear { what } => s.linear.on(what.clone(), mut cmds)
             .Canvases { what } => {
                 let mine = ui.Cmds.new<screens.canvases.In>()
                 s.canvases.s.on(what.clone(), mut mine)
@@ -376,6 +381,10 @@ impl shell.App<Win, Msg> for Scenes {
         if s.scene is .Some(.Missions) && s.missions.s.measured(scene, now_ns) { again = true }
         if s.scene is .Some(.Canvases) && s.canvases.s.measured(scene, now_ns) { again = true }
         if s.scene is .Some(.Home) && s.home.s.measured(scene) { again = true }
+        if s.scene is .Some(.MyLinear) {
+            if s.linear.side.measured(scene, now_ns) { again = true }
+            if s.linear.s.measured(scene) { again = true }
+        }
         s.heed() || again
     }
 
@@ -388,6 +397,8 @@ impl shell.App<Win, Msg> for Scenes {
         s.both.panel.room = size.w - s.sidebar.s.wide()
         s.bridge.s.sized(size.w)
         s.home.s.width = size.w
+        s.home.s.prepare(s.theme, measure)
+        s.linear.s.width = size.w - s.linear.side.wide()
         s.bridge.s.pages.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
         if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
     }

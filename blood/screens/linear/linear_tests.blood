@@ -1,0 +1,123 @@
+/// My Linear (Assigned) sidebar view tests: disconnected empty state, unboarded filtering + boarded toggle,
+/// State vs Priority grouping, search filtering, inline comment reply, and 1-click Dive in + jump to card.
+namespace screens.linear
+
+priv const NOW: base.Moment = base.Moment { ms: 1_767_139_200_000 }
+
+priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x5100, lo: 0x9000_0000_0000_0000 + n } } }
+
+priv struct Seat { s: Screen, cmds: ui.Cmds<In> }
+
+impl ui.App<In> for Seat {
+    fn draw(a: Self, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "linear", a.s, kit.Theme.new(.Dark)) } }
+    fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
+}
+
+priv fn Seat.says(mut a: Seat) -> str {
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 1200.0), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+}
+
+priv fn Seat.does(mut a: Seat, move what: In) -> Vec<Out> {
+    a.s.on(move what, mut a.cmds)
+    std.mem.replace(mut a.s.outs, [])
+}
+
+priv fn boards_page() -> data.BoardsPage {
+    data.BoardsPage {
+        boards: [
+            data.BoardRow { id: id(1), name: "Clawban", symbol: "sailboat", linear: true }
+            data.BoardRow { id: id(2), name: "Misc", symbol: "tray", linear: false }
+        ]
+    }
+}
+
+priv fn issue_row(iid: str, key: str, title: str, state_type: str, state_name: str, priority: u8, on_card: Option<base.Id<base.of.Card>> = .None) -> data.AssignedLinearIssue {
+    data.AssignedLinearIssue {
+        issue: data.Issue {
+            link: data.IssueLink { issue_id: base.TextId { text: iid.clone() }, identifier: key.clone(), url: "https://linear.app/acme/issue/$key" }
+            state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-1" }
+            title: title.clone(), description: "Details for $key", priority, labels: ["v1"]
+            comments: [data.IssueComment { by: .Some("Maya"), text: "Ready to dive in.", at: .Some(NOW.minus(base.Span.minutes(15))) }]
+        }
+        state_name: state_name.clone(), state_type: state_type.clone()
+        team_name: "Clawban", team_key: "CLW", project_name: "Inbox"
+        on_card, on_board: if on_card.is_some() { .Some(id(1)) } else { .None }, on_board_name: if on_card.is_some() { "Clawban" } else { "" }
+        suggested_board: .Some(id(1)), suggested_board_name: "Clawban"
+    }
+}
+
+priv fn seat_with(page: data.MyLinearPage) -> Seat {
+    let a = Seat { s: Screen.new(ui.key("window").child("linear")), cmds: ui.Cmds.new<In>() }
+    a.s.look(NOW)
+    a.s.take(.Boards(boards_page()))
+    a.s.take(.Own(.MyLinear(page.clone())))
+    a
+}
+
+test "disconnected Linear shows clean connect prompt with zero errors and emits ConnectLinear" {
+    let a = seat_with(data.MyLinearPage { connected: false })
+    let words = a.says()
+    assert words.contains("Connect Linear to see your assigned issues") && words.contains("Connect Linear in Settings")
+    assert a.does(.ConnectLinear) == [.ConnectLinear]
+}
+
+test "My Linear shows unboarded issues by default, supports Show on boards toggle, grouping, search, inline reply, and Dive in" {
+    let i1 = issue_row("iss-1", "CLW-11", "Fix retry backoff", "started", "In Progress", 3)
+    let i2 = issue_row("iss-2", "CLW-12", "Urgent crash on boot", "unstarted", "Todo", 1)
+    let i3 = issue_row("iss-3", "CLW-13", "Already tracked card", "started", "In Progress", 2, .Some(id(50)))
+    let a = seat_with(data.MyLinearPage { connected: true, synced_at: .Some(NOW), unboarded_count: 2, issues: [i1, i2, i3] })
+
+    // Default: unboarded only (CLW-11 and CLW-12), grouped by State (In Progress before Todo).
+    let vis = a.s.visible_issues()
+    let keys0: Vec<str> = [it.issue.link.identifier.clone() for it in vis]
+    assert keys0 == ["CLW-11", "CLW-12"]
+    assert a.s.picked == "iss-1"
+    let words = a.says()
+    assert words.contains("CLW-11") && words.contains("CLW-12") && !words.contains("CLW-13")
+    assert words.contains("Dive in (Clawban)") && words.contains("Dive in & Start Agent") && words.contains("Ready to dive in.")
+
+    // Group by Priority puts Urgent (CLW-12) ahead of Medium (CLW-11).
+    let _ = a.does(.GroupBy { by_priority: true })
+    let keys1: Vec<str> = [it.issue.link.identifier.clone() for it in a.s.visible_issues()]
+    assert keys1 == ["CLW-12", "CLW-11"]
+
+    // Toggle "Show on boards" brings in CLW-13 with link-back Open card.
+    let _ = a.does(.ToggleBoarded)
+    assert a.s.visible_issues().len() == 3
+    let _ = a.does(.Select { issue_id: "iss-3" })
+    let boarded_words = a.says()
+    assert boarded_words.contains("Already tracked on Clawban.") && boarded_words.contains("Open card")
+    assert a.does(.DiveIn { issue_id: "iss-3", start_agent: false }) == [.OpenCard(id(50))]
+
+    // Search filters by key or title.
+    let _ = a.does(.Search { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "crash" } } })
+    let keys2: Vec<str> = [it.issue.link.identifier.clone() for it in a.s.visible_issues()]
+    assert keys2 == ["CLW-12"]
+    let _ = a.does(.Search { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 5 }, text: "" } } })
+
+    // Pick another board (Misc) and Dive in & Start Agent -> sends DiveInIssue and jumps to created card on .Done.
+    let _ = a.does(.Select { issue_id: "iss-2" })
+    let _ = a.does(.PickBoard { issue_id: "iss-2", board: id(2) })
+    let dive_outs = a.does(.DiveIn { issue_id: "iss-2", start_agent: true })
+    assert dive_outs.len() == 1 && dive_outs[0] is .Do { n, command }
+    let .Do { n: dive_n, command: dive_cmd } = dive_outs[0] else { assert false; return }
+    assert dive_cmd == .Linear(.DiveInIssue { issue: "CLW-12", board: id(2), column: .None, start_agent: true, mark_read: .None })
+    let new_card = id<base.of.Card>(99)
+    assert a.s.went(dive_n, .Done, [.Card(new_card)])
+    assert std.mem.replace(mut a.s.outs, []) == [.OpenCard(new_card)]
+
+    // Inline comment reply sends ReplyComment and clears draft + shows toast on .Done.
+    let _ = a.does(.ReplyField { issue_id: "iss-2", what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Investigating now." } } })
+    let reply_outs = a.does(.SendReply { issue_id: "iss-2" })
+    assert reply_outs.len() == 1 && reply_outs[0] is .Do { n: rn, command: .Linear(.ReplyComment { issue_id: "iss-2", body: "Investigating now.", parent_id: .None, mark_read: .None }) }
+    let .Do { n: reply_n, .. } = reply_outs[0] else { assert false; return }
+    assert a.s.went(reply_n, .Done, [])
+    assert a.s.reply_field("iss-2").value == ""
+    assert std.mem.replace(mut a.s.outs, []).any({ o => o is .Toast { title, .. } && title == "Comment posted to Linear" })
+}

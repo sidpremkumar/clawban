@@ -86,6 +86,8 @@ pub enum Out {
     Refresh
     /// Copy text (e.g. a code block from a Markdown preview) to the clipboard.
     Copy { text: str }
+    /// Warning toast to surface (e.g. when an optimistic Linear mutation fails and restores the item).
+    Toast { title: str, detail: str = "" }
     /// For a screen reader: it stands on the screen already.
     Say { text: str }
 }
@@ -149,6 +151,15 @@ pub enum In {
     Form { key: str, ask: str, what: kit.FormIn }
     /// More or less of what stands behind it: a plan, PR description, or photo gallery.
     Turn { key: str }
+    /// Linear notification inline reply, triage, and Send to Board actions.
+    LinearReplyField { key: str, what: kit.FieldIn }
+    LinearToggleMarkRead
+    LinearSendReply { key: str }
+    LinearMarkRead { key: str }
+    LinearSnooze { key: str, hours: i64 }
+    LinearArchive { key: str }
+    LinearPickBoard { key: str, board: base.Id<base.of.Board> }
+    LinearDiveIn { key: str, start_agent: bool }
     AddProject
     Tour
 }
@@ -256,6 +267,18 @@ pub struct Home {
     waits_clear: Option<WaitsClear> = .None
     is_clearing: bool = false
     sent: screens.sent.Sent = screens.sent.Sent.new()
+    /// In-flight optimistic Linear notification settlements `(cmd_n, notification_id)`.
+    optimistic_linear: Vec<(u64, str)> = []
+    /// Completed Linear notification settlements held until the next `NeedsYouPage` omits them.
+    settled_linear: Vec<str> = []
+    /// Auto-mark notification read after posting an inline Linear reply.
+    pub linear_reply_mark_read: bool = true
+    /// Chosen target board per Linear notification key for Send to Board / Dive in.
+    linear_board_picks: Vec<(str, base.Id<base.of.Board>)> = []
+    /// Inline comment reply drafts per Linear notification key.
+    linear_reply_drafts: Vec<(str, ui.TextField)> = []
+    /// In-flight `DiveInIssue` commands `(cmd_n, key, notification_id)`.
+    diving_linear: Vec<(u64, str, str)> = []
 }
 
 pub fn Home.new(at: ui.Id, page_slot: u32 = 1_200_000) -> Home {
@@ -283,7 +306,15 @@ pub fn Home.desk_room(s: Home) -> f32 { std.num.max(s.width - s.side() - 1.0, 1.
 /// View id of the right-hand panel container in 2-pane desktop mode.
 pub fn Home.desk_id(s: Home) -> ui.Id { s.at.child("body").child("desk") }
 
-pub fn Home.need_keys(s: Home) -> Vec<str> { [key_of(item) for item in s.needs.items if item.waits(s.now)] }
+pub fn Home.need_keys(s: Home) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in s.needs.items {
+        if !item.waits(s.now) { continue }
+        if item.what is .Linear { notification, .. } && s.is_linear_settled(notification.id) { continue }
+        out.push(key_of(item))
+    }
+    out
+}
 pub fn Home.selected_item(s: Home) -> Option<data.ActionItem> { s.item(s.picked) }
 pub fn Home.needs_loaded(s: Home) -> bool { s.has_needs }
 
@@ -442,7 +473,11 @@ pub fn Home.is_focused_on(s: Home, place: data.Place) -> bool {
     }
 }
 
-fn Home.item(s: Home, key: str) -> Option<data.ActionItem> { s.needs.items.find({ one => key_of(one) == key && one.waits(s.now) }) }
+fn Home.item(s: Home, key: str) -> Option<data.ActionItem> {
+    s.needs.items.find({ one =>
+        key_of(one) == key && one.waits(s.now) && !(one.what is .Linear { notification, .. } && s.is_linear_settled(notification.id))
+    })
+}
 fn Home.card_of(s: Home, id: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find({ one => one.card.id == id }) }
 fn Home.pull_of(s: Home, url: str) -> Option<data.PullPage> {
     let want = data.pull_key(url)
@@ -455,8 +490,8 @@ fn Home.mission_of(s: Home, id: base.Id<base.of.Mission>) -> Option<data.Mission
 fn Home.is_turned(s: Home, key: str) -> bool { s.turned.contains(key) }
 fn Home.is_checked(s: Home, key: str, ix: u64) -> bool { s.checked.any({ one => one.0 == key && one.1 == ix }) }
 fn Home.has_projects(s: Home) -> bool { s.boards.boards.view_of().any({ b => !b.completed }) }
-/// How much needs the user now: what the sidebar says too.
-pub fn Home.waiting(s: Home) -> u32 { s.needs.at(s.now).total }
+/// How much needs the user now: what the sidebar says too, minus optimistically settled Linear items.
+pub fn Home.waiting(s: Home) -> u32 { s.need_keys().len().to_u32() }
 
 priv fn board_repo_path(b: data.Board) -> str {
     if b.rex is .Some(x) && !x.value.repo_path.is_empty() { return x.value.repo_path.clone() }
@@ -750,7 +785,7 @@ pub fn Home.thread_target(s: Home, item: data.ActionItem) -> Option<ThreadTarget
             let cid = s.card_id_of(item)?
             s.card_thread_target(cid)
         }
-        .Gate { .. } => .None
+        .Gate { .. } | .Linear { .. } => .None
     }
 }
 
@@ -851,7 +886,7 @@ priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
 pub fn Home.take(mut s: Home, page: data.Page) {
     let got_needs = false
     match page {
-        .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.sent.news() }
+        .Own(.NeedsYou(needs)) => { s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.prune_settled_linear(); s.sent.news() }
         .Boards(boards) => {
             s.boards = boards.clone()
             s.has_boards = true
@@ -1092,7 +1127,7 @@ priv fn Home.advance_after(mut s: Home, key: str) {
     if next != "" && next != s.picked { s.pick_key(next) }
 }
 
-priv fn Home.pick_key(mut s: Home, key: str) {
+fn Home.pick_key(mut s: Home, key: str) {
     if key == s.picked { return }
     s.picked = key.clone()
     s.steering = false
@@ -1256,12 +1291,13 @@ pub fn Home.place_of(s: Home, item: data.ActionItem) -> Option<Place> {
         .Seat { seat, .. } => if item.board_id is .Some(board) { .Some(.Seat { board, seat }) } else { .None }
         .Review { url, .. } => if base.is_web(url) { .Some(.Pull { url: url.clone() }) } else { .None }
         .Gate { gate, .. } => .Some(.Gate { board: gate.board })
+        .Linear { notification, card, .. } => if card is .Some(cid) { .Some(.Card(cid)) } else if base.is_web(notification.issue_url) { .Some(.Page { url: notification.issue_url.clone() }) } else { .None }
     }
 }
 
 // What the user does.
 
-priv fn Home.asks(mut s: Home, key: str, command: data.Command, ask: str = "", secret: bool = false) -> Option<u64> {
+fn Home.asks(mut s: Home, key: str, command: data.Command, ask: str = "", secret: bool = false) -> Option<u64> {
     // The buttons are off then. A key may still be on its way.
     if s.apart != "" { return .None }
     let n = s.sent.asks(key, ask, secret)?
@@ -1271,6 +1307,7 @@ priv fn Home.asks(mut s: Home, key: str, command: data.Command, ask: str = "", s
 
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
 pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bool {
+    if s.linear_cmd_went(n, how) is .Some(handled) { return handled }
     let sum_req = s.summarizing.find({ one => one.0 == n })
     s.summarizing.retain({ one => one.0 != n })
     let rerun_req = s.rerunning.find({ one => one.0 == n })
@@ -1461,6 +1498,17 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
             if s.is_turned(key) { s.turned.retain({ one => one != key }) } else { s.turned.push(key.clone()) }
             if key.starts_with("pr-photos-") { s.order_photos() }
         }
+        .LinearReplyField { key, what } => { s.pending_focus = .None; s.on_linear_reply_field(key, what) }
+        .LinearToggleMarkRead => { s.linear_reply_mark_read = !s.linear_reply_mark_read }
+        .LinearSendReply { key } => { s.pending_focus = .None; s.send_linear_reply(key) }
+        .LinearMarkRead { key } => { s.pending_focus = .None; s.mark_linear_read(key) }
+        .LinearSnooze { key, hours } => { s.pending_focus = .None; s.snooze_linear(key, hours) }
+        .LinearArchive { key } => { s.pending_focus = .None; s.archive_linear(key) }
+        .LinearPickBoard { key, board } => {
+            s.linear_board_picks.retain({ one => one.0 != key })
+            s.linear_board_picks.push((key, board))
+        }
+        .LinearDiveIn { key, start_agent } => { s.pending_focus = .None; s.dive_in_linear(key, start_agent) }
         .AddProject => s.outs.push(.AddProject)
         .Tour => s.outs.push(.Tour)
     }

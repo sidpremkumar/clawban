@@ -15,6 +15,26 @@ pub layer Rules: data.BoardRules {
             .Canvas(what) => canvas_command(mut boards, what, by, now)?
             .Crew(what) => crew_command(mut boards, what, by, now)?
             .Pull(.Act { .. }) => outside(command)
+            .Linear(what) => match what {
+                .DiveInIssue { issue, board, column, start_agent, mark_read } => {
+                    if by != .User { fail no(ONLY_THE_USER) }
+                    let answer: data.Answer = import_issue(mut boards, board, issue, column, now)?
+                    let next: Vec<data.Command> = []
+                    if start_agent && !answer.made.is_empty() && answer.made[0] is .Card(card_id) {
+                        let has_live: bool = boards.cards.any({ c => c.value.id == card_id && c.value.agent is .Some(a) && a.value.is_live() })
+                        if !has_live { next.push(.Agent(.Start { card: card_id, how: data.Start { from_ticket: true } })) }
+                    }
+                    if mark_read is .Some(nid) && !nid.trim().is_empty() {
+                        next.push(.Linear(.MarkNotificationRead { id: nid.clone() }))
+                    }
+                    data.Outcome { answer, next }
+                }
+                .ReplyComment { .. } | .MarkNotificationRead { .. } | .SnoozeNotification { .. } | .ArchiveNotification { .. } => {
+                    if !(by is .User | .Clawban) { fail no(ONLY_THE_USER) }
+                    outside(command)
+                }
+                .Refresh => data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+            }
             .Noticed(what) => {
                 if by != .Clawban { fail no("Only Clawban itself says what it saw.") }
                 noticed(mut boards, settings, what, now)?

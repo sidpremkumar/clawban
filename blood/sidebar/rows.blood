@@ -11,6 +11,8 @@ namespace sidebar
     Home
     /// Every pull request to review.
     Pulls
+    /// Open Linear issues assigned to the signed-in user outside synced boards.
+    MyLinear
     /// Live app workbench with Option X-Ray and checks.
     Workshop
     /// The boards in no section. The user knows a board as a project, also two of one repo.
@@ -46,7 +48,7 @@ priv fn is_loose(page: data.BoardsPage, b: data.BoardRow) -> bool { !b.completed
 
 /// The rows that scroll: the top places, and the open boards in their groups.
 fn upper(page: data.BoardsPage, reviews_enabled: bool = true) -> Vec<Row> {
-    let out: Vec<Row> = if reviews_enabled { [.Home, .Pulls, .Workshop, .Boards] } else { [.Home, .Workshop, .Boards] }
+    let out: Vec<Row> = if reviews_enabled { [.Home, .Pulls, .MyLinear, .Workshop, .Boards] } else { [.Home, .MyLinear, .Workshop, .Boards] }
     boards(page, .None, mut out, { b => is_loose(page, b) && !b.linear })
     out.push(.Add)
     let before = out.len()
@@ -87,6 +89,7 @@ fn Row.key(r: Row, page: data.BoardsPage) -> str {
     match r {
         .Home => "home"
         .Pulls => "pulls"
+        .MyLinear => "my-linear"
         .Workshop => "workshop"
         .Add => "add"
         .Boards => "boards"

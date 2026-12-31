@@ -1,0 +1,249 @@
+/// Background sync of unread Linear notifications (for Home Power Inbox) and open assigned issues (for My Linear).
+/// Follows the same cadence, backoff, and stale-read protection as `engine/reviews.blood`. When Linear is not connected,
+/// the loop sleeps quietly with zero errors and wakes immediately on `Topic.Settings` or `Topic.LookAtLinear`.
+namespace engine
+
+/// How often to refresh Linear notifications and assigned issues while the window is in sight.
+const LINEAR_INBOX_EVERY_MS: u64 = 120_000
+/// Backoff when Linear is not ready or rate-limited without a reset timestamp.
+const LINEAR_INBOX_RETRY_MS: u64 = 600_000
+/// Sleep when Linear is not connected; wakes immediately on `Topic.Settings` or `Topic.LookAtLinear`.
+const LINEAR_INBOX_IDLE_MS: u64 = 3_600_000
+/// How long an acted notification tombstone suppresses older in-flight poll snapshots.
+const LINEAR_ACTED_FOR_MS: i64 = 180_000
+
+/// Snapshot delivered by `keep_linear_inbox` to `Owner`.
+@derive(Eq) pub struct LinearInboxSnapshot {
+    pub notifications: Option<Vec<data.LinearNotification>> = .None
+    pub assigned: Option<Vec<data.AssignedLinearIssue>> = .None
+    pub trouble: Option<str> = .None
+    pub started_at: base.Moment
+    pub connected: bool = true
+}
+
+/// Recent notification mutation that succeeded on Linear so older in-flight polls cannot resurrect the item.
+struct ActedLinear {
+    id: str
+    at: base.Moment
+}
+
+/// Until the engine is gone.
+pub fn keep_linear_inbox() needs { outside.Linear, Posts, data.Engine, std.sys.Clock } {
+    let _ = (try linear_inbox_rounds()).is_err()
+}
+
+priv fn linear_inbox_rounds() needs { outside.Linear, Posts, data.Engine, std.sys.Clock } fails { data.Gone } {
+    let last: data.News = data.Engine.news("", 0, 0)?
+    let has_polled: bool = false
+    let last_poll_ms: Option<u64> = .None
+    let held_until_ms: Option<u64> = .None
+    let force: bool = false
+    loop {
+        let now_ms: u64 = std.sys.Clock.now() / MS_NS
+        if Posts.linear_connected() {
+            let is_held: bool = if held_until_ms is .Some(until) { now_ms < until } else { false }
+            let is_due: bool = force || !has_polled || (Posts.is_seen() && (if last_poll_ms is .Some(at) { now_ms >= at + LINEAR_INBOX_EVERY_MS } else { true }))
+            if is_due && (!is_held || force) {
+                force = false
+                let started_at: base.Moment = base.Moment.at(std.sys.Clock.wall())
+                let notif_res: Result<Vec<data.LinearNotification>, outside.Failed> = try outside.Linear.notifications()
+                let assigned_res: Result<Vec<data.AssignedLinearIssue>, outside.Failed> = try outside.Linear.assigned_issues()
+                let done_ms: u64 = std.sys.Clock.now() / MS_NS
+                has_polled = true
+                last_poll_ms = .Some(done_ms)
+                let disconnected: bool = (notif_res is .Err(w1) && w1.fault == .NotReady) && (assigned_res is .Err(w2) && w2.fault == .NotReady)
+                if disconnected {
+                    held_until_ms = .Some(done_ms + LINEAR_INBOX_RETRY_MS)
+                    let snap: LinearInboxSnapshot = LinearInboxSnapshot { started_at, connected: false }
+                    if !Posts.linear_inbox(snap) { return }
+                } else {
+                    let trouble: Option<str> = .None
+                    let next_hold: Option<u64> = .None
+                    if notif_res is .Err(why) && why.fault != .NotReady {
+                        trouble = .Some(why.why.clone())
+                        next_hold = linear_backoff(why, done_ms)
+                    }
+                    if assigned_res is .Err(why) && why.fault != .NotReady {
+                        if trouble.is_none() { trouble = .Some(why.why.clone()) }
+                        let hold2: Option<u64> = linear_backoff(why, done_ms)
+                        if hold2 is .Some(h) && (next_hold is .None || next_hold is .Some(cur) && h > cur) { next_hold = .Some(h) }
+                    }
+                    held_until_ms = next_hold
+                    let snap: LinearInboxSnapshot = LinearInboxSnapshot {
+                        notifications: notif_res.ok()
+                        assigned: assigned_res.ok()
+                        trouble
+                        started_at
+                        connected: true
+                    }
+                    if !Posts.linear_inbox(snap) { return }
+                }
+            }
+        } else {
+            has_polled = false
+            last_poll_ms = .None
+            held_until_ms = .None
+            force = false
+        }
+        let after_ms: u64 = std.sys.Clock.now() / MS_NS
+        let wait_ms: u64 = if !Posts.linear_connected() {
+            LINEAR_INBOX_IDLE_MS
+        } else {
+            let next_due: u64 = if last_poll_ms is .Some(at) { at + LINEAR_INBOX_EVERY_MS } else { after_ms + LINEAR_INBOX_EVERY_MS }
+            let target: u64 = if held_until_ms is .Some(until) && until > next_due { until } else { next_due }
+            if target > after_ms { target - after_ms } else { LINEAR_INBOX_EVERY_MS }
+        }
+        last = data.Engine.news(last.engine, last.last, wait_ms)?
+        if last.missed || last.events.any({ e => e == .Changed(.LookAtLinear) }) {
+            force = true
+            held_until_ms = .None
+        } else if last.events.any({ e => e == .Changed(.Settings) }) && Posts.linear_connected() {
+            force = true
+            held_until_ms = .None
+        }
+    }
+}
+
+priv fn linear_backoff(why: outside.Failed, now_ms: u64) -> Option<u64> needs { std.sys.Clock } {
+    match why.fault {
+        .Busy { until: .Some(at) } => {
+            let wall: base.Moment = base.Moment.at(std.sys.Clock.wall())
+            let diff: i64 = at.since(wall).ms
+            let wait: u64 = if diff <= LINEAR_INBOX_EVERY_MS.to_i64() { LINEAR_INBOX_EVERY_MS } else if diff > LINEAR_INBOX_IDLE_MS.to_i64() { LINEAR_INBOX_IDLE_MS } else { diff.to_u64() }
+            .Some(now_ms + wait)
+        }
+        .Busy { until: .None } | .NotReady => .Some(now_ms + LINEAR_INBOX_RETRY_MS)
+        _ => .None
+    }
+}
+
+/// Whether Linear has either an API key or OAuth sign-in configured, or a board is linked to Linear.
+fn Owner.is_linear_connected(o: Owner) -> bool {
+    let has_key: bool = o.ready.lookup(data.LINEAR_KEY) == .Some(true)
+    let has_oauth: bool = o.ready.lookup(data.LINEAR_SIGN_IN) == .Some(true)
+    if has_key || has_oauth { return true }
+    if o.stood.find({ r => r.service == .Linear }) is .Some(row) && row.state == .Works { return true }
+    false
+}
+
+/// Applies a fresh snapshot from `keep_linear_inbox`, keeping tombstoned acted notifications suppressed.
+fn Owner.heard_linear_inbox(mut o: Owner, snap: LinearInboxSnapshot, at: base.Moment) needs { Rules } {
+    o.acted_linear.retain { one => at.ms >= one.at.ms && at.since(one.at).ms < LINEAR_ACTED_FOR_MS }
+    if !snap.connected {
+        let was_any: bool = !o.linear_notifications.is_empty() || !o.linear_assigned.is_empty() || o.has_linear_inbox
+        o.linear_notifications = []
+        o.linear_assigned = []
+        o.linear_trouble = .None
+        o.has_linear_inbox = false
+        if was_any {
+            o.revision += 1
+            o.tell([.MyLinear])
+            o.tell_waits()
+        }
+        return
+    }
+    let changed: bool = !o.has_linear_inbox || o.linear_trouble != snap.trouble
+    o.has_linear_inbox = true
+    o.linear_synced_at = .Some(at)
+    o.linear_trouble = snap.trouble.clone()
+    if snap.notifications is .Some(raw_notifs) {
+        let next_notifs: Vec<data.LinearNotification> = []
+        for n in raw_notifs {
+            let clean: data.LinearNotification = n.sanitized()
+            let suppressed: bool = o.acted_linear.any({ a => a.id == clean.id && a.at.ms > snap.started_at.ms })
+            if suppressed || !clean.is_actionable(at) { continue }
+            if !next_notifs.any({ existing => existing.id == clean.id }) { next_notifs.push(clean) }
+        }
+        if next_notifs != o.linear_notifications {
+            o.linear_notifications = next_notifs
+            changed = true
+        }
+    }
+    if snap.assigned is .Some(raw_assigned) {
+        let next_assigned: Vec<data.AssignedLinearIssue> = []
+        for item in raw_assigned {
+            let clean: data.AssignedLinearIssue = item.sanitized()
+            if !next_assigned.any({ existing => existing.issue.link.issue_id == clean.issue.link.issue_id }) {
+                next_assigned.push(clean)
+            }
+        }
+        if next_assigned != o.linear_assigned {
+            o.linear_assigned = next_assigned
+            changed = true
+        }
+    }
+    if changed {
+        o.revision += 1
+        o.tell([.MyLinear])
+        o.tell_waits()
+    }
+}
+
+/// Immediately updates cached Linear notifications and assigned issues after a user mutation succeeds on Linear.
+fn Owner.linear_acted(mut o: Owner, cmd: data.LinearCommand, at: base.Moment) needs { Rules } {
+    o.acted_linear.retain { one => at.ms >= one.at.ms && at.since(one.at).ms < LINEAR_ACTED_FOR_MS }
+    let removed_id: Option<str> = match cmd {
+        .MarkNotificationRead { id } | .SnoozeNotification { id, .. } | .ArchiveNotification { id } => .Some(id.clone())
+        .ReplyComment { issue_id, body, mark_read, .. } => {
+            let clean_body: str = data.clean_linear_prose(body)
+            if !clean_body.is_empty() {
+                for item in mut o.linear_assigned {
+                    if item.issue.link.issue_id.text == issue_id || item.issue.link.identifier == issue_id {
+                        item.issue.comments.push(data.IssueComment { at: .Some(at), by: .Some("You"), text: clean_body.clone() })
+                    }
+                }
+            }
+            mark_read.clone()
+        }
+        _ => .None
+    }
+    if removed_id is .Some(id) && !id.trim().is_empty() {
+        o.acted_linear.retain { one => one.id != id }
+        o.acted_linear.push(ActedLinear { id: id.clone(), at })
+        o.linear_notifications.retain { n => n.id != id }
+    }
+    o.revision += 1
+    o.tell([.MyLinear])
+    o.tell_waits()
+}
+
+/// Builds the live `MyLinearPage` by annotating cached assigned issues against the current boards and cards.
+fn Owner.my_linear_page(o: Owner) -> data.MyLinearPage {
+    let connected: bool = o.is_linear_connected() || o.has_linear_inbox
+    if !connected {
+        return data.MyLinearPage { connected: false }
+    }
+    let issues: Vec<data.AssignedLinearIssue> = []
+    let unboarded: u32 = 0
+    for raw in o.linear_assigned {
+        let item: data.AssignedLinearIssue = raw.clone()
+        if data.board_card_for_issue(o.boards.value, item.issue.link.issue_id.text) is .Some((cid, bid, bname)) {
+            item.on_card = .Some(cid)
+            item.on_board = .Some(bid)
+            item.on_board_name = bname
+        } else {
+            item.on_card = .None
+            item.on_board = .None
+            item.on_board_name = ""
+            unboarded += 1
+        }
+        if data.suggest_board_for_linear(o.boards.value, item.issue.team.text, item.issue.project.clone().map({ move p => p.text })) is .Some((bid, bname)) {
+            item.suggested_board = .Some(bid)
+            item.suggested_board_name = bname
+        } else {
+            item.suggested_board = .None
+            item.suggested_board_name = ""
+        }
+        issues.push(item)
+    }
+    let active_notifs: Vec<data.LinearNotification> = [n.clone() for n in o.linear_notifications if n.is_actionable(o.seen.at)]
+    data.MyLinearPage {
+        connected: true
+        loading: !o.has_linear_inbox && o.linear_trouble.is_none()
+        trouble: o.linear_trouble.clone()
+        synced_at: o.linear_synced_at
+        issues
+        notifications: active_notifs
+        unboarded_count: unboarded
+    }
+}

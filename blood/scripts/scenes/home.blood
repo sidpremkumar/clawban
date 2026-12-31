@@ -2,10 +2,10 @@
 namespace scenes
 
 /// What the Home menu picks.
-@derive(Copy, Eq) pub enum HomeState { Triage, Plan, NoProjects, Offline, Cleared }
+@derive(Copy, Eq) pub enum HomeState { Triage, LinearMention, Plan, NoProjects, Offline, Cleared }
 
-priv const HOME_STATES: [(HomeState, str); 5] = [
-    (.Triage, "Needs You"), (.Plan, "A Plan Without a Card"), (.NoProjects, "No Projects"), (.Offline, "No Engine"), (.Cleared, "Cleared"),
+priv const HOME_STATES: [(HomeState, str); 6] = [
+    (.Triage, "Needs You"), (.LinearMention, "Linear @mention"), (.Plan, "A Plan Without a Card"), (.NoProjects, "No Projects"), (.Offline, "No Engine"), (.Cleared, "Cleared"),
 ]
 
 pub struct HomeScene { pub s: screens.home.Home, state: HomeState, has: samples.Flow }
@@ -14,12 +14,37 @@ fn HomeScene.new(state: HomeState) -> HomeScene {
     let on = HomeScene { s: screens.home.Home.new(ui.key("window").child("scene").child("home")), state, has: samples.flow() }
     match state {
         .Triage | .Offline => ()
+        .LinearMention => {
+            let notif = data.LinearNotification {
+                id: "lin-mention-1", kind: "issueCommentMention", created_at: samples.FLOW_NOW.minus(base.Span.minutes(12))
+                actor: "Maya Lin", comment_id: .Some("c-88")
+                comment_body: "@you Can we gate the retry backoff behind a feature flag before Friday's rollout? The staging burst test looked clean."
+                issue_id: "lin-101", issue_identifier: "ENG-418", issue_title: "Retry webhook delivery with jitter after 502"
+                issue_url: "https://linear.app/acme/issue/ENG-418", issue_state: "In Progress", issue_priority: 1
+                team_id: "t-eng", team_key: "ENG", team_name: "Core Platform", project_id: .Some("p-wh"), project_name: "Webhooks"
+                issue_description: "Add exponential backoff with 25% jitter for 502 responses during rolling deploys."
+            }
+            let lin_item = data.ActionItem {
+                id: data.ActionId { subject: "linear:lin-mention-1", generation: "lin-mention-1" }, verb: .Decide
+                board_id: .None, board_name: "Linear", subject_id: "lin-mention-1", blocking: true
+                what: .Linear { notification: notif, suggested_board: .Some(samples.pier()), suggested_board_name: "Harbour" }
+            }
+            let items: Vec<data.ActionItem> = [lin_item]
+            for it in on.has.needs.items { items.push(it.clone()) }
+            on.has.needs = data.NeedsYouPage.of(items, samples.FLOW_NOW)
+            on.has.needs.counts_into(mut on.has.boards)
+        }
         // One kind of item alone, so that it can be looked at.
         .Plan => { on.leaves("mission-"); on.has.inbox = [] }
         .NoProjects => on.has = samples.Flow { boards: data.BoardsPage {}, needs: data.NeedsYouPage {}, journal: data.JournalPage {}, inbox: [], missions: data.MissionsPage {} }
         .Cleared => { on.leaves("no-item"); on.has.inbox = []; on.has.missions = data.MissionsPage {} }
     }
     on.shows()
+    if state == .LinearMention {
+        let mut_cmds = ui.Cmds.new<screens.home.In>()
+        on.s.on(.Select { key: "linear:lin-mention-1@lin-mention-1" }, mut mut_cmds)
+        on.s.set_linear_reply_draft("linear:lin-mention-1@lin-mention-1", "Yes — adding `webhook_jitter_enabled` flag now.")
+    }
     if state == .Offline { on.s.apart = "The engine stopped." }
     on
 }

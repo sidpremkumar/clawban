@@ -39,7 +39,7 @@ pub fn ActionItem.waits(item: ActionItem, at: base.Moment) -> bool { if item.hel
     pub items: Vec<ActionItem> = []
     /// By the board's id. A board without any isn't in it.
     pub by_board: Map<str, u32> = Map.new()
-    pub unlinked_reviews: u32 = 0, pub total: u32 = 0
+    pub unlinked_reviews: u32 = 0, pub linear_notifications: u32 = 0, pub total: u32 = 0
 }
 
 /// The only one who counts.
@@ -48,7 +48,9 @@ pub fn NeedsYouPage.of(move items: Vec<ActionItem>, at: base.Moment) -> NeedsYou
     for item in items {
         if !item.waits(at) { continue }
         page.total += 1
-        if item.board_id is .Some(board) { page.by_board.insert(board.text(), page.on(board) + 1) } else { page.unlinked_reviews += 1 }
+        if item.board_id is .Some(board) { page.by_board.insert(board.text(), page.on(board) + 1) }
+        else if item.what is .Linear { .. } { page.linear_notifications += 1 }
+        else { page.unlinked_reviews += 1 }
     }
     page.items = items
     page
@@ -68,7 +70,7 @@ pub fn NeedsYouPage.reviews(page: NeedsYouPage, at: base.Moment) -> Vec<ActionIt
 }
 
 pub fn NeedsYouPage.is_sound(page: NeedsYouPage) -> bool {
-    let sum: u32 = page.unlinked_reviews
+    let sum: u32 = page.unlinked_reviews + page.linear_notifications
     for one in page.by_board.values_view() { sum += one }
     sum == page.total
 }
@@ -99,11 +101,11 @@ pub fn NeedsYouPage.counts_into(page: NeedsYouPage, mut boards: BoardsPage) {
     }
 }
 
-/// The Bridge's rows. A pull request of no board has the empty id, and "Reviews" for a name.
+/// The Bridge's rows. A pull request of no board has the empty id, and "Reviews" for a name; a Linear notification has "Linear".
 pub fn NeedsYouPage.rows(page: NeedsYouPage) -> Vec<BridgeRow> {
     [BridgeRow {
         blocking: item.blocking, board: item.board_id ?? base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }, since: item.waiting_since, what: item.what.clone()
-        board_name: if item.board_id.is_some() { item.board_name.clone() } else { "Reviews" }
+        board_name: if item.board_id.is_some() { item.board_name.clone() } else if item.what is .Linear { .. } { "Linear" } else { "Reviews" }
     } for item in page.items]
 }
 

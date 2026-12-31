@@ -12,6 +12,7 @@ pub enum NavigateTarget {
     Home
     Work { @std.Json(omit_empty: true) board: Option<base.Id<base.of.Board>> = .None, @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None }
     Reviews { @std.Json(omit_empty: true) pr: Option<BarePrKey> = .None }
+    MyLinear
     Workshop { @std.Json(omit_empty: true) repo: Option<str> = .None, @std.Json(omit_empty: true) world: Option<WorldId> = .None }
     Memory { @std.Json(omit_empty: true) board: Option<base.Id<base.of.Board>> = .None }
     Settings { @std.Json(omit_empty: true) section: Option<str> = .None }
@@ -46,6 +47,7 @@ pub enum NavigateTarget {
     Inbox(InboxCommand)
     Canvas(CanvasCommand)
     Pull(PullCommand)
+    Linear(LinearCommand)
     App(AppCommand)
     Journal(JournalCommand)
     /// Durable workflow gate and trial commands (App + User + UiGesture/KeyboardShortcut only).
@@ -79,6 +81,8 @@ pub fn Command.takes_long(command: Command) -> bool {
         .Board(what) => what is .Sweep { .. } || what.asks_first()
         // The user's words stay in their box until GitHub has them.
         .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
+        // Linear inbox comment/read/snooze/archive mutations answer once Linear has them.
+        .Linear(what) => match what { .ReplyComment { .. } | .MarkNotificationRead { .. } | .SnoozeNotification { .. } | .ArchiveNotification { .. } => true, .DiveInIssue { .. } | .Refresh => false }
         // The sync makes a ticket later, and the card shows it.
         .Card(_) | .Mission(_) | .Inbox(_) | .Journal(_) | .Workflow(_) | .Noticed(_) => false
     }
@@ -561,6 +565,35 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 
 @derive(std.Json, Eq) pub enum MissionEdit {
     Title(str), Goal(str), Notes(str), AgentDefaults(Vec<str>), BaseBranch(str), Scoping(Vec<Scoping>), Acceptance(Vec<AcceptanceDraft>)
+}
+
+/// User actions on Linear notifications and assigned issues from Home Power Inbox and My Linear.
+/// Strictly App + User + UiGesture/KeyboardShortcut only (never exposed over MCP).
+@derive(std.Json, Eq) pub enum LinearCommand {
+    /// Posts a comment (or threaded reply when `parent_id` is `.Some`) on a Linear issue.
+    /// When `mark_read` is `.Some(id)`, also marks that notification read after the comment succeeds.
+    ReplyComment {
+        issue_id: str
+        body: str
+        @std.Json(omit_empty: true) parent_id: Option<str> = .None
+        @std.Json(omit_empty: true) mark_read: Option<str> = .None
+    }
+    /// Marks a Linear notification as read.
+    MarkNotificationRead { id: str }
+    /// Snoozes a Linear notification until `until`.
+    SnoozeNotification { id: str, until: base.Moment }
+    /// Archives a Linear notification.
+    ArchiveNotification { id: str }
+    /// Imports a Linear issue onto `board` via `import_issue`, optionally starting an agent and marking a notification read.
+    DiveInIssue {
+        issue: str
+        board: base.Id<base.of.Board>
+        @std.Json(omit_empty: true) column: Option<base.Id<base.of.Column>> = .None
+        start_agent: bool = false
+        @std.Json(omit_empty: true) mark_read: Option<str> = .None
+    }
+    /// Triggers an immediate poll of unread Linear notifications and assigned issues.
+    Refresh
 }
 
 /// `pull` is a pull request's address.

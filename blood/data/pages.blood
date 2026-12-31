@@ -21,6 +21,8 @@ namespace data
     Journal
     /// What Workshop remembers for a board: `Own.Memory`.
     Memory(base.Id<base.of.Board>)
+    /// Open Linear issues assigned to the user and unread actionable notifications: `Own.MyLinear`. Only for the app.
+    MyLinear
     /// The pull requests of a board's cards, or those of a review board.
     Pulls(base.Id<base.of.Board>)
     Pull(str)
@@ -132,7 +134,7 @@ namespace data
     Hooks(EffectiveHooks)
     Importable(Vec<Importable>)
     IssueAt(IssueAt)
-    Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage)
+    Journal(JournalPage), Memory(MemoryPage), MyLinear(MyLinearPage), NeedsYou(NeedsYouPage)
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
     Usage(UsageSnapshot), Spent(SpentPage)
@@ -551,6 +553,14 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     Gate { gate: AttentionGate, title: str, summary: str }
     /// A teammate's pull request.
     Review { url: str, title: str }
+    /// An actionable unread Linear notification (`@mention`, comment reply, assignment, or triage ping).
+    Linear {
+        notification: LinearNotification
+        @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None
+        @std.Json(omit_empty: true) card_board: Option<base.Id<base.of.Board>> = .None
+        @std.Json(omit_empty: true) suggested_board: Option<base.Id<base.of.Board>> = .None
+        suggested_board_name: str = ""
+    }
 }
 
 /// Mission id when `what` is a mission plan approval (not an amendment) or a blocked plan send-back.

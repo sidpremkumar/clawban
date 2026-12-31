@@ -126,7 +126,8 @@ pub fn Read.shows(what: Read, topic: Topic) -> bool {
         .Missions(board) => topic == .Missions(board)
         .Bridge => (topic is .Boards || topic is .Card(_) || topic is .Inbox(_) || topic is .Missions(_))
         .Search(_) | .Sessions(_) => topic is .Boards || topic is .Board(_) || topic is .Card(_)
-        .NeedsYou => topic is .AllPulls || topic is .Pulls(_) || Read.Bridge.shows(topic)
+        .NeedsYou => topic is .AllPulls || topic is .Pulls(_) || topic is .MyLinear || Read.Bridge.shows(topic)
+        .MyLinear => topic is .MyLinear || topic is .Boards || topic is .Board(_) || topic is .Card(_) || topic is .Settings
         // It says how the cards, missions and boards are called.
         .Journal => topic is .Journal || topic is .Boards
         .Memory(board) => topic == .Memory(board)

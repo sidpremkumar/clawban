@@ -1,0 +1,253 @@
+/// Unread actionable Linear notifications for Home Power Inbox and open assigned Linear issues for the My Linear view.
+/// All untrusted prose from Linear (`title`, `description`, `comment_body`, `actor`, names) is sanitized via `base.printable`
+/// and `base.without_codes` with bounded lengths before surfacing to screens or agents.
+namespace data
+
+const MOST_LINEAR_TITLE: u64 = 400
+const MOST_LINEAR_ACTOR: u64 = 160
+const MOST_LINEAR_BODY: u64 = 16_000
+
+/// Cleans untrusted single-line Linear prose (titles, actor names, team/project/state labels).
+pub fn clean_linear_line(text: str, most: u64 = MOST_LINEAR_TITLE) -> str {
+    let clean: str = base.one_line(base.printable(base.without_codes(text)))
+    base.first_chars(clean, most)
+}
+
+/// Cleans untrusted multi-line Linear Markdown prose (comment bodies, issue descriptions).
+pub fn clean_linear_prose(text: str, most: u64 = MOST_LINEAR_BODY) -> str {
+    let clean: str = base.printable(base.without_codes(text)).trim().clone()
+    base.first_chars(clean, most)
+}
+
+/// High-signal noise guard: only actionable Linear notification types surface in Home Power Inbox.
+/// Firehose status/priority/label/project churn from synced boards is explicitly excluded.
+pub fn is_actionable_linear_type(kind: str) -> bool {
+    match kind.trim() {
+        "issueMention" | "issueCommentMention" | "issueAssignedToYou" | "issueNewComment" | "issueCommentReply"
+        | "issueAddedToTriage" | "triageResponsibility" | "issueTriage" => true
+        _ => false
+    }
+}
+
+/// One unread notification from Linear, carrying enough issue and comment context for inline triage in Home.
+@derive(std.Json, Eq) pub struct LinearNotification {
+    pub id: str
+    /// Linear's notification type, e.g. `issueMention`, `issueCommentMention`, `issueAssignedToYou`, `issueNewComment`.
+    pub kind: str
+    pub created_at: base.Moment
+    @std.Json(omit_empty: true) pub read_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub snoozed_until_at: Option<base.Moment> = .None
+    pub actor: str = ""
+    @std.Json(omit_empty: true) pub comment_id: Option<str> = .None
+    pub comment_body: str = ""
+    pub issue_id: str = ""
+    pub issue_identifier: str = ""
+    pub issue_title: str = ""
+    pub issue_url: str = ""
+    pub issue_description: str = ""
+    pub issue_state: str = ""
+    pub issue_state_type: str = ""
+    pub issue_priority: u8 = 0
+    pub team_id: str = ""
+    pub team_name: str = ""
+    pub team_key: str = ""
+    @std.Json(omit_empty: true) pub project_id: Option<str> = .None
+    pub project_name: str = ""
+}
+
+/// Whether this notification is actionable and currently awake (unread, not snoozed past `at`, and passes the noise guard).
+pub fn LinearNotification.is_actionable(n: LinearNotification, at: base.Moment) -> bool {
+    if n.id.trim().is_empty() || n.issue_id.trim().is_empty() { return false }
+    if n.read_at.is_some() { return false }
+    if n.snoozed_until_at is .Some(until) && until.ms > at.ms { return false }
+    if !is_actionable_linear_type(n.kind) { return false }
+    if n.kind.trim() == "issueNewComment" && n.comment_body.trim().is_empty() && n.actor.trim().is_empty() { return false }
+    true
+}
+
+/// Whether this notification is a direct `@mention` (higher triage priority than general comment replies).
+pub fn LinearNotification.is_mention(n: LinearNotification) -> bool {
+    n.kind is "issueMention" | "issueCommentMention"
+}
+
+/// Human-readable short label for the notification type.
+pub fn LinearNotification.kind_label(n: LinearNotification) -> str {
+    match n.kind.trim() {
+        "issueMention" | "issueCommentMention" => "@mention"
+        "issueAssignedToYou" => "Assigned to you"
+        "issueNewComment" | "issueCommentReply" => "Comment reply"
+        "issueAddedToTriage" | "triageResponsibility" | "issueTriage" => "Triage ping"
+        _ => "Linear"
+    }
+}
+
+/// Compact subtitle line combining actor and action.
+pub fn LinearNotification.subtitle(n: LinearNotification) -> str {
+    let who: str = n.actor.trim().clone()
+    let action: str = match n.kind.trim() {
+        "issueMention" | "issueCommentMention" => "mentioned you"
+        "issueAssignedToYou" => "assigned this to you"
+        "issueNewComment" | "issueCommentReply" => "commented"
+        "issueAddedToTriage" | "triageResponsibility" | "issueTriage" => "needs triage"
+        _ => "updated"
+    }
+    if who.is_empty() { n.kind_label() } else { "$who $action" }
+}
+
+/// Returns a copy with all untrusted Linear prose sanitized.
+pub fn LinearNotification.sanitized(n: LinearNotification) -> LinearNotification {
+    LinearNotification {
+        actor: clean_linear_line(n.actor, MOST_LINEAR_ACTOR)
+        comment_body: clean_linear_prose(n.comment_body)
+        issue_identifier: clean_linear_line(n.issue_identifier, 64)
+        issue_title: clean_linear_line(n.issue_title, MOST_LINEAR_TITLE)
+        issue_url: if base.is_web(n.issue_url) { n.issue_url.trim().clone() } else { "" }
+        issue_description: clean_linear_prose(n.issue_description)
+        issue_state: clean_linear_line(n.issue_state, 120)
+        issue_state_type: clean_linear_line(n.issue_state_type, 40)
+        team_name: clean_linear_line(n.team_name, 120)
+        team_key: clean_linear_line(n.team_key, 32)
+        project_name: clean_linear_line(n.project_name, 120)
+        ..n.clone()
+    }
+}
+
+/// One open Linear issue assigned to the signed-in viewer, annotated with local board/card status.
+@derive(std.Json, Eq) pub struct AssignedLinearIssue {
+    pub issue: Issue
+    pub state_name: str = ""
+    pub state_type: str = ""
+    pub team_name: str = ""
+    pub team_key: str = ""
+    pub project_name: str = ""
+    /// Set when a non-archived card on any active Clawban board already tracks this issue.
+    @std.Json(omit_empty: true) pub on_board: Option<base.Id<base.of.Board>> = .None
+    pub on_board_name: str = ""
+    @std.Json(omit_empty: true) pub on_card: Option<base.Id<base.of.Card>> = .None
+    /// Suggested target board for 1-click Dive in (matching project/team board, Misc, or first active board).
+    @std.Json(omit_empty: true) pub suggested_board: Option<base.Id<base.of.Board>> = .None
+    pub suggested_board_name: str = ""
+}
+
+pub fn AssignedLinearIssue.is_on_board(a: AssignedLinearIssue) -> bool { a.on_card.is_some() }
+
+/// Returns a copy with all untrusted Linear prose sanitized.
+pub fn AssignedLinearIssue.sanitized(a: AssignedLinearIssue) -> AssignedLinearIssue {
+    let issue: Issue = Issue {
+        title: clean_linear_line(a.issue.title, MOST_LINEAR_TITLE)
+        description: clean_linear_prose(a.issue.description)
+        comments: [IssueComment { at: c.at, by: c.by.clone().map({ move who => clean_linear_line(who, MOST_LINEAR_ACTOR) }), text: clean_linear_prose(c.text) } for c in a.issue.comments]
+        ..a.issue.clone()
+    }
+    AssignedLinearIssue {
+        issue
+        state_name: clean_linear_line(a.state_name, 120)
+        state_type: clean_linear_line(a.state_type, 40)
+        team_name: clean_linear_line(a.team_name, 120)
+        team_key: clean_linear_line(a.team_key, 32)
+        project_name: clean_linear_line(a.project_name, 120)
+        ..a.clone()
+    }
+}
+
+/// Priority label matching Linear's 0..=4 scale.
+pub fn linear_priority_label(priority: u8) -> str {
+    match priority { 1 => "Urgent", 2 => "High", 3 => "Medium", 4 => "Low", _ => "No priority" }
+}
+
+/// Sort key for state groups in My Linear (In Progress first, then Todo, Triage, Backlog).
+pub fn linear_state_rank(state_type: str) -> u32 {
+    match std.text.lower(state_type.trim()) {
+        "started" => 0
+        "unstarted" => 1
+        "triage" => 2
+        "backlog" => 3
+        _ => 4
+    }
+}
+
+/// Display name for a state group in My Linear.
+pub fn linear_state_group_label(state_type: str) -> str {
+    match std.text.lower(state_type.trim()) {
+        "started" => "In Progress"
+        "unstarted" => "Todo"
+        "triage" => "Triage"
+        "backlog" => "Backlog"
+        _ => "Open"
+    }
+}
+
+/// Sort key for priority (Urgent=1 first, High=2, Medium=3, Low=4, None=0 last).
+pub fn linear_priority_rank(priority: u8) -> u8 { if priority == 0 { 5 } else { priority } }
+
+/// Page for the dedicated "My Linear" sidebar view: open issues assigned to the viewer across all teams/projects.
+@derive(std.Json, Eq) pub struct MyLinearPage {
+    pub connected: bool = false
+    pub loading: bool = false
+    @std.Json(omit_empty: true) pub trouble: Option<str> = .None
+    @std.Json(omit_empty: true) pub synced_at: Option<base.Moment> = .None
+    /// All open assigned issues, annotated with `on_board` / `on_card` and `suggested_board`.
+    pub issues: Vec<AssignedLinearIssue> = []
+    /// Actionable unread Linear notifications (also surfaced in Home Power Inbox).
+    pub notifications: Vec<LinearNotification> = []
+    /// Count of open assigned issues that are NOT yet on any Clawban board.
+    pub unboarded_count: u32 = 0
+}
+
+/// Open assigned issues that are not yet tracked on any active Clawban board.
+pub fn MyLinearPage.unboarded(p: MyLinearPage) -> Vec<AssignedLinearIssue> {
+    [one.clone() for one in p.issues if !one.is_on_board()]
+}
+
+/// Finds an existing non-archived card tracking `issue_id` (either synced via `.linear` or imported via `.imported_from`) on an active board.
+pub fn board_card_for_issue(boards: Workspace, issue_id: str) -> Option<(base.Id<base.of.Card>, base.Id<base.of.Board>, str)> {
+    if issue_id.trim().is_empty() { return .None }
+    for kept_card in boards.cards {
+        let card: view Card = kept_card.value
+        if card.pending_archive { continue }
+        let .Some(link) = issue_of(card) else { continue }
+        if link.value.issue_id.text != issue_id { continue }
+        for kept_board in boards.boards {
+            if kept_board.value.id == card.board_id && kept_board.value.completed_at.is_none() {
+                return .Some((card.id, kept_board.value.id, kept_board.value.name.clone()))
+            }
+        }
+    }
+    .None
+}
+
+/// Picks the best default board for sending / diving into a Linear issue:
+/// 1. Active board synced to matching Linear team + project.
+/// 2. Active board synced to matching Linear team (no project filter).
+/// 3. Active non-Linear board named "Misc", "Inbox", or "General".
+/// 4. First active non-Linear regular board.
+/// 5. First active regular board.
+pub fn suggest_board_for_linear(boards: Workspace, team_id: str, project_id: Option<str>) -> Option<(base.Id<base.of.Board>, str)> {
+    let active: Vec<Board> = [b.value.clone() for b in boards.boards if b.value.completed_at.is_none() && b.value.review.is_none() && b.value.due_today.is_none()]
+    if active.is_empty() { return .None }
+    if !team_id.is_empty() {
+        if project_id is .Some(pid) && !pid.is_empty() {
+            for b in active {
+                if b.linear is .Some(link) && link.value.team_id.text == team_id && link.value.project_id is .Some(lp) && lp.text == pid {
+                    return .Some((b.id, b.name.clone()))
+                }
+            }
+        }
+        for b in active {
+            if b.linear is .Some(link) && link.value.team_id.text == team_id && link.value.project_id.is_none() {
+                return .Some((b.id, b.name.clone()))
+            }
+        }
+    }
+    for b in active {
+        if b.linear.is_some() { continue }
+        let low: str = std.text.lower(b.name.trim())
+        if low == "misc" || low == "inbox" || low == "general" {
+            return .Some((b.id, b.name.clone()))
+        }
+    }
+    for b in active {
+        if b.linear.is_none() { return .Some((b.id, b.name.clone())) }
+    }
+    .Some((active[0].id, active[0].name.clone()))
+}

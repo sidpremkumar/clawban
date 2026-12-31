@@ -5,19 +5,43 @@ namespace linear
 
 const API: str = "https://api.linear.app/graphql"
 const ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id } team { id } project { id } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl }"
+const RICH_ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id name type } team { id name key } project { id name } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl } comments(first: 10) { nodes { id body createdAt user { name } } $PAGE }"
+const NOTIF_ISSUE: str = "id identifier title description priority url state { id name type } team { id name key } project { id name }"
 const COMMENTS: str = "comments(first: 50) { nodes { body createdAt user { name } } $PAGE }"
 const SAVED: str = "success issue { id identifier url updatedAt title description }"
 const MILESTONE: str = "success projectMilestone { id name description }"
 const PAGE: str = "pageInfo { hasNextPage endCursor }"
 /// Of a hundred each. A list that goes on after that is refused.
 const MOST_PAGES: u64 = 60
+const MOST_NOTIF_PAGES: u64 = 3
+const MOST_ASSIGNED_PAGES: u64 = 10
 const MOST_HITS: u64 = 25
 const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
 
 @derive(std.Json) struct Rows<T> { nodes: Vec<T> }
 @derive(std.Json) struct Ref { id: str }
 @derive(std.Json) struct NameRow { name: str }
-@derive(std.Json) @std.Json(rename_all: "camelCase") struct CommentRow { body: str, created_at: Option<str> = .None, user: Option<NameRow> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct CommentRow { id: Option<str> = .None, body: str, created_at: Option<str> = .None, user: Option<NameRow> = .None }
+@derive(std.Json) struct StateMeta { id: str = "", name: Option<str> = .None, @std.Json(rename: "type") kind: Option<str> = .None }
+@derive(std.Json) struct TeamMeta { id: str, name: Option<str> = .None, key: Option<str> = .None }
+@derive(std.Json) struct ProjectMeta { id: str, name: Option<str> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct NotifIssueRow {
+    description: Option<str> = .None, id: str, identifier: str, priority: f64 = 0.0, project: Option<ProjectMeta> = .None
+    state: Option<StateMeta> = .None, team: Option<TeamMeta> = .None, title: str, url: Option<str> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct NotificationRow {
+    actor: Option<NameRow> = .None, comment: Option<CommentRow> = .None, created_at: str, id: str, issue: Option<NotifIssueRow> = .None
+    read_at: Option<str> = .None, snoozed_until_at: Option<str> = .None, @std.Json(rename: "type") kind: str
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct RichIssueRow {
+    archived_at: Option<str> = .None, assignee: Option<Person> = .None, comments: Option<Page<CommentRow>> = .None, created_at: Option<str> = .None, description: Option<str> = .None, due_date: Option<str> = .None
+    id: str, identifier: str, labels: Option<Rows<NameRow>> = .None, parent: Option<ParentRow> = .None, priority: f64 = 0.0, project: Option<ProjectMeta> = .None
+    project_milestone: Option<Ref> = .None, sort_order: Option<f64> = .None, state: StateMeta, team: TeamMeta, title: str, updated_at: str, url: str
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ViewerRow {
+    assigned_issues: Option<Page<RichIssueRow>> = .None
+    name: Option<str> = .None
+}
 @derive(std.Json) struct ParentRow { identifier: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Person { avatar_url: Option<str> = .None, is_me: Option<bool> = .None, name: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct IssueRow {
@@ -38,12 +62,12 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
     description: Option<str> = .None, id: str, identifier: str, title: Option<str> = .None, updated_at: Option<str> = .None, url: str
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Written {
-    issue: Option<SavedRow> = .None, project: Option<NamedRow> = .None, project_milestone: Option<NamedRow> = .None, success: bool
+    comment: Option<Ref> = .None, issue: Option<SavedRow> = .None, project: Option<NamedRow> = .None, project_milestone: Option<NamedRow> = .None, success: bool
 }
 /// One field for each request, named as in Linear; `done` is what every change answers.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Answered {
-    done: Option<Written> = .None, issue: Option<IssueRow> = .None, issues: Option<Page<IssueRow>> = .None, project: Option<ProjectRow> = .None
-    projects: Option<Page<NamedRow>> = .None, search_issues: Option<Rows<IssueRow>> = .None, team: Option<TeamRow> = .None, teams: Option<Rows<NamedRow>> = .None, viewer: Option<NameRow> = .None
+    done: Option<Written> = .None, issue: Option<IssueRow> = .None, issues: Option<Page<IssueRow>> = .None, notifications: Option<Page<NotificationRow>> = .None, project: Option<ProjectRow> = .None
+    projects: Option<Page<NamedRow>> = .None, search_issues: Option<Rows<IssueRow>> = .None, team: Option<TeamRow> = .None, teams: Option<Rows<NamedRow>> = .None, viewer: Option<ViewerRow> = .None
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Extension { code: Option<str> = .None, user_presentable_message: Option<str> = .None }
 @derive(std.Json) struct Trouble { extensions: Option<Extension> = .None, message: str }
@@ -296,5 +320,118 @@ priv fn gql_project(key: outside.Secret, name: str, text: Option<str>, teams: Ve
 }
 
 priv fn gql_who(key: outside.Secret) -> str needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
-    (ask(key, "{ viewer { name } }", "{}", true)?.viewer ?? { fail unreadable() }).name
+    (ask(key, "{ viewer { name } }", "{}", true)?.viewer ?? { fail unreadable() }).name ?? { fail unreadable() }
+}
+
+priv fn notification_of(row: NotificationRow) -> Option<data.LinearNotification> {
+    let issue: NotifIssueRow = row.issue.clone()?
+    let created_at: base.Moment = moment(.Some(row.created_at.clone())) ?? base.Moment { ms: 0 }
+    let comment_id: Option<str> = if row.comment is .Some(c) { c.id.clone() } else { .None }
+    let comment_body: str = if row.comment is .Some(c) { comment_text(c.body) } else { "" }
+    let actor: str = if row.actor is .Some(a) && !a.name.trim().is_empty() { a.name.clone() }
+        else if row.comment is .Some(c) && c.user is .Some(u) { u.name.clone() }
+        else { "" }
+    let (state_name, state_type): (str, str) = if issue.state is .Some(s) { (s.name.clone() ?? "", s.kind.clone() ?? "") } else { ("", "") }
+    let (team_id, team_name, team_key): (str, str, str) = if issue.team is .Some(tm) { (tm.id.clone(), tm.name.clone() ?? "", tm.key.clone() ?? "") } else { ("", "", "") }
+    let (project_id, project_name): (Option<str>, str) = if issue.project is .Some(pr) { (.Some(pr.id.clone()), pr.name.clone() ?? "") } else { (.None, "") }
+    .Some(data.LinearNotification {
+        id: row.id.clone()
+        kind: row.kind.clone()
+        created_at
+        read_at: moment(row.read_at)
+        snoozed_until_at: moment(row.snoozed_until_at)
+        actor
+        comment_id
+        comment_body
+        issue_id: issue.id.clone()
+        issue_identifier: issue.identifier.clone()
+        issue_title: issue.title.clone()
+        issue_url: issue.url.clone() ?? ""
+        issue_description: issue.description.clone() ?? ""
+        issue_state: state_name
+        issue_state_type: state_type
+        issue_priority: priority_of(issue.priority)
+        team_id
+        team_name
+        team_key
+        project_id
+        project_name
+    }.sanitized())
+}
+
+priv fn assigned_of(row: RichIssueRow) -> data.AssignedLinearIssue {
+    let base_row: IssueRow = IssueRow {
+        archived_at: row.archived_at.clone(), assignee: row.assignee.clone(), comments: row.comments.clone(), created_at: row.created_at.clone()
+        description: row.description.clone(), due_date: row.due_date.clone(), id: row.id.clone(), identifier: row.identifier.clone()
+        labels: row.labels.clone(), parent: row.parent.clone(), priority: row.priority
+        project: row.project.clone().map({ move p => Ref { id: p.id } }), project_milestone: row.project_milestone.clone()
+        sort_order: row.sort_order, state: Ref { id: row.state.id.clone() }, team: Ref { id: row.team.id.clone() }
+        title: row.title.clone(), updated_at: row.updated_at.clone(), url: row.url.clone()
+    }
+    let issue: data.Issue = issue_of(base_row)
+    if row.comments is .Some(said) {
+        for c in said.nodes { issue.comments.push(comment_of(c)) }
+        issue.more_comments = said.page_info.has_next_page
+    }
+    data.AssignedLinearIssue {
+        issue
+        state_name: row.state.name.clone() ?? ""
+        state_type: row.state.kind.clone() ?? ""
+        team_name: row.team.name.clone() ?? ""
+        team_key: row.team.key.clone() ?? ""
+        project_name: if row.project is .Some(p) { p.name.clone() ?? "" } else { "" }
+    }.sanitized()
+}
+
+priv fn gql_notifications(key: outside.Secret) -> Vec<data.LinearNotification> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let (out, after): (Vec<data.LinearNotification>, Option<str>) = ([], .None)
+    let query: str = "query($$after: String) { notifications(first: 50, after: $$after, filter: { readAt: { null: true } }) { nodes { id type createdAt readAt snoozedUntilAt actor { name } ... on IssueNotification { comment { id body createdAt user { name } } issue { $NOTIF_ISSUE } } } $PAGE } }"
+    for _ in 0..MOST_NOTIF_PAGES {
+        let page: Page<NotificationRow> = ask(key, query, "{\"after\":${std.json.encode<Option<str>>(after)}}", true)?.notifications ?? { fail unreadable() }
+        for row in page.nodes {
+            if notification_of(row) is .Some(n) { out.push(n) }
+        }
+        if !page.page_info.has_next_page { return out }
+        after = .Some(page.page_info.end_cursor.clone() ?? { fail unreadable() })
+    }
+    out
+}
+
+priv fn gql_assigned_issues(key: outside.Secret) -> Vec<data.AssignedLinearIssue> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let (out, after): (Vec<data.AssignedLinearIssue>, Option<str>) = ([], .None)
+    let query: str = "query($$after: String) { viewer { assignedIssues(first: 100, after: $$after, filter: { state: { type: { nin: [\"completed\", \"canceled\"] } } }) { nodes { $RICH_ISSUE } $PAGE } } }"
+    for _ in 0..MOST_ASSIGNED_PAGES {
+        let viewer: ViewerRow = ask(key, query, "{\"after\":${std.json.encode<Option<str>>(after)}}", true)?.viewer ?? { fail unreadable() }
+        let page: Page<RichIssueRow> = viewer.assigned_issues ?? { fail unreadable() }
+        for row in page.nodes { out.push(assigned_of(row)) }
+        if !page.page_info.has_next_page { return out }
+        after = .Some(page.page_info.end_cursor.clone() ?? { fail unreadable() })
+    }
+    out
+}
+
+priv fn gql_comment(key: outside.Secret, issue_id: str, body: str, parent_id: Option<str>) -> str needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let input: Fields = Fields { text: "" }
+    input.say("issueId", .Some(issue_id.clone()))
+    input.say("body", .Some(body.clone()))
+    if parent_id is .Some(pid) && !pid.trim().is_empty() { input.say("parentId", .Some(pid.clone())) }
+    let query: str = "mutation($$input: CommentCreateInput!) { done: commentCreate(input: $$input) { success comment { id } } }"
+    let done: Written = change(key, query, "{\"input\":${input.object()}}", "post the comment")?
+    if done.comment is .Some(c) { c.id } else { "" }
+}
+
+priv fn gql_update_notification(key: outside.Secret, id: str, read_at: Option<base.Moment>, snoozed_until_at: Option<base.Moment>) needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let input: Fields = Fields { text: "" }
+    if read_at is .Some(at) { input.say("readAt", .Some(at.text())) }
+    if snoozed_until_at is .Some(at) { input.say("snoozedUntilAt", .Some(at.text())) }
+    if read_at.is_none() && snoozed_until_at.is_none() {
+        input.say("readAt", .Some(base.Moment.at(std.sys.Clock.wall()).text()))
+    }
+    let query: str = "mutation($$id: String!, $$input: NotificationUpdateInput!) { done: notificationUpdate(id: $$id, input: $$input) { success } }"
+    let _ = change(key, query, "{\"id\":${quote(id)},\"input\":${input.object()}}", "update the notification")?
+}
+
+priv fn gql_archive_notification(key: outside.Secret, id: str) needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let query: str = "mutation($$id: String!) { done: notificationArchive(id: $$id) { success } }"
+    let _ = change(key, query, id_only(id), "archive the notification")?
 }

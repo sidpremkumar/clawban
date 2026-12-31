@@ -20,6 +20,7 @@ priv fn desk_well(mut v: ui.View<In>, key: str, label: str, t: kit.Theme, body: 
 }
 
 priv fn verb_badge(item: data.ActionItem, t: kit.Theme) -> (str, Option<kit.Srgb>) {
+    if item.what is .Linear { notification, .. } { return linear_verb_badge(notification, t) }
     match item.verb {
         .Decide => ("Decision", .Some(t.asking()))
         .Approve => ("Plan", .Some(t.asking()))
@@ -40,6 +41,7 @@ priv fn full_page_label(s: Home, item: data.ActionItem) -> str {
         .Seat { seat, .. } => match seat { .MissionMate(_) => "Open mission", .Captain => "Open captain", .Minion => "Open minion" }
         .Inbox { .. } => if s.inbox_chat_card(item).is_some() { "Open agent chat" } else { "Open in inbox" }
         .Gate { .. } => "Open inbox"
+        .Linear { card, .. } => if card.is_some() { "Open card" } else { "Open in Linear" }
     }
 }
 
@@ -220,7 +222,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                     if s.icons.view_of().find_index({ one => one.0 == bid }) is .Some(i) { kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(14.0), t.color(.TextDim)) }
                     kit.button(mut v, "board", item.board_name.clone(), kit.ButtonLook { kind: .Bare, tip: "Open ${item.board_name}" }, t, .Show(.Board(bid)))
                 } else {
-                    v.text("board", "Reviews", t.strong(mut v, .Meta, .TextDim))
+                    v.text("board", if item.what is .Linear { .. } { "Linear" } else { "Reviews" }, t.strong(mut v, .Meta, .TextDim))
                 }
                 let (vlabel, vtint) = verb_badge(item, t)
                 kit.badge(mut v, "verb", vlabel, kit.BadgeLook { as_: .Pill, tint: vtint }, t)
@@ -231,7 +233,11 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                 draw_open_button(mut v, s, item, t)
             }
             v.text("title", title, v.style(ui.Style { font: t.headline(), color: .Some(t.color(.Text)) }))
-            let issue: str = if item.what is .Card { row, .. } { row.issue.clone() ?? "" } else { "" }
+            let issue: str = match item.what {
+                .Card { row, .. } => row.issue.clone() ?? ""
+                .Linear { notification, .. } => notification.issue_identifier.clone()
+                _ => ""
+            }
             let sort = sort_words(item)
             v.row("sub", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
                 v.text("sort", sort, t.words(mut v, .Meta, if failed { .RedText } else { .TextDim }))
@@ -250,8 +256,10 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
             draw_workshop_card(mut v, s, key, target, stuck.is_none() && ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. } | .Rerun { .. }), t)
         }
 
-        // 3. Inline answer form (agent question, inbox decision, mission question), visual plan canvas + summary, or standard context.
-        if ask is .Some(it) && it.kind != .Link {
+        // 3. Linear notification desk, inline answer form, visual plan canvas + summary, or standard context.
+        if item.what is .Linear { notification, card, suggested_board, .. } {
+            draw_linear_desk(mut v, s, key, notification, card, suggested_board, t)
+        } else if ask is .Some(it) && it.kind != .Link {
             desk_well(mut v, "answer-well", "Reply", t) { mut v =>
                 if item.what is .Inbox { item: one, .. } {
                     let detail = one.extra_detail()
