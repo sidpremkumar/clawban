@@ -433,9 +433,9 @@ pub struct HookScriptPin {
     pub sha256: str
 }
 
-/// Normalizes a repo-relative hook/diff path strictly fail-closed:
+/// Normalizes a repo-relative path strictly fail-closed:
 /// strips repeated `./`, collapses `//`, rejects `..` traversal, leading `/`, `\`, and NUL.
-priv fn normalize_hook_path(raw: str) -> str fails { Refused } {
+pub fn normalize_rel_path(raw: str) -> str fails { Refused } {
     let s = raw.trim()
     if s.is_empty() { return "" }
     if s.contains("\0") || s.contains("\\") {
@@ -459,7 +459,7 @@ priv fn normalize_hook_path(raw: str) -> str fails { Refused } {
 priv fn clean_script_token(tok: str) -> Option<str> {
     let t = tok.trim()
     if t.is_empty() || t.starts_with("-") || t.starts_with("http://") || t.starts_with("https://") { return .None }
-    let .Ok(stripped) = try normalize_hook_path(t) else { return .None }
+    let .Ok(stripped) = try normalize_rel_path(t) else { return .None }
     if stripped.is_empty() { return .None }
     let lo = std.text.lower(stripped)
     let looks_like_script = lo.contains("/")
@@ -494,7 +494,7 @@ pub fn verify_frozen_base_hooks(frozen: FrozenBaseHooks, changed_paths: [str]) f
     }
     let norm_changed_lower: Vec<str> = []
     for raw in changed_paths {
-        let norm = normalize_hook_path(raw)?
+        let norm = normalize_rel_path(raw)?
         if !norm.is_empty() {
             norm_changed_lower.push(std.text.lower(norm))
         }
@@ -506,7 +506,7 @@ pub fn verify_frozen_base_hooks(frozen: FrozenBaseHooks, changed_paths: [str]) f
     }
     let norm_pins: Vec<(str, str)> = []
     for pin in frozen.pinned_scripts {
-        let rel = normalize_hook_path(pin.path)?
+        let rel = normalize_rel_path(pin.path)?
         let rel_lo = std.text.lower(rel)
         if !rel_lo.is_empty() && norm_changed_lower.contains(rel_lo) {
             fail hook_refused("ERR_BRANCH_EDITED_CHECKER: candidate branch edits hook checker script '$rel'; unchanged hooks cannot run branch-modified scripts.")

@@ -55,6 +55,13 @@ test "checkpoint_id and path validation handle valid and malformed inputs" {
     assert is_valid_checkpoint_path("/tmp/shot.png") && is_valid_checkpoint_path("https://example.com/shot.png")
     assert !is_valid_checkpoint_path("") && !is_valid_checkpoint_path("   ")
     assert !is_valid_checkpoint_path("/tmp/shot.png\nrm -rf") && !is_valid_checkpoint_path("/tmp/a\0b.png")
+
+    // is_hex_40 rejects all-zero SHAs, short SHAs, and non-hex centrally.
+    assert is_hex_40("1234567890abcdef1234567890abcdef12345678")
+    assert is_hex_40("0000000000000000000000000000000000000001")
+    assert !is_hex_40("0".repeat(40))
+    assert !is_hex_40("0".repeat(39))
+    assert !is_hex_40("g".repeat(40))
 }
 
 test "pr_proof_markdown formats local paths, web URLs, baselines, counts, and escapes table cells" {

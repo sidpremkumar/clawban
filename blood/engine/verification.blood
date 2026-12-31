@@ -71,32 +71,25 @@ pub struct NativeProofCaptureReq {
     pub motion_src: Option<str> = .None
 }
 
-/// Returns true iff `raw` is a full non-zero 40-hex commit SHA (never accepts all-zero fallback SHAs).
-priv fn is_real_commit_sha(raw: str) -> bool {
-    data.is_hex_40(raw) && std.text.lower(raw) != "0".repeat(40)
-}
-
-/// Returns the first on-disk integrity failure on an inspected host media bundle, if any.
-priv fn media_disk_error(bundle_id: str, checked: workflows.HostMediaBundle) -> Option<(str, str)> {
-    if checked.is_symlink {
-        return .Some(("ERR_MEDIA_SYMLINK", "Refused symlinked media artifact '$bundle_id'; host capture must store regular immutable files."))
+/// Re-verifies a host media bundle on disk and returns `(inspected_bundle, first_disk_error)`.
+priv fn inspect_and_check_media(bundle: workflows.HostMediaBundle) -> (workflows.HostMediaBundle, Option<(str, str)>) needs { std.sys.Fs, outside.Hashes } {
+    let checked = inspect_host_media_bundle(bundle)
+    let err: Option<(str, str)> = if checked.is_symlink {
+        .Some(("ERR_MEDIA_SYMLINK", "Refused symlinked media artifact '${checked.bundle_id}'; host capture must store regular immutable files."))
+    } else if !checked.inside_host_root {
+        .Some(("ERR_MEDIA_OUTSIDE_ROOT", "Refused media artifact '${checked.bundle_id}' outside Clawban's host-owned capture root."))
+    } else if !checked.hashes_match_disk {
+        .Some(("ERR_MEDIA_HASH_MISMATCH", "Refused tampered or swapped media artifact '${checked.bundle_id}': on-disk bytes do not match pinned SHA-256."))
+    } else {
+        .None
     }
-    if !checked.inside_host_root {
-        return .Some(("ERR_MEDIA_OUTSIDE_ROOT", "Refused media artifact '$bundle_id' outside Clawban's host-owned capture root."))
-    }
-    if !checked.hashes_match_disk {
-        return .Some(("ERR_MEDIA_HASH_MISMATCH", "Refused tampered or swapped media artifact '$bundle_id': on-disk bytes do not match pinned SHA-256."))
-    }
-    .None
+    (checked, err)
 }
 
 /// Host-side "Capture Paired Native Proof" action for hookless/native repos (D3).
 /// Copies/verifies user-triggered before/after PNGs (and optional motion MP4) into Clawban's host-owned
 /// immutable SHA-256 capture root pinned to exact non-zero 40-hex `base_sha`/`head_sha`. Never accepts MCP prose.
 pub fn capture_paired_native_proof(req: NativeProofCaptureReq) -> workflows.HostMediaBundle needs { std.sys.Fs, outside.Hashes } fails { data.Refused } {
-    if !is_real_commit_sha(req.base_sha) || !is_real_commit_sha(req.head_sha) {
-        fail data.Refused { why: "ERR_SHA_NOT_40HEX: host visual capture requires full non-zero 40-hex base_sha and head_sha." }
-    }
     let before = capture_host_media(HostMediaCaptureReq { capture_root: req.capture_root.clone(), source_path: req.before_src.clone(), base_sha: req.base_sha.clone(), head_sha: req.head_sha.clone(), role: "before", expect_video: false })?
     let after = capture_host_media(HostMediaCaptureReq { capture_root: req.capture_root.clone(), source_path: req.after_src.clone(), base_sha: req.base_sha.clone(), head_sha: req.head_sha.clone(), role: "after", expect_video: false })?
     let (mp, mh): (Option<str>, Option<str>) = match req.motion_src {
@@ -106,7 +99,7 @@ pub fn capture_paired_native_proof(req: NativeProofCaptureReq) -> workflows.Host
         }
         _ => (.None, .None)
     }
-    let inspected = inspect_host_media_bundle(workflows.HostMediaBundle {
+    let (inspected, err) = inspect_and_check_media(workflows.HostMediaBundle {
         bundle_id: req.bundle_id.clone()
         base_sha: std.text.lower(req.base_sha)
         head_sha: std.text.lower(req.head_sha)
@@ -119,7 +112,7 @@ pub fn capture_paired_native_proof(req: NativeProofCaptureReq) -> workflows.Host
         motion_video_sha256: mh
         is_native_capture: true
     })
-    if media_disk_error(inspected.bundle_id, inspected) is .Some((code, reason)) {
+    if err is .Some((code, reason)) {
         fail data.Refused { why: "$code: $reason" }
     }
     inspected
@@ -154,7 +147,7 @@ pub fn Owner.capture_native_proof(
         for pr in agent.value.pull_requests {
             let key = data.pull_key(pr.value.url)
             if o.seen.pulls.find({ known => data.pull_key(known.url) == key }) is .Some(full) {
-                if full.base_sha is .Some(b) && is_real_commit_sha(b) && full.head is .Some(h) && is_real_commit_sha(h) {
+                if full.base_sha is .Some(b) && data.is_hex_40(b) && full.head is .Some(h) && data.is_hex_40(h) {
                     base_sha = .Some(std.text.lower(b))
                     head_sha = .Some(std.text.lower(h))
                     break
@@ -227,29 +220,12 @@ pub fn Owner.verify_linked_pr(
     ev: workflows.VerificationEvidence
     at: base.Moment
 ) -> workflows.VerificationOutcome needs { Rules, Saves, outside.Hashes } {
-    // Re-check every host media bundle directly against disk (fail closed if host_root is empty or media was tampered/symlinked).
+    // Re-check every host media bundle directly against disk (empty host_root, mismatched motion pair, symlinks, tampering).
     let checked_media: Vec<workflows.HostMediaBundle> = []
     let disk_err: Option<(str, str)> = .None
     for m in ev.host_media {
-        let root_clean = m.host_root.trim()
-        if root_clean.is_empty() || root_clean == "/" {
-            if disk_err.is_none() {
-                disk_err = .Some(("ERR_MEDIA_OUTSIDE_ROOT", "Refused host media artifact '${m.bundle_id}': non-empty host_root is required for on-disk tamper verification."))
-            }
-            checked_media.push(workflows.HostMediaBundle { inside_host_root: false, hashes_match_disk: false, ..m.clone() })
-            continue
-        }
-        if m.motion_video_path.is_some() != m.motion_video_sha256.is_some() {
-            if disk_err.is_none() {
-                disk_err = .Some(("ERR_MOTION_VIDEO_INVALID", "Refused host media artifact '${m.bundle_id}': motion video path and SHA-256 must both be present."))
-            }
-            checked_media.push(workflows.HostMediaBundle { hashes_match_disk: false, ..m.clone() })
-            continue
-        }
-        let checked = inspect_host_media_bundle(m)
-        if disk_err.is_none() {
-            disk_err = media_disk_error(checked.bundle_id, checked)
-        }
+        let (checked, err) = inspect_and_check_media(m)
+        if disk_err.is_none() { disk_err = err }
         checked_media.push(checked)
     }
 
@@ -259,35 +235,23 @@ pub fn Owner.verify_linked_pr(
     for cp in ev.checkpoints {
         let next_cp = cp.clone()
         if cp.source == .HostCapture || cp.is_host_verified {
-            if capture_root.is_empty() {
-                if disk_err.is_none() {
-                    disk_err = .Some(("ERR_MEDIA_OUTSIDE_ROOT", "Refused host checkpoint '${cp.id}': engine capture root is empty."))
-                }
+            let cp_bundle = workflows.HostMediaBundle {
+                bundle_id: cp.id.clone()
+                base_sha: cp.base_sha.clone() ?? ""
+                head_sha: cp.head_sha.clone() ?? ""
+                host_root: capture_root.clone()
+                before_path: cp.baseline_path.clone() ?? ""
+                before_sha256: cp.baseline_sha256.clone() ?? ""
+                after_path: cp.image_path.clone()
+                after_sha256: cp.media_sha256.clone() ?? ""
+                motion_video_path: cp.motion_video_path.clone()
+                motion_video_sha256: cp.motion_video_sha256.clone()
+                is_native_capture: true
+            }
+            let (_, err) = inspect_and_check_media(cp_bundle)
+            if err is .Some(e) {
+                if disk_err.is_none() { disk_err = .Some(e) }
                 next_cp.is_host_verified = false
-            } else if cp.motion_video_path.is_some() != cp.motion_video_sha256.is_some() {
-                if disk_err.is_none() {
-                    disk_err = .Some(("ERR_MOTION_VIDEO_INVALID", "Refused host checkpoint '${cp.id}': motion video path and SHA-256 must both be present."))
-                }
-                next_cp.is_host_verified = false
-            } else {
-                let cp_bundle = workflows.HostMediaBundle {
-                    bundle_id: cp.id.clone()
-                    base_sha: cp.base_sha.clone() ?? ""
-                    head_sha: cp.head_sha.clone() ?? ""
-                    host_root: capture_root.clone()
-                    before_path: cp.baseline_path.clone() ?? ""
-                    before_sha256: cp.baseline_sha256.clone() ?? ""
-                    after_path: cp.image_path.clone()
-                    after_sha256: cp.media_sha256.clone() ?? ""
-                    motion_video_path: cp.motion_video_path.clone()
-                    motion_video_sha256: cp.motion_video_sha256.clone()
-                    is_native_capture: true
-                }
-                let cp_checked = inspect_host_media_bundle(cp_bundle)
-                if media_disk_error(cp.id, cp_checked) is .Some(err) {
-                    if disk_err.is_none() { disk_err = .Some(err) }
-                    next_cp.is_host_verified = false
-                }
             }
         }
         checked_checkpoints.push(next_cp)

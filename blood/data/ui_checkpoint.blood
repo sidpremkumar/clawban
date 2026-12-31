@@ -89,9 +89,11 @@ pub fn VisualCheckpoint.counts_as_host_proof(cp: VisualCheckpoint, base_sha: str
     true
 }
 
-/// Positive 40-hex Git commit SHA check (rejects short prefixes, whitespace, and non-hex).
+/// Positive non-zero 40-hex Git commit SHA check (rejects short prefixes, whitespace, non-hex, and all-zero SHAs).
 pub fn is_hex_40(raw: str) -> bool {
-    raw.len() == 40 && std.bytes.of_str(raw).all({ b => std.text.is_ascii_hexdigit(b) })
+    raw.len() == 40
+        && std.bytes.of_str(raw).all({ b => std.text.is_ascii_hexdigit(b) })
+        && std.bytes.of_str(raw).any({ b => b != '0' })
 }
 
 /// Positive 64-hex SHA-256 digest check.

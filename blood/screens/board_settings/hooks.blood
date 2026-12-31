@@ -144,22 +144,37 @@ fn HooksDraft.edit(d: HooksDraft, was: data.Board, base_trust: data.RepoTrust) -
     if now == had { .None } else { .Some(.LifecycleHooks(now)) }
 }
 
+/// Builds a `RepoAutoMergePolicy` from the Board Settings draft while preserving non-UI D2 policy fields
+/// (`allowed_globs`, `max_files`, `max_loc`, `forbidden_globs`) from `had_policy` when present.
+priv fn build_d2_policy(d: HooksDraft, had_policy: Option<data.RepoAutoMergePolicy>) -> Option<data.RepoAutoMergePolicy> {
+    if !d.auto_merge_opt_in { return .None }
+    let repo = d.auto_merge_repo.value.trim().clone()
+    if repo.is_empty() { return .None }
+    if had_policy is .Some(prev) {
+        .Some(data.RepoAutoMergePolicy {
+            repo
+            opt_in: true
+            allow_trivial: d.auto_merge_trivial
+            allow_low: d.auto_merge_low
+            merge_method: d.auto_merge_method
+            ..prev.clone()
+        })
+    } else {
+        .Some(data.RepoAutoMergePolicy {
+            repo
+            opt_in: true
+            allow_trivial: d.auto_merge_trivial
+            allow_low: d.auto_merge_low
+            merge_method: d.auto_merge_method
+        })
+    }
+}
+
 /// Emits D2 per-repo auto-merge and kill-switch `BoardEdit`s when changed.
 fn HooksDraft.d2_edits(d: HooksDraft, was: data.Board) -> Vec<data.BoardEdit> {
     let out: Vec<data.BoardEdit> = []
-    let now_policy: Option<data.RepoAutoMergePolicy> = if d.auto_merge_opt_in {
-        let repo = d.auto_merge_repo.value.trim().clone()
-        if repo.is_empty() { .None } else {
-            .Some(data.RepoAutoMergePolicy {
-                repo
-                opt_in: true
-                allow_trivial: d.auto_merge_trivial
-                allow_low: d.auto_merge_low
-                merge_method: d.auto_merge_method
-            })
-        }
-    } else { .None }
     let had_policy = was.auto_merge_policy()
+    let now_policy = build_d2_policy(d, had_policy)
     if now_policy != had_policy { out.push(.AutoMerge(now_policy)) }
     let had_ks = was.kill_switch_state().tripped
     if d.kill_switch_tripped != had_ks {
@@ -179,15 +194,7 @@ fn Draft.follow_hooks(mut d: Draft, now: data.Board) {
     let had_ks_state = d.was.kill_switch_state()
     let now_ks_state = now.kill_switch_state()
     if had_policy == now_policy && had_ks_state == now_ks_state { return }
-    let draft_policy: Option<data.RepoAutoMergePolicy> = if d.hooks.auto_merge_opt_in {
-        .Some(data.RepoAutoMergePolicy {
-            repo: d.hooks.auto_merge_repo.value.trim().clone()
-            opt_in: true
-            allow_trivial: d.hooks.auto_merge_trivial
-            allow_low: d.hooks.auto_merge_low
-            merge_method: d.hooks.auto_merge_method
-        })
-    } else { .None }
+    let draft_policy = build_d2_policy(d.hooks, had_policy)
     let policy_untouched = draft_policy == had_policy
     let ks_untouched = d.hooks.kill_switch_tripped == had_ks_state.tripped
     if policy_untouched && had_policy != now_policy {

@@ -87,7 +87,8 @@ test "durable workshop_run op_id reconciles across worker heartbeat and isolates
         let cap_b: data.Caller = .Captain { board: b2 }
 
         let r1 = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Run { op_id: "op-1", capsule_id: "cap-a1", base_ref: "base", head_ref: "fix" } })?
-        assert r1.op is .Some(op) && op.op_id == "op-1" && op.status == .Queued
+        let .Some(op1) = r1.op.clone() else { assert false; return }
+        assert op1.op_id == "op-1" && op1.status == .Queued && !op1.request_digest.is_empty()
         // Idempotent retry on same board returns same op without queueing duplicate.
         let r2 = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Run { op_id: "op-1", capsule_id: "cap-a1", base_ref: "base", head_ref: "fix" } })?
         assert r2.op is .Some(op) && op.op_id == "op-1" && o.workshop.ops.len() == 1
@@ -95,14 +96,60 @@ test "durable workshop_run op_id reconciles across worker heartbeat and isolates
         let x_res = try o.workshop_scoped(data.WorkshopQuery { by: cap_b, board: b2, action: .Result { op_id: "op-1" } })
         assert x_res is .Err(why) && why.why.contains("cross-board")
 
-        // Worker completes op via Heartbeat -> Result reflects Completed verdict.
+        // Worker heartbeat with empty request_digest against an existing digested op MUST fail closed!
+        let empty_digest_op = data.WorkshopOpRecord {
+            op_id: "op-1", board_id: b1, repo: "/work/alpha", capsule_id: "cap-a1", base_ref: "base", head_ref: "fix", status: .Completed
+            verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "base", head_sha: "fix", check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 })
+        }
+        let _ = o.workshop.on_call(.Heartbeat { pid: 4001, worlds: [], ops: [empty_digest_op] })
+        let res_bad = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Result { op_id: "op-1" } })?
+        assert res_bad.op is .Some(op) && op.error.contains("ERR_OP_DIGEST_MISMATCH") && op.request_digest == op1.request_digest
+
+        // Worker completes op via Heartbeat with matching request_digest -> Result reflects Completed verdict.
         let done_op = data.WorkshopOpRecord {
-            op_id: "op-1", board_id: b1, repo: "/work/alpha", capsule_id: "cap-a1", status: .Completed
+            op_id: "op-1", board_id: b1, repo: "/work/alpha", capsule_id: "cap-a1", base_ref: "base", head_ref: "fix", status: .Completed
+            request_digest: op1.request_digest
             verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "base", head_sha: "fix", check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 })
         }
         let _ = o.workshop.on_call(.Heartbeat { pid: 4001, worlds: [], ops: [done_op] })
         let res = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Result { op_id: "op-1" } })?
         assert res.op is .Some(op) && op.status == .Completed && op.verdict is .Some(v) && v.verdict == .Passed
+    }
+}
+
+test "workshop_scoped, reconcile_capsule_ops, and push_op fail closed when restored_ops has a blank persisted digest" {
+    provide { std.sys.Host, Titles, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s11-blank-dig")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o = two_board_owner(dir.path())?
+        let b1 = o.boards.value.boards[0].value.id
+        let mid = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 11, lo: 81 } }
+        let cap_a: data.Caller = .Captain { board: b1 }
+        let m = data.Mission {
+            id: mid, title: "BlankDigest", goal: "Fail closed", phase: .Build
+            stages: [json.keep(data.Stage { id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 11, lo: 82 } }, title: "S1", brief: "S1", capsule_id: .Some("cap-a1") })]
+            acceptance: [json.keep(data.Acceptance { id: "AC-1", text: "Fix", stage_tag: "S1", proof_signal: "Capsule", capsule_id: .Some("cap-a1") })]
+        }
+        o.boards.value.missions.insert(b1.text(), [json.keep(m)])
+
+        // Persisted blank/whitespace digest in restored_ops MUST fail closed everywhere!
+        o.workshop.restored_ops.insert("op-blank-1", "")
+        o.workshop.restored_ops.insert("op-blank-2", "   ")
+
+        // 1. workshop_scoped(.Run) fails closed with ERR_OP_DIGEST_MISMATCH.
+        let run_err = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Run { op_id: "op-blank-1", capsule_id: "cap-a1", base_ref: "base", head_ref: "fix" } })
+        assert run_err is .Err(why) && why.why.contains("ERR_OP_DIGEST_MISMATCH")
+
+        // 2. reconcile_capsule_ops fails closed with ERR_OP_DIGEST_MISMATCH and leaves mission AC Failing.
+        o.workshop.ops.push(data.WorkshopOpRecord {
+            op_id: "op-blank-2", board_id: b1, repo: "/work/alpha", capsule_id: "cap-a1", base_ref: "base", head_ref: "fix"
+            mission_id: .Some(mid), stage: "S1", ac_id: "AC-1", status: .Completed, applied: false
+            verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "1".repeat(40), head_sha: "2".repeat(40), check_digest: "a".repeat(64), base_red: 3, head_green: 3 })
+        })
+        o.reconcile_capsule_ops(AT)
+        assert o.workshop.ops[0].applied && o.workshop.ops[0].error.contains("ERR_OP_DIGEST_MISMATCH")
+        let ms = o.boards.value.missions.lookup(b1.text()) ?? []
+        assert !ms.is_empty() && ms[0].value.acceptance[0].value.status == .Failing
     }
 }
 

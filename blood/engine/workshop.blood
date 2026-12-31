@@ -58,7 +58,7 @@ pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, p
         if w.ops.find_index({ o => o.op_id == incoming.op_id }) is .Some(i) {
             let existing_digest = w.ops[i].request_digest.trim()
             let clean_incoming = incoming.request_digest.trim()
-            if !existing_digest.is_empty() && !clean_incoming.is_empty() && !std.text.eq_ignore_ascii_case(existing_digest, clean_incoming) {
+            if !existing_digest.is_empty() && (clean_incoming.is_empty() || !std.text.eq_ignore_ascii_case(existing_digest, clean_incoming)) {
                 digest_err = .Some("ERR_OP_DIGEST_MISMATCH: op_id \"${incoming.op_id}\" does not match original request digest.")
             }
         }

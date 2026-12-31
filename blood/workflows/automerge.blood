@@ -73,28 +73,6 @@ pub struct AutoMergePullInput {
     pub expected_target_digest: str = ""
 }
 
-/// Normalizes a repo-relative path strictly fail-closed: rejects leading `/`, `..` segments, NUL, and backslashes,
-/// strips repeated `./`, and collapses `//`.
-priv fn normalize_rel_path(raw: str) -> Result<str, str> {
-    let s = raw.trim()
-    if s.is_empty() { return .Ok("") }
-    if s.contains("\0") || s.contains("\\") {
-        return .Err("invalid path character in '$raw'")
-    }
-    if s.starts_with("/") {
-        return .Err("absolute path '$raw' is not allowed")
-    }
-    let segs: Vec<str> = []
-    for part in s.split("/") {
-        if part.is_empty() || part == "." { continue }
-        if part == ".." {
-            return .Err("path traversal '..' in '$raw' is not allowed")
-        }
-        segs.push(part.clone())
-    }
-    .Ok(std.text.join(segs, "/"))
-}
-
 /// Matches a single path segment against a glob segment containing `*` and `?` (case-insensitive for safety).
 priv fn match_glob_segment(pat: str, text: str) -> bool {
     let p = std.bytes.of_str(std.text.lower(pat))
@@ -188,11 +166,6 @@ pub fn is_sensitive_automerge_path(path_norm: str) -> bool {
     false
 }
 
-/// Returns true iff `raw` is a non-zero 40-hex commit SHA.
-priv fn is_real_full_sha(raw: str) -> bool {
-    is_full_sha(raw) && std.text.lower(raw) != "0".repeat(40)
-}
-
 /// Evaluates D2 opt-in Trivial/Low auto-merge strictly fail-closed.
 /// Requires:
 /// - Persisted kill-switch NOT tripped
@@ -264,7 +237,7 @@ pub fn evaluate_automerge(
     if pr.has_conflicts {
         return .AutoMergeWithheld { code: "ERR_PR_CONFLICTS", reason: "Auto-merge withheld: PR has merge conflicts." }
     }
-    if !is_real_full_sha(pr.base_sha) || !is_real_full_sha(pr.head_sha) {
+    if !is_full_sha(pr.base_sha) || !is_full_sha(pr.head_sha) {
         return .AutoMergeWithheld { code: "ERR_SHA_NOT_40HEX", reason: "Auto-merge withheld: full non-zero 40-hex base_sha and head_sha required." }
     }
     let .Verified { target_digest: got_digest, .. } = verification else {
@@ -295,7 +268,7 @@ pub fn evaluate_automerge(
     }
     let norm_allowed: Vec<str> = []
     for raw_g in policy.allowed_globs {
-        let .Ok(ng) = normalize_rel_path(raw_g) else {
+        let .Ok(ng) = try data.normalize_rel_path(raw_g) else {
             return .AutoMergeWithheld {
                 code: "ERR_ALLOWLIST_INVALID"
                 reason: "Auto-merge withheld: invalid glob '$raw_g' in policy allowed_globs."
@@ -311,7 +284,7 @@ pub fn evaluate_automerge(
     }
     let norm_forbidden: Vec<str> = []
     for raw_f in policy.forbidden_globs {
-        if normalize_rel_path(raw_f) is .Ok(nf) && !nf.is_empty() {
+        if (try data.normalize_rel_path(raw_f)) is .Ok(nf) && !nf.is_empty() {
             norm_forbidden.push(nf)
         }
     }
@@ -335,7 +308,7 @@ pub fn evaluate_automerge(
             paths_to_check.push(prev.clone())
         }
         for raw_p in paths_to_check {
-            let .Ok(np) = normalize_rel_path(raw_p) else {
+            let .Ok(np) = try data.normalize_rel_path(raw_p) else {
                 return .AutoMergeWithheld {
                     code: "ERR_INVALID_DIFF_PATH"
                     reason: "Auto-merge withheld: invalid or traversal path '$raw_p' in PR diff."
@@ -574,9 +547,9 @@ pub fn verify_write_scope(
     }
     let norm_paths: Vec<str> = []
     for raw in changed_paths {
-        let p = match normalize_rel_path(raw) {
+        let p = match (try data.normalize_rel_path(raw)) {
             .Ok(clean) => clean
-            .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: $why.")
+            .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: ${why.why}")
         }
         if !p.is_empty() { norm_paths.push(p) }
     }
@@ -584,9 +557,9 @@ pub fn verify_write_scope(
     let norm_prefixes: Vec<(str, bool)> = []
     for raw_pref in allowed_prefixes {
         let want_dir = raw_pref.trim().ends_with("/")
-        let clean_pref = match normalize_rel_path(raw_pref) {
+        let clean_pref = match (try data.normalize_rel_path(raw_pref)) {
             .Ok(clean) => clean
-            .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: invalid allowed prefix ($why).")
+            .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: invalid allowed prefix (${why.why}).")
         }
         if !clean_pref.is_empty() {
             norm_prefixes.push((clean_pref, want_dir))

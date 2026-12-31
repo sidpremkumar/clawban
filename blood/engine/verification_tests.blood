@@ -169,6 +169,12 @@ test "host media capture enforces immutable SHA-256 root and rejects symlinks an
         assert !bundle.is_symlink && bundle.inside_host_root && bundle.hashes_match_disk && bundle.is_native_capture
         assert bundle.motion_video_path.is_some() && bundle.motion_video_sha256.is_some()
 
+        // Mismatched motion_video_path / motion_video_sha256 pair MUST fail closed inside inspect_host_media_bundle!
+        let missing_motion_hash = inspect_host_media_bundle(workflows.HostMediaBundle { motion_video_sha256: .None, ..bundle.clone() })
+        assert !missing_motion_hash.hashes_match_disk
+        let missing_motion_path = inspect_host_media_bundle(workflows.HostMediaBundle { motion_video_path: .None, ..bundle.clone() })
+        assert !missing_motion_path.hashes_match_disk
+
         // Swapping bytes on disk after capture causes inspect_host_media_bundle to report hashes_match_disk == false!
         std.sys.Fs.write(bundle.after_path, minimal_png(99u8))?
         let tampered = inspect_host_media_bundle(bundle)
