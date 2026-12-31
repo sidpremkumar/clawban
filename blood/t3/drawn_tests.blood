@@ -12,20 +12,27 @@ test "a canvas is shown under a call of our own server's two tools alone, and on
     provide { std.sys.Host, Sqlite, Writer } {
         let (words, source): (str, str) = ("\"output\":\"$SAID\"", "\"toolSource\":{\"key\":\"mcp:clawban\",\"name\":\"clawban\"}")
         for (name, key, want) in [
-            // As the recorded calls have it: the server in the name and beside it.
+            // As the recorded calls have it: the server in the name (with `__` or `.`) and beside it.
             ("mcp__clawban__clawban_canvas_publish", "mcp:clawban", "plan-1"), ("mcp__clawban__clawban_sketch", "mcp:clawban", "plan-1"), ("mcp__clawban__clawban_sketch", "", "plan-1")
+            ("clawban.clawban_canvas_publish", "mcp:clawban", "plan-1"), ("clawban.clawban_sketch", "mcp:clawban", "plan-1"), ("clawban.clawban_sketch", "", "plan-1")
             // In two fields.
             ("clawban_sketch", "mcp:clawban", "plan-1")
-            // Another server, one that nobody knows, two that differ, and another tool of ours with the same words.
+            // Another server, one that nobody knows, two that differ, malformed names, and another tool of ours with the same words.
             ("mcp__clawban2__clawban_canvas_publish", "", ""), ("mcp__x__clawban_canvas_publish", "", ""), ("mcp__x__clawban__clawban_sketch", "", ""), ("clawban_canvas_publish", "", "")
+            ("clawban2.clawban_sketch", "mcp:clawban2", ""), ("x.clawban_sketch", "", ""), ("x.clawban_sketch", "mcp:clawban", ""), ("clawban.clawban_sketch", "mcp:x", "")
+            ("clawban.clawban_sketch", "clawban", ""), ("clawban.x.clawban_sketch", "mcp:clawban", ""), ("mcp__clawban__clawban.clawban_sketch", "mcp:clawban", "")
             ("clawban_sketch", "mcp:clawban2", ""), ("clawban_sketch", "clawban", ""), ("mcp__clawban__clawban_sketch", "mcp:x", ""), ("mcp__x__clawban_sketch", "mcp:clawban", "")
-            ("mcp__clawban__clawban_get_board", "mcp:clawban", ""), ("", "mcp:clawban", "")
+            ("mcp__clawban__clawban_get_board", "mcp:clawban", ""), ("clawban.clawban_get_board", "mcp:clawban", ""), ("", "mcp:clawban", "")
         ] {
             let more: str = if key.is_empty() { "" } else { ",${source.replace("mcp:clawban", key)}" }
             std.test.assert_eq("$name $key", canvas_of("completed", "\"toolName\":\"$name\"$more,$words")?, want.clone())
         }
         let ours: str = "\"toolName\":\"mcp__clawban__clawban_sketch\""
         assert canvas_of("completed", "$ours,\"output\":[{\"type\":\"text\",\"text\":\"$SAID\"}]")? == "plan-1"
+        assert canvas_of("completed", "$ours,\"output\":{\"content\":[{\"type\":\"text\",\"text\":\"$SAID\"}],\"isError\":false}")? == "plan-1"
+        assert canvas_of("completed", "$ours,\"output\":{\"content\":\"$SAID\"}")? == "plan-1"
+        let errored = page_of("t", rows_of([("dynamic_tool", "completed", "{$ours,\"output\":{\"content\":[{\"type\":\"text\",\"text\":\"$SAID\"}],\"isError\":true}}")]))?.items[0].clone()
+        assert errored.state == .Failed && errored.body is .Call { drawn: .None, .. }
         // The title of a call is no name.
         assert canvas_of("completed", "\"title\":\"mcp__clawban__clawban_sketch\",$words")? == ""
         for status in ["failed", "running", "cancelled"] { std.test.assert_eq(status, canvas_of(status, "$ours,$words")?, "") }

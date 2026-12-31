@@ -65,6 +65,9 @@ test "every kind of entry says what it is, how far it is and what it is about" {
             ("web_search", "completed", "{\"patterns\":[\"charts\"],\"results\":[{\"title\":\"One\",\"url\":\"https://example.com\"}]}", "agent done web (charts) (One  https://example.com): Searched the web for `charts`"),
             ("subagent", "completed", "{\"title\":\"Look\",\"prompt\":\"p\",\"result\":\"r\"}", "agent done subagent (p) (r): Subagent: Look"),
             ("dynamic_tool", "completed", "{\"toolName\":\"mcp__app__status\",\"input\":\"x\",\"output\":[{\"type\":\"text\",\"text\":\"1\"},{\"text\":\"2\"}]}", "agent done mcp (x) (1\n2): Called status"),
+            ("dynamic_tool", "completed", "{\"toolName\":\"clawban.clawban_sketch\",\"input\":\"x\",\"output\":{\"content\":[{\"type\":\"text\",\"text\":\"1\"},{\"text\":\"2\"}],\"isError\":false}}", "agent done mcp (x) (1\n2): Called clawban_sketch"),
+            ("dynamic_tool", "completed", "{\"toolName\":\"clawban.clawban_sketch\",\"input\":\"x\",\"output\":{\"content\":[{\"type\":\"text\",\"text\":\"boom\"}],\"isError\":true}}", "agent failed mcp (x) (boom): Called clawban_sketch"),
+            ("mcp_tool_call", "completed", "{\"title\":\"Read foo.ts\",\"output\":{\"a\":1}}", "agent done mcp () ({a:1}): Called Read foo.ts"),
             ("mcp_tool_call", "completed", "{\"title\":\"Get\",\"output\":{\"a\":1}}", "agent done mcp () ({a:1}): Called Get"),
             ("error", "failed", "{\"title\":\"T\",\"failure\":{\"message\":\"boom\"}}", "agent failed error: boom"),
             ("run_interrupt_result", "completed", "{}", "agent done error: Interrupted"),
@@ -97,10 +100,13 @@ test "what an agent sends to the user is its reply, and any other call stays one
         let given = object([("message", quoted(words))])
         let cases: Vec<(str, str, str, bool)> = [
             ("send_to_user", "completed", object([("content", quoted(sent))]), true), ("mcp__app__send_to_user", "completed", object([("content", quoted(sent))]), true),
+            ("t3-code.send_to_user", "completed", object([("content", quoted(sent))]), true),
             ("send_to_user", "completed", sent.clone(), true), ("send_to_user", "completed", quoted(sent), true),
             ("send_to_user", "completed", object([("content", "[${object([("type", quoted("text")), ("text", quoted(sent))])}]")]), true),
-            // It still runs, it failed, it doesn't say that the user has it, it said nothing, and it is another tool.
+            ("send_to_user", "completed", "[${object([("type", quoted("text")), ("text", quoted(sent))])}]", true),
+            // It still runs, it failed (or returned isError: true), it doesn't say that the user has it, it said nothing, and it is another tool.
             ("send_to_user", "running", "null", false), ("send_to_user", "failed", object([("content", quoted(sent))]), false),
+            ("send_to_user", "completed", object([("content", quoted(sent)), ("isError", "true")]), false),
             ("mcp__mail__send_to_user", "completed", quoted("Sent"), false), ("send_to_user", "completed", object([("sentMessage", quoted(" "))]), false),
             ("mcp__app__send", "completed", sent.clone(), false),
         ]
@@ -110,7 +116,10 @@ test "what an agent sends to the user is its reply, and any other call stays one
             let (name, status, output, is_reply) = cases[i].clone()
             let line = entry_line(page.items[i])
             if is_reply { std.test.assert_eq("$name $output", line, "agent done words: ${words.replace("\"", "").replace("hunter2hunter2", "[REDACTED]")}") }
-            else { assert line.contains(" mcp (") && line.contains(": Called send") }
+            else {
+                assert line.contains(" mcp (") && line.contains(": Called send")
+                if output.contains("\"isError\":true") { assert page.items[i].state == .Failed }
+            }
         }
     }
 }
@@ -303,8 +312,18 @@ test "a long message full of links is read in time that grows with its length (t
 test "a page that an agent drew is found wherever the result has it, and only in T3's folder" {
     let drew = "{\"htmlRender\":{\"attachmentId\":\"page-1\",\"title\":\"Plan\",\"height\":320}}"
     let want: Option<data.ChatDrawn> = .Some(.Page { height: 320, path: "/t3/userdata/attachments/page-1.html", title: "Plan" })
-    for output in [drew.clone(), quoted(drew), "{\"structuredContent\":$drew}", "{\"content\":${quoted(drew)}}", "{\"content\":[{\"type\":\"text\",\"text\":${quoted(drew)}}]}"] { assert drawn_in("/t3", json.parsed(output), { t => t.clone() }) == want }
+    for output in [drew.clone(), quoted(drew), "[{\"type\":\"text\",\"text\":${quoted(drew)}}]", "{\"structuredContent\":$drew}", "{\"content\":${quoted(drew)}}", "{\"content\":[{\"type\":\"text\",\"text\":${quoted(drew)}}]}"] { assert drawn_in("/t3", json.parsed(output), { t => t.clone() }) == want }
     for id in ["../../etc/passwd", "a/b", "a.b", ""] { assert drawn_in("/t3", json.parsed(drew.replace("page-1", id)), { t => t.clone() }).is_none() }
+    provide { std.sys.Host, Sqlite, Writer } {
+        for tool in ["mcp__t3-code__html_render", "t3-code.html_render"] {
+            let item = page_of("t", rows_of([("dynamic_tool", "completed", object([("toolName", quoted(tool)), ("output", quoted(drew))]))]))?.items[0].clone()
+            assert item.body is .Call { drawn, .. } && drawn == want
+        }
+        let errored = page_of("t", rows_of([("dynamic_tool", "completed", object([("toolName", quoted("t3-code.html_render")), ("output", object([("content", "[${object([("type", quoted("text")), ("text", quoted(drew))])}]"), ("isError", "true")]))]))]))?.items[0].clone()
+        assert errored.state == .Failed && errored.body is .Call { drawn: .None, .. }
+        let failed = page_of("t", rows_of([("dynamic_tool", "failed", object([("toolName", quoted("t3-code.html_render")), ("output", quoted(drew))]))]))?.items[0].clone()
+        assert failed.state == .Failed && failed.body is .Call { drawn: .None, .. }
+    }
 }
 
 test "chat_mark catches streaming text growth, tool calls, pending prompts, and queued runs without false positives or redundant queries" {
