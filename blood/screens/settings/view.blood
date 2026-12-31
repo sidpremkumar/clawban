@@ -147,7 +147,7 @@ fn Screen.has_row(s: Screen, row: tables.Setting) -> bool {
 }
 
 /// The settings with a row of their own; those of the pages T3 Code and Rex get theirs with them.
-priv const OWN: [str; 11] = [TEMPLATE, REVIEW_FILTER, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots", PACKS, TRUSTED, PERSONAS]
+priv const OWN: [str; 12] = [RELAYS, TEMPLATE, REVIEW_FILTER, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots", PACKS, TRUSTED, PERSONAS]
 
 /// Whether its kind alone says how it is drawn, or it has a row of its own.
 fn is_drawn(row: tables.Setting) -> bool { row.kind == "bool" || row.choices.len() > 0 || OWN[..].any({ key => key == row.key }) || long_at(row.key) is .Some(_) }
@@ -155,7 +155,7 @@ fn is_drawn(row: tables.Setting) -> bool { row.kind == "bool" || row.choices.len
 priv fn draw_row(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Theme) {
     v.col(row.key, ui.Box { gap: 4.0 }) { mut v =>
         if row.key == THEME { draw_theme(mut v, s, row.title, t) } else if row.key == MODE { draw_mode(mut v, s, row, t) } else if row.key == COLOURS { draw_colours(mut v, s, t) }
-        else if row.key == "grafana.url" { draw_address(mut v, s, row.title, t) } else if row.key == ACTIONS { draw_actions(mut v, s, t) } else if row.key == "review.bots" { draw_bots(mut v, s, row.title, t) }
+        else if row.key == RELAYS { draw_relays(mut v, s, row.title, t) } else if row.key == "grafana.url" { draw_address(mut v, s, row.title, t) } else if row.key == ACTIONS { draw_actions(mut v, s, t) } else if row.key == "review.bots" { draw_bots(mut v, s, row.title, t) }
         else if row.key == PACKS { draw_packs(mut v, s, row.title, t) } else if row.key == TRUSTED { draw_trusted(mut v, s, row.title, t) }
         else if row.key == PERSONAS { draw_personas(mut v, s, row.title, t) }
         else if row.kind == "bool" {
@@ -271,6 +271,7 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         "t3" => draw_t3(mut v, s, t)
         "rex" => draw_rex(mut v, s, t)
         "mcp" => draw_mcp(mut v, s, t)
+        "iphone" => draw_phones(mut v, s, t)
         "usage" => draw_usage(mut v, s, t)
         "models" => draw_models(mut v, s, t.scaled(MENU), t)
         "dueToday" => {

@@ -150,6 +150,7 @@ class Chosen(unittest.TestCase):
             (["scripts/drive/box_tests.m"], self.ALWAYS | {"hands", "box"}, [], ["mac"]),
             (["scripts/bar_test.sh"], self.ALWAYS | {"bar"}, [], None),
             (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
+            (["link/Sources/GateCore/Gate.swift"], self.ALWAYS | {"link"}, [], None),
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp", "workshop"}, ["engine.rounds"], ["engine.rounds"]),
             *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover", "workshop")),
             *(([one], self.ALWAYS | {"pack", "publishing"}, [], None) for one in ("pack/check.sh", "scripts/pack/signtrial/trial.sh")),
@@ -345,13 +346,13 @@ class Chosen(unittest.TestCase):
         self.assertEqual({line.split()[1] for line in said["--all"]}, set(facts.ABOUT) | set(facts.PROGRAMS) | {"check", "lint", "asan", "ubsan", "test"})
         # What guards updating and coming back after a crash holds up a beta.
         self.assertEqual(sorted(line.split()[1] for line in said["--release"] if line.startswith("run ")), sorted({"build", "check", "lint", *facts.FOR_A_RELEASE}))
-        self.assertEqual(sorted(line.split(":")[0][5:] for line in said["--release"] if line.startswith("left ")), sorted({"asan", "phone", "test", "ubsan", *facts.SLOW}))
+        self.assertEqual(sorted(line.split(":")[0][5:] for line in said["--release"] if line.startswith("left ")), sorted({"asan", "link", "phone", "test", "ubsan", *facts.SLOW}))
         self.assertFalse([line for line in said["--release"] if line.startswith("after")])
         # The run of the slow steps has them alone, after their programs are built, and not the app's.
         self.assertEqual(sorted(line.split()[1] for line in said["--slow"] if line.startswith("run ")), sorted(facts.SLOW))
         self.assertEqual([line for line in said["--slow"] if line.startswith("after ")], ["after " + " ".join(facts.SLOW)])
         self.assertIn("left build: the release check runs it", said["--slow"])
-        self.assertEqual({line.split()[1] for line in said["--release"] + said["--slow"] if line.startswith("run ")} | {"test", "asan", "ubsan", "phone"},
+        self.assertEqual({line.split()[1] for line in said["--release"] + said["--slow"] if line.startswith("run ")} | {"test", "asan", "ubsan", "phone", "link"},
                          {line.split()[1] for line in said["--all"]})
         # These have no choice in check.sh, so a release has them too.
         script = (facts.ROOT / "scripts/check.sh").read_text()
@@ -477,12 +478,12 @@ class Phone(unittest.TestCase):
         folders = {name: f"blood/{have[name][0]}/" for name in have}
         ours = facts.used_by("ios", have=have)
         self.assertTrue({"ios", "base", "kit"} <= ours, ours)
-        beside = ["blood/pack/toolchain.sh", "blood/package.lock", "blood/shell/native/ahead.h", "blood/workspace.blood"]
+        beside = ["blood/link/Package.swift", "blood/pack/toolchain.sh", "blood/package.lock", "blood/shell/native/ahead.h", "blood/workspace.blood"]
         text = (top / ".github/workflows/ios.yml").read_text()
         paths = re.findall(r"(?m)^      - '(.*)'$", re.search(r"(?m)^  pull_request:\n    paths:\n((?:      .*\n)+)", text)[1])
         workflow = [".github/workflows/ios.yml", "scripts/app-store.sh", "scripts/ci-ios-plan.sh", "scripts/testflight.sh"]
         # A pull request archives it for the iPhone's own things only. Below, each of them is in the plan's list for main, with all packages.
-        self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, f"{folders['ios']}**"]))
+        self.assertEqual(sorted(paths[:-1]), sorted([*beside, *workflow, "blood/link/Sources/ClawbanLink/**", f"{folders['ios']}**"]))
         # GitHub goes by the last one that fits, so this has to come after what it takes from.
         self.assertEqual(paths[-1], "!blood/**/*_tests.blood")
         with tempfile.TemporaryDirectory() as folder:
@@ -504,11 +505,11 @@ class Phone(unittest.TestCase):
                 git("commit", "-q", "-m", message)
                 return subprocess.run(["bash", script], check=True, capture_output=True, text=True).stdout.strip()
 
-            for one in [*beside, "blood/ios/app/PhoneView.m", "blood/ios/app/project.yml", *(f"{folders[name]}x.blood" for name in ours)]:
+            for one in [*beside, "blood/link/Sources/ClawbanLink/Wire.swift", "blood/ios/app/PhoneView.m", "blood/ios/app/project.yml", *(f"{folders[name]}x.blood" for name in ours)]:
                 self.assertEqual(plan(one), "testflight", one)
             others = [f"{folders[name]}x.blood" for name in have if name not in ours]
             self.assertGreater(len(others), 10)
-            self.assertEqual(plan(*others, "blood/ios/x_tests.blood", "blood/ios/app/PhoneTests.swift", "blood/docs/a.md", "blood/pack/switch", "project.yml", "docs/ios.md",
+            self.assertEqual(plan(*others, "blood/ios/x_tests.blood", "blood/ios/app/PhoneTests.swift", "blood/docs/a.md", "blood/link/Sources/GateCore/Gate.swift", "blood/link/relay/relay.py", "blood/pack/switch", "project.yml", "docs/ios.md",
                                   "scripts/app-store.sh", "scripts/testflight.sh", ".github/workflows/ios.yml"), "none")
             self.assertEqual(plan("blood/ios/x.blood", message="a [skip testflight]"), "none")
 

@@ -14,6 +14,7 @@ blood/scripts/store/check.sh                                 # after a change to
 blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
 blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, and a first start on an older folder killed before each change. A minute
 blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
+blood/link/check.sh                                          # after a change to link, or to how the engine keeps clawban-gate: engine, gate, relay and a phone's stand-in as programs, a minute
 blood/scripts/pack/check.sh                                  # after a change to pack: apps that are wrong in one way each, 20 seconds
 blood/scripts/drive/voice.sh                                 # after a change to shell/native/voice.m: how fast it answers, and a hold of each key with a made-up microphone, 25 seconds
 blood/scripts/recover/check.sh                               # after a change to recover: its guard beside an app that has a bug, crashes or is ended by force
@@ -145,9 +146,10 @@ blood --db build/db/build build ios.host --emit staticlib --target ios-sim-arm64
 | `update.trial` | `update` | yes | Test only: `update` in an app without a window |
 | `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
 | `windows` | `kit`, `parts`, `shell`, `ui`, `ui.tokens` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
-| `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `screens.yard`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
+| `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `screens.yard`, `ui` | yes | The iPhone app, on made-up boards until it has a Mac. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
 | `signtrial` | nothing | yes | Test only: `scripts/pack/signtrial`, part of a dry run of a release: whether an app loads a Sparkle that the same certificate signed |
 
+- `link` is no Blood package but a Swift one: the way between the iPhone and the Mac, `clawban-gate` and the relay. Of Blood's packages none uses it.
 - A new package goes in this table and in `workspace.blood`.
 - A package that depends on `outside` writes `allow_ffi: true` in that `Dep`. Without it `outside` can lose the right to
   call Apple's SHA-256, for every package at once, and its tests don't compile.

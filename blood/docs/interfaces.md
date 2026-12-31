@@ -30,6 +30,7 @@ first: others are building on them. Adding an `Option` field or a variant is a s
 | The engine, `engine` | The boards, the settings, all rules, all watchers, all connections to T3, Rex, Linear, GitHub and Grafana | is it |
 | The MCP server, `mcp` | The token check and the 55 tools | over `engine.sock` |
 
+`clawban-gate`, in Swift in `link`, lets the user's paired iPhones look at the boards. The engine keeps it running beside itself: [the design](../../docs/ios-connection.md).
 `mcp.bridge`, which an agent's command line starts, and `rex.hook` are small programs of their own.
 
 **The engine runs beside the app, not in it.** Both ways use the same `data.Engine`, so a change of mind costs one layer.
@@ -353,6 +354,7 @@ These stay files, each for a reason:
 | --- | --- | --- | --- |
 | `clawban-ui.bdb` | see above | the Mac app | the Mac app |
 | `mcp.json`, 0600 | port and token, while the server runs: the bridge finds the server with it | the MCP server | the bridge |
+| `phones.json`, 0600 | the paired iPhones and the Mac's own key for them | `clawban-gate` | `clawban-gate` |
 | `workshop.json`, 0600 | the process of `clawban-workshop` while it runs, for whoever looks from outside | the workshop | `scripts/workshop/check.sh` |
 | `tokens/<agent>.token`, 0600 | the bridge in an agent's pane reads that agent's own | the engine | the bridge |
 | `tokens/registry.json`, 0600 | whose those tokens are. It has hashes alone, has to fit the files beside it, and never goes into a copy | the engine | the engine |

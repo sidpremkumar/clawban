@@ -1,11 +1,13 @@
 # Clawban for iPhone
 
 The app is in `blood/ios`, bundle ID `com.sidpremkumar.clawban.ios`. Every screen is drawn by Blood, inside a small shell in
-Objective-C. It shows made-up boards for now (no networking or sync).
+Objective-C. It shows made-up boards until it is paired with a Mac, and
+then that Mac's, to look at only: [ios-connection.md](ios-connection.md).
 
 | Piece | Where |
 | --- | --- |
 | Data, navigation and screens | `blood/ios/*.blood`; what it shares with the Mac app is in `blood/kit`, `blood/screens` and others |
+| The connection to the Mac, in Swift | `blood/ios/app/MacConnection.swift` and the package in `blood/link` |
 | The shell: the app, its view, and the web view for canvases | `blood/ios/app/` |
 | The Xcode project, made by XcodeGen | `blood/ios/app/project.yml` |
 | App icon and accent colour | `blood/ios/app/Assets.xcassets` |
@@ -27,9 +29,10 @@ blood/ios/app/build.sh archive 0.0.1 1     # for a real iPhone, looked over; nei
 ```
 
 - Builds made this way have the id `dev.clawban.blood.phone`. Only `scripts/testflight.sh` gives the app its real one.
-- An archive is checked by `blood/ios/app/public.sh`: every name the app asks iOS for is in Apple's headers, and the icon, the line
+- An archive is checked by `blood/ios/app/public.sh`: every name the app asks iOS for is in Apple's headers or is one of Swift's own, and the icon, the line
   about encryption and the file about privacy are right.
 - When the app starts to use another package, add it to `IOS_APP` in `scripts/ci-ios-plan.sh`; a test fails until you do.
+- `Info.plist` says that the app uses no encryption that Apple wants to hear about: all of it is Apple's CryptoKit.
 - New `Info.plist` keys (usage descriptions, URL schemes) go under the target's `info.properties` in `blood/ios/app/project.yml`.
 
 ## What happens on a push to main

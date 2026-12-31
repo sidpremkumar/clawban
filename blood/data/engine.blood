@@ -66,6 +66,8 @@ pub const BUILD: str = "dev"
     Settings
     /// What is wrong and lasts: a failed save, a dead connection, a full rate limit.
     Health, Workshop
+    /// Which phones there are, how they are connected, or the code for a new one. Also: the user wants something of the gate.
+    Phones
     /// What is left of the providers' quotas.
     Usage
     /// Another row, or one the user has seen now.
@@ -209,7 +211,7 @@ pub fn of_boards<T>(pick: |Workspace| -> T) -> Option<T> needs { Boards } fails 
     /// Forwarded OS sleep/wake or system clock change from macOS AppKit into `Hub.bell`. Only the app sends it.
     Wake { woke: bool, clock_changed: bool }
     /// The MCP server refused somebody a tool. It is only written down.
-    Denied(Denial), Workshop(WorkshopCall), Memory(MemoryCall)
+    Denied(Denial), Workshop(WorkshopCall), Memory(MemoryCall), Gate(GateCall)
 }
 
 /// `tool` and `block` may be the caller's own words, so whoever writes them down cuts and cleans them. `reason` is a word of the server's,
@@ -220,7 +222,7 @@ pub fn of_boards<T>(pick: |Workspace| -> T) -> Option<T> needs { Boards } fails 
 }
 
 /// `Hello` has the engine's build, `engine` as in `News`, and whether it is a quiet one.
-@derive(std.Json, Eq) pub enum Reply { Hello { build: str, engine: str, is_quiet: bool = false }, Did(Answer), Page(Page), News(News), Refused(Refused), Workshop(WorkshopReply) }
+@derive(std.Json, Eq) pub enum Reply { Hello { build: str, engine: str, is_quiet: bool = false }, Did(Answer), Page(Page), News(News), Refused(Refused), Workshop(WorkshopReply), Gate(GateReply) }
 
 /// Tells one command from another under the same `change`. It leaves out what may be a secret: from the hash of a short one it
 /// could be guessed, and the hash is in the file.

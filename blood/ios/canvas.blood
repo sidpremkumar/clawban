@@ -35,7 +35,7 @@ fn Phone.take_canvas(mut p: Phone) -> bool {
     p.drawn.on_board(p.board)
     let .Some(read) = p.canvas_read() else { return false }
     let was = p.has_canvas.clone()
-    if p.pages.unread.find({ u => u.read == read }) is .Some(gone) {
+    if p.pages.unread.find({ u => u.read == read && !(u.why.kind is .Away) }) is .Some(gone) {
         p.has_canvas = .Some((read, 0))
         if p.has_canvas == was { return false }
         p.canvas = .None

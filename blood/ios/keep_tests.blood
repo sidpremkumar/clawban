@@ -158,7 +158,7 @@ test "an answer that is typed in the Inbox is kept too, and a secret never" {
 }
 
 test "the view hears where the web pages go, that a sheet hides them, and when to look at the clock" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         let h = Host.new()
         let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 393 * 16, b: 852 * 16, t_ns: 1 }, true)
         let _ = h.turn(0, 2)
@@ -183,7 +183,7 @@ test "the view hears where the web pages go, that a sheet hides them, and when t
 }
 
 test "a finger that comes down on a field and goes on to scroll gives it no focus, and a tap does" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         let h = Host.new()
         h.made.missions = []
         h.phone.place = .Inbox
@@ -203,7 +203,7 @@ test "a finger that comes down on a field and goes on to scroll gives it no focu
 }
 
 test "a swipe that starts on a field scrolls the list" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         let h = Host.new()
         h.phone.place = .Inbox
         let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 402 * 16, b: 874 * 16, t_ns: 1 }, true)
@@ -227,7 +227,7 @@ fn Host.middle(h: Host, name: str) -> (i32, i32) {
 }
 
 test "a swipe lights nothing up, leaves no keyboard's ring, and a tap stops only the list that glides" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         let h = Host.new()
         let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 402 * 16, b: 874 * 16, t_ns: 1 }, true)
         for n in 0..8u64 { let _ = h.turn(0, 2 + n) }
@@ -243,7 +243,7 @@ test "a swipe lights nothing up, leaves no keyboard's ring, and a tap stops only
 }
 
 test "a sheet that is pulled down goes once the finger lets go of it far enough down or fast, and what is under it stays where it is" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         // Where the finger begins, how far it goes in each step, how fast it is as it lets go, and whether the sheet is gone then. In a list
         // that is at its top a finger that goes down pulls too, and one that goes up scrolls.
         for (on_title, steps, speed, gone) in [(true, [90i32, 90, 90], 0.0f32, true), (true, [30i32, 30, 0], 0.0, false), (true, [30i32, 30, 0], 900.0, true), (true, [90i32, 90, 90], -400.0, false), (true, [-50i32, -50, 60], 0.0, false), (false, [90i32, 90, 90], 0.0, true), (false, [-30i32, 90, 90], 0.0, false)] {
@@ -271,7 +271,7 @@ test "a sheet that is pulled down goes once the finger lets go of it far enough 
 priv fn Host.sheet_top(h: Host) -> f32 { (h.surface.window.rect_of(kit.panel_id(ios.sheet_id(h.phone.at))) ?? ui.Rect { y: 874.0, ..ui.Rect.zero() }).y }
 
 test "a sheet comes up from the lower edge and leaves over it, by time and not by frames, and asks for no frame once it is there" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         for hertz in [60u64, 120] {
             let h = Host.new()
             let ns: u64 = 1_000_000_000
@@ -304,7 +304,7 @@ test "a sheet comes up from the lower edge and leaves over it, by time and not b
 }
 
 test "the phone hears which way the user went, once" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         let h = at_chat()
         let ways = DEEPER | BACK | ELSEWHERE
         assert h.turn(0, 20) & ways == 0
@@ -319,7 +319,7 @@ test "the phone hears which way the user went, once" {
 }
 
 test "what turns is said to the phone with its place, only on the screen that has it and not under a sheet" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         let h = at_chat()
         let out: [f32; 48] = [0.0; 48]
         assert h.spins(mut out) == 0

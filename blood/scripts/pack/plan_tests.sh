@@ -112,10 +112,13 @@ counts <"$T/built" | sort >"$T/counted"
 missing="$(comm -23 "$T/built" "$T/counted")"
 is "of $(wc -l <"$T/built" | tr -d ' ') files that the seven programs are built from, those that wouldn't count" "${missing:-none}" none
 # What else counts goes into the bundle, or makes it.
-more="$(command git -C "$root" ls-files -co --exclude-standard blood | counts | sort | comm -13 "$T/built" - | tr '\n' ' ')"
+# clawban-gate, the eighth program, is in Swift, and all of it but its trials, tests and relay counts.
+more="$(command git -C "$root" ls-files -co --exclude-standard blood | counts | grep -vE '^blood/link/(Package\.swift|build\.sh|Sources/(ClawbanLink|GateCore|clawban-gate)/[A-Za-z0-9]+\.swift)$' | sort | comm -13 "$T/built" - | tr '\n' ' ')"
 is "what counts besides" "$more" "blood/pack/AppIcon.icns blood/pack/info.sh blood/pack/pack.sh blood/pack/sparkle.sh blood/pack/toolchain.sh "
 
 is "a change of the app" "$(plan Change blood/mac/main.blood)" release
+is "a change of the gate for the iPhone" "$(plan Change blood/link/Sources/GateCore/Gate.swift)" release
+is "a change of the relay and the link's trials" "$(plan Change blood/link/relay/relay.py blood/link/check.sh blood/link/trial-app/App.swift)" none
 is "a change of the text for the captain" "$(plan Change blood/prompts/captain.md)" release
 is "docs, tests, scripts and the iPhone app" "$(plan Change blood/PLAN.md blood/AGENTS.md blood/docs/a.md blood/mac/a_tests.blood blood/rex/samples/a.json \
     blood/scripts/check.sh blood/ios/main.blood blood/pack/check.sh blood/pack/publish.sh blood/pack/promote.sh blood/pack/certificate.sh blood/pack/notes.sh blood/pack/appcast.sh blood/pack/ed25519.sh blood/pack/ed25519.swift blood/.gitignore)" none

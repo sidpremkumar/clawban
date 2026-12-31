@@ -1,0 +1,74 @@
+/// The iPhones that may look at the boards, and the program that lets them in, `clawban-gate`: docs/ios-connection.md.
+namespace data
+
+/// A phone that the user paired with this Mac. `way` is how it is connected now, in words, or "" when it isn't.
+@derive(std.Json, Eq) pub struct PhoneRow { pub key: str, pub name: str, pub way: str = "" }
+
+/// What a new phone scans: its `rows` as 0 and 1, and the same as a link. It has a secret that is good for one phone until `until`, so
+/// only the app gets it.
+@derive(std.Json, Eq) pub struct PhoneCode { pub link: str, pub rows: Vec<str>, pub until: base.Moment }
+
+/// `Own.Phones`, as the gate said it last. In the engine's memory only.
+@derive(std.Json, Eq) pub struct PhonesPage {
+    pub phones: Vec<PhoneRow> = []
+    pub code: Option<PhoneCode> = .None
+    /// The name of the phone that scanned the code and waits for the user's yes.
+    pub asks: Option<str> = .None
+    /// The relays that answer.
+    pub relays: Vec<str> = []
+    pub trouble: str = ""
+}
+
+/// What the user wants of the gate. Only the app sends one, as `AppCommand.Phones`.
+@derive(std.Json, Eq) pub enum PhoneOrder { Pair, EndPair, Let { yes: bool }, Remove { key: str } }
+
+/// The gate's own words to the engine: how it stands. What it is to do comes back.
+@derive(std.Json, Eq) pub enum GateCall { Stands(PhonesPage) }
+/// Each order comes once.
+@derive(std.Json, Eq) pub struct GateReply { pub relays: Vec<str>, pub orders: Vec<PhoneOrder> }
+
+/// Whether the gate may say it. All but its own words are a phone's, which only ever looks: each page stands here by name, so a new one is
+/// for no phone until someone names it, and no command is.
+fn Call.may_come_from_gate(call: Call) -> bool {
+    match call {
+        .Hello { .. } | .News { .. } | .Gate(_) => true
+        .Read(what) => what.is_for_phones()
+        _ => false
+    }
+}
+
+/// What the iPhone app shows. No settings, no search through the user's threads, no files of a repository.
+pub fn Read.is_for_phones(what: Read) -> bool {
+    what is .Boards | .Board(_) | .Card(_) | .Inbox(_) | .Missions(_) | .Bridge | .NeedsYou | .Pulls(_) | .Pull(_) | .Canvas { .. } | .Canvases { .. } | .Chat { .. }
+}
+
+/// Where a relay listens unless its address says so.
+pub const RELAY_PORT: u64 = 4500
+pub const MOST_RELAYS: u64 = 8
+
+/// The relays that the user typed, `203.0.113.7:4500`, with commas, spaces or lines between them. An error says which one is none.
+pub fn relays_of(typed: str) -> Result<Vec<str>, str> {
+    let out: Vec<str> = []
+    for one in typed.replace(",", " ").replace(";", " ").split_whitespace() {
+        let parts: Vec<str> = one.split(":")
+        let port: Option<u64> = if parts.len() == 1 { .Some(RELAY_PORT) } else if parts.len() == 2 { number_in(parts[1], 65_535) } else { .None }
+        let bytes: Vec<str> = parts[0].split(".")
+        let .Some(at) = port else { return .Err(no_relay(one)) }
+        if at == 0 || bytes.len() != 4 || bytes.any({ b => number_in(b, 255).is_none() }) { return .Err(no_relay(one)) }
+        let whole: str = "${parts[0]}:$at"
+        if !out.contains(whole) { out.push(whole) }
+    }
+    if out.len() > MOST_RELAYS { return .Err("$MOST_RELAYS relays at most.") }
+    .Ok(out)
+}
+
+/// Those of a setting, which was checked as it was set. None when it can't be read all the same.
+pub fn relay_list(typed: str) -> Vec<str> { match relays_of(typed) { .Ok(all) => all, .Err(_) => [] } }
+
+priv fn no_relay(one: str) -> str { "$one isn't the address of a relay. One reads 203.0.113.7:4500." }
+
+priv fn number_in(text: str, most: u64) -> Option<u64> {
+    if text.is_empty() || text.len() > 5 || !std.bytes.of_str(text).all({ b => b >= '0' && b <= '9' }) || (text.len() > 1 && text.starts_with("0")) { return .None }
+    let n: u64 = try { std.num.parse_u64(text)? } catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    if n > most { .None } else { .Some(n) }
+}

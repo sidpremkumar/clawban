@@ -3,13 +3,14 @@
 #import "PhoneView.h"
 #import "PageView.h"
 #import "BloodApp.h"
+#import "ClawbanPhone-Swift.h"
 #import "mac/ui_abi.h"
 #import <QuartzCore/QuartzCore.h>
 
 // Events as Blood's `ui` package numbers them; places are in sixteenths of a point.
 enum { Tick = 1, Resize = 2, Move = 3, Down = 4, Up = 5, Scroll = 6 };
 // ios/host.blood: what an event answers, the steps of a card in hand, and what phone_field writes.
-enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32, Tells = 64, Shares = 128, NewScreen = 256, Menu = 512, Deeper = 1024, WentBack = 2048, Elsewhere = 4096 };
+enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32, Tells = 64, Shares = 128, NewScreen = 256, Menu = 512, Deeper = 1024, WentBack = 2048, Elsewhere = 4096, Sends = 8192 };
 enum { Marked = 0, Words = 1, WordsThatWereMarked = 2, Return = 3, Delete = 4, Closed = 5 };
 enum { Began = 0, There = 1, LetGo = 2, TakenAway = 3 };
 enum { CopySelected = 0, SelectAll = 1, CopyMessage = 2 };
@@ -480,6 +481,7 @@ static BOOL called(void (^call)(void)) {
     [self went:wants];
     [self wears];
     if (wants & Link) [self openLinks];
+    if (wants & Sends) [self tellMac];
     if (wants & Tells) [self tellPages];
     if (wants & Shares) [self share];
     if (wants & NewScreen && UIAccessibilityIsVoiceOverRunning()) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, nil);
@@ -540,6 +542,7 @@ static BOOL called(void (^call)(void)) {
         if (![self ran:^(uint64_t h) { (void)h; self->_handle = phone_open(folder.bytes, folder.length, phoneFaults()); }]) return;
         _looks = PhoneView.looks == UIUserInterfaceStyleUnspecified ? 0 : PhoneView.looks == UIUserInterfaceStyleLight ? 1 : 2;
         if (![self ran:^(uint64_t h) { phone_dress(h, self->_looks); }]) return;
+        [self meetsMac];
     } else if (!CGSizeEqualToSize(_size, size)) {
         ui_metal_resize(_metal, (uint32_t)size.width, (uint32_t)size.height, scale);
         [self forgets:0]; // They have another shape.
@@ -571,11 +574,13 @@ static BOOL called(void (^call)(void)) {
     if (self.gripped) { BOOL start = self.gripped.start; self.gripped.finger = nil; [self grip:TakenAway start:start at:CGPointZero]; }
     // And a press is none. Blood hears nothing any more once it sleeps.
     if (_finger) [self letGo];
+    [self ran:^(uint64_t h) { phone_saves(h); }];
     // Marked words are finished now: iOS wouldn't have them any more when the app returns.
     [self unmark];
     [self forget];
     _speed = 0;
     _asleep = YES;
+    [MacConnection.shared sleep];
     _link.paused = YES;
     [_clock invalidate];
 }
@@ -584,6 +589,8 @@ static BOOL called(void (^call)(void)) {
     if (!_asleep) return;
     _asleep = NO;
     [self setNeedsLayout];
+    [MacConnection.shared wake];
+    dispatch_async(dispatch_get_main_queue(), ^{ [self hearMac]; });
     NSArray *missed = _missed;
     _missed = [NSMutableArray array];
     for (NSArray *one in missed) [self page:[one[0] unsignedIntValue] did:[one[1] intValue] text:one[2]];
@@ -1149,6 +1156,35 @@ static CAAnimation *slide(CGFloat from, CGFloat to) {
     NSMutableData *all = [NSMutableData dataWithLength:length];
     if (![self ran:^(uint64_t h) { from(h, all.mutableBytes, all.length); }]) return nil;
     return [[NSString alloc] initWithData:all encoding:NSUTF8StringEncoding];
+}
+
+// MARK: The Mac
+
+/// The boards are those of the user's Mac if there is one, and else made up.
+- (void)meetsMac {
+    MacConnection *mac = MacConnection.shared;
+    if (mac.isPaired) {
+        NSData *copy = [mac.copyFolder dataUsingEncoding:NSUTF8StringEncoding];
+        if (![self ran:^(uint64_t h) { phone_pair(h, copy.bytes, copy.length); }]) return;
+    }
+    __weak PhoneView *view = self;
+    mac.changed = ^{ [view hearMac]; };
+    mac.heard = ^(NSData *line) { [view turn:^uint32_t(uint64_t h) { return phone_in(h, line.bytes, line.length, now()); }]; };
+    // Not here, while the first frame is still to come.
+    dispatch_async(dispatch_get_main_queue(), ^{ [view hearMac]; [mac wake]; });
+}
+
+- (void)hearMac {
+    NSData *state = MacConnection.shared.state;
+    [self turn:^uint32_t(uint64_t h) { return phone_mac(h, state.bytes, state.length, now()); }];
+}
+
+- (void)tellMac {
+    // What is wanted may end this very screen, so it comes once the turn is over.
+    for (NSString *line; (line = [self text:^(uint64_t h, uint8_t *out, uint64_t room) { return phone_wants(h, out, room); }]);)
+        dispatch_async(dispatch_get_main_queue(), ^{ [MacConnection.shared wants:line]; });
+    for (NSString *line; (line = [self text:^(uint64_t h, uint8_t *out, uint64_t room) { return phone_out(h, out, room); }]);)
+        [MacConnection.shared send:[line dataUsingEncoding:NSUTF8StringEncoding]];
 }
 
 - (void)openLinks {

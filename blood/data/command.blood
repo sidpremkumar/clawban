@@ -78,7 +78,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
             .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .AssistBar { .. } | .SummarizePull { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } | .Voice { .. } => true
-            .Set { .. } | .Persona(_) | .SaveAgain | .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } => false
+            .Set { .. } | .Persona(_) | .SaveAgain | .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } | .Phones { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
         .Board(what) => what is .Sweep { .. } || what.asks_first()
@@ -704,6 +704,8 @@ pub const NO_HEX: str = "Blood Hex wasn't found. Get Hex 4 from anoma.ly/hex/blo
     /// Registers Clawban's tools, or Hex's, with an agent's command line, or takes them out. Only the app sends it, when the user presses the
     /// button.
     Tools { cli: RexCli, on: bool, of: McpServer = .Clawban }
+    /// Pairs an iPhone, or takes one away. Only the app sends it, and it is saved by the gate.
+    Phones { what: PhoneOrder }
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }

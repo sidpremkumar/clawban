@@ -2,7 +2,7 @@ namespace ios.host
 
 /// The phone at its start, with the captain's chat laid out. The host of a test measures every text as 0 wide, so that chat is laid out
 /// before the first frame, and stays so.
-fn at_chat(place: ios.Place = .Captain) -> Host needs { ui.WindowHost, std.sys.Clock } {
+fn at_chat(place: ios.Place = .Captain) -> Host needs { ui.WindowHost, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let h = Host.new()
     h.phone.place = place
     h.made.begin(base.Moment.at(std.sys.Clock.wall()))
@@ -28,7 +28,7 @@ priv fn Host.reads(h: Host, text: str) -> ui.Id {
     ui.Id.none()
 }
 
-priv fn Host.put(mut h: Host, kind: u32, x: f32, y: f32) -> u32 needs { ui.WindowHost, std.sys.Clock } { h.event(0, ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 20 }, true) }
+priv fn Host.put(mut h: Host, kind: u32, x: f32, y: f32) -> u32 needs { ui.WindowHost, std.sys.Clock, std.sys.Fs, std.sys.Random } { h.event(0, ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 20 }, true) }
 
 /// What the clipboard would get.
 priv fn Host.copied(mut h: Host) -> str needs { ui.WindowHost } {
@@ -41,7 +41,7 @@ priv fn Host.copied(mut h: Host) -> str needs { ui.WindowHost } {
 priv const SAID: str = "Two PRs are ready for you. Both have green checks; say \"approve both\" and I'll merge them."
 
 test "a finger that rests on a message selects in it, whether it pressed or only stopped the list, and the menu opens once it lifts" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         for pressed in [true, false] {
             let h = at_chat()
             let at = h.surface.window.rect_of(h.reads(SAID)) ?? ui.Rect.zero()
@@ -68,7 +68,7 @@ test "a finger that rests on a message selects in it, whether it pressed or only
 }
 
 test "a finger that rests on a button or a card selects nothing, and the card is picked up as before" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         let h = at_chat()
         let (a, b) = h.middle("Reviewed")
         let (x, y) = (a.to_f32() / 16.0, b.to_f32() / 16.0)
@@ -86,7 +86,7 @@ test "a finger that rests on a button or a card selects nothing, and the card is
 }
 
 test "VoiceOver copies a message as a whole, as it was written, and nothing else" {
-    provide { ui.WindowHost, std.sys.Clock.Test } {
+    provide { ui.WindowHost, std.sys.Clock.Test, std.sys.SystemFs, std.sys.Random.Live } {
         let h = at_chat()
         let node = h.reads(SAID)
         assert h.phone.message_of(h.surface.window, node).is_some()

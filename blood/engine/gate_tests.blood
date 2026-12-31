@@ -1,0 +1,22 @@
+namespace engine
+
+test "the gate hears of the relays, and of each order once" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        assert o.gate_stands(data.PhonesPage {}) == data.GateReply { relays: [], orders: [] }
+        assert o.last() == 0
+        let _ = o.act(setting("iphone.relays", "\"203.0.113.7, 198.51.100.2:9\""), AT)?
+        for what in [data.PhoneOrder.Pair, .Let { yes: true }] { o.orders_gate(what) }
+        assert o.news("one", 0).events.any({ e => e == .Changed(.Phones) })
+        let page: data.PhonesPage = data.PhonesPage { phones: [data.PhoneRow { key: "a", name: "Sid's iPhone" }], trouble: "" }
+        std.test.assert_eq("first", o.gate_stands(page), data.GateReply { relays: ["203.0.113.7:4500", "198.51.100.2:9"], orders: [.Pair, .Let { yes: true }] })
+        let after: u64 = o.last()
+        assert o.gate_stands(page).orders.is_empty() && o.last() == after
+        assert o.read(.Phones)? == .Own(.Phones(page))
+        // One that can't be read is refused, and the ones from before stay.
+        assert (try o.act(setting("iphone.relays", "\"relay.example.com\""), AT)) is .Err(why) && why.why.contains("relay.example.com")
+        assert o.settings.value.phone_relays() == "203.0.113.7, 198.51.100.2:9"
+        for _ in 0..100u64 { o.orders_gate(.Pair) }
+        assert o.phone_orders.len() == MOST_ORDERS
+    }
+}

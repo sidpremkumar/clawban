@@ -51,7 +51,7 @@ fn newest(thread: base.TextId<base.of.Thread>) -> data.Read { .Chat { thread: th
 /// to try again. True when it says something else than before.
 fn Phone.heed_unread(mut p: Phone, of: base.TextId<base.of.Thread>) -> bool {
     let (now, read) = (p.talk.now, newest(of))
-    let why: str = if p.pages.unread.find({ u => u.read == read }) is .Some(gone) { "${gone.why.why} ${gone.why.quoted}".trim().clone() } else { "" }
+    let why: str = if p.pages.unread.find({ u => u.read == read && !(u.why.kind is .Away) }) is .Some(gone) { "${gone.why.why} ${gone.why.quoted}".trim().clone() } else { "" }
     if why == p.talk.talks[now].unread && (why == "" || !p.talk.talks[now].opening) { return false }
     p.talk.talks[now].opening = false
     p.talk.talks[now].unread = why.clone()
@@ -168,7 +168,7 @@ fn draw_captain(mut v: ui.View<In>, p: Phone, cramped: bool) {
             if has_ways && p.crew.shows_tabs() { draw_ways(mut v, p) }
         }
     }
-    draw_chat(mut v, p, p.hint())
+    draw_chat(mut v, p, if p.mac.paired { "Nothing was said here yet" } else { p.hint() })
     if cramped && in_missions { return }
     if !cramped && !p.types_live { draw_tray(mut v, p, false); draw_waiting(mut v, p) }
     draw_foot(mut v, p)

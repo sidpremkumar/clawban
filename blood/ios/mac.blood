@@ -1,0 +1,76 @@
+/// The user's Mac in Settings: pairing with it, the relays the way to it goes through, and how it is connected. `Link.swift` does all of it
+/// and says how it stands; what the user wants goes there in `Phone.wants`.
+namespace ios
+
+/// As `Link.swift` writes it.
+@derive(std.Json, Eq) pub struct Mac {
+    pub paired: bool = false
+    pub name: str = ""
+    /// Connected, and which way, in words.
+    pub on: bool = false
+    pub way: str = ""
+    /// A code was read, and the Mac's user is asked.
+    pub pairing: bool = false
+    /// The addresses of the relays, with commas between them.
+    pub relays: str = ""
+    pub trouble: str = ""
+}
+
+/// True when it is another than before.
+pub fn Phone.set_mac(mut p: Phone, mac: Mac) -> bool {
+    if p.mac == mac { return false }
+    // Not under the fingers of who types there.
+    if p.relays.value == p.mac.relays { p.relays.set(mac.relays) }
+    if mac.pairing { p.code = ui.TextField {} }
+    p.mac = mac.clone()
+    true
+}
+
+fn Phone.opens_mac(mut p: Phone) {
+    p.code = ui.TextField {}
+    p.relays.set(p.mac.relays)
+}
+
+fn Phone.pairs(mut p: Phone) { if p.code.value.trim() != "" { p.wants.push("pair ${p.code.value.trim()}") } }
+
+fn Phone.keeps_relays(mut p: Phone) {
+    let .Ok(all) = data.relays_of(p.relays.value) else { return }
+    if all.is_empty() { return }
+    p.relays.set(std.text.join(all, ", "))
+    p.wants.push("relays ${std.text.join(all, ",")}")
+}
+
+fn draw_mac(mut v: ui.View<In>, p: Phone) {
+    let t = p.t
+    let mac = p.mac.clone()
+    v.col("mac", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        label(mut v, "name", "Your Mac", t.color(.TextFaint), t)
+        let (title, words): (str, str) = if mac.pairing { ("Asking your Mac", "Press Allow there, in Settings → iPhone.") }
+            else if !mac.paired { ("No Mac connected yet", "These are sample boards. Try anything: nothing here reaches your real work. For your own boards, open Settings → iPhone in Clawban on your Mac, press Pair an iPhone, and scan the code with this iPhone's camera.") }
+            else if mac.on { (mac.name, mac.way) } else { (mac.name, "Looking for it. Your boards are here as they were.") }
+        v.col("card", ui.Box { w: .Fill, gap: 4.0, style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG, pad: ui.Insets.all(14.0) }) }) { mut v =>
+            v.text_box("title", if title == "" { "Your Mac" } else { title }, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+            v.text_box("words", words, .Fill, .Hug, t.words(mut v, .Meta, if mac.on { .Green } else { .TextDim }))
+            if mac.trouble != "" { v.text_box("trouble", mac.trouble, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+        }
+        if !mac.paired && !mac.pairing {
+            v.row("code", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                kit.field(mut v, "link", "The code as a link", p.code, kit.FieldLook { hint: "Or paste the code as a link" }, t, { move what => In.Code { what: move what } })
+                kit.button(mut v, "pair", "Connect", kit.ButtonLook { disabled: p.code.value.trim() == "" }, t, .Pair)
+            }
+        }
+    }
+    if !mac.paired { return }
+    v.col("relays", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        label(mut v, "name", "Relays", t.color(.TextFaint), t)
+        let bad: Option<str> = if data.relays_of(p.relays.value) is .Err(why) { .Some(why) } else { .None }
+        let same = p.relays.value == mac.relays
+        v.row("line", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            kit.field(mut v, "address", "Relays", p.relays, kit.FieldLook { hint: "203.0.113.7:4500", invalid: bad.is_some() }, t, { move what => In.Relays { what: move what } })
+            kit.button(mut v, "save", "Save", kit.ButtonLook { disabled: same || bad.is_some() || p.relays.value.trim() == "" }, t, .KeepRelays)
+        }
+        if bad is .Some(why) { v.text_box("bad", why, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+        v.text_box("says", "They come from your Mac, and change when they change there. Type one here only if your Mac isn't found any more.", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+    }
+    kit.button(mut v, "forget", "Disconnect This Mac", kit.ButtonLook { tint: .Some(t.shade(.RedText)) }, t, .Forget)
+}

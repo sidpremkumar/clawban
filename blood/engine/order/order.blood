@@ -9,7 +9,7 @@ pub const MS: u64 = 1_000_000
 priv const FIRST_IDS: u64 = 6
 
 /// Which sidecar programs `run` supervises beside `clawban-engine`.
-@derive(Copy, Eq) pub struct Sidecars { pub server: bool = false, pub workshop: bool = false }
+@derive(Copy, Eq) pub struct Sidecars { pub server: bool = false, pub workshop: bool = false, pub gate: bool = false }
 
 /// Restores persisted `wf:op:capop-*` reconciliation state from `held` before `clawban-workshop` reconnects
 /// so engine or workshop kills never lose or double-apply Capsule verdicts.
@@ -191,6 +191,7 @@ pub fn run(
         let traces: Vec<str> = trace_env()
         let server = fork { if sidecars.server { engine.keep_server(place, homes.home, traces) } }
         let workshop = fork { if sidecars.workshop { engine.keep_workshop(place, homes.home) } }
+        let gate = fork { if sidecars.gate { engine.keep_gate(place, homes.home) } }
         let watchers = fork { if !is_quiet { monitor.watch() } }
         let workers = fork { engine.work_off(homes) }
         let crew = fork { if !is_quiet { tend() } }
@@ -207,6 +208,7 @@ pub fn run(
         std.tasks.Task.join_ok(move refusals)
         std.tasks.Task.join_ok(move server)
         std.tasks.Task.join_ok(move workshop)
+        std.tasks.Task.join_ok(move gate)
         std.tasks.Task.join_ok(move watchers)
         std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move crew)

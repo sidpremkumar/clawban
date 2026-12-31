@@ -1,6 +1,6 @@
 /// `clawban-engine` for trials: the same order from `engine.order`, and everything outside is made up. Nobody answers there, so no T3 Code,
 /// Rex, GitHub or Linear is ever asked. The folder in `CLAWBAN_HOME` is a throwaway one. What an agent would be told, and whose chat is read, is written to standard error instead.
-/// With `WITH_SERVER` it keeps the MCP server running beside it, for `scripts/mcp/check.sh`. The panes' tokens in that folder count, and
+/// With `WITH_SERVER` it keeps the MCP server running beside it, for `scripts/mcp/check.sh`, and with `WITH_GATE` clawban-gate, for `link/check.sh`. The panes' tokens in that folder count, and
 /// a refused tool goes into the log there, as with the real one. A few threads there wait for somebody's answer.
 /// Without that server, Linear is asked at once and never answers, as an app in trouble does. A message to `trap` is a mistake of ours that ends the engine.
 /// With `DIES_AT`, a number from 1 on, it kills itself right before that change to a file or a folder, for `check.py`.
@@ -337,7 +337,7 @@ priv fn begin() -> u8 needs { Needs } {
             provide { std.Log.Null, NoQuotas, engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.order.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
                 let home: str = std.sys.Env.var("HOME") ?? ""
                 let places: rex.Places = rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[0].clone(), home: home.clone() }
-                engine.order.run(mut b, engine.order.open_up(), engine.Homes { home }, engine.order.Sidecars { server: std.sys.Env.var("WITH_SERVER").is_some(), workshop: std.sys.Env.var("WITH_WORKSHOP").is_some() }, denials, panes, redactor, places)
+                engine.order.run(mut b, engine.order.open_up(), engine.Homes { home }, engine.order.Sidecars { server: std.sys.Env.var("WITH_SERVER").is_some(), workshop: std.sys.Env.var("WITH_WORKSHOP").is_some(), gate: std.sys.Env.var("WITH_GATE").is_some() }, denials, panes, redactor, places)
             }
         }
         b.release()
