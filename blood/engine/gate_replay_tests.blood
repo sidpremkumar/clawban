@@ -7,7 +7,7 @@
 /// - Schema-1 safety boundary blocks live `Application Support/Clawban` paths from writing `wf:` keys
 namespace engine
 
-priv fn run_gate_replay_transcript() -> LeafTranscript needs { Rules, Pictures, std.sys.Fs, std.sys.Random, files.Notes, outside.Hashes } fails { std.sys.IoError, data.Refused, store.BadPlace, store.NotHeld } {
+priv fn run_gate_replay_transcript() -> LeafTranscript needs { Rules, Pictures, std.sys.Fs, std.sys.Random, std.sys.Clock, files.Notes, outside.Hashes } fails { std.sys.IoError, data.Refused, store.BadPlace, store.NotHeld } {
     let dir = std.r#test.TempDir.new_in("/tmp", "s3-gate-replay")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let place = store.Place.new(dir.path())?

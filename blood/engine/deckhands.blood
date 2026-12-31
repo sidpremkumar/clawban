@@ -3,14 +3,30 @@
 namespace engine
 
 /// After the rules, on what is to be saved. A quiet engine claims none.
+/// Skips fenced Durable boards (`authority == .Suspended`, persisted stop, or in-memory `stopped_boards`)
+/// without recording phantom `.Starting` deckhand runs.
 fn Owner.claim_deckhands(o: Owner, mut next: json.Kept<data.Workspace>, mut after: Vec<Errand>, at: base.Moment) {
     if o.is_quiet { return }
+    let stashed: Vec<(u64, Vec<json.Kept<data.Deckhand>>)> = []
+    for bi in 0..next.value.boards.len() {
+        let b: view data.Board = next.value.boards[bi].value
+        if b.deckhands.is_empty() { continue }
+        let is_fenced = o.wf.stopped_boards.contains(b.id) || (b.is_durable() && !b.is_durable_active())
+        if is_fenced {
+            let held = std.mem.replace(mut next.value.boards[bi].value.deckhands, [])
+            stashed.push((bi, held))
+        }
+    }
     for b in next.value.board_deckhands(at) { after.push(Errand { command: .Crew(.Deckhand { card: b.card, deckhand: b.deckhand, arrived: b.arrived }), by_user: false }) }
+    for (bi, held) in move stashed {
+        next.value.boards[bi].value.deckhands = held
+    }
 }
 
 /// What the start takes, as the boards are when it is its turn. A run that isn't starting any more needs nobody.
 fn Owner.deckhand_chair(o: Owner, card: base.Id<base.of.Card>, hand: base.Id<base.of.Deckhand>, arrived: base.Moment) -> Chair needs { std.sys.Random } fails { data.Refused } {
     let .Some(there) = o.boards.value.cards.find({ c => c.value.id == card }) else { fail data.card_gone() }
+    if o.is_durable_fenced_board(there.value.board_id) { return .NotNeeded }
     let .Some(r) = there.value.run_of(hand, arrived) else { return .NotNeeded }
     if there.value.deckhand_runs[r].value.state != .Starting { return .NotNeeded }
     let launch: outside.Launch = crew.deckhand_launch(o.boards.value, o.settings.value, card, hand, base.Fence.new(new_ids(1)?[0]))?

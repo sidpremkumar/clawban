@@ -74,7 +74,7 @@ pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock
 }
 
 /// Stands still while the Mac sleeps.
-priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
+fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
 fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
 fn clock_reading() -> workflows.ClockReading needs { std.sys.Clock } { workflows.ClockReading { mono_ms: uptime_ms(), utc_ms: today().ms } }
 /// For the rules and the log. The user may have come to another zone since the last time, or added a key.
@@ -103,6 +103,8 @@ pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk
 
 /// Waits until something happens, or until `end`, and does all of it.
 fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FOREVER) needs { Serves } fails { std.sys.IoError } {
+    // Sync dirty outbox changes (e.g. from internal watcher calls in Server.hear) BEFORE computing `s.wake()`.
+    s.owner.sync_trial_letters(clock_reading(), false)
     // Commands that came at the same time share a save.
     let acts: Vec<(u64, data.Ask)> = []
     for what in hub.next(std.num.min<u64>(s.wake(), end))? {

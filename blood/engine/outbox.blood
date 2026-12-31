@@ -237,6 +237,7 @@ priv fn Owner.sort_out(o: Owner, mut letters: Vec<json.Kept<data.Letter>>, at: b
 pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, Saves } {
     if o.is_quiet || at.ms < o.not_before.ms { return [] }
     if o.wf.auto_durable && !o.has_open_before_hold() { let _ = o.promote_default_durable(at) }
+    o.maybe_prune_workflows(at)
     let letters: Vec<json.Kept<data.Letter>> = o.boards.value.outbox.clone()
     o.sort_out(mut letters, at)
     let (out, before): (Vec<Message>, Vec<(str, OnWay)>) = ([], [])

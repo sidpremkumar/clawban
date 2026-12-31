@@ -372,3 +372,58 @@ priv fn field_of(r: log.OwnedRecord, key: str) -> str {
     for f in r.fields { if f.key == key && f.value is .Str(v) { return v.clone() } }
     ""
 }
+
+test "clean Schema-2 Server.turn performs zero outbox syncs and watcher-enqueued durable letter wakes idle engine immediately" {
+    let sent_msgs: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move sent_msgs)
+    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Keeps(sent_msgs), NoBearers } { provide { std.sys.Clock.Test } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        b.server.owner.wf.schema = store.DB_SCHEMA_DURABLE
+        b.server.owner.boards.value.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+        seat_somebody(mut b.server.owner)
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer Desk.release(move desk)
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        assert b.ask(at.listener, app, .Hello { build: "7" })? is .Hello { .. }
+
+        // 1. Multiple clean socket turns with no outbox changes perform ZERO outbox sync runs!
+        let syncs_before: u64 = b.server.owner.wf.outbox_sync_runs
+        for _ in 0..5u64 {
+            assert b.ask(at.listener, app, .Read(.Boards))? is .Page(_)
+        }
+        assert b.server.owner.wf.outbox_sync_runs == syncs_before
+        assert b.server.owner.next_workflow_wait_ms(clock_reading()).is_none()
+
+        // 2. Internal watcher enqueues a durable letter via Desk (Server.hear):
+        //    sync runs immediately, wake() schedules immediate dispatch (not FOREVER), and next turn dispatches it!
+        let back: std.sync.Channel<Told> = std.sync.Channel.new<Told>(1)
+        defer std.sync.Channel.release(move back)
+        let watcher_ask = data.Ask { change: "", by: .Clawban, command: titled(FIRST, "tell watcher-durable") }
+        match move desk.door.send(Question { what: .Call(.Act(watcher_ask)), back: back.sink() }) {
+            .Ok(_) => ()
+            .Err(.Full { item } | .Closed { item }) => {
+                let Question { back: unheard, .. } = move item
+                unheard.release()
+                assert false
+            }
+        }
+        let waits: Vec<Waiting> = []
+        b.server.hear(mut b.hub, desk, mut waits)
+        for w in move waits { gone(move w) }
+        assert (try back.recv()).is_ok()
+
+        // Synced immediately after Server.hear -> next_workflow_wait_ms schedules the 5s GATHERS deadline (NOT None/FOREVER)!
+        assert b.server.owner.wf.letters.len() == 1u64
+        assert b.server.owner.next_workflow_wait_ms(clock_reading()) == .Some(5_000u64)
+        assert b.server.wake() < FOREVER
+
+        // Advance past the 5s GATHERS window -> next_workflow_wait_ms is 0ms and next turn dispatches immediately!
+        std.sys.Clock.TestControl.advance(std.time.Duration { ns: 5 * SECOND_NS.to_i64() })
+        assert b.server.owner.next_workflow_wait_ms(clock_reading()) == .Some(0u64)
+        b.server.turn(mut b.hub, at.listener)?
+        assert Shared.with_mutex(sent_msgs) { all => all.clone() } == ["tell watcher-durable"]
+    } }
+}

@@ -69,3 +69,52 @@ test "wall-clock forward jump, rollback, overnight sleep wake, and zero idle wor
         assert o.next_workflow_wait_ms(workflows.ClockReading { mono_ms: after_sleep.mono_ms + 1_000i64, utc_ms: AT.ms + 3_600_001i64 }).is_none()
     }
 }
+
+test "next_workflow_wait_ms never returns 0ms busy-spin for blocked, capped, held, or not_before durable letters" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("spin-guard")?
+        o.wf.trial_enabled = true
+        let b1 = HOME
+        let b2 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x5100, lo: 2 } }
+        let b3 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x5100, lo: 3 } }
+        o.boards.value.boards = [
+            make_durable_board(b1, "B1", "t-1")
+            make_durable_board(b2, "B2", "t-2")
+            make_durable_board(b3, "B3", "t-3")
+        ]
+        let t0 = workflows.ClockReading { mono_ms: 10_000i64, utc_ms: AT.ms }
+
+        // 1. Two letters on the SAME seat (t-1): L1 is in-flight, L2 is already due behind L1 -> MUST return .None (not 0ms)!
+        o.boards.value.outbox = [
+            json.keep(data.Letter { id: "s1-head", board: b1, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "first" })] })
+            json.keep(data.Letter { id: "s1-tail", board: b1, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "second" })] })
+        ]
+        let d1 = o.due_workflow_letters(t0)
+        assert d1.len() == 1u64 && d1[0].msg.id == "s1-head"
+        assert o.next_workflow_wait_ms(t0).is_none()
+
+        // 2. Fail s1-head so it enters 30s backoff while s1-tail is still due now -> MUST return 30_000ms (not 0ms)!
+        let _ = o.workflow_letter_done_by_id("s1-head", .Failed { why: "retry" }, t0)
+        assert o.next_workflow_wait_ms(t0) == .Some(30_000u64)
+
+        // 3. Global cap (MOST_WF_JOBS=2): b1 + b2 in flight, b3 due now -> MUST return .None (not 0ms)!
+        let _ = o.workflow_letter_done_by_id("s1-head", .Arrived, t0)
+        o.boards.value.outbox = [
+            json.keep(data.Letter { id: "cap-1", board: b1, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "1" })] })
+            json.keep(data.Letter { id: "cap-2", board: b2, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "2" })] })
+            json.keep(data.Letter { id: "cap-3", board: b3, seat: .Captain, at: AT, since: AT, lines: [json.keep(data.LetterLine { text: "3" })] })
+        ]
+        let d2 = o.due_workflow_letters(t0)
+        assert d2.len() == 2u64 && o.wf.in_flight.len() == MOST_WF_JOBS
+        assert o.next_workflow_wait_ms(t0).is_none()
+
+        // 4. Thread hold (`o.holds` / `is_busy`) for 15s on b3 after freeing cap-1 -> MUST return 15_000ms (not 0ms)!
+        let _ = o.workflow_letter_done_by_id(d2[0].msg.id, .Arrived, t0)
+        o.holds.push(Hold { thread: base.TextId<base.of.Thread> { text: "t-3" }, until: AT.plus(base.Span.seconds(15)), turn: 99u64 })
+        assert o.next_workflow_wait_ms(t0) == .Some(15_000u64)
+
+        // 5. `o.not_before` set +25s in future -> MUST return 25_000ms (not 0ms)!
+        o.not_before = AT.plus(base.Span.seconds(25))
+        assert o.next_workflow_wait_ms(t0) == .Some(25_000u64)
+    }
+}
