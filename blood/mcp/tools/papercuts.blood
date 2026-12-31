@@ -91,15 +91,11 @@ priv fn info_of_papercut(row: data.PaperCutRow) -> PaperCutInfo {
     }
 }
 
-priv fn resolve_mission_id(board_id: base.Id<base.of.Board>, raw: str) -> Option<(base.Id<base.of.Mission>, str)> needs { data.Engine } fails { data.Refused, data.Gone } {
-    let want: str = raw.trim()
-    let list: Vec<data.Mission> = missions_on(board_id)?
-    if base.Id.parse<base.of.Mission>(want) is .Some(id) {
-        if list.find({ m => m.id == id }) is .Some(m) { return .Some((m.id, m.title.clone())) }
-    }
-    if list.find({ m => is_same(m.title, want) }) is .Some(m) { return .Some((m.id, m.title.clone())) }
-    if list.find({ m => std.text.lower(m.title).contains(std.text.lower(want)) }) is .Some(m) { return .Some((m.id, m.title.clone())) }
-    .None
+/// Resolves an optional `mission` argument on `board` via `Call.mission` (following `Call.drawn_for`).
+/// A `MissionMate` is pinned to its own mission (other missions are refused); other callers fall back to `.None`.
+priv fn Call.papercut_mission(call: Call, named: str, board: data.Board) -> Option<data.Mission> needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.by is .MissionMate { .. } { return .Some(call.mission(.Some(named.clone()), board)?) }
+    .Some(call.mission(.Some(named.clone()), board) catch { data.Refused { .. } => return .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } })
 }
 
 priv fn report_papercut(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
@@ -130,12 +126,17 @@ priv fn report_papercut(call: Call) -> Said needs { data.Engine } fails { data.R
         project: project_arg
         thread: call.thread.clone()
     }
+    let board_obj: Option<data.Board> = .None
     // Pin board/card context for CardAgent so a card agent cannot spoof another board/card.
     match call.by {
         .CardAgent { board, card } => {
-            if board_arg is .Some(named) { let _ = call.board(named)? }
+            if board_arg is .Some(named) {
+                board_obj = .Some(call.board(named)?.board)
+            }
             if card_arg is .Some(named) {
-                let picked: data.Card = find_card(named, .Some(board_page(board)?))?
+                let page: data.BoardPage = board_page(board)?
+                board_obj = .Some(page.board.clone())
+                let picked: data.Card = find_card(named, .Some(page))?
                 if picked.id != card { fail refused(OTHER_CARD) }
             }
             source.board = .Some(board)
@@ -143,18 +144,21 @@ priv fn report_papercut(call: Call) -> Said needs { data.Engine } fails { data.R
         }
         .MissionMate { board, mission } => {
             let page: data.BoardPage = if board_arg is .Some(named) { call.board(named)? } else { board_page(board)? }
+            board_obj = .Some(page.board.clone())
             source.board = .Some(page.board.id)
             source.board_name = page.board.name.clone()
             source.mission = .Some(mission)
         }
         .Captain { board } | .Minion { board } => {
             let page: data.BoardPage = if board_arg is .Some(named) { call.board(named)? } else { board_page(board)? }
+            board_obj = .Some(page.board.clone())
             source.board = .Some(page.board.id)
             source.board_name = page.board.name.clone()
         }
         _ => {
             if board_arg is .Some(named) {
                 let page: data.BoardPage = call.board(named)?
+                board_obj = .Some(page.board.clone())
                 source.board = .Some(page.board.id)
                 source.board_name = page.board.name.clone()
             }
@@ -168,12 +172,14 @@ priv fn report_papercut(call: Call) -> Said needs { data.Engine } fails { data.R
         source.card_title = found_card.title.clone()
         if source.board.is_none() { source.board = .Some(found_card.board_id) }
     }
-    // Optional explicit mission lookup when board is known.
+    // Optional explicit mission lookup when board is known; uses `Call.mission` so links, `base.letters_of`,
+    // and `MissionMate` pinning all follow the shared lookup rules.
     if mission_arg is .Some(named) {
-        if source.board is .Some(bid) {
-            if resolve_mission_id(bid, named)? is .Some((mid, mtitle)) {
-                source.mission = .Some(mid)
-                source.mission_title = mtitle
+        let target_board: Option<data.Board> = if board_obj is .Some(b) { .Some(b) } else if source.board is .Some(bid) { .Some(board_page(bid)?.board) } else { .None }
+        if target_board is .Some(b) {
+            if call.papercut_mission(named, b)? is .Some(m) {
+                source.mission = .Some(m.id)
+                source.mission_title = m.title
             } else {
                 source.mission_title = named
             }
@@ -199,12 +205,6 @@ priv fn report_papercut(call: Call) -> Said needs { data.Engine } fails { data.R
     }
     let words: str = "$verb: \"${call.fence.inline(info.title)}\"."
     said(words, PaperCutReportResult { action: kind_note, papercut: info })?
-}
-
-priv fn card_may_see(row: data.PaperCutRow, caller_card: base.Id<base.of.Card>) -> bool {
-    row.cut.source.card == .Some(caller_card)
-        || row.cut.card_id == .Some(caller_card)
-        || row.cut.sightings.any({ s => s.source.card == .Some(caller_card) })
 }
 
 priv fn list_papercuts(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
@@ -242,7 +242,7 @@ priv fn list_papercuts(call: Call) -> Said needs { data.Engine } fails { data.Re
     let page: data.PaperCutsPage = papercuts_page()?
     let matched: Vec<PaperCutInfo> = []
     for row in page.rows {
-        if call.by is .CardAgent { card: caller_card, .. } && !card_may_see(row, caller_card) { continue }
+        if call.by is .CardAgent { card: caller_card, .. } && !row.cut.touches_card(caller_card) { continue }
         if scope_filter is .Some(s) && row.cut.scope != s { continue }
         if cat_filter is .Some(c) && row.cut.category != c { continue }
         if sev_filter is .Some(sev) && row.cut.severity != sev { continue }

@@ -144,3 +144,28 @@ test "card agents may only resolve paper cuts they reported or are fixing" {
         assert papercuts_of(o)?.rows[0].status == .Resolved
     }
 }
+
+test "dedupes via base.words_of, checks PaperCut.touches_card across source/sightings/fix card, and caps 24h flood with base.Span.days" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        let card_a: base.Id<base.of.Card> = FIRST
+        let card_b: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: 2 } }
+        let card_c: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: 3 } }
+
+        // Accented + punctuated title matches plain words via `base.words_of`.
+        let r1: data.Answer = o.act(says("w1", report_cmd(.Clawban, .Bug, .Slowed, "Café — update_card drops notes!", "First hit.", "t-1"), .CardAgent { board: HOME, card: card_a }), AT)?
+        let r2: data.Answer = o.act(says("w2", report_cmd(.Clawban, .Bug, .Slowed, "cafe update card drops notes", "Second hit.", "t-2"), .CardAgent { board: HOME, card: card_b }), AT)?
+        assert r1.notes == ["pc-1", "created"] && r2.notes == ["pc-1", "duplicate"]
+
+        let cut: data.PaperCut = papercuts_of(o)?.rows[0].cut
+        assert cut.touches_card(card_a) && cut.touches_card(card_b) && !cut.touches_card(card_c)
+
+        // 24h flood guard: 20 new cuts in one day from same reporter allowed, 21st refused, next day allowed.
+        for i in 0u64..20 {
+            let _ = o.act(says("f-$i", report_cmd(.Clawban, .Other, .Annoyed, "Distinct issue number $i", "Detail $i", "flood-thread"), .Agent), AT)?
+        }
+        assert (try o.act(says("f-over", report_cmd(.Clawban, .Other, .Annoyed, "Issue 21 same day", "Too many", "flood-thread"), .Agent), AT.plus(base.Span.hours(23)))).is_err()
+        let next_day: data.Answer = o.act(says("f-next", report_cmd(.Clawban, .Other, .Annoyed, "Issue 21 next day", "Allowed after 24h", "flood-thread"), .Agent), AT.plus(base.Span.days(1)))?
+        assert next_day.notes[1] == "created"
+    }
+}

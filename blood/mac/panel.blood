@@ -120,7 +120,7 @@ fn Window.started(w: Window, n: u64) -> str {
 }
 
 /// Whose command it is. `Sheet` is one over a card, and `Session` is New Session. The pull requests keep their own lists.
-@derive(Copy, Eq) enum Asker { Panel, Bridge, Inbox, Card, Sheet, Session, Home, HomeGraph, HomeChat, Work, Command, Assist }
+@derive(Copy, Eq) enum Asker { Panel, Bridge, Inbox, Card, Sheet, Session, Home, HomeGraph, HomeChat, Work, Command, Assist, PaperCuts }
 
 /// Notes who waits for the command that went out last.
 fn Window.owes(mut w: Window, who: Asker, own: u64) { w.asked_by.push((w.count, (who, own))) }
@@ -145,6 +145,7 @@ fn Window.screen_went(mut w: Window, n: u64, how: Ended) -> bool {
         .Work => is_told = w.work.screen.went(own, how.plain())
         .Command => is_told = w.command.bar.went(own, how.plain())
         .Assist => { w.assist_went(own, how); is_told = true }
+        .PaperCuts => is_told = w.papercuts.screen.went(own, if how is .Did(_) { .None } else { .Some(how.why()) }) && w.side.on is .PaperCuts
     }
     is_told
 }

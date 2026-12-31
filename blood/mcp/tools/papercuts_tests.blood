@@ -36,6 +36,14 @@ priv fn sample_papercuts_page() -> data.PaperCutsPage {
 
 priv fn papercut_world() -> World {
     let w: World = world()
+    w.missions.push((GARDEN, data.Mission {
+        id: n<base.of.Mission>(1), title: "Spring Planting", goal: "Prepare beds and sow seeds"
+        phase: .Planning, created_at: NOW, updated_at: NOW
+    }))
+    w.missions.push((GARDEN, data.Mission {
+        id: n<base.of.Mission>(2), title: "Winter Greenhouse", goal: "Repair glass panes"
+        phase: .Planning, created_at: NOW, updated_at: NOW
+    }))
     w.more.push((.PaperCuts, .Own(.PaperCuts(sample_papercuts_page()))))
     w
 }
@@ -57,6 +65,56 @@ test "clawban_report_papercut validates arguments, auto-fills caller context, an
     let card_11: data.Caller = .CardAgent { board: n<base.of.Board>(GARDEN), card: n<base.of.Card>(11) }
     let spoof: Did = held(w, "report_papercut", "{\"title\":\"x\",\"detail\":\"y\",\"scope\":\"project\",\"category\":\"bug\",\"card\":\"${card_id(12)}\"}", card_11)
     assert spoof.said.is_none() && spoof.asks.is_empty() && spoof.why.contains("own card")
+}
+
+test "clawban_report_papercut resolves missions via Call.mission links/letters and pins MissionMate" {
+    let w: World = papercut_world()
+    let m1: base.Id<base.of.Mission> = n<base.of.Mission>(1)
+    let m2: base.Id<base.of.Mission> = n<base.of.Mission>(2)
+    let cap: data.Caller = .Captain { board: n<base.of.Board>(GARDEN) }
+
+    // Resolves `clawban://mission/<id>` link.
+    let by_link: Did = with_engine(
+        w
+        a_call("report_papercut", "{\"title\":\"Link test\",\"detail\":\"Details.\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"clawban://mission/${m2.text()}\"}", cap, false)
+        data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] }
+    )
+    assert by_link.said.is_some() && by_link.asks.len() == 1
+    assert by_link.asks[0].command is .PaperCut(.Report { source, .. }) && source.mission == .Some(m2) && source.mission_title == "Winter Greenhouse"
+
+    // Resolves via `base.letters_of` fuzzy match (punctuation/case/spacing ignored).
+    let by_letters: Did = with_engine(
+        w
+        a_call("report_papercut", "{\"title\":\"Letters test\",\"detail\":\"Details.\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"spring-planting!\"}", cap, false)
+        data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] }
+    )
+    assert by_letters.said.is_some() && by_letters.asks.len() == 1
+    assert by_letters.asks[0].command is .PaperCut(.Report { source, .. }) && source.mission == .Some(m1) && source.mission_title == "Spring Planting"
+
+    // Non-mate caller with an unmatched mission string falls back to free-text `mission_title`.
+    let fallback: Did = with_engine(
+        w
+        a_call("report_papercut", "{\"title\":\"Fallback test\",\"detail\":\"Details.\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"Ad-hoc cleanup\"}", cap, false)
+        data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] }
+    )
+    assert fallback.said.is_some() && fallback.asks.len() == 1
+    assert fallback.asks[0].command is .PaperCut(.Report { source, .. }) && source.mission.is_none() && source.mission_title == "Ad-hoc cleanup"
+
+    // MissionMate for m1 CANNOT overwrite its pinned mission with m2 (by title or link).
+    let mate_1: data.Caller = .MissionMate { board: n<base.of.Board>(GARDEN), mission: m1 }
+    let spoof_title: Did = held(w, "report_papercut", "{\"title\":\"x\",\"detail\":\"y\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"Winter Greenhouse\"}", mate_1)
+    assert spoof_title.said.is_none() && spoof_title.asks.is_empty() && spoof_title.why.contains("Spring Planting")
+    let spoof_link: Did = held(w, "report_papercut", "{\"title\":\"x\",\"detail\":\"y\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"clawban://mission/${m2.text()}\"}", mate_1)
+    assert spoof_link.said.is_none() && spoof_link.asks.is_empty() && spoof_link.why.contains("Spring Planting")
+
+    // MissionMate passing its own mission succeeds and stays pinned to m1.
+    let own: Did = with_engine(
+        w
+        a_call("report_papercut", "{\"title\":\"Own mission\",\"detail\":\"Details.\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"clawban://mission/${m1.text()}\"}", mate_1, false)
+        data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] }
+    )
+    assert own.said.is_some() && own.asks.len() == 1
+    assert own.asks[0].command is .PaperCut(.Report { source, .. }) && source.mission == .Some(m1) && source.mission_title == "Spring Planting"
 }
 
 test "clawban_list_papercuts filters by scope, status, category, and isolates card agents to their own card" {

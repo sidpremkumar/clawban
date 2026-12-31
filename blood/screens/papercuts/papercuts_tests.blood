@@ -82,24 +82,33 @@ test "keyboard step, promote default, resolve sheet submit, undo close, and priv
     s.on(.PromoteDefault { id: "pc-2" }, mut cmds)
     assert s.outs.len() == 1 && s.outs[0] is .Do { command: .PaperCut(.Promote { id: "pc-2", board }), .. } && board == bid(1)
     s.outs.clear()
-    s.went(s.busy_n, .None)
+    assert !s.went(s.busy_n, .None)
 
     // Open Resolve sheet, submit, verify command + selection advance + undo via Reopen.
     s.on(.Select { id: "pc-1" }, mut cmds)
     s.on(.OpenCloseSheet { id: "pc-1", mode: .Resolve }, mut cmds)
     assert s.closing.is_some()
     s.on(.CloseNote { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: "Fixed in PR #99" } } }, mut cmds)
-    assert s.unsent() == .Some(("pc-1", .Resolve, "Fixed in PR #99"))
+    let saved: str = s.unsent()
+    assert !saved.is_empty() && saved.contains("pc-1") && saved.contains("Fixed in PR #99")
+    let restored: Screen = Screen.new(ui.key("win").child("papercuts"), ui.key("win").child("over"))
+    restored.bring_back(saved)
+    assert restored.closing is .Some(sh) && sh.id == "pc-1" && sh.mode == .Resolve && sh.note.value == "Fixed in PR #99"
+    // Hydrates cut title once the page arrives after restore.
+    restored.show(.Some(sample_page()), [BoardOption { id: bid(1), name: "Garden" }], NOW, "")
+    assert restored.closing is .Some(sh2) && sh2.title == "Sheet swallows Escape"
+
     s.on(.SubmitClose, mut cmds)
     assert s.closing.is_none() && s.last_closed_id == .Some("pc-1") && s.picked == "pc-2"
     assert s.outs.len() == 1 && s.outs[0] is .Do { command: .PaperCut(.Resolve { id: "pc-1", status: .Resolved, note: "Fixed in PR #99", .. }), .. }
     s.outs.clear()
-    s.went(s.busy_n, .None)
+    assert s.went(s.busy_n, .Some("engine error")) && s.trouble == "engine error"
+    assert !s.went(s.busy_n, .None) && s.trouble.is_empty()
 
     s.on(.UndoClose, mut cmds)
     assert s.outs.len() == 1 && s.outs[0] is .Do { command: .PaperCut(.Reopen { id: "pc-1" }), .. }
     s.outs.clear()
-    s.went(s.busy_n, .None)
+    assert !s.went(s.busy_n, .None)
 
     // Copy on a clawban-scope cut omits private board/project names.
     s.on(.Select { id: "pc-1" }, mut cmds)

@@ -12,7 +12,6 @@ const MAX_PAPERCUT_NOTE: u64 = 1_000
 const MAX_PAPERCUT_SIGHTINGS: u64 = 20
 const MAX_PAPERCUT_CLOSED: u64 = 200
 const MAX_PAPERCUT_NEW_PER_DAY_PER_REPORTER: u64 = 20
-const DAY_MS: i64 = 86_400_000
 /// Distinct new reporter threads required to automatically reopen a dismissed paper cut.
 const DISMISSED_REOPEN_THREADS: u32 = 3
 
@@ -280,8 +279,9 @@ priv fn Owner.report_papercut(mut o: Owner, by: data.Caller, report: PaperCutRep
     } else {
         // Flood guard: cap new paper cuts from one reporter within 24 hours.
         let recent_new: u64 = 0
+        let one_day: base.Span = base.Span.days(1)
         for item in o.papercuts.items {
-            if at.ms - item.value.first_at.ms < DAY_MS && item.value.seen_keys.get_cloned(0) == .Some(rep_key.clone()) {
+            if at.since(item.value.first_at) < one_day && item.value.seen_keys.get_cloned(0) == .Some(rep_key.clone()) {
                 recent_new += 1
             }
         }
@@ -328,10 +328,6 @@ priv fn Owner.prune_closed_papercuts(mut o: Owner) {
     o.papercuts.items = kept
 }
 
-priv fn card_owns_papercut(cut: data.PaperCut, card: base.Id<base.of.Card>) -> bool {
-    cut.source.card == .Some(card) || cut.card_id == .Some(card) || cut.sightings.any({ s => s.source.card == .Some(card) })
-}
-
 priv fn Owner.resolve_papercut(
     mut o: Owner
     by: data.Caller
@@ -363,7 +359,7 @@ priv fn Owner.resolve_papercut(
             if by != .User && note.is_empty() {
                 fail data.Refused { why: "Pass `note` explaining how this paper cut was resolved (e.g. PR URL, commit SHA, or fix summary)." }
             }
-            if by is .CardAgent { card: caller_card, .. } && !card_owns_papercut(cut, caller_card) {
+            if by is .CardAgent { card: caller_card, .. } && !cut.touches_card(caller_card) {
                 fail data.Refused { why: "A card agent may only resolve paper cuts it reported or is fixing." }
             }
             cut.closed = .Some(data.PaperCutClosed { kind: .Resolved, at, by: caller_role_label(by), note })

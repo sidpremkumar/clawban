@@ -8,7 +8,7 @@ priv const ROW_GUESS: f32 = 58.0
 
 @derive(Copy, Eq, Show) pub enum ScopeFilter { All, Clawban, Project }
 @derive(Copy, Eq, Show) pub enum StatusFilter { Active, Open, Planned, Closed, All }
-@derive(Copy, Eq, Show) pub enum CloseMode { Resolve, Dismiss }
+@derive(Copy, Eq, Show, std.Json) pub enum CloseMode { Resolve, Dismiss }
 
 pub fn StatusFilter.label(f: StatusFilter) -> str {
     match f {
@@ -141,18 +141,24 @@ pub fn Screen.category_menu_id(s: Screen) -> ui.Id { s.at.child("top").child("fi
 pub fn Screen.board_menu_id(s: Screen) -> ui.Id { s.at.child("body").child("desk").child("actions").child("pick-board").child("press") }
 pub fn Screen.narrow_board_menu_id(s: Screen) -> ui.Id { s.at.child("narrow-detail").child("actions").child("pick-board").child("press") }
 
-/// Preserves an unsent resolution note across app crashes (`Mac.work`).
-pub fn Screen.unsent(s: Screen) -> Option<(str, CloseMode, str)> {
-    let sheet = s.closing?
+@derive(std.Json, Eq) priv struct KeptClose { id: str, mode: CloseMode, note: str }
+
+/// Preserves an unsent resolution or dismiss note across app crashes (`recover.Work`).
+pub fn Screen.unsent(s: Screen) -> str {
+    let .Some(sheet) = s.closing else { return "" }
     let text: str = sheet.note.value.trim().clone()
-    if text.is_empty() { .None } else { .Some((sheet.id.clone(), sheet.mode, text)) }
+    if text.is_empty() { return "" }
+    std.json.encode(KeptClose { id: sheet.id.clone(), mode: sheet.mode, note: text })
 }
 
-pub fn Screen.bring_back(mut s: Screen, id: str, mode: CloseMode, note: str) {
-    let title: str = if s.row(id) is .Some(r) { r.cut.title.clone() } else { id.clone() }
+pub fn Screen.bring_back(mut s: Screen, unsent: str) {
+    if unsent.is_empty() { return }
+    let .Ok(kept) = try std.json.decode<KeptClose>(unsent) else { return }
+    if kept.id.trim().is_empty() || kept.note.trim().is_empty() { return }
+    let title: str = if s.row(kept.id) is .Some(r) { r.cut.title.clone() } else { kept.id.clone() }
     let field: ui.TextField = ui.TextField {}
-    field.set(note)
-    s.closing = .Some(CloseSheet { id: id.clone(), title, mode, note: field })
+    field.set(kept.note)
+    s.closing = .Some(CloseSheet { id: kept.id, title, mode: kept.mode, note: field })
 }
 
 /// Applies a fresh page + open boards list from the window.
@@ -162,6 +168,13 @@ pub fn Screen.show(mut s: Screen, page: Option<data.PaperCutsPage>, boards: Vec<
     s.boards = boards.clone()
     if s.page != page {
         s.page = page.clone()
+        if s.closing is .Some(sheet) && sheet.title == sheet.id {
+            if s.row(sheet.id) is .Some(r) {
+                let updated: CloseSheet = sheet.clone()
+                updated.title = r.cut.title.clone()
+                s.closing = .Some(updated)
+            }
+        }
         s.relist()
     } else if s.board_filter is .Some(bid) && !s.boards.any({ b => b.id == bid }) {
         s.relist()
@@ -197,15 +210,18 @@ pub fn Screen.focus(mut s: Screen, board: Option<base.Id<base.of.Board>>, id: Op
 }
 
 /// Reports completion of an in-flight command back from the window.
-pub fn Screen.went(mut s: Screen, n: u64, err: Option<str>) {
+/// Returns true when the screen displays an error in place.
+pub fn Screen.went(mut s: Screen, n: u64, err: Option<str>) -> bool {
     if n == s.busy_n {
         s.busy_id = .None
         s.busy_n = 0
     }
     if err is .Some(why) {
         s.trouble = why.clone()
+        true
     } else {
         s.trouble = ""
+        false
     }
 }
 

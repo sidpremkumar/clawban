@@ -223,21 +223,9 @@ pub enum PaperCutCommand {
     ChangeScope { id: str, scope: PaperCutScope }
 }
 
-/// Lowercased alphanumeric-plus-space normalization for duplicate title matching.
-pub fn papercut_norm(text: str) -> str {
-    let (out, space): (Vec<u8>, bool) = ([], true)
-    for b in std.bytes.of_str(text) {
-        let lower: u8 = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
-        if std.text.is_ascii_alnum(lower) {
-            out.push(lower)
-            space = false
-        } else if !space {
-            out.push(' ')
-            space = true
-        }
-    }
-    if !out.is_empty() && out[out.len() - 1] == ' ' { let _ = (try out.pop()).is_ok() }
-    std.text.from_utf8_lossy(out)
+/// Whether `card` reported, was sighted on, or is linked as the fix card for this paper cut.
+pub fn PaperCut.touches_card(cut: PaperCut, card: base.Id<base.of.Card>) -> bool {
+    cut.source.card == .Some(card) || cut.card_id == .Some(card) || cut.sightings.any({ s => s.source.card == .Some(card) })
 }
 
 /// Distinct reporter key for a sighting so retries/loops from one thread do not inflate `threads`.
@@ -252,8 +240,8 @@ pub fn papercut_reporter_key(source: PaperCutSource) -> str {
 /// Whether `cut` matches an incoming report for deduplication.
 pub fn papercut_matches(cut: PaperCut, scope: PaperCutScope, project: str, board: Option<base.Id<base.of.Board>>, category: PaperCutCategory, title: str) -> bool {
     if cut.scope != scope || cut.category != category { return false }
-    let norm_title: str = papercut_norm(title)
-    if norm_title.is_empty() || papercut_norm(cut.title) != norm_title { return false }
+    let words: Vec<str> = base.words_of(title)
+    if words.is_empty() || base.words_of(cut.title) != words { return false }
     if scope == .Clawban { return true }
     let a_proj: str = std.text.lower(cut.source.project.trim())
     let b_proj: str = std.text.lower(project.trim())

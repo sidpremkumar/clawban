@@ -153,7 +153,7 @@ pub struct Mac {
 fn Mac.work(a: Mac) -> recover.Work {
     recover.Work {
         screen: if a.window.side.on is .Workshop { "workshop" } else if a.window.side.on is .PaperCuts { "papercuts" } else { "" }, draft: a.window.workshop.screen.draft_url()
-        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.sent.written(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), command: a.window.command.bar.unsent(), bridge: a.window.bridge.sent.written(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent()
+        chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.sent.written(), home: a.window.home.screen.unsent(), work: a.window.work.screen.unsent(), command: a.window.command.bar.unsent(), bridge: a.window.bridge.sent.written(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), quick: a.window.quick.unsent(), pulls: a.window.pulls.unsent(), papercuts: a.window.papercuts.screen.unsent()
     }
 }
 
@@ -172,6 +172,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
     a.window.quick.bring_back(back.work.quick)
+    a.window.papercuts.screen.bring_back(back.work.papercuts)
     a.notice = "${back.notice} ${back.work.left} ${a.window.pulls.bring_back(back.work.pulls)}".trim().clone()
 }
 
@@ -358,6 +359,7 @@ impl shell.App<Win, Msg> for Mac {
             a.window.work.screen.sized(if a.window.card.on.is_some() { room_w } else { size.w }, room_w)
         }
         a.window.memory.screen.width = a.window.panel.room
+        a.window.papercuts.screen.width = std.num.max(a.window.panel.room, 320.0)
         a.window.bridge.sized(a.window.panel.room)
         a.window.show_bench()
         // Also T3 Code's, for the pages in a chat and for the canvases.
