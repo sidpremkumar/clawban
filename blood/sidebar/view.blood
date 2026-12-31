@@ -153,16 +153,17 @@ priv fn draw_board(mut v: ui.View<In>, s: Sidebar, b: data.BoardRow, aimed: bool
 priv fn mission_phase_chip(m: data.BoardMission) -> str {
     if m.phase == .Build && m.stages > 0 { "${m.merged}/${m.stages}" }
     else if m.phase == .Build && m.cards > 0 { "${m.done}/${m.cards}" }
-    else { m.phase.label() }
+    else { m.phase_label() }
 }
 
 priv fn draw_mission(mut v: ui.View<In>, s: Sidebar, board: base.Id<base.of.Board>, m: data.BoardMission, t: kit.Theme) {
     let chosen = s.active_mission == .Some((board, m.id))
     let h = kit.pt(std.num.max(t.scaled(24.0), t.touch()))
-    let status_tip = if m.stages > 0 { "${m.phase.label()} · ${m.merged}/${m.stages} stages merged" }
-        else if m.cards > 0 { "${m.phase.label()} · ${m.done}/${m.cards} cards done" }
-        else { m.phase.label() }
-    let tip = "${m.title} — $status_tip${if m.needs_user { " · waiting for you" } else if m.working { " · working" } else { "" }}"
+    let phase = m.phase_label()
+    let status_tip = if m.stages > 0 { "$phase · ${m.merged}/${m.stages} stages merged" }
+        else if m.cards > 0 { "$phase · ${m.done}/${m.cards} cards done" }
+        else { phase }
+    let tip = "${m.title} — $status_tip${if m.needs_user { " · waiting for you" } else if m.working || m.is_fixing { " · working" } else { "" }}"
     v.stack("row", ui.Box { h }) { mut v =>
         kit.pressable(mut v, mission_words(m), kit.RowLook { chosen, help: tip }, t, .Give(.Mission { board, mission: m.id }))
         let of: Of = .Mission { board, mission: m.id }
@@ -171,7 +172,7 @@ priv fn draw_mission(mut v: ui.View<In>, s: Sidebar, board: base.Id<base.of.Boar
             v.decorative()
             if m.needs_user {
                 kit.dot(mut v, "dot", 6.0, t.color(t.asking_tone()))
-            } else if m.working {
+            } else if m.working || m.is_fixing {
                 v.stack("mark", ui.Box { w: kit.pt(10.0), h: kit.pt(10.0) }) { mut v => kit.spinner(mut v, "spin", .SidebarMuted, 10.0) }
             } else {
                 kit.symbol(mut v, "icon", "flag", t.icon(.Micro), t.color(if chosen { .SidebarText } else { .SidebarMuted }))

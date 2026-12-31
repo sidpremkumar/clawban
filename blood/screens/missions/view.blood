@@ -223,7 +223,7 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
     // The workbench has its name over the plan, and its visual pipeline right below this bar.
     let parts: Vec<(HeadPart, f32)> = if s.is_at_bench { [] } else { [(.Name, name)] }
     let (mate, does) = mate_words(row, s.bench.mate)
-    let mate_busy = row.in_review() || s.bench.mate.works || s.bench.mate.sends
+    let mate_busy = row.in_review() || (row.is_fixing() && s.now(row).is_busy) || s.bench.mate.works || s.bench.mate.sends
     if s.is_at_bench {
         parts.push((.Mate, kit.badge_width(mut v, mate, t, .Pill, mate_busy)))
     } else if n > 0 { parts.push((.Needs, kit.badge_width(mut v, needs, t) + 12.0)) }
@@ -288,7 +288,9 @@ priv fn draw_header_filter(mut v: ui.View<In>, s: Screen, id: base.Id<base.of.Mi
 
 priv fn draw_header_menu(mut v: ui.View<In>, row: data.MissionRow, id: base.Id<base.of.Mission>, t: kit.Theme) {
     let from = v.scope_id().child("menu").child("press")
-    let tip = if offers(row, .ApproveAnyway) { "Settings, approve anyway, mark as done, cancel" } else { "Settings, mark as done, cancel" }
+    let tip = if offers(row, .ApproveAnyway) { "Settings, approve anyway, mark as done, cancel" }
+        else if offers(row, .Rerun) || offers(row, .FinishAnyway) { "Settings, run checks again, finish anyway, mark as done, cancel" }
+        else { "Settings, mark as done, cancel" }
     kit.icon_button(mut v, "menu", "Mission actions", "ellipsis", kit.ButtonLook { tip }, t, .Menu { mission: id, from })
 }
 

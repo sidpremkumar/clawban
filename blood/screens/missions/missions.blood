@@ -275,7 +275,7 @@ fn Screen.has_peek(s: Screen, id: base.Id<base.of.Mission>, what: Peek) -> bool 
         .Decision(number) => s.is_at_bench && m.decisions.any({ one => one.value.number == number })
         .Assumed => s.is_at_bench && m.agent_defaults.len() > 0
         .Settings => is_started(m)
-        .Pulls => m.phase == .Build && s.board is .Some(page) && !s.rows[r].waiting_pulls(page).is_empty()
+        .Pulls => (m.phase is .Build | .Checks) && s.board is .Some(page) && !s.rows[r].waiting_pulls(page).is_empty()
     }
 }
 fn Screen.shows_plan(s: Screen) -> bool { s.on is .Some(id) && !s.is_folded() && s.has_plan(id) }
@@ -387,7 +387,7 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
 
 /// Whether the page offers it at all, though it may have to wait.
 fn offers(row: data.MissionRow, act: Act) -> bool {
-    row.next.any({ press => match press { .Approve => act == .Approve, .ApproveAnyway => act == .ApproveAnyway, .FinishAnyway => act == .FinishAnyway, _ => false } })
+    row.next.any({ press => match press { .Approve => act == .Approve, .ApproveAnyway => act == .ApproveAnyway, .Rerun => act == .Rerun, .FinishAnyway => act == .FinishAnyway, _ => false } })
 }
 
 fn Screen.most(s: Screen) -> u64 { data.stages_at_once(s.at_once) }
@@ -580,11 +580,19 @@ priv fn Screen.peek(mut s: Screen, what: Peek, from: ui.Id, mut cmds: ui.Cmds<In
 }
 
 /// What a line of a mission's own menu does.
-@derive(Copy, Eq) enum Does { Settings, Ask(Act) }
+@derive(Copy, Eq) enum Does { Settings, Act(Act), Ask(Act) }
 fn Screen.menu(s: Screen, id: base.Id<base.of.Mission>) -> Vec<(kit.MenuItem, Does)> {
     let out: Vec<(kit.MenuItem, Does)> = [(kit.MenuItem { label: "Mission settings…" }, Does.Settings)]
-    if s.row(id) is .Some(r) && offers(s.rows[r], .ApproveAnyway) {
-        out.push((kit.MenuItem { label: "Approve anyway…", disabled: !s.may(id, .ApproveAnyway) }, .Ask(.ApproveAnyway)))
+    if s.row(id) is .Some(r) {
+        if offers(s.rows[r], .ApproveAnyway) {
+            out.push((kit.MenuItem { label: "Approve anyway…", disabled: !s.may(id, .ApproveAnyway) }, .Ask(.ApproveAnyway)))
+        }
+        if offers(s.rows[r], .Rerun) {
+            out.push((kit.MenuItem { label: "Run checks again", disabled: !s.may(id, .Rerun) }, .Act(.Rerun)))
+        }
+        if offers(s.rows[r], .FinishAnyway) {
+            out.push((kit.MenuItem { label: "Finish anyway…", disabled: !s.may(id, .FinishAnyway) }, .Ask(.FinishAnyway)))
+        }
     }
     out.push((kit.MenuItem { label: "Mark as done…", disabled: !s.may(id, .MarkDone) }, .Ask(.MarkDone)))
     out.push((kit.MenuItem { label: "Cancel mission…", kind: .Danger, group: true, disabled: !s.may(id, .Cancel) }, .Ask(.Cancel)))
@@ -673,6 +681,7 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let from = s.layers.open[0].from
             if s.over is .Some(.Menu(mission)) { match s.menu(mission)[ix].1 {
                 .Settings => { if s.on != .Some(mission) { s.open(.Some(mission)) }; if s.folded { s.fold(false) }; s.peek(.Settings, from, mut cmds) }
+                .Act(act) => { s.layers.on(.Close, mut cmds); s.over = .None; s.act(mission, act) }
                 .Ask(act) => s.ask(mission, act, from, mut cmds)
             } } else if s.over is .Some(.Switch) {
                 let to = s.places()[ix].1
