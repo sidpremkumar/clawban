@@ -616,25 +616,32 @@ test "auto-pull To Do respects coordinator busy/waiting state, active cap, and c
     assert e_cool.house.pulls[1].2.contains("2 card(s)") && e_cool.house.pulls[1].2.contains("Task A") && e_cool.house.pulls[1].2.contains("Task B")
 }
 
-test "auto-pull To Do suppresses competing Legacy scheduling on Durable boards while Legacy and Shadow boards still wake" {
-    // Durable active board: competing Legacy auto-pull is suppressed (0 wakes).
+test "auto-pull To Do wakes active Durable, Legacy, and Shadow boards while skipping paused or stopped Durable boards" {
+    // Durable active board: auto-pull still wakes the coordinator (outbox delivery runs through durable letters).
     let durable: data.Workspace = pull_board(true, true)
     durable.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 2u64 }))
     durable.cards = [json.keep(card_at(1, 1, "Durable task", 1.0))]
     let e_dur: Evening = provide { std.sys.Clock.Test } { live(House { boards: durable, ends_s: 300 }, outside.Known { agents: both() }, current()) }
-    assert e_dur.house.pulls.is_empty()
+    assert e_dur.house.pulls.len() == 1 && e_dur.house.pulls[0].1 == .Minion && e_dur.house.pulls[0].2.contains("Durable task")
 
-    // Durable suspended/stopped board: still suppresses competing Legacy auto-pull (0 wakes).
+    // Durable suspended (paused after restore) board: auto-pull skips fenced boards (0 wakes).
+    let paused: data.Workspace = pull_board(true, true)
+    paused.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Suspended, stopped: false, epoch: 2u64 }))
+    paused.cards = [json.keep(card_at(2, 1, "Paused task", 1.0))]
+    let e_pause: Evening = provide { std.sys.Clock.Test } { live(House { boards: paused, ends_s: 300 }, outside.Known { agents: both() }, current()) }
+    assert e_pause.house.pulls.is_empty()
+
+    // Durable stopped board: auto-pull skips stopped boards (0 wakes).
     let stopped: data.Workspace = pull_board(true, true)
     stopped.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Suspended, stopped: true, epoch: 3u64 }))
-    stopped.cards = [json.keep(card_at(2, 1, "Stopped task", 1.0))]
+    stopped.cards = [json.keep(card_at(3, 1, "Stopped task", 1.0))]
     let e_stop: Evening = provide { std.sys.Clock.Test } { live(House { boards: stopped, ends_s: 300 }, outside.Known { agents: both() }, current()) }
     assert e_stop.house.pulls.is_empty()
 
-    // Shadow board: runs in observe-only mode beside Legacy, so Legacy auto-pull still wakes normally.
+    // Shadow board: runs in observe-only mode beside Legacy, so auto-pull still wakes normally.
     let shadow: data.Workspace = pull_board(true, true)
     shadow.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Shadow, authority: .Active, epoch: 1u64 }))
-    shadow.cards = [json.keep(card_at(3, 1, "Shadow task", 1.0))]
+    shadow.cards = [json.keep(card_at(4, 1, "Shadow task", 1.0))]
     let e_sh: Evening = provide { std.sys.Clock.Test } { live(House { boards: shadow, ends_s: 300 }, outside.Known { agents: both() }, current()) }
     assert e_sh.house.pulls.len() == 1 && e_sh.house.pulls[0].2.contains("Shadow task")
 }

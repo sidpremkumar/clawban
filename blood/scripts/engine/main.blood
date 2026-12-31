@@ -468,17 +468,36 @@ priv fn wf_cutover(place: store.Place) needs { Needs } fails { Stop } {
         let base_dir = place.path()
         let arm_file = "$base_dir/.cut-arm"
         let leg_dir = "$base_dir/legacy-only"
+        let def_dir = "$base_dir/default-durable"
         let cut_dir = "$base_dir/cutover"
         std.sys.Fs.make_dir_all(leg_dir) catch { _ => fail Stop { why: "mkdir legacy-only failed" } }
+        std.sys.Fs.make_dir_all(def_dir) catch { _ => fail Stop { why: "mkdir default-durable failed" } }
         std.sys.Fs.make_dir_all(cut_dir) catch { _ => fail Stop { why: "mkdir cutover failed" } }
         let leg_place = store.Place.new(leg_dir) catch { e => fail Stop { why: e.text() } }
+        let def_place = store.Place.new(def_dir) catch { e => fail Stop { why: e.text() } }
         let cut_place = store.Place.new(cut_dir) catch { e => fail Stop { why: e.text() } }
+        let at_now = base.Moment { ms: 1_760_000_000_000i64 }
+        let explicit_legacy = data.BoardWorkflowConfig { mode: .Legacy, authority: .Active, epoch: 1u64 }
 
-        // 1. Untouched Legacy-only copy stays at Schema 1 with 0 wf: keys.
+        // 1a. Explicitly Legacy-pinned folder stays at Schema 1 with 0 wf: keys.
+        let leg_board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4509, lo: 0x8000_0000_0000_0001 } }
+        if true {
+            let lh0 = store.Held.take(leg_place, .Engine) catch { _ => fail Stop { why: "legacy-only seed take failed" } }
+            defer lh0.release()
+            let _ = lh0.open()
+            let lws = data.Workspace {
+                boards: [json.keep(data.Board {
+                    id: leg_board_id, name: "LegacyOnly", created_at: at_now, sort_order: json.Order { value: 1.0 }
+                    columns: [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 0x4509, lo: 2u64 } }, name: "To Do", role: .Todo })]
+                    workflow: .Some(json.keep(explicit_legacy.clone()))
+                })]
+            }
+            lh0.save(json.keep(lws)) catch { e => fail Stop { why: e.text() } }
+        }
         let (lc, ll) = joined(leg_place, ["CLAWBAN_HOME=$leg_dir"])?
-        if !(ll.ask(act("leg-b", .Board(.Create { name: "LegacyOnly", columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }], edits: [] }))) is .Some(.Did(_))) {
+        if !(ll.ask(.Read(.Health)) is .Some(.Page(_))) {
             quit_engine(move lc, move ll)
-            fail Stop { why: "legacy-only create board failed" }
+            fail Stop { why: "legacy-only health read failed" }
         }
         quit_engine(move lc, move ll)
         if true {
@@ -490,9 +509,22 @@ priv fn wf_cutover(place: store.Place) needs { Needs } fails { Stop } {
             if lh.probe_schema1_open().is_err() { fail Stop { why: "legacy-only Schema-1 probe failed" } }
         }
 
+        // 1b. Fresh default board starts Durable active on Schema 2.
+        let (dc, dl) = joined(def_place, ["CLAWBAN_HOME=$def_dir"])?
+        let dmade = dl.ask(act("def-b", .Board(.Create { name: "DefaultDurable", columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }], edits: [] })))
+        let .Some(.Did(dans)) = dmade else { quit_engine(move dc, move dl); fail Stop { why: "default-durable create board failed" } }
+        let .Board(dbid) = dans.made[0] else { quit_engine(move dc, move dl); fail Stop { why: "default-durable board id missing" } }
+        quit_engine(move dc, move dl)
+        if true {
+            let dh = store.Held.take(def_place, .Engine) catch { _ => fail Stop { why: "default-durable take failed" } }
+            defer dh.release()
+            let .Boards(dws) = dh.open() else { fail Stop { why: "default-durable open failed" } }
+            if dh.db_schema() != store.DB_SCHEMA_DURABLE { fail Stop { why: "default-durable folder not Schema 2" } }
+            if !(dws.value.board(dbid) is .Some(db) && db.is_durable_active()) { fail Stop { why: "default-durable board not Durable active" } }
+        }
+
         // 2. Shadow mode -> 0 live wf: writes, drain blocker refuses Durable opt-in.
         let board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4510, lo: 0x8000_0000_0000_0001 } }
-        let at_now = base.Moment { ms: 1_760_000_000_000i64 }
         if true {
             let h = store.Held.take(cut_place, .Engine) catch { _ => fail Stop { why: "cutover seed take failed" } }
             defer h.release()
@@ -502,6 +534,7 @@ priv fn wf_cutover(place: store.Place) needs { Needs } fails { Stop } {
                     id: board_id, name: "Harbor", created_at: at_now, sort_order: json.Order { value: 1.0 }
                     columns: [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 0x4511, lo: 1u64 } }, name: "To Do", role: .Todo })]
                     captain: .Some(json.keep(data.Coordinator { started_at: at_now, thread_id: base.TextId<base.of.Thread> { text: "cap-cut" } }))
+                    workflow: .Some(json.keep(explicit_legacy.clone()))
                 })]
             }
             h.save(json.keep(ws)) catch { e => fail Stop { why: e.text() } }
@@ -632,12 +665,21 @@ priv fn wf_cutover(place: store.Place) needs { Needs } fails { Stop } {
             std.sys.Fs.make_dir_all(sdir) catch { _ => fail Stop { why: "mkdir seed-$seed failed" } }
             let sp = store.Place.new(sdir) catch { e => fail Stop { why: e.text() } }
             let sarm = "$sdir/.arm"
-            // Seed board cleanly.
-            let (sc0, sl0) = joined(sp, ["CLAWBAN_HOME=$sdir"])?
-            let smade = sl0.ask(act("sb-$seed", .Board(.Create { name: "Seed-$seed", columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }], edits: [] })))
-            let .Some(.Did(sans)) = smade else { quit_engine(move sc0, move sl0); fail Stop { why: "seed-$seed create failed" } }
-            let .Board(sbid) = sans.made[0] else { quit_engine(move sc0, move sl0); fail Stop { why: "seed-$seed board id missing" } }
-            quit_engine(move sc0, move sl0)
+            // Seed explicit Legacy Schema-1 board so Durable opt-in exercises the real Schema 1 -> 2 boundary cut.
+            let sbid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4520, lo: 0x8000_0000_0000_0001 + seed } }
+            if true {
+                let sh0 = store.Held.take(sp, .Engine) catch { _ => fail Stop { why: "seed-$seed seed take failed" } }
+                defer sh0.release()
+                let _ = sh0.open()
+                let sws0 = data.Workspace {
+                    boards: [json.keep(data.Board {
+                        id: sbid, name: "Seed-$seed", created_at: at_now, sort_order: json.Order { value: 1.0 }
+                        columns: [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 0x4521, lo: 1u64 + seed } }, name: "To Do", role: .Todo })]
+                        workflow: .Some(json.keep(explicit_legacy.clone()))
+                    })]
+                }
+                sh0.save(json.keep(sws0)) catch { e => fail Stop { why: e.text() } }
+            }
 
             // Apply boundary cut during Durable opt-in (Schema 1 -> 2), then restart & verify/complete cleanly.
             let (sc1, sl1) = joined(sp, ["CLAWBAN_HOME=$sdir", "FAULT_CUT=$mode", "FAULT_ARM_FILE=$sarm"])?

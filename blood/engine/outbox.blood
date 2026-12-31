@@ -236,6 +236,7 @@ priv fn Owner.sort_out(o: Owner, mut letters: Vec<json.Kept<data.Letter>>, at: b
 /// every turn of the engine, so the boards are copied only when there is something to note.
 pub fn Owner.due(mut o: Owner, at: base.Moment) -> Vec<Message> needs { Rules, Saves } {
     if o.is_quiet || at.ms < o.not_before.ms { return [] }
+    if o.wf.auto_durable && !o.has_open_before_hold() { let _ = o.promote_default_durable(at) }
     let letters: Vec<json.Kept<data.Letter>> = o.boards.value.outbox.clone()
     o.sort_out(mut letters, at)
     let (out, before): (Vec<Message>, Vec<(str, OnWay)>) = ([], [])
@@ -418,6 +419,10 @@ pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
             if seated(boards, l.board, l.seat).1 { continue }
             l.at.plus(MOST_WAIT)
         } else if hopeless(boards, l, l.since).is_some() { l.since } else if first.contains(i) && l.at.ms < too_old.ms { o.after_hold(l, too_old) } else { too_old }
+        if next is .None || (next is .Some(at) && when.ms < at.ms) { next = .Some(when) }
+    }
+    if o.has_promotable_durable_board() {
+        let when: base.Moment = o.seen.at
         if next is .None || (next is .Some(at) && when.ms < at.ms) { next = .Some(when) }
     }
     if next is .Some(at) && at.ms < o.not_before.ms { .Some(o.not_before) } else { next }

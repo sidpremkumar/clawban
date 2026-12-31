@@ -674,3 +674,29 @@ test "BoardsPage carries open mission summaries with progress, working and waiti
     assert g3.missions[0].is_fixing && g3.missions[0].phase_label() == "Fixing"
     assert !g3.missions[1].is_fixing && g3.missions[1].phase_label() == "Checks"
 }
+
+test "card_capture_recipe stays None for ordinary non-UI open PRs on Durable boards and Missing only for unverified visual checkpoints" {
+    let w: data.Workspace = world()
+    w.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+    let i: u64 = with_card(mut w, 1, GARDEN, 1, "Backend PR")
+    let agent: data.Agent = opened(.Completed)
+    w.cards[i].value.agent = .Some(json.keep(agent))
+    let seen = now().seen
+
+    // 1. Ordinary non-UI open PR on a default-Durable board without visual checkpoints or ui_verify hook -> None (no spurious CaptureRecipeMissing).
+    let .Some(.Card(p_pr)) = page_for(w, .Card(c(1)), seen) else { assert false; return }
+    assert p_pr.capture_recipe.is_none()
+
+    // 2. Agent-only visual checkpoint without host capture or ui_verify hook -> CaptureRecipeMissing!
+    w.cards[i].value.visual_checkpoints.push(json.keep(data.VisualCheckpoint {
+        id: "cp-1", label: "Agent shot", image_path: "/tmp/a.png", verdict: .Match, recorded_at: NOW
+    }))
+    let .Some(.Card(p_missing)) = page_for(w, .Card(c(1)), seen) else { assert false; return }
+    assert p_missing.capture_recipe is .Some(.Missing { .. })
+
+    // 3. Host-verified checkpoint flips CaptureRecipeState to Ready.
+    w.cards[i].value.visual_checkpoints[0].value.source = .HostCapture
+    w.cards[i].value.visual_checkpoints[0].value.is_host_verified = true
+    let .Some(.Card(p_ready)) = page_for(w, .Card(c(1)), seen) else { assert false; return }
+    assert p_ready.capture_recipe == .Some(.Ready)
+}

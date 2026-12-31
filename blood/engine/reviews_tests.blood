@@ -299,3 +299,63 @@ test "D2 auto-merge persists merge intent, reconciles lost replies, trips kill-s
         }
     }
 }
+
+test "is_governed_pull allows --admin merge and custom shell actions on ordinary Durable boards and blocks them on D2/tracked PRs" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-s4-gov-scope")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+        defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+        let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 88, lo: 1 } }
+        let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 88, lo: 2 } }
+        let col1 = base.Id<base.of.Column> { uuid: std.Uuid { hi: 88, lo: 3 } }
+        let ordinary_pr = "https://github.com/acme/app/pull/501"
+        let tracked_pr = "https://github.com/acme/other/pull/502"
+        let head_sha = "2222222222222222222222222222222222222222"
+        let ws = data.Workspace {
+            boards: [json.keep(data.Board {
+                created_at: AT, id: b1, name: "DefaultDurable", sort_order: json.Order { value: 1.0 }
+                columns: [json.keep(data.Column { id: col1, name: "Review", role: .Review })]
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+            })]
+            cards: [json.keep(data.Card {
+                board_id: b1, column_id: col1, created_at: AT, id: c1, notes: "", sort_order: json.Order { value: 1.0 }, title: "Ordinary PR", updated_at: AT
+                agent: .Some(json.keep(data.Agent {
+                    started_at: AT, status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t-501" }
+                    pull_requests: [json.keep(data.PullRequest { number: 501u64, repository: .Some("acme/app"), state: .Some(.Open), url: ordinary_pr.clone() })]
+                }))
+            })]
+        }
+        provide { InStore(place, held), OnThisMac } {
+            let o = Owner.start("eng-gov-scope", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Off)?
+            // 1. Ordinary Durable board (D2 OFF): NOT governed -> --admin merge and custom zsh -lc .Run succeed!
+            assert !o.is_governed_pull(ordinary_pr)
+            let admin_ok = o.act_all([data.Ask { change: "adm-ok", by: .User, command: .Pull(.Act { pull: ordinary_pr.clone(), act: .Merge { head: head_sha.clone(), method: .Squash, as_admin: true } }) }], AT)
+            assert admin_ok.answers[0].is_ok() && admin_ok.after.len() == 1 && !admin_ok.after[0].is_governed
+            let zsh_ok = o.act_all([data.Ask { change: "sh-ok", by: .User, command: .Pull(.Act { pull: ordinary_pr.clone(), act: .Run { action: "custom" } }) }], AT)
+            assert zsh_ok.answers[0].is_ok() && zsh_ok.after.len() == 1 && !zsh_ok.after[0].is_governed
+
+            // 2. Enabling D2 auto-merge on the Durable board governs its PRs -> --admin and custom .Run fail closed!
+            let d2_on = o.act_all([data.Ask { change: "d2-on", by: .User, command: .Board(.Edit { board: b1, edits: [.AutoMerge(.Some(data.RepoAutoMergePolicy { repo: "acme/app", opt_in: true }))] }) }], AT)
+            assert d2_on.answers[0].is_ok()
+            assert o.is_governed_pull(ordinary_pr)
+            let admin_blk = o.act_all([data.Ask { change: "adm-blk", by: .User, command: .Pull(.Act { pull: ordinary_pr.clone(), act: .Merge { head: head_sha.clone(), method: .Squash, as_admin: true } }) }], AT)
+            assert admin_blk.answers[0] is .Err(why) && why.why.contains("ERR_ADMIN_MERGE_BLOCKED")
+            let zsh_blk = o.act_all([data.Ask { change: "sh-blk", by: .User, command: .Pull(.Act { pull: ordinary_pr.clone(), act: .Run { action: "custom" } }) }], AT)
+            assert zsh_blk.answers[0] is .Err(why) && why.why.contains("ERR_CUSTOM_SHELL_BLOCKED")
+
+            // 3. Clearing D2 auto-merge releases ordinary_pr, while explicitly tracked merge_intents / governed_pulls stay governed!
+            let d2_off = o.act_all([data.Ask { change: "d2-off", by: .User, command: .Board(.Edit { board: b1, edits: [.AutoMerge(.None)] }) }], AT)
+            assert d2_off.answers[0].is_ok()
+            assert !o.is_governed_pull(ordinary_pr)
+            o.merge_intents.insert("mi-502", workflows.MergeIntent {
+                intent_id: "mi-502", repo: "acme/other", pr_url: tracked_pr.clone(), pr_number: 502u64
+                base_sha: "1111111111111111111111111111111111111111", head_sha: head_sha.clone(), method: .Squash, created_at_ms: AT.ms
+            })
+            assert o.is_governed_pull(tracked_pr)
+            let tracked_blk = o.act_all([data.Ask { change: "tr-blk", by: .User, command: .Pull(.Act { pull: tracked_pr, act: .Merge { head: head_sha, method: .Squash, as_admin: true } }) }], AT)
+            assert tracked_blk.answers[0] is .Err(why) && why.why.contains("ERR_ADMIN_MERGE_BLOCKED")
+        }
+    }
+}

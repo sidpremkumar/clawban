@@ -206,7 +206,8 @@ priv fn whole_cards(boards: data.Workspace, board: data.Board) -> Vec<data.Card>
     cards
 }
 
-/// Derives D3 `CaptureRecipeState` for a card from its board's configured `ui_verify` hook and checkpoints.
+/// Derives D3 `CaptureRecipeState` for a card from its board's configured `ui_verify` hook and visual checkpoints.
+/// Diff-based UI/motion PR checks are evaluated in `Owner.verify_linked_pr` and overlaid via `Owner.card_capture_recipes`.
 priv fn card_capture_recipe(board: data.Board, card: data.Card) -> Option<data.CaptureRecipeState> {
     let has_host_proof: bool = card.visual_checkpoints.any({ cp => cp.value.is_host_verified && cp.value.source == .HostCapture })
     let has_ui_hook: bool = board.lifecycle_hooks is .Some(h)
@@ -214,8 +215,7 @@ priv fn card_capture_recipe(board: data.Board, card: data.Card) -> Option<data.C
         && ((uv.value.recipe.clone() ?? "").trim() != "" || (uv.value.command.clone() ?? "").trim() != "")
     if has_host_proof || has_ui_hook { return .Some(.Ready) }
     let has_agent_annotation: bool = !card.visual_checkpoints.is_empty()
-    let has_open_pr: bool = card.agent is .Some(a) && a.value.pull_requests.any({ p => p.value.state == .Some(.Open) })
-    if has_agent_annotation || (board.is_durable() && has_open_pr) {
+    if has_agent_annotation {
         return .Some(.Missing {
             reason: "Host visual capture recipe missing: configure .clawban/hooks.json ui_verify or capture paired native proof."
             ui_paths: []
