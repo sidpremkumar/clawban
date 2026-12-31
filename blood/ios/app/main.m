@@ -34,7 +34,6 @@ static UIWindow *window;
 @end
 @implementation Screen
 - (void)loadView { self.view = [PhoneView new]; }
-- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
 + (void)open {
     static int screens;
     window.accessibilityIdentifier = [NSString stringWithFormat:@"Screen %d", ++screens]; // The UI tests count them.
@@ -64,7 +63,9 @@ void phoneFailed(PhoneView *view) {
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     (void)session, (void)options;
     window = [[Window alloc] initWithWindowScene:(UIWindowScene *)scene];
-    window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    window.overrideUserInterfaceStyle = PhoneView.looks;
+    // Behind the pages as they come and go.
+    window.backgroundColor = PhoneView.ground;
     [Screen open];
     [window makeKeyAndVisible];
 }

@@ -20,7 +20,10 @@ const TRAY_SLOT: u32 = 1_000_000
 const SLOT_BOARD: u32 = 3
 
 /// "Needs you", "Working" and Rex in small text: the tones themselves are too dark for that.
-fn soft(tone: kit.Tone) -> kit.Srgb { hex(if tone is .Purple { "#B897FF" } else { "#7D9DFF" }) }
+fn soft(tone: kit.Tone, t: kit.Theme) -> kit.Srgb { if t.look is .Light { return t.shade(tone) }; hex(if tone is .Purple { "#B897FF" } else { "#7D9DFF" }) }
+
+/// A colour of the user's own where it is small text: on light the bright ones would be gone.
+fn readable(c: kit.Srgb, t: kit.Theme) -> kit.Srgb { if t.look is .Dark { c } else { c.ensuring_contrast(t.shade(.CardHover), 4.5, kit.black(1.0)) } }
 
 /// The name of a board or a card, where it is what the screen is about.
 fn headline<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, t: kit.Theme) {
@@ -170,7 +173,14 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
     v.stack(ROOT, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         // The lists go on behind the bar at the foot of the phone's screen, but for what keeps their last lines off its edge.
         let is_list = p.card.is_none() && !p.is_over && p.wall.is_none() && !(p.place is .Captain) && !r.typing
-        v.row("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: if is_list { std.num.min(r.bottom, kit.SPACE_LG) } else { r.bottom }, left: r.left } }) { mut v =>
+        // What a question lies on goes on behind the home indicator, as every bar does.
+        if !r.typing && r.bottom > 0.0 && p.asks_at_foot() {
+            v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                v.decorative()
+                v.rect("ground", ui.Box { w: .Fill, h: kit.pt(r.bottom), style: v.style(ui.Style { bg: .Some(t.laid(t.asking(), 0.06)) }) })
+            }
+        }
+        v.row("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: if is_list && p.place is .Inbox { 0.0 } else if is_list { std.num.min(r.bottom, kit.SPACE_LG) } else { r.bottom }, left: r.left } }) { mut v =>
             v.col("main", ui.Box { w: kit.pt(wide), h: .Fill }) { mut v =>
                 // Every screen starts with a bar, whose colour goes on behind the clock.
                 if r.top > 0.0 { v.rect("clock", ui.Box { w: .Fill, h: kit.pt(r.top), style: bar }) }
@@ -203,7 +213,7 @@ pub fn draw(p: Phone, mut v: ui.View<In>) {
         }
         if p.held is .Some(held) && p.board is .Some(board) { draw_held(mut v, p, board, held) }
         if p.place is .Captain && p.card is .None { v.scope("asks", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw_over(mut v, "over", p.crew, t) } }
-        if p.sheet is .Some(which) { draw_sheet(mut v, p, which) }
+        if p.drawn_sheet() is .Some(which) { draw_sheet(mut v, p, which) }
     }
 }
 

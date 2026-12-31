@@ -51,8 +51,8 @@ fn draw_card(mut v: ui.View<In>, p: Phone, page: data.CardPage, cramped: bool) {
     // The chat stands where Captain's does, so it is the same one to the finger and to VoiceOver.
     v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v => v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if p.room.right < RAIL && !cramped {
-            v.row("bar", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(SIDE, 0.0) }) }) { mut v =>
-                kit.button(mut v, "back", "Back", kit.ButtonLook { icon: "chevron.left" }, p.low, .Back)
+            v.row("bar", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(SIDE - 12.0, 0.0) }) }) { mut v =>
+                kit.button(mut v, "back", "Back", kit.ButtonLook { icon: "chevron.left", kind: .Bare, tint: .Some(soft(.Accent, t)) }, p.low, .Back)
                 v.space()
                 // Both stay while the rest scrolls: which card it is, and what it waits for.
                 if page.row.issue is .Some(issue) { kit.button(mut v, "top", issue, kit.ButtonLook { kind: .Bare }, p.low, .Top) }
@@ -91,7 +91,7 @@ priv fn draw_part(mut v: ui.View<chat.In>, p: Phone, page: data.CardPage, i: u64
     v.col("card-$i", ui.Box { w: .Fill, pad: ui.Insets { top: if i == 0 { 12.0 } else { 0.0 }, bottom: 12.0 } }) { mut v =>
         match parts[i] {
             .About => about(mut v, p, page)
-            .Review => panel(mut v, "Ready for review", soft(.Accent).color(), .Accent, t) { mut v =>
+            .Review => panel(mut v, "Ready for review", soft(.Accent, t).color(), .Accent, t) { mut v =>
                 sentence(mut v, "words", page.row.says ?? "", .Text, t)
                 v.text_box("hint", "Want changes? Tell the agent below.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
             }
@@ -119,7 +119,7 @@ priv fn about(mut v: ui.View<chat.In>, p: Phone, page: data.CardPage) {
             if row.mission != .Some(m.mission.id) { continue }
             let stage = ""
             for i in 0..m.stages.len() { if m.stages[i].stage.card_id == .Some(row.id) { stage = " · stage ${i + 1} of ${m.stages.len()}" } }
-            let ink = soft(.Purple).color()
+            let ink = soft(.Purple, t).color()
             tap(mut v, "mission", "Mission ${m.mission.title}$stage", .Fill, ui.Box { min_h: t.touch(), gap: 5.0, align: .Center }, t, .Open { url: kit.text.AppLink.new(.Mission, m.mission.id.text()).url() }) { mut v =>
                 kit.symbol(mut v, "icon", "scope", t.icon(.Micro), ink)
                 v.text_box("title", "${m.mission.title}$stage", .Fill, .Hug, v.style(ui.Style { font: t.font_in(.Meta, ui.FACE_SEMIBOLD), color: .Some(ink) }))
@@ -138,9 +138,9 @@ priv fn chips(mut v: ui.View<chat.In>, p: Phone, row: data.CardRow) {
     let t = p.t
     let words: [str; 4] = ["Urgent", "High", "Medium", "Low"]
     let all: Vec<(str, str, kit.Srgb)> = []
-    if p.column_of(row) is .Some(c) { all.push((c.name.clone(), "", if c.role is .InProgress { soft(.Purple) } else { color_of(c, t) })) }
+    if p.column_of(row) is .Some(c) { all.push((c.name.clone(), "", if c.role is .InProgress { soft(.Purple, t) } else { readable(color_of(c, t), t) })) }
     if row.priority > 0 { all.push((words[std.num.min(row.priority.to_u64(), 4) - 1].clone(), "flag.fill", t.shade(.RedText))) }
-    all.push((runs_in(row), "terminal", soft(.Accent)))
+    all.push((runs_in(row), "terminal", soft(.Accent, t)))
     let widths: Vec<f32> = [kit.badge_width(mut v, one.0, t, .Pill, one.1 != "") for one in all]
     kit.flow(mut v, "chips", p.wide - 2.0 * SIDE, 8.0, widths) { mut v, i => kit.badge(mut v, "chip-$i", all[i].0, kit.BadgeLook { icon: all[i].1.clone(), tint: .Some(all[i].2) }, t) }
 }

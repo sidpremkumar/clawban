@@ -185,6 +185,9 @@ fn draw_chat(mut v: ui.View<In>, p: Phone, none: str) {
     } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut v, item => if item == "" { p.draw_head(mut v) } else { p.draw_live(item, mut v) } }) } }
 }
 
+/// A question stands at the foot of the screen, in the place of the box.
+fn Phone.asks_at_foot(p: Phone) -> bool { !p.is_over && p.wall.is_none() && (p.card.is_some() || p.place is .Captain) && p.thread().is_some() && !p.talk.has_box() }
+
 /// What the chat's agent asks, or the box to write to it.
 fn draw_foot(mut v: ui.View<In>, p: Phone) {
     let t = p.t

@@ -124,6 +124,23 @@ static WKWebViewConfiguration *lockedDown(void) {
     return config;
 }
 
+static PageView *g_next;
++ (void)prepareIn:(UIView *)view {
+    if (g_next.superview == view) return;
+    if (!g_next) g_next = [[PageView alloc] initWithScrolls:NO did:^(PageDid what, NSString *text) { (void)what, (void)text; }];
+    g_next.hidden = YES;
+    // WebKit loads more the first time a page gets into a window.
+    [view insertSubview:g_next atIndex:0];
+}
++ (PageView *)pageWithScrolls:(BOOL)scrolls did:(void (^)(PageDid, NSString *))did {
+    PageView *page = g_next;
+    g_next = nil;
+    if (!page) return [[PageView alloc] initWithScrolls:scrolls did:did];
+    page->_scrolls = page->_web.scrollView.scrollEnabled = scrolls;
+    page->_did = did;
+    return page;
+}
+
 - (instancetype)initWithScrolls:(BOOL)scrolls did:(void (^)(PageDid, NSString *))did {
     if (!(self = [super initWithFrame:CGRectMake(0, 0, 390, 60)])) return nil;
     self.clipsToBounds = YES;

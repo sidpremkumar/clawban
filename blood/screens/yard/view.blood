@@ -134,7 +134,7 @@ priv fn draw_chat(mut v: ui.View<In>, s: Yard, chat: Chat, f: Face, t: kit.Theme
         kit.row_face(mut v, 9.0, 7.0) { mut v =>
             kit.dot(mut v, "dot", 7.0, t.color(f.dot))
             v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-                kit.one_line(mut v, "title", f.title, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .TextDim) })
+                kit.one_line(mut v, "title", f.title, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, if t.device is .IPhone { .Text } else { .TextDim }) })
                 if f.under != "" { kit.one_line(mut v, "under", f.under, t.words(mut v, .Meta, .TextFaint)) }
             }
             if f.badge != "" { kit.badge(mut v, "badge", f.badge, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if f.broken { .Red } else if f.busy { .Accent } else { t.asking_tone() })), busy: if f.busy { .Some(.Accent) } else { .None } }, t) }
