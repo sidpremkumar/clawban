@@ -101,13 +101,13 @@ fn draw_automerge(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let d = s.draft.hooks
     kit.group(mut v, "automerge", kit.GroupLook {
         title: "Auto-merge (D2)", icon: "arrow.triangle.merge"
-        note: "Strict per-repository opt-in for verified Trivial and Low risk PRs. Medium, High, and Sensitive PRs always require your click."
+        note: "Default-OFF per repo. Enabling D2 allows Trivial/Low auto-merge and enforces sandboxed writer isolation (IsolationUnverified fail-closed when unsandboxed)."
     }, t) { mut v =>
         kit.toggle(mut v, "automerge-opt-in", "Opt in to D2 auto-merge (Trivial & Low risk only)", kit.ToggleLook { on: d.auto_merge_opt_in }, t, .Hooks { what: .AutoMergeOptIn })
         draw_note(mut v, "automerge-note", if d.auto_merge_opt_in {
-            "Opted in: only verified Trivial/Low PRs with strict branch protection or an active Merge Queue may auto-merge. Medium/High/Sensitive always require your click."
+            "Opted in: verified Trivial/Low PRs with strict branch protection or Merge Queue may auto-merge, and autonomous writers enforce sandboxed isolation (IsolationUnverified fail-closed)."
         } else {
-            "Default OFF: PRs never auto-merge unless this repository explicitly opts in."
+            "Default OFF per repo: PRs never auto-merge unless this repository explicitly opts in."
         }, t)
         if d.auto_merge_opt_in {
             v.col("am-repo-col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>

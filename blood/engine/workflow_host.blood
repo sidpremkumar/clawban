@@ -45,6 +45,9 @@ const MAX_SHADOW_DIFFS: u64 = 100u64
 pub struct WorkflowHost {
     /// Strictly true ONLY when running in throwaway `CLAWBAN_HOME` + `CLAWBAN_S3_TRIAL=1`.
     pub trial_enabled: bool = false
+    /// When true (live engine startup with `is_quiet == false`), automatically promotes any board
+    /// whose `Board.workflow` is `.None` to `.Durable` on Schema 2 once Legacy drain blockers clear.
+    pub auto_durable: bool = false
     /// Active `clawban.bdb` `About.schema` (`1` for untouched Legacy folders, `2` after D4 Durable opt-in).
     pub schema: u32 = store.DB_SCHEMA_LEGACY
     /// Monotonically increasing owner epoch rotated on opt-in, stop, restore, rearm, and rollback.
@@ -156,6 +159,87 @@ fn Owner.wf_meta_record(o: Owner, next_ws: data.Workspace, next_epoch: u64, upgr
     let meta_ver: u32 = if upgrading_to_s2 || o.wf.schema >= store.DB_SCHEMA_DURABLE { 2u32 } else { 1u32 }
     let still_paused = next_ws.boards.any({ b => b.value.is_durable() && !b.value.is_durable_active() })
     redact.clean_wf_meta(meta_ver, next_epoch, 1u64, still_paused, .None)
+}
+
+/// Whether autonomous (non-user) writer launches on `board_id` (optionally for `card`) require verified process
+/// sandboxing (`.AutonomousWriter`, failing closed with `IsolationUnverified` on ambient T3/Rex).
+/// Scoped strictly to `.Durable` boards/repos with D2 auto-merge explicitly opted in.
+pub fn Owner.requires_autonomous_writer_isolation(o: Owner, board_id: base.Id<base.of.Board>, card: Option<data.Card> = .None) -> bool {
+    let .Some(board) = o.boards.value.board(board_id) else { return false }
+    if !board.is_durable() { return false }
+    if board.requires_autonomous_writer_isolation() { return true }
+    if card is .Some(c) && c.agent is .Some(agent) {
+        for pr in agent.value.pull_requests {
+            let repo = if pr.value.repository is .Some(r) && !r.trim().is_empty() { std.text.lower(r.trim()) } else { data.pull_repo(pr.value.url) }
+            if repo.is_empty() { continue }
+            for (k, policy) in o.automerge_policies.entries() {
+                if policy.opt_in && std.text.lower(k.trim()) == repo { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether an unclosed restore/takeover recovery hold (`boards.before` with `is_closed == false`) is active.
+fn Owner.has_open_before_hold(o: Owner) -> bool {
+    o.boards.value.before is .Some(old) && !old.value.is_closed
+}
+
+/// Whether at least one existing board with `workflow == .None` has zero Legacy drain blockers and is ready
+/// for automatic default-Durable promotion (skipped while an unclosed restore/takeover hold `boards.before` exists).
+pub fn Owner.has_promotable_durable_board(o: Owner) -> bool {
+    if o.is_quiet || !o.wf.auto_durable || o.hushed().is_some() || o.has_open_before_hold() { return false }
+    o.boards.value.boards.any({ b => b.value.needs_durable_promotion() && o.legacy_drain_blockers(b.value.id).is_empty() })
+}
+
+/// Automatically promotes any existing board whose `Board.workflow` is `.None` (never explicitly set to `.Legacy`
+/// or `.Shadow`) to `.Durable` once its Legacy drain blockers are empty.
+/// Skipped while an unclosed `boards.before` recovery hold is active (restored Schema-1 boards also get an
+/// explicit `.Legacy` override in `hold_back`, while already-migrated folders with `before.is_closed == true`
+/// and `workflow == .None` auto-promote cleanly).
+/// Takes a verified `clawban.pre-schema2.backup.bdb` and atomically upgrades `About.schema` 1 -> 2 when needed.
+/// Returns `true` iff at least one board was promoted and persisted.
+pub fn Owner.promote_default_durable(mut o: Owner, at: base.Moment) -> bool needs { Rules, Saves } {
+    if o.is_quiet || !o.wf.auto_durable || o.hushed().is_some() || o.has_open_before_hold() { return false }
+    let ready_indices: Vec<u64> = []
+    let promoted_ids: Vec<base.Id<base.of.Board>> = []
+    for bi in 0..o.boards.value.boards.len() {
+        let (needs_promo, bid): (bool, base.Id<base.of.Board>) = (o.boards.value.boards[bi].value.needs_durable_promotion(), o.boards.value.boards[bi].value.id)
+        if needs_promo && o.legacy_drain_blockers(bid).is_empty() {
+            ready_indices.push(bi)
+            promoted_ids.push(bid)
+        }
+    }
+    if ready_indices.is_empty() { return false }
+    let cutover_reset: store.WorkflowReset = .KeepPrior
+    if o.wf.schema < store.DB_SCHEMA_DURABLE {
+        if (try Keeper.verified_backup(o.home, store.PRE_SCHEMA2_BACKUP)).is_err() {
+            o.not_before = at.plus(base.Span.seconds(10))
+            return false
+        }
+        cutover_reset = .UpgradeToSchema2
+    }
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    let next_epoch: u64 = std.num.max<u64>(o.wf.owner_epoch, 1u64) + 1u64
+    for bi in ready_indices {
+        next.value.boards[bi].value.workflow = .Some(json.keep(data.BoardWorkflowConfig {
+            mode: .Durable, authority: .Active, epoch: next_epoch
+        }))
+    }
+    let wf_batch = redact.CleanWorkflowBatch.of_reserved([
+        o.wf_meta_record(next.value, next_epoch, cutover_reset is .UpgradeToSchema2)
+    ])
+    match o.put_with_workflows(.Some(next), wf_batch, at, cutover_reset) {
+        .Installed | .ReconciledNew(_) => {
+            o.apply_cutover_memory(cutover_reset, promoted_ids, [], [], next_epoch, false)
+            o.tell_waits()
+            true
+        }
+        .Failed(_) => {
+            o.not_before = at.plus(base.Span.seconds(10))
+            false
+        }
+    }
 }
 
 /// Lists concrete drain blockers that prevent `board_id` from opting into `.Durable` mode.

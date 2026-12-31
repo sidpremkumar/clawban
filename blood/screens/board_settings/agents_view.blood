@@ -9,10 +9,10 @@ priv const SWITCHING: str = "Only new agents go to the other one. Those that are
 priv const GET_CLOVE: str = "brew install pierre-borckmans/tap/clove"
 priv const NO_CLOVE: str = "Clove makes each worktree as a copy with its dependencies and build caches already there. It isn't on this Mac:"
 priv const IN_T3: str = "Saving writes this into t3.json in the project's folder; commit the file to share it. Run `clove init` there once, and allow its two commands in T3 Code, in the project's settings."
-pub const WF_LEGACY_NOTE: str = "Legacy mode keeps clawban.bdb at Schema 1. Opting into Durable mode later takes a verified backup, drains Legacy work, and upgrades clawban.bdb to Schema 2 (older Clawban builds cannot open Schema 2)."
-pub const WF_SHADOW_NOTE: str = "Shadow mode observes after Legacy commits in memory only (zero live wf: writes, zero side effects) and logs redacted parity diffs."
-pub const WF_OPTIN_NOTE: str = "First Durable opt-in takes a verified backup, drains Legacy starts and sends, and atomically upgrades clawban.bdb to Schema 2. Rolling a board back to Legacy later stops durable scheduling while clawban.bdb stays at Schema 2 (older builds require restoring the pre-upgrade backup or running a drained export)."
-pub const WF_ROLLBACK_NOTE: str = "Rolling this board back from Durable to Legacy drains and cancels open Durable runs, retains receipts, rotates owner_epoch, and stops durable scheduling — while clawban.bdb stays at Schema 2. Older Clawban binaries still cannot reopen this folder without restoring the pre-upgrade backup or running a drained export."
+pub const WF_LEGACY_NOTE: str = "Explicit Legacy override: stops durable scheduling across restarts. Once upgraded, clawban.bdb stays at Schema 2 (older builds need clawban.pre-schema2.backup.bdb or an export)."
+pub const WF_SHADOW_NOTE: str = "Diagnostic Shadow override: observes after Legacy commits in memory only (zero live wf: writes, zero side effects) and logs redacted parity diffs."
+pub const WF_OPTIN_NOTE: str = "Durable mode is on by default for all boards on Schema-2 clawban.bdb (after a verified backup and Legacy drain). Legacy and Shadow remain available as explicit overrides; clawban.bdb stays at Schema 2 once upgraded."
+pub const WF_ROLLBACK_NOTE: str = "Rolling this board back from Durable to Legacy cancels open Durable runs, retains receipts, rotates owner_epoch, and persists an explicit Legacy override — while clawban.bdb stays at Schema 2. Older Clawban binaries still cannot reopen this folder without restoring clawban.pre-schema2.backup.bdb or running a drained export."
 
 fn role_called(role: Role) -> str { match role { .Captain => "Captain", .Minion => "Minion", .Card => "Card agents" } }
 

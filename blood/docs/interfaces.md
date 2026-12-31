@@ -1035,18 +1035,22 @@ What the older app has more than once, or only because of its language or toolki
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |
 
-## Controlled Durable Opt-In, Schema-2 Cutover & Recovery Hold (D4 / D5)
+## Default Durable Workflow Mode, Schema-2 Cutover & Recovery Hold (D4 / D5)
 
-Per-board workflow mode (`data.WorkflowMode`: `.Legacy | .Shadow | .Durable`, defaulting to `.Legacy` when absent) and per-repo D2 auto-merge / kill-switch settings (`data.RepoAutoMergePolicy`, `data.AutoMergeKillSwitch`) are `.User`-only edits (`rules/boards.blood`).
+Per-board workflow mode (`data.WorkflowMode`: `.Legacy | .Shadow | .Durable`) and per-repo D2 auto-merge / kill-switch settings (`data.RepoAutoMergePolicy`, `data.AutoMergeKillSwitch`) are `.User`-only edits (`rules/boards.blood`).
 
-- **Legacy (`.Legacy`)**: Untouched data folders remain at `About.schema = 1` (`store.DB_SCHEMA_LEGACY`) with zero `wf:` keys and full backward compatibility with Schema-1 binaries.
-- **Shadow (`.Shadow`)**: Runs `Owner.observe_shadow_parity` strictly in memory after Legacy `Owner.due` commits; performs zero live `wf:` writes and zero external effects/mail/approvals, logging redacted parity diffs (`data.ShadowParityDiff`).
-- **Durable opt-in (`.Durable`, D4)**:
-  1. `Owner.legacy_drain_blockers` refuses opt-in until active Legacy starts, in-flight sends, pending outbox letters, ambiguous receipts, and unresolved merge intents drain (naming each blocker).
-  2. Before the first Schema-2 upgrade, `Held.verified_backup` writes and verifies `clawban.pre-schema2.backup.bdb` at Schema 1 (aborting opt-in on backup failure).
-  3. `Held.save_with_workflows(..., .UpgradeToSchema2)` atomically upgrades `About.schema` from `1` to `2` (`store.DB_SCHEMA_DURABLE`), rotates `owner_epoch`, and writes `wf:meta`. Older Schema-1 binaries refuse Schema-2 folders with `NoDb.Newer` without mutating disk bytes.
-  4. Competing Legacy scheduling (`crew/upkeep.blood` auto-pull and `engine/outbox.blood` legacy dispatch) is suppressed only on `.Durable` boards.
+- **Default Durable (`.Durable`, D4)**:
+  1. Newly created boards (`plain_board`, `first_board`, review boards, due-today boards) start with `Board.workflow = .Some(.Durable, .Active, epoch: 1)` on Schema-2 `clawban.bdb` (`store.DB_SCHEMA_DURABLE`).
+  2. On live engine startup (`engine.order.begun` -> `Owner.start(..., auto_durable: !is_quiet)` and `Owner.due`), any existing board with `Board.workflow == .None` (never explicitly rolled back to `.Legacy` or set to `.Shadow`) is automatically promoted to `.Durable` once `Owner.legacy_drain_blockers` is empty (deferring cleanly until drained if active Legacy work exists at boot). Before upgrading from Schema 1, `Held.verified_backup` writes and verifies `clawban.pre-schema2.backup.bdb` at Schema 1, then `Held.save_with_workflows(..., .UpgradeToSchema2)` atomically upgrades `About.schema` from `1` to `2`, rotates `owner_epoch`, and writes `wf:meta`. Older Schema-1 binaries refuse Schema-2 folders with `NoDb.Newer` without mutating disk bytes.
+  3. Quiet opens (`is_quiet: true`) remain strictly read-only with zero writes and zero schema mutation.
+  4. Competing Legacy scheduling (`crew/upkeep.blood` auto-pull and `engine/outbox.blood` legacy dispatch) is suppressed on `.Durable` boards.
+- **Explicit Legacy & Shadow overrides (`.Legacy`, `.Shadow`)**:
+  - **Legacy (`.Legacy`)**: Persists `Board.workflow = .Some(.Legacy)` across restarts so explicit rollbacks/overrides are never silently re-promoted. Untouched Legacy-only folders that never upgrade stay at `About.schema = 1` (`store.DB_SCHEMA_LEGACY`).
+  - **Shadow (`.Shadow`)**: Diagnostic override that runs `Owner.observe_shadow_parity` strictly in memory after Legacy `Owner.due` commits; performs zero live `wf:` writes and zero external effects/mail/approvals, logging redacted parity diffs (`data.ShadowParityDiff`).
+- **D2 auto-merge & `IsolationUnverified` scoping**:
+  - D2 auto-merge (`RepoAutoMergePolicy.opt_in`) stays strictly **default-OFF per repository**.
+  - Autonomous writer isolation (`.AutonomousWriter`, failing closed with `IsolationUnverified` when `t3_sandbox_verified == false`) is scoped strictly to `.Durable` boards/repos with D2 auto-merge enabled (`Board.requires_autonomous_writer_isolation` / `Owner.requires_autonomous_writer_isolation`). Standard `.Durable` boards with D2 auto-merge OFF use `.Interactive` so Captain, Mission Mate, Minion, card agents, and Deckhands keep working on ambient T3.
 - **Persisted Stop & Rollback (D4 / D5)**:
   - `WorkflowCommand.StopDurable` fences dispatch in memory BEFORE touching disk (so Stop wins immediately even under `ENOSPC` / disk-full), then persists `stopped = true`, rotated `owner_epoch`, and `wf:op:stop-*` using reserved quota.
-  - `WorkflowCommand.RollbackDurable` (or `.Durable -> .Legacy` Board Settings edit via `kit.question`) cancels open `wf:run:` and `wf:gate:` rows, removes pending `wf:due:` rows, retains `wf:exit:` and `wf:proof:` receipts, rotates `owner_epoch`, and stops durable scheduling while **`clawban.bdb` stays at `About.schema = 2`** (older binaries require restoring `clawban.pre-schema2.backup.bdb` or running a drained export).
+  - `WorkflowCommand.RollbackDurable` (or `.Durable -> .Legacy` Board Settings edit via `kit.question`) cancels open `wf:run:` and `wf:gate:` rows, removes pending `wf:due:` rows, retains `wf:exit:` and `wf:proof:` receipts, rotates `owner_epoch`, persists an explicit `.Legacy` override, and stops durable scheduling while **`clawban.bdb` stays at `About.schema = 2`** (older binaries require restoring `clawban.pre-schema2.backup.bdb` or running a drained export).
 - **Backup restore recovery-hold UX**: Restoring a backup strips `wf:`, suspends all `.Durable` boards with zero auto-starts, populates `BeforePage.holds` (`active_threads`, `worktrees`, `outbox`, `prs`, `workshop_ops`), and displays the amber top banner (`mac/banners.blood`) with **Review & Rearm…** (`kit.sheet`, inline failure state on rearm commit error, rotating `owner_epoch` on confirm) and **Keep Paused** (dismissing the banner while boards stay paused; also accessible in Settings → `From Before`).

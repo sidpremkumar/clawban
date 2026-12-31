@@ -257,11 +257,23 @@ test "S4 boot-restore reloads kill-switch, merge intents, budget reservations, a
         let expected_digest: str = ""
         provide { InStore(place, held), OnThisMac } {
             let o1 = Owner.start("eng-s4-boot-1", place, held, data.Seen { at: AT, zone_minutes: 0 }, ws, false, .Throwaway)?
-            // 1. Verify Owner.ready stamps AutonomousWriter on unattended durable board start vs Interactive for user!
+            // 1. On a Durable board with D2 auto-merge OFF, both unattended & user Owner.ready use Interactive (works on ambient T3).
+            let auto_off = o1.ready(c1, data.Start {}, false, .None)?
+            assert auto_off.launch.isolation == .Interactive
+            let user_off = o1.ready(c1, data.Start {}, true, .None)?
+            assert user_off.launch.isolation == .Interactive
+            // Once D2 auto-merge is opted in on the Durable board, unattended Owner.ready stamps AutonomousWriter (IsolationUnverified on ambient T3), while user stays Interactive.
+            let am_opt = o1.act_all([data.Ask { change: "d2-iso-on", by: .User, command: .Board(.Edit { board: b1, edits: [.AutoMerge(.Some(data.RepoAutoMergePolicy { repo: "acme/lab", opt_in: true }))] }) }], AT)
+            assert am_opt.answers[0].is_ok()
             let auto_ready = o1.ready(c1, data.Start {}, false, .None)?
             assert auto_ready.launch.isolation == .AutonomousWriter && !auto_ready.launch.t3_sandbox_verified
             let user_ready = o1.ready(c1, data.Start {}, true, .None)?
             assert user_ready.launch.isolation == .Interactive
+            // Turning D2 auto-merge back OFF returns unattended launches to Interactive.
+            let am_clear = o1.act_all([data.Ask { change: "d2-iso-off", by: .User, command: .Board(.Edit { board: b1, edits: [.AutoMerge(.None)] }) }], AT)
+            assert am_clear.answers[0].is_ok()
+            let auto_back = o1.ready(c1, data.Start {}, false, .None)?
+            assert auto_back.launch.isolation == .Interactive
 
             // 2. Persist real 64-hex SHA-256 request_digest + applied Capsule op.
             let done_op = data.WorkshopOpRecord {
@@ -411,9 +423,14 @@ test "CaptureNativeProof records host-verified media with motion_video_path, cle
             assert vcp.motion_video_path.is_some() && vcp.motion_video_sha256 is .Some(mh) && data.is_hex_64(mh)
             assert vcp.head_sha == .Some(head_sha)
 
-            // 5. Unattended deckhand_chair on Durable board gets AutonomousWriter (t3_sandbox_verified=false) -> fails closed as IsolationUnverified!
-            let chair = o.deckhand_chair(c1, hand_id, AT)?
-            assert chair is .Free { launch, .. } && launch.isolation == .AutonomousWriter && !launch.t3_sandbox_verified
+            // 5. Unattended deckhand_chair on Durable board uses Interactive when D2 auto-merge is OFF,
+            //    and stamps AutonomousWriter (t3_sandbox_verified=false -> fails closed as IsolationUnverified) when D2 auto-merge is ON!
+            let chair_off = o.deckhand_chair(c1, hand_id, AT)?
+            assert chair_off is .Free { launch, .. } && launch.isolation == .Interactive
+            let d2_on = o.act_all([data.Ask { change: "d2-dh-on", by: .User, command: .Board(.Edit { board: b_dur, edits: [.AutoMerge(.Some(data.RepoAutoMergePolicy { repo: "acme/ui", opt_in: true }))] }) }], AT)
+            assert d2_on.answers[0].is_ok()
+            let chair_on = o.deckhand_chair(c1, hand_id, AT)?
+            assert chair_on is .Free { launch, .. } && launch.isolation == .AutonomousWriter && !launch.t3_sandbox_verified
         }
     }
 }

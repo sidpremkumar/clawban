@@ -228,7 +228,10 @@ priv fn plain_board(boards: data.Workspace, name: str, columns: Vec<data.ColumnD
     }
     let order: f64 = 0.0
     for board in boards.boards { order = std.num.max(order, board.value.sort_order.value + 1.0) }
-    data.Board { columns: made, created_at: now.seen.at, id: fresh<base.of.Board>(now, 0)?, name: named(name)?, sort_order: json.Order { value: order } }
+    data.Board {
+        columns: made, created_at: now.seen.at, id: fresh<base.of.Board>(now, 0)?, name: named(name)?, sort_order: json.Order { value: order }
+        workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+    }
 }
 
 /// Adds a board below the others. Without columns it gets the usual three; a Linear board waits for its team's.
@@ -359,12 +362,9 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
                         wf.value.suspended_at = .None
                         wf.value.suspended_reason = .None
                     }
-                    let has_policy = wf.value.auto_merge.is_some() || (if wf.value.kill_switch is .Some(ks) { ks.value.tripped } else { false })
-                    if was != .Durable && !has_policy && wf.extras.is_empty() {
-                        board.workflow = .None
-                    } else {
-                        board.workflow = .Some(wf)
-                    }
+                    // Always persist explicit `.Legacy` on `Board.workflow` so live default-Durable promotion
+                    // never silently re-promotes a board the user rolled back or overrode to Legacy.
+                    board.workflow = .Some(wf)
                 }
                 .Shadow => {
                     wf.value.authority = .Active
@@ -384,6 +384,7 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
             }
         }
         .AutoMerge(policy) => {
+            let had_wf: bool = board.workflow.is_some()
             let wf: json.Kept<data.BoardWorkflowConfig> = board.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
             if policy is .Some(p) {
                 if p.repo.trim().is_empty() { fail no("Auto-merge policy needs a repository name.") }
@@ -391,11 +392,12 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
             } else {
                 wf.value.auto_merge = .None
             }
-            let is_plain = wf.value.mode == .Legacy && wf.value.epoch <= 1u64 && wf.value.auto_merge.is_none()
+            let is_plain = !had_wf && wf.value.mode == .Legacy && wf.value.epoch <= 1u64 && wf.value.auto_merge.is_none()
                 && !(if wf.value.kill_switch is .Some(ks) { ks.value.tripped } else { false }) && wf.extras.is_empty()
             board.workflow = if is_plain { .None } else { .Some(wf) }
         }
         .AutoMergeKillSwitch { tripped, reason } => {
+            let had_wf: bool = board.workflow.is_some()
             let wf: json.Kept<data.BoardWorkflowConfig> = board.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
             if tripped {
                 let ks = data.AutoMergeKillSwitch {
@@ -406,7 +408,7 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Ref
             } else {
                 wf.value.kill_switch = .None
             }
-            let is_plain = wf.value.mode == .Legacy && wf.value.epoch <= 1u64 && wf.value.auto_merge.is_none()
+            let is_plain = !had_wf && wf.value.mode == .Legacy && wf.value.epoch <= 1u64 && wf.value.auto_merge.is_none()
                 && wf.value.kill_switch.is_none() && wf.extras.is_empty()
             board.workflow = if is_plain { .None } else { .Some(wf) }
         }

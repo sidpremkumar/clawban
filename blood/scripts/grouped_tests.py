@@ -421,7 +421,7 @@ class Grouped(unittest.TestCase):
         units = sorted(name if name not in grouped.PARTS else f"{name}#{part}" for name in have for part in range(1, grouped.PARTS.get(name, 1) + 1))
         self.assertEqual(sorted(unit for group in groups for unit in group), units)
         self.assertEqual(groups, grouped.grouped(dict(sorted(have.items(), reverse=True)), placed={}, times={}))
-        self.assertEqual(len({number for number, group in enumerate(groups) for unit in group if unit in ("mac#1", "work", "engine")}), 3)
+        self.assertEqual(len({number for number, group in enumerate(groups) for unit in group if unit in ("mac#1", "mac#2", "work")}), 3)
         self.assertEqual(sorted(set(grouped.TAKES) - set(have)), [])
         self.assertEqual(sorted(set(grouped.PARTS) - set(have)), [])
 

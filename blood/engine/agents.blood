@@ -37,8 +37,8 @@ fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: 
     seen.starting.retain({ one => one != card })
     // Without a connection to T3 nobody could mark a title of T3's own, so it starts with a marked one, and `monitor` asks for a better.
     let launch: outside.Launch = crew.card_launch(o.boards.value, o.settings.value, seen, card, how, ticket, base.Fence.new(new_ids(1)?[0]), false)?
-    let is_durable_board: bool = o.boards.value.boards.any({ b => b.value.id == there.board_id && b.value.is_durable() })
-    let isolation: data.RuntimeIsolationMode = if !by_user && is_durable_board { .AutonomousWriter } else { .Interactive }
+    let needs_isolation: bool = !by_user && o.requires_autonomous_writer_isolation(there.board_id, .Some(there.clone()))
+    let isolation: data.RuntimeIsolationMode = if needs_isolation { .AutonomousWriter } else { .Interactive }
     let launch: outside.Launch = crew.with_isolation(launch, isolation, false)
     if launch.works_in is .Rex { .. } { o.needs_rex()? }
     let place: Option<json.Kept<data.RexWorkspace>> = .None

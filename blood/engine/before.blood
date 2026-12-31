@@ -18,10 +18,17 @@ priv fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
         for watch in board.value.watched_prs { if pulls.insert(data.pull_key(watch.value.url)) { old.pulls.push(data.pull_key(watch.value.url)) } }
         for (_, who) in boards.value.seats_on(board.value.id) { old.seats.push(who.thread_id.clone()) }
     }
-    // On restore or takeover, drop Durable authority, rotate epoch, and require explicit rearm.
+    // On restore or takeover, drop Durable authority, rotate epoch, and require explicit rearm;
+    // mark any legacy board (`workflow == .None`) with an explicit `.Legacy` override so restored
+    // Schema-1 backups stay safely on Schema 1 and never clobber `clawban.pre-schema2.backup.bdb`
+    // across restarts or after `.Close`.
     for board in mut boards.value.boards {
         if board.value.suspend_durable(at, "Restored from backup; rearm required.") {
             old.durable_boards.push(board.value.id)
+        } else if board.value.workflow.is_none() {
+            board.value.workflow = .Some(json.keep(data.BoardWorkflowConfig {
+                mode: .Legacy, authority: .Active, epoch: 1u64
+            }))
         }
     }
     for all in boards.value.missions.values() {
