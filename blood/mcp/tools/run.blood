@@ -55,6 +55,7 @@ priv fn done(command: data.Command, answer: data.Answer) -> str {
         .Inbox(.Withdraw { item, .. } | .Answer { item, .. } | .Dismiss { item, .. }) => "${item.text} was settled"
         .Canvas(.Publish { .. }) => "the canvas was published", .Canvas(.Delete { canvas, .. }) => "the canvas ${canvas.text} was deleted", .Canvas(.Draw { .. }) => "the canvas was drawn", .Canvas(_) => "the canvas was linked or unlinked"
         .App(.Persona(.Save(p))) => "the persona \"${p.name}\" was saved", .App(.Persona(.Delete { id })) => "the persona \"$id\" was deleted"
+        .PaperCut(.Report { .. }) => "the paper cut was recorded", .PaperCut(.Resolve { id, .. }) => "paper cut $id was updated"
         _ => "the change was made"
     }
     for place in answer.made {
@@ -146,6 +147,9 @@ priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data
         "usage" => usage(call)?
         "hooks" => hooks(call)?
         "personas" => personas(call)?
+        "report_papercut" => report_papercut(call)?
+        "list_papercuts" => list_papercuts(call)?
+        "resolve_papercut" => resolve_papercut(call)?
         "inbox_resolve" => inbox_resolve(call)?
         "canvas_publish" => canvas_publish(call)?
         "canvas_get" => canvas_get(call)?

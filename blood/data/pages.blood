@@ -19,6 +19,8 @@ namespace data
     NeedsYou
     /// What was decided and learned, the newest first: `Own.Journal`.
     Journal
+    /// Agent-reported paper cuts across all boards and Clawban itself: `Own.PaperCuts`.
+    PaperCuts
     /// What Workshop remembers for a board: `Own.Memory`.
     Memory(base.Id<base.of.Board>)
     /// The pull requests of a board's cards, or those of a review board.
@@ -132,7 +134,7 @@ namespace data
     Hooks(EffectiveHooks)
     Importable(Vec<Importable>)
     IssueAt(IssueAt)
-    Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage)
+    Journal(JournalPage), Memory(MemoryPage), NeedsYou(NeedsYouPage), PaperCuts(PaperCutsPage)
     MissionOn(base.Id<base.of.Board>)
     Names(NamesPage)
     Usage(UsageSnapshot), Spent(SpentPage)
@@ -443,6 +445,8 @@ pub fn BoardRow.waiting(row: BoardRow, at: base.Moment) -> u32 {
     pub suggested: Vec<Named> = [], pub starts: Vec<BoardStart> = []
     /// The Harbour Master, if one was started, and the board in whose project a new one would work: none when no board has a project in T3 Code.
     pub harbour: Option<Harbour> = .None, pub harbour_home: Option<base.Id<base.of.Board>> = .None
+    /// Untriaged open paper cuts across all boards and Clawban itself, for the quiet sidebar count.
+    pub open_paper_cuts: u32 = 0
 }
 
 /// What a new board of a Linear project starts with: the team and the workspace of the newest board on one of the project's teams, or its first

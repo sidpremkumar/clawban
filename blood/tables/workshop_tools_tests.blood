@@ -7,7 +7,7 @@ test "workshop_tools exposes 6 Family.Workshop tools without mutating tables.too
     let combined = all_tools()
     assert port.len() == 55
     assert ws.len() == 6
-    assert combined.len() == 67 && usage_tools().len() == 1 && ui_checkpoint_tools().len() == 1 && hooks_tools().len() == 1 && navigate_tools().len() == 1 && persona_tools().len() == 1 && harbour_tools().len() == 1
+    assert combined.len() == 70 && usage_tools().len() == 1 && ui_checkpoint_tools().len() == 1 && hooks_tools().len() == 1 && navigate_tools().len() == 1 && persona_tools().len() == 1 && papercut_tools().len() == 3 && harbour_tools().len() == 1
     let names = [t.name.clone() for t in ws]
     std.test.assert_eq("workshop names", names, ["workshop_map", "workshop_evidence", "workshop_capsule", "workshop_compare", "workshop_run", "workshop_result"])
     let seen: Set<str> = Set.new()
@@ -47,8 +47,26 @@ test "clawban_navigate is read-only navigation for every agent, with destination
     assert tool.name == "navigate" && tool.family == .Navigation
     assert tool.who.captain && tool.who.mate && tool.who.minion && tool.who.card && !tool.who.interactive_only
     let names = [arg.name.clone() for arg in tool.args]
-    assert names == ["board", "card", "destination", "pr", "repo", "section", "world"]
+    assert names == ["board", "card", "destination", "id", "pr", "repo", "section", "world"]
     assert tool.args.filter({ a => a.needed }).map({ a => a.name.clone() }) == ["destination"]
     let parsed = std.json.Value.parse(tool.definition())?
     assert parsed.is_object() && parsed.get_view("inputSchema").is_some()
+}
+
+
+test "papercut_tools exposes 3 Family.PaperCuts tools with expected roles and required fields" {
+    let cuts = papercut_tools()
+    assert cuts.len() == 3
+    assert [t.name.clone() for t in cuts] == ["report_papercut", "list_papercuts", "resolve_papercut"]
+    for t in cuts {
+        assert t.family == .PaperCuts
+        assert t.who.captain && t.who.mate && t.who.minion && t.who.card && !t.who.interactive_only
+        let parsed = std.json.Value.parse(t.definition())?
+        assert parsed.is_object() && parsed.get_view("name").is_some() && parsed.get_view("inputSchema").is_some()
+    }
+    assert cuts[0].who.harbour && cuts[1].who.harbour && !cuts[2].who.harbour
+    let req_report: Vec<str> = cuts[0].args.filter({ a => a.needed }).map({ a => a.name.clone() })
+    assert req_report == ["category", "detail", "scope", "title"]
+    let req_resolve: Vec<str> = cuts[2].args.filter({ a => a.needed }).map({ a => a.name.clone() })
+    assert req_resolve == ["id"]
 }

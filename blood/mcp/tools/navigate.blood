@@ -10,11 +10,12 @@ namespace mcp.tools
     @std.Json(omit_empty: true) pr: Option<str> = .None
     @std.Json(omit_empty: true) repo: Option<str> = .None
     @std.Json(omit_empty: true) world: Option<str> = .None
+    @std.Json(omit_empty: true) papercut_id: Option<str> = .None
     @std.Json(omit_empty: true) section: Option<str> = .None
     @std.Json(omit_empty: true) link: Option<str> = .None
 }
 
-const DESTINATIONS: [str; 6] = ["home", "work", "reviews", "workshop", "memory", "settings"]
+const DESTINATIONS: [str; 7] = ["home", "work", "reviews", "workshop", "memory", "papercuts", "settings"]
 
 priv fn navigate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let raw_dest: str = call.needed("destination")?
@@ -27,6 +28,7 @@ priv fn navigate(call: Call) -> Said needs { data.Engine } fails { data.Refused,
     let pr_arg: Option<str> = call.words("pr")?
     let repo_arg: Option<str> = call.words("repo")?
     let world_arg: Option<str> = call.words("world")?
+    let id_arg: Option<str> = call.words("id")?
     let section_arg: Option<str> = call.words("section")?
 
     let info: NavigateInfo = NavigateInfo { destination: dest.clone() }
@@ -85,6 +87,22 @@ priv fn navigate(call: Call) -> Said needs { data.Engine } fails { data.Refused,
             }
             if board_id is .Some(id) { info.board_id = .Some(id.text()) }
             .Memory { board: board_id }
+        }
+        "papercuts" => {
+            let board_id: Option<base.Id<base.of.Board>> = if board_arg is .Some(named) {
+                let page: data.BoardPage = call.board(named)?
+                info.board_id = .Some(page.board.id.text())
+                label = "Paper Cuts · \"${page.board.name}\""
+                .Some(page.board.id)
+            } else {
+                label = "Paper Cuts"
+                .None
+            }
+            if id_arg is .Some(pc_id) {
+                info.papercut_id = .Some(pc_id.clone())
+                label = "Paper Cuts · $pc_id"
+            }
+            .PaperCuts { board: board_id, id: id_arg }
         }
         "settings" => {
             let section: Option<str> = if section_arg is .Some(raw) {

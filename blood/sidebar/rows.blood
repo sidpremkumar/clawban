@@ -13,6 +13,8 @@ namespace sidebar
     Pulls
     /// Live app workbench with Option X-Ray and checks.
     Workshop
+    /// Agent-reported paper cuts across projects and Clawban itself.
+    PaperCuts
     /// The boards in no section. The user knows a board as a project, also two of one repo.
     Boards
     Add
@@ -46,7 +48,7 @@ priv fn is_loose(page: data.BoardsPage, b: data.BoardRow) -> bool { !b.completed
 
 /// The rows that scroll: the top places, and the open boards in their groups.
 fn upper(page: data.BoardsPage, reviews_enabled: bool = true) -> Vec<Row> {
-    let out: Vec<Row> = if reviews_enabled { [.Home, .Pulls, .Workshop, .Boards] } else { [.Home, .Workshop, .Boards] }
+    let out: Vec<Row> = if reviews_enabled { [.Home, .Pulls, .Workshop, .PaperCuts, .Boards] } else { [.Home, .Workshop, .PaperCuts, .Boards] }
     boards(page, .None, mut out, { b => is_loose(page, b) && !b.linear })
     out.push(.Add)
     let before = out.len()
@@ -88,6 +90,7 @@ fn Row.key(r: Row, page: data.BoardsPage) -> str {
         .Home => "home"
         .Pulls => "pulls"
         .Workshop => "workshop"
+        .PaperCuts => "papercuts"
         .Add => "add"
         .Boards => "boards"
         .Linear => "linear"
