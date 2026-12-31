@@ -40,8 +40,8 @@ test "lifecycle hooks schema validation rejects invalid budgets, recipes, target
     assert (try validate_lifecycle_hooks(with_cmd, .Untrusted, .RepoFile)).is_err()
     assert (try validate_lifecycle_hooks(with_cmd, .Untrusted, .BoardOverride)).is_err()
 
-    // Shell metacharacters and blocked wrappers refused even when trusted
-    for bad_cmd in ["npm test; rm -rf /", "npm test && echo hi", "npm test | cat", "echo $(whoami)", "echo `id`", "sh -c whoami", "/bin/bash -c ls", "sudo npm test", "curl https://evil.test", "npm test\nwhoami"] {
+    // Shell metacharacters and blocked wrappers (including quoted binaries) refused even when trusted
+    for bad_cmd in ["npm test; rm -rf /", "npm test && echo hi", "npm test | cat", "echo $(whoami)", "echo `id`", "sh -c whoami", "\"sh\" -c whoami", "'/bin/bash' -c ls", "/bin/bash -c ls", "sudo npm test", "\"sudo\" npm test", "'/usr/bin/curl' https://evil.test", "curl https://evil.test", "\"\" npm test", "npm test\nwhoami"] {
         assert (try validate_ui_verify_command(bad_cmd, .Trusted)).is_err()
     }
 
@@ -174,5 +174,45 @@ test "verify_frozen_base_hooks normalizes repeated ./ and //, rejects .. travers
     // Traversal and absolute paths MUST fail closed!
     assert (try verify_frozen_base_hooks(frozen, ["scripts/../scripts/verify_hook.sh"])) is .Err(why) && why.why.contains("ERR_HOOK_PATH_TRAVERSAL")
     assert (try verify_frozen_base_hooks(frozen, ["/scripts/verify_hook.sh"])) is .Err(why) && why.why.contains("ERR_HOOK_PATH_INVALID")
+}
+
+test "verify_frozen_base_hooks pins and checks --config=, -c=, and quoted checker script paths" {
+    let base_sha = "1".repeat(40)
+    let script_sha = "b".repeat(64)
+    let cmd = "npx verifier --strict --workers=4 --config=scripts/check.js -c=scripts/lint.ts --script='./tools/run.sh' --extra=\"scripts/extra.mjs\" \"scripts/check_ui.sh\" './scripts/quoted.ts' --url=https://localhost:3000/check"
+
+    let extracted = extract_hook_script_paths(cmd)
+    assert extracted == ["scripts/check.js", "scripts/lint.ts", "tools/run.sh", "scripts/extra.mjs", "scripts/check_ui.sh", "scripts/quoted.ts"]
+
+    // Missing pin for any flag= or quoted script MUST fail closed with ERR_UNPINNED_CHECKER_SCRIPT!
+    let unpinned = FrozenBaseHooks {
+        base_sha: base_sha.clone()
+        repo_trust: .Trusted
+        hooks: .Some(LifecycleHooks { ui_verify: .Some(json.keep(UiVerifyHook { command: .Some(cmd.clone()) })) })
+        pinned_scripts: [
+            HookScriptPin { path: "scripts/check.js", sha256: script_sha.clone() }
+            HookScriptPin { path: "scripts/lint.ts", sha256: script_sha.clone() }
+        ]
+    }
+    assert (try verify_frozen_base_hooks(unpinned, ["src/app.ts"])) is .Err(why) && why.why.contains("ERR_UNPINNED_CHECKER_SCRIPT")
+
+    // Pinning all 6 scripts passes on unrelated edits and catches branch edits to EVERY single one!
+    let pinned = FrozenBaseHooks {
+        base_sha
+        repo_trust: .Trusted
+        hooks: .Some(LifecycleHooks { ui_verify: .Some(json.keep(UiVerifyHook { command: .Some(cmd) })) })
+        pinned_scripts: [
+            HookScriptPin { path: "scripts/check.js", sha256: script_sha.clone() }
+            HookScriptPin { path: "scripts/lint.ts", sha256: script_sha.clone() }
+            HookScriptPin { path: "tools/run.sh", sha256: script_sha.clone() }
+            HookScriptPin { path: "scripts/extra.mjs", sha256: script_sha.clone() }
+            HookScriptPin { path: "scripts/check_ui.sh", sha256: script_sha.clone() }
+            HookScriptPin { path: "scripts/quoted.ts", sha256: script_sha }
+        ]
+    }
+    assert (try verify_frozen_base_hooks(pinned, ["src/app.ts"])).is_ok()
+    for target in ["scripts/check.js", "scripts/lint.ts", "tools/run.sh", "scripts/extra.mjs", "scripts/check_ui.sh", "scripts/quoted.ts"] {
+        assert (try verify_frozen_base_hooks(pinned, [target.clone()])) is .Err(why) && why.why.contains("ERR_BRANCH_EDITED_CHECKER")
+    }
 }
 

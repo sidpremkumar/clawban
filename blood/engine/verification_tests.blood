@@ -629,6 +629,24 @@ test "prepare_d2_automerge enforces restore-hold (.Suspended), stopped board fen
             // 5. Active Durable board with matching policy, bounds, and target_digest succeeds!
             let (d_good, i_good) = o.prepare_d2_automerge(b_active, pr_ok, ok_ver, strict_prot, AT)
             assert d_good is .Eligible { .. } && i_good.is_some()
+
+            // 6. Case-insensitive and whitespace-trimmed lookup in o.automerge_policies (Owner/Repo <-> owner/repo)!
+            let pr_mixed = workflows.AutoMergePullInput {
+                pr_url: "https://github.com/Acme/Lab/pull/92", repo: "  Acme/Lab  ", pr_number: 92u64
+                ..pr_ok.clone()
+            }
+            let prot_mixed = data.BranchProtectionStatus { repo: "ACME/LAB", branch: "main", merge_queue_active: true }
+            let (d_ci1, i_ci1) = o.prepare_d2_automerge(b_active, pr_mixed, ok_ver, prot_mixed, AT)
+            assert d_ci1 is .Eligible { .. } && i_ci1.is_some()
+
+            o.automerge_policies.insert("Owner/MixedCase", data.RepoAutoMergePolicy { repo: "Owner/MixedCase", opt_in: true, allowed_globs: ["docs/**"], max_files: 5u32, max_loc: 50u32 })
+            let pr_lower = workflows.AutoMergePullInput {
+                pr_url: "https://github.com/owner/mixedcase/pull/93", repo: "owner/mixedcase", pr_number: 93u64
+                ..pr_ok
+            }
+            let prot_lower = data.BranchProtectionStatus { repo: "owner/mixedcase", branch: "main", merge_queue_active: true }
+            let (d_ci2, i_ci2) = o.prepare_d2_automerge(b_active, pr_lower, ok_ver, prot_lower, AT)
+            assert d_ci2 is .Eligible { .. } && i_ci2.is_some()
         }
     }
 }

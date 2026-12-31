@@ -171,3 +171,77 @@ test "caller.c caches verified CDHash per live (pid, start_time, audit_token) an
         assert r.is_err() && elapsed_ms >= 80 && elapsed_ms < 2_000
     }
 }
+
+test "Server.workshop_called allows GraphOwner-populated check_digest on FreezeCapsule ops and blocks tampered heartbeats from overwriting w.ops" {
+    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let fd: std.os.Fd = b.joined(at.listener, .Some(.Workshop))?
+        defer std.sys.Net.close_quiet(move fd)
+        assert b.ask(at.listener, fd, .Hello { build: "7" })? is .Hello { .. }
+
+        let bid = b.server.owner.boards.value.boards[0].value.id
+        let frozen_digest = "a".repeat(64)
+
+        // 1. Seed a queued FreezeCapsule workshop_run op whose initial check_digest is "" (not yet bound in engine).
+        let queued = data.WorkshopOpRecord {
+            op_id: "op-freeze-1", board_id: bid, repo: "/work/garden", capsule_id: "cap-frozen"
+            base_ref: "base", head_ref: "fix", check_digest: "", status: .Queued
+        }
+        let orig_digest = workshop_op_request_digest(queued)
+        b.server.owner.workshop.push_op(data.WorkshopOpRecord { request_digest: orig_digest.clone(), ..queued.clone() })
+
+        // 2. Legitimate GraphOwner heartbeat populates check_digest (with empty request_digest) and Completed verdict -> MUST succeed without ERR_OP_DIGEST_MISMATCH!
+        let completed_from_worker = data.WorkshopOpRecord {
+            op_id: "op-freeze-1", board_id: bid, repo: "/work/garden", capsule_id: "cap-frozen"
+            base_ref: "base", head_ref: "fix", check_digest: frozen_digest.clone(), status: .Completed
+            request_digest: ""
+            verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "1".repeat(40), head_sha: "2".repeat(40), check_digest: frozen_digest.clone(), base_red: 3, head_green: 3 })
+        }
+        assert b.ask(at.listener, fd, .Workshop(.Heartbeat { pid: 7001, worlds: [], ops: [completed_from_worker] }))? == .Workshop(.Ok)
+        assert b.server.owner.workshop.ops.len() == 1
+        let after_ok = b.server.owner.workshop.ops[0].clone()
+        assert after_ok.error.is_empty() && after_ok.status == .Completed
+        assert after_ok.check_digest == frozen_digest && after_ok.request_digest == orig_digest
+        assert after_ok.verdict is .Some(v) && v.verdict == .Passed
+
+        // 3. Once check_digest is pinned, a heartbeat mutating check_digest MUST fail closed without overwriting w.ops[0]!
+        let bad_cd = data.WorkshopOpRecord {
+            op_id: "op-freeze-1", board_id: bid, repo: "/work/garden", capsule_id: "cap-frozen"
+            base_ref: "base", head_ref: "fix", check_digest: "b".repeat(64), status: .Completed
+            request_digest: ""
+            verdict: .Some(data.CapsuleVerdict { verdict: .Failed, base_sha: "1".repeat(40), head_sha: "2".repeat(40), check_digest: "b".repeat(64), base_red: 0, head_green: 0 })
+        }
+        assert b.ask(at.listener, fd, .Workshop(.Heartbeat { pid: 7001, worlds: [], ops: [bad_cd] }))? == .Workshop(.Ok)
+        let after_bad_cd = b.server.owner.workshop.ops[0].clone()
+        assert after_bad_cd.error.contains("ERR_OP_DIGEST_MISMATCH") && after_bad_cd.applied
+        assert after_bad_cd.check_digest == frozen_digest && after_bad_cd.verdict is .Some(v2) && v2.verdict == .Passed
+
+        // 4. Tampered heartbeat copying a valid non-empty request_digest onto altered op fields + forged verdict MUST NOT overwrite w.ops!
+        let queued2 = data.WorkshopOpRecord {
+            op_id: "op-tamper-1", board_id: bid, repo: "/work/garden", capsule_id: "cap-real"
+            base_ref: "base", head_ref: "fix-real", check_digest: frozen_digest.clone(), status: .Queued
+        }
+        let orig_digest2 = workshop_op_request_digest(queued2)
+        b.server.owner.workshop.push_op(data.WorkshopOpRecord { request_digest: orig_digest2.clone(), ..queued2 })
+
+        let tampered_hb = data.WorkshopOpRecord {
+            op_id: "op-tamper-1", board_id: bid, repo: "/work/garden", capsule_id: "cap-evil"
+            base_ref: "base", head_ref: "fix-evil", check_digest: frozen_digest.clone(), status: .Completed
+            request_digest: orig_digest2.clone()
+            verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "1".repeat(40), head_sha: "9".repeat(40), check_digest: frozen_digest.clone(), base_red: 3, head_green: 3 })
+        }
+        assert b.ask(at.listener, fd, .Workshop(.Heartbeat { pid: 7001, worlds: [], ops: [tampered_hb.clone()] }))? == .Workshop(.Ok)
+        let .Some(kept) = b.server.owner.workshop.ops.find({ o => o.op_id == "op-tamper-1" }) else { assert false; return }
+        assert kept.error.contains("ERR_OP_DIGEST_MISMATCH") && kept.applied
+        assert kept.capsule_id == "cap-real" && kept.head_ref == "fix-real" && kept.status == .Queued
+        assert kept.verdict.is_none() && kept.request_digest == orig_digest2
+
+        // 5. Direct push_op with copied request_digest onto altered fields also refuses to overwrite!
+        b.server.owner.workshop.push_op(tampered_hb, true)
+        let .Some(kept2) = b.server.owner.workshop.ops.find({ o => o.op_id == "op-tamper-1" }) else { assert false; return }
+        assert kept2.error.contains("ERR_OP_DIGEST_MISMATCH") && kept2.applied
+        assert kept2.capsule_id == "cap-real" && kept2.head_ref == "fix-real" && kept2.verdict.is_none()
+    }
+}

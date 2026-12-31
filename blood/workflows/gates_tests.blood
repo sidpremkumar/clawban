@@ -101,6 +101,12 @@ test "S4 verification enforces exact 40-hex SHAs, base-only pushes, and exact pl
         assert evaluate_verification(t, VerificationEvidence { recipe_id: .Some("recipe-other"), ..ev.clone() }) is .Blocked { code: "ERR_RECIPE_ID_MISMATCH", .. }
         assert evaluate_verification(t, VerificationEvidence { capsule_id: .Some("cap-other"), ..ev.clone() }) is .Blocked { code: "ERR_CAPSULE_ID_MISMATCH", .. }
         assert evaluate_verification(t, VerificationEvidence { verified_ac_ids: [], ..ev.clone() }) is .Blocked { code: "ERR_AC_MISSING", .. }
+
+        // Repo ID comparison is case-insensitive and trimmed (Owner/Repo <-> owner/repo), while mismatched repos still fail closed.
+        let mixed_target = VerificationTarget { repo_id: "Acme/App", ..t.clone() }
+        let trimmed_ev = VerificationEvidence { observed_repo_id: "  acme/app  ", ..ev.clone() }
+        assert evaluate_verification(mixed_target, trimmed_ev) is .Verified { capsule_verified: true, .. }
+        assert evaluate_verification(mixed_target, VerificationEvidence { observed_repo_id: "acme/other", ..ev }) is .Blocked { code: "ERR_TARGET_MISMATCH", .. }
     }
 }
 

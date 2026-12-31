@@ -204,3 +204,48 @@ test "D2 auto-merge enforces narrow glob allowlist, file/LOC caps, sensitive pat
     let zero_sha_pr = AutoMergePullInput { head_sha: "0".repeat(40), ..pr_in(.Trivial) }
     assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, zero_sha_pr, verified_ok()) is .AutoMergeWithheld { code: "ERR_SHA_NOT_40HEX", .. }
 }
+
+test "D2 auto-merge rejects wildcard-only catch-all globs, invalid forbidden_globs, empty protection.repo, pr_number==0, and non-anchored pr_url" {
+    let clean_ks = data.AutoMergeKillSwitch {}
+    let mq_prot = data.BranchProtectionStatus { repo: "acme/lab", branch: "main", merge_queue_active: true }
+
+    // 1. Wildcard-only catch-all globs (including ***, **/***, **/?*, */*, ?, */*/*) MUST fail closed!
+    for broad in ["*", "**", "***", "**/*", "**/***", "**/?*", "*/*", "?", "*/*/*", ""] {
+        let broad_pol = data.RepoAutoMergePolicy { allowed_globs: [broad.clone()], ..opt_in_policy() }
+        assert evaluate_automerge(broad_pol, clean_ks, mq_prot, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_ALLOWLIST_TOO_BROAD", .. }
+    }
+
+    // 2. Invalid / blank / traversal entries in policy.forbidden_globs MUST fail closed (never silently skipped)!
+    for bad_forbid in ["", "   ", "../secrets/**", "/etc/passwd", "docs\\bad.md"] {
+        let bad_f_pol = data.RepoAutoMergePolicy { forbidden_globs: [bad_forbid.clone()], ..opt_in_policy() }
+        assert evaluate_automerge(bad_f_pol, clean_ks, mq_prot, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_FORBIDDEN_GLOB_INVALID", .. }
+    }
+
+    // 3. Empty or whitespace protection.repo MUST fail closed!
+    for empty_repo in ["", "   "] {
+        let empty_prot = data.BranchProtectionStatus { repo: empty_repo.clone(), branch: "main", merge_queue_active: true }
+        assert evaluate_automerge(opt_in_policy(), clean_ks, empty_prot, pr_in(.Trivial), verified_ok()) is .AutoMergeWithheld { code: "ERR_REPO_PIN_MISMATCH", .. }
+    }
+
+    // 4. pr_number == 0 MUST fail closed!
+    let zero_num_pr = AutoMergePullInput { pr_url: "https://github.com/acme/lab/pull/0", pr_number: 0u64, ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, zero_num_pr, verified_ok()) is .AutoMergeWithheld { code: "ERR_PR_NUMBER_INVALID", .. }
+
+    // 5. Non-anchored pr_url MUST fail closed: .../pull/42 MUST NOT match pr_number == 4!
+    let prefix_collision_pr = AutoMergePullInput { pr_url: "https://github.com/acme/lab/pull/42", pr_number: 4u64, ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, prefix_collision_pr, verified_ok()) is .AutoMergeWithheld { code: "ERR_REPO_PIN_MISMATCH", .. }
+    let spoofed_host_pr = AutoMergePullInput { pr_url: "https://evil.example/?x=github.com/acme/lab/pull/4", pr_number: 4u64, ..pr_in(.Trivial) }
+    assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, spoofed_host_pr, verified_ok()) is .AutoMergeWithheld { code: "ERR_REPO_PIN_MISMATCH", .. }
+
+    // Anchored URL boundaries (end, /, ?, #) for pr_number == 4 MUST succeed!
+    for valid_url in [
+        "https://github.com/acme/lab/pull/4"
+        "https://github.com/acme/lab/pull/4/"
+        "https://github.com/acme/lab/pull/4/files"
+        "https://github.com/acme/lab/pull/4?w=1"
+        "https://github.com/acme/lab/pull/4#discussion_r1"
+    ] {
+        let ok_pr = AutoMergePullInput { pr_url: valid_url.clone(), pr_number: 4u64, ..pr_in(.Trivial) }
+        assert evaluate_automerge(opt_in_policy(), clean_ks, mq_prot, ok_pr, verified_ok()) is .Eligible { .. }
+    }
+}

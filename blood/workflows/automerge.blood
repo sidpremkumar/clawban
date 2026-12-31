@@ -124,12 +124,24 @@ priv fn glob_matches_path(glob_norm: str, path_norm: str) -> bool {
     match_glob_segments(p_segs, 0, t_segs, 0)
 }
 
-/// Returns true when a glob pattern is overly broad (matches all files, e.g. `*`, `**`, `**/*`).
+/// Returns true when a glob pattern is overly broad (empty or its normalized non-slash characters are solely
+/// `*` / `?` wildcards, e.g. `*`, `**`, `***`, `**/*`, `**/***`, `**/?*`, `*/*`, `?`).
 priv fn is_catchall_glob(glob_norm: str) -> bool {
     if glob_norm.is_empty() { return true }
-    let segs: Vec<str> = [s.clone() for s in glob_norm.split("/") if !s.is_empty()]
-    if segs.is_empty() { return true }
-    segs.all({ s => s == "*" || s == "**" })
+    for b in std.bytes.of_str(glob_norm) {
+        if b == '/' { continue }
+        if b != '*' && b != '?' { return false }
+    }
+    true
+}
+
+/// Verifies that a GitHub `pr_url` matches the pinned `<repo>/pull/<pr_number>` via `data.pull_parts`
+/// so `.../pull/42` never matches `pr_number == 4` and mismatched repos/hosts fail closed.
+priv fn pr_url_matches_pin(pr_url: str, clean_pr_repo: str, pr_number: u64) -> bool {
+    let lo_url = std.text.lower(pr_url.trim())
+    if !lo_url.contains("github.com/") { return true }
+    let .Some((url_repo, url_num)) = data.pull_parts(lo_url) else { return false }
+    url_num == pr_number && std.text.eq_ignore_ascii_case(url_repo, clean_pr_repo)
 }
 
 /// Built-in D2 forbidden sensitive-path detector (auth, migrations, workflows, secrets, CI, hooks).
@@ -205,19 +217,22 @@ pub fn evaluate_automerge(
             reason: "Auto-merge withheld: PR repo '$clean_pr_repo' does not match policy repo '$clean_policy_repo'."
         }
     }
-    if !clean_prot_repo.is_empty() && !std.text.eq_ignore_ascii_case(clean_prot_repo, clean_pr_repo) {
+    if clean_prot_repo.is_empty() || !std.text.eq_ignore_ascii_case(clean_prot_repo, clean_pr_repo) {
         return .AutoMergeWithheld {
             code: "ERR_REPO_PIN_MISMATCH"
-            reason: "Auto-merge withheld: branch protection repo '$clean_prot_repo' does not match PR repo '$clean_pr_repo'."
+            reason: "Auto-merge withheld: branch protection repo '$clean_prot_repo' is missing or does not match PR repo '$clean_pr_repo'."
         }
     }
-    if !pr.pr_url.trim().is_empty() {
-        let lo_url = std.text.lower(pr.pr_url.trim())
-        if lo_url.contains("github.com/") && !lo_url.contains("github.com/${std.text.lower(clean_pr_repo)}/pull/${pr.pr_number}") {
-            return .AutoMergeWithheld {
-                code: "ERR_REPO_PIN_MISMATCH"
-                reason: "Auto-merge withheld: PR URL '${pr.pr_url}' does not match pinned repo '$clean_pr_repo'#${pr.pr_number}."
-            }
+    if pr.pr_number == 0u64 {
+        return .AutoMergeWithheld {
+            code: "ERR_PR_NUMBER_INVALID"
+            reason: "Auto-merge withheld: PR number must be positive (got 0)."
+        }
+    }
+    if !pr.pr_url.trim().is_empty() && !pr_url_matches_pin(pr.pr_url, clean_pr_repo, pr.pr_number) {
+        return .AutoMergeWithheld {
+            code: "ERR_REPO_PIN_MISMATCH"
+            reason: "Auto-merge withheld: PR URL '${pr.pr_url}' does not match pinned repo '$clean_pr_repo'#${pr.pr_number}."
         }
     }
     let risk_allowed = match pr.risk {
@@ -284,9 +299,19 @@ pub fn evaluate_automerge(
     }
     let norm_forbidden: Vec<str> = []
     for raw_f in policy.forbidden_globs {
-        if (try data.normalize_rel_path(raw_f)) is .Ok(nf) && !nf.is_empty() {
-            norm_forbidden.push(nf)
+        let .Ok(nf) = try data.normalize_rel_path(raw_f) else {
+            return .AutoMergeWithheld {
+                code: "ERR_FORBIDDEN_GLOB_INVALID"
+                reason: "Auto-merge withheld: invalid glob '$raw_f' in policy forbidden_globs."
+            }
         }
+        if nf.is_empty() {
+            return .AutoMergeWithheld {
+                code: "ERR_FORBIDDEN_GLOB_INVALID"
+                reason: "Auto-merge withheld: blank glob entry in policy forbidden_globs."
+            }
+        }
+        norm_forbidden.push(nf)
     }
     if pr.diff_files.is_empty() {
         return .AutoMergeWithheld {

@@ -230,7 +230,7 @@ pub fn evaluate_verification(target: VerificationTarget, ev: VerificationEvidenc
     if !is_full_sha(target.base_sha) || !is_full_sha(target.head_sha) {
         return .Blocked { code: "ERR_SHA_NOT_40HEX", reason: "Frozen target requires full 40-hex base_sha and head_sha." }
     }
-    if target.repo_id != ev.observed_repo_id || target.pr_number != ev.observed_pr_number {
+    if !std.text.eq_ignore_ascii_case(target.repo_id.trim(), ev.observed_repo_id.trim()) || target.pr_number != ev.observed_pr_number {
         return .Blocked { code: "ERR_TARGET_MISMATCH", reason: "Observed PR (${ev.observed_repo_id}#${ev.observed_pr_number}) does not match frozen target (${target.repo_id}#${target.pr_number})." }
     }
     if !exact_sha_eq(target.base_sha, ev.observed_base_sha) {

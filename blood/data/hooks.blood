@@ -187,7 +187,8 @@ pub fn validate_ui_verify_command(raw: str, trust: RepoTrust) -> str fails { Ref
     }
     let tokens: Vec<str> = [tok.clone() for tok in text.split(" ") if !tok.is_empty()]
     if tokens.is_empty() { fail hook_refused("ui_verify.command cannot be empty.") }
-    let first = tokens[0].clone()
+    let first = strip_balanced_quotes(tokens[0])
+    if first.is_empty() { fail hook_refused("ui_verify.command cannot be empty.") }
     let parts: Vec<str> = first.split("/")
     let prog = std.text.lower(parts[parts.len() - 1])
     if BLOCKED_COMMANDS[..].any({ blocked => blocked == prog }) {
@@ -455,9 +456,30 @@ pub fn normalize_rel_path(raw: str) -> str fails { Refused } {
     std.text.join(segs, "/")
 }
 
+/// Strips balanced surrounding single or double quotes (`"..."`, `'...'`) and whitespace.
+priv fn strip_balanced_quotes(raw: str) -> str {
+    let t = raw.trim()
+    while t.len() >= 2 {
+        let bs = std.bytes.of_str(t)
+        let first = bs[0]
+        let last = bs[bs.len() - 1]
+        if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
+            t = t[1..(t.len() - 1)].trim()
+        } else {
+            break
+        }
+    }
+    t
+}
+
 /// Normalizes a repo-relative script path referenced in `ui_verify.command` (rejecting traversal/absolute escapes).
+/// Strips balanced surrounding quotes and extracts option values after `=` (e.g. `--config=scripts/check.js`, `-c=scripts/lint.ts`).
 priv fn clean_script_token(tok: str) -> Option<str> {
-    let t = tok.trim()
+    let t = strip_balanced_quotes(tok)
+    if t.starts_with("-") {
+        let .Some(eq_idx) = std.text.find_byte_from(t, 0, { b => b == '=' }) else { return .None }
+        t = strip_balanced_quotes(t[(eq_idx + 1)..])
+    }
     if t.is_empty() || t.starts_with("-") || t.starts_with("http://") || t.starts_with("https://") { return .None }
     let .Ok(stripped) = try normalize_rel_path(t) else { return .None }
     if stripped.is_empty() { return .None }
