@@ -78,7 +78,13 @@ fn of_stage(stage: data.StageRow, card: Option<Stands>) -> Stands {
     if stage.stands == .Merged { return Stands { state: .Done, pill: "Merged" } }
     if card is .Some(it) { return it.clone() }
     match stage.stands {
-        .NotStarted => Stands { state: .Planned, pill: if stage.after.is_empty() { "" } else { "After ${std.text.join(stage.after, ", ")}" } }
-        .Working => Stands { state: .InProgress }, .PrOpen => Stands { state: .InProgress, pill: "Pull request open" }, .Merged => Stands { state: .Done }
+        .NotStarted => Stands {
+            state: .Planned
+            pill: if !stage.after.is_empty() { "After ${std.text.join(stage.after, ", ")}" }
+                else if stage.stacks_on is .Some(parent) { "Stacks on $parent" }
+                else { "" }
+        }
+        .Working => Stands { state: .InProgress, pill: if stage.stacks_on is .Some(parent) { "Stacks on $parent" } else { "" } }
+        .PrOpen => Stands { state: .InProgress, pill: "Pull request open" }, .Merged => Stands { state: .Done }
     }
 }

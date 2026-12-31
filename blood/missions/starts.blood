@@ -39,16 +39,9 @@ fn approve(mut m: data.Mission, board: data.Board, most: u64, skip_review: bool,
 }
 
 /// What GitHub says of a pull request, else its agent's app: `open`, `draft`, `merged`, `closed` or `unknown`.
-fn Site.state_word(s: Site, pull: data.PullRequest) -> str {
-    let details: Option<data.Pull> = s.pull(pull.url)
-    let state: Option<data.PrState> = if details is .Some(d) { .Some(d.state) } else { pull.state }
-    if state == .Some(.Open) && details is .Some(d) && d.draft { return "draft" }
-    pull_word(state)
-}
+fn Site.state_word(s: Site, pull: data.PullRequest) -> str { data.pull_state_word(s.pulls, pull) }
 
-fn pull_word(state: Option<data.PrState>) -> str {
-    match state { .Some(.Open) => "open", .Some(.Merged) => "merged", .Some(.Closed) => "closed", .None => "unknown" }
-}
+fn pull_word(state: Option<data.PrState>) -> str { data.pull_state_name(state) }
 
 /// Whether a stage that others build on has really merged. With pull requests GitHub has to say so: a card dragged to Done
 /// isn't enough. Without any, one in Done is.

@@ -29,7 +29,7 @@ namespace data
 pub fn stage_tag_at(at: u64) -> str { "S${at + 1}" }
 
 /// The stages that a stage names as those it builds on, in order. `.None` in a plan that says nothing about order.
-priv fn stage_named(stages: view Vec<json.Kept<Stage>>, at: u64) -> Option<Vec<u64>> {
+pub fn stage_named(stages: view Vec<json.Kept<Stage>>, at: u64) -> Option<Vec<u64>> {
     let .Some(deps) = stages[at].value.deps else { return .None }
     let out: Vec<u64> = []
     for i in 0..stages.len() { if i != at && deps.contains(stages[i].value.id) { out.push(i) } }
@@ -46,14 +46,14 @@ pub fn stage_direct(stages: view Vec<json.Kept<Stage>>, at: u64) -> Vec<u64> {
     if stage_named(stages, at) is .Some(all) { all } else if at == 0 { [] } else { [at - 1] }
 }
 
-/// Whether `later` builds on `earlier`, directly or transitively.
-pub fn stage_builds_on(stages: view Vec<json.Kept<Stage>>, later: u64, earlier: u64) -> bool {
+/// Whether `later` builds on `earlier`, directly or transitively, given each stage's direct prerequisites.
+pub fn deps_builds_on(before: view Vec<Vec<u64>>, later: u64, earlier: u64) -> bool {
     let seen: Vec<u64> = [later]
     let at: u64 = 0
     while at < seen.len() {
         let next: u64 = seen[at]
         at += 1
-        for i in stage_direct(stages, next) {
+        for i in before[next][..] {
             if i == earlier { return true }
             if !seen.contains(i) { seen.push(i) }
         }
@@ -61,16 +61,28 @@ pub fn stage_builds_on(stages: view Vec<json.Kept<Stage>>, later: u64, earlier: 
     false
 }
 
-priv fn card_in(cards: view Vec<json.Kept<Card>>, id: Option<base.Id<base.of.Card>>) -> Option<Card> {
+/// Whether `later` builds on `earlier`, directly or transitively.
+pub fn stage_builds_on(stages: view Vec<json.Kept<Stage>>, later: u64, earlier: u64) -> bool {
+    let before: Vec<Vec<u64>> = Vec.from_fn(stages.len(), { i => stage_direct(stages, i) })
+    deps_builds_on(before, later, earlier)
+}
+
+/// The card with `id`, unless there is none or it is being deleted.
+pub fn card_in(cards: view Vec<json.Kept<Card>>, id: Option<base.Id<base.of.Card>>) -> Option<Card> {
     let .Some(wanted) = id else { return .None }
     for kept in cards[..] { if kept.value.id == wanted && !kept.value.pending_archive { return .Some(kept.value.clone()) } }
     .None
 }
 
-priv fn pull_in(pulls: view Vec<Pull>, url: str) -> Option<Pull> {
+/// What GitHub last said about a pull request, however its address is written.
+pub fn pull_in(pulls: view Vec<Pull>, url: str) -> Option<Pull> {
     let key: str = pull_key(url)
     for pull in pulls[..] { if pull_key(pull.url) == key { return .Some(pull.clone()) } }
     .None
+}
+
+pub fn pull_state_name(state: Option<PrState>) -> str {
+    match state { .Some(.Open) => "open", .Some(.Merged) => "merged", .Some(.Closed) => "closed", .None => "unknown" }
 }
 
 /// What GitHub says of a pull request, else its agent's app: `open`, `draft`, `merged`, `closed` or `unknown`.
@@ -78,7 +90,7 @@ pub fn pull_state_word(pulls: view Vec<Pull>, pull: PullRequest) -> str {
     let details: Option<Pull> = pull_in(pulls, pull.url)
     let state: Option<PrState> = if details is .Some(d) { .Some(d.state) } else { pull.state }
     if state == .Some(.Open) && details is .Some(d) && d.draft { return "draft" }
-    match state { .Some(.Open) => "open", .Some(.Merged) => "merged", .Some(.Closed) => "closed", .None => "unknown" }
+    pull_state_name(state)
 }
 
 /// Whether a stage's card has really merged. With pull requests GitHub has to say so: dragging to Done isn't enough.

@@ -287,3 +287,18 @@ test "a waiting mission mate, captain or minion ranks at the top of NeedsYou wit
     let second: data.NeedsYouPage = waiting_now(w, [next_mate], [])
     assert second.items[0].id.subject == page.items[0].id.subject && second.items[0].id.generation == "req-2"
 }
+
+test "partial-wave Continue prompts for the same wave carry distinct stage-scoped ActionId generations" {
+    let w: data.Workspace = world()
+    let mid: base.Id<base.of.Mission> = n<base.of.Mission>(12)
+    let base_row: data.BridgeRow = data.BridgeRow { blocking: true, board: n<base.of.Board>(GARDEN), board_name: "Garden", what: .Continue { mission: mid, title: "Fence", wave: 2, stages: ["S3"] } }
+    let s3: data.NeedsYouPage = waiting_now(w, [base_row.clone()], [])
+    let s4: data.NeedsYouPage = waiting_now(w, [data.BridgeRow { what: .Continue { mission: mid, title: "Fence", wave: 2, stages: ["S4"] }, ..base_row.clone() }], [])
+    let both: data.NeedsYouPage = waiting_now(w, [data.BridgeRow { what: .Continue { mission: mid, title: "Fence", wave: 2, stages: ["S3", "S4"] }, ..base_row.clone() }], [])
+    let empty: data.NeedsYouPage = waiting_now(w, [data.BridgeRow { what: .Continue { mission: mid, title: "Fence", wave: 2, stages: [] }, ..base_row }], [])
+    assert s3.items[0].id == data.ActionId { subject: "continue:${mid.text()}", generation: "2:S3" }
+    assert s4.items[0].id == data.ActionId { subject: "continue:${mid.text()}", generation: "2:S4" }
+    assert s3.items[0].id != s4.items[0].id
+    assert both.items[0].id.generation == "2:S3,S4"
+    assert empty.items[0].id.generation == "2"
+}

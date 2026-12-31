@@ -319,4 +319,11 @@ test "a mission stage automatically stacks its worktree and prompt onto a single
     w.missions.insert(w.boards[0].value.id.text(), [json.keep(m)])
     let unstacked: outside.Launch = card_launch(w, data.Settings {}, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(2), usual(), .None, fence(), true)?
     assert unstacked.base_branch == "main" && !unstacked.prompt.contains("stacked on unmerged")
+
+    // A non-mission card launched with an explicit non-default base_branch also gets the --base prompt hint.
+    let plain_w: data.Workspace = world(false)
+    let non_mission: outside.Launch = start_of(plain_w, data.Settings {}, data.Start { base_branch: .Some("feat/parent-pr") })?
+    assert non_mission.base_branch == "feat/parent-pr" && non_mission.prompt.contains("gh pr create --base feat/parent-pr")
+    let same_base: outside.Launch = start_of(plain_w, data.Settings {}, data.Start { base_branch: .Some("main") })?
+    assert same_base.base_branch == "main" && !same_base.prompt.contains("gh pr create --base")
 }

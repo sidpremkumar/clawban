@@ -352,7 +352,9 @@ priv fn draw_wave(mut v: ui.View<In>, s: Work, row: data.MissionRow, wave: u32, 
                     v.text("tag", stage.tag, t.words(mut v, .Mono, .TextDim))
                     v.col("words", ui.Box { gap: 2.0 }) { mut v =>
                         v.text("title", stage.stage.title, t.words(mut v, .Body, .Text))
-                        let waits = if stage.after.is_empty() { "" } else { " · after ${std.text.join(stage.after, ", ")}" }
+                        let waits = if !stage.after.is_empty() { " · after ${std.text.join(stage.after, ", ")}" }
+                            else if stage.stacks_on is .Some(parent) { " · stacks on $parent" }
+                            else { "" }
                         v.text("under", "${stands.state.label()}$waits", t.words(mut v, .Meta, .TextDim))
                     }
                 }

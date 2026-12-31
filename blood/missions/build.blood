@@ -15,18 +15,10 @@ fn stand_name(stand: data.Stand) -> str { match stand { .NotStarted => "Not star
 }
 
 /// The card, unless there is none or it is being deleted.
-fn Site.card(s: Site, id: Option<base.Id<base.of.Card>>) -> Option<data.Card> {
-    let .Some(wanted) = id else { return .None }
-    for kept in s.cards[..] { if kept.value.id == wanted && !kept.value.pending_archive { return .Some(kept.value.clone()) } }
-    .None
-}
+fn Site.card(s: Site, id: Option<base.Id<base.of.Card>>) -> Option<data.Card> { data.card_in(s.cards, id) }
 
 /// What GitHub last said about a pull request, however its address is written.
-fn Site.pull(s: Site, url: str) -> Option<data.Pull> {
-    let key: str = data.pull_key(url)
-    for pull in s.pulls[..] { if data.pull_key(pull.url) == key { return .Some(pull.clone()) } }
-    .None
-}
+fn Site.pull(s: Site, url: str) -> Option<data.Pull> { data.pull_in(s.pulls, url) }
 
 fn Site.is_done(s: Site, card: data.Card) -> bool {
     s.board.columns.any { c => c.value.id == card.column_id && c.value.role == .Done }
