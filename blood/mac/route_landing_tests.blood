@@ -140,6 +140,34 @@ test "clicking a Board lands on its cards even when already on that board with a
     assert r.a.window.cards.screen.bar.filter.value == "" && r.a.window.panel.left.filter_mission.is_none()
 }
 
+test "clicking a Board shows the board's own chat, although one of its missions is live, and clicking the mission shows the mission's" {
+    let r = rig()
+    r.page(boards(2))
+    let page = samples.missions()
+    page.missions[1].mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("mate") }))
+    let id = page.missions[1].mission.id
+    let live = board_page(1, true)
+    live.board.live_mission_id = .Some(id)
+    let is_captain: fn(Rig) -> bool = { r => r.a.window.missions.screen.on is .None && left_of(r, 1).mission is .None && r.a.window.chats.thread == .Some(chat_of("captain-1")) }
+
+    // From another board: the pages come after the click.
+    r.board(2)
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.shows(live.clone())
+    r.missions(1, page)
+    assert r.a.window.has_missions() && is_captain(r)
+    // Neither do later pages bring the mission.
+    r.shows(live)
+    r.missions(1, page)
+    assert is_captain(r)
+
+    // The mission's own row shows its mate's chat, and the board's row the captain's again, on the board on show too.
+    r.hear(.Side { what: .Give(.Mission { board: number(1), mission: id }) })
+    assert r.a.window.missions.screen.on == .Some(id) && r.a.window.chats.thread == .Some(chat_of("mate"))
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert !r.a.window.has_yard() && is_captain(r)
+}
+
 test "Workshop BackToOrigin preserves the open Board task instead of resetting the Board to its landing" {
     let r = working()
     let subj: screens.work.Subject = .Mission { board: samples.beds_board(), mission: samples.id(0xE3) }
