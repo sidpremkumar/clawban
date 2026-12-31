@@ -81,6 +81,9 @@ fn Bridge.to_form(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 
 fn Bridge.form_id(s: Bridge, key: str, ask: str) -> ui.Id { s.whole_id(key).child("form").child("ask-$ask") }
 
+/// What its own button does, where it has one.
+priv fn act_of(row: data.BridgeRow) -> screens.sent.Act { if row.what is .Rerun { .. } { .Rerun } else if row.what is .SendBack { .. } { .KeepPlanning } else { .Continue } }
+
 /// What is answered here, or where it lives.
 fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, origin: str = "", short: bool = false) {
     let (key, place, ask) = (key_of(row), place_of(row), s.asked(row))
@@ -90,16 +93,12 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
     let look = if ask is .Some(it) { s.sent.look(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
     look.room = s.inside()
     // Short, what opens it has no line of its own when something else answers it.
-    let act: screens.sent.Act = if row.what is .Rerun { .. } { .Rerun } else if row.what is .SendBack { .. } { .KeepPlanning } else { .Continue }
-    let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(act, row.what))
-    let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
-    let above = short && !screens.sent.acts_of(row.what).contains(.ResetLoop) && go == "" && page == "" && ask is .Some(it) && it.kind != .Link
+    let above = short && !screens.sent.acts_of(row.what).contains(.ResetLoop) && screens.sent.act_words(act_of(row), row.what) == "" && ask is .Some(it) && it.kind != .Link && (it.url ?? "") == ""
     let top: f32 = if above { 0.0 } else { 14.0 }
-    // What is drawn in it has the theme too, and a call takes no value twice.
-    let around = t.clone()
-    draw_form(mut v, around, { mut v =>
+    draw_form(mut v, t, { mut v =>
         if above { v.col("first", ui.Box { w: .Fill }) { mut v =>
             let widths = [v.measure_text(origin, t.font(.Meta)), kit.button_width(mut v, open, t)]
+            let room = s.inside()
             kit.flow(mut v, "origin", room, SIDE, widths) { mut v, i =>
                 if i == 0 { v.text_box("words", origin, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) } else { kit.button(mut v, "main", open, kit.ButtonLook { kind: .Bare, room }, t, .Show(place.clone())) }
             }
@@ -136,6 +135,8 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", if on_phone { "Answer it in $app on your Mac" } else { "Answer it in $app" }, t.words(mut v, .Body, .Text)) }
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
         if above { return }
+        let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(act_of(row), row.what))
+        let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
         if row.what is .Gate { .. } {
             let busy = s.sent.is_busy(key)
             let approve_lbl = if busy { screens.sent.CONFIRMING.clone() } else { "Approve" }
