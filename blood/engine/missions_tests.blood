@@ -211,6 +211,8 @@ layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bo
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { provide { files.NoNotes } { folder.load_here(name, most)? } }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { provide { files.NoNotes } { folder.append(name, entry, most)? } }
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { provide { files.NoNotes } { folder.is_away(name)? } }
+    fn verified_backup(_home: str, _name: str) fails { data.Refused } {}
+    fn plan_rollback(_home: str, _board: base.Id<base.of.Board>, _next_epoch: u64, _at_ms: i64, _redactor: keys.Redactor) -> redact.CleanWorkflowBatch fails { data.Refused } { redact.CleanWorkflowBatch.reserved_empty() }
 }
 
 test "a mission goes into Build together with its cards: neither an end in between nor a refused card leaves it without them" {

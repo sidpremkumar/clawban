@@ -304,3 +304,33 @@ Done, and where it shows:
 `blood/spikes` and `blood/proofs`, the trials and the early proofs, went with this step.
 [617d59128](https://github.com/sidpremkumar/clawban/tree/617d59128e52bc174308618057650d81fad909b1/blood) of `main` still has both. What the trials found is in
 [go-no-go.md](go-no-go.md), and why the engine talks over a socket is in [interfaces.md](interfaces.md).
+
+## S5 V1 Graduation Sign-Off (Controlled Board Opt-In & Schema-2 Cutover)
+
+Measured on 30 December 2026 on Apple silicon (Blood `0.0.28`) comparing `--release` `clawban-engine` binaries at BASE `079b38260666d06a2db71cb4842600fc6bc35bf7` (`origin/main`) vs S5 HEAD on an identical deterministic 5,000-card workspace (50 boards, 5 columns/board, 5,000 cards; `clawban.bdb` = 11,371,744 bytes). Memory is measured via macOS `proc_pid_rusage(RUSAGE_INFO_V4)` (`phys_footprint` and RSS).
+
+### Matched 3x BASE vs HEAD 5,000-card `--release` engine runs
+
+| Run | Side | Startup (`<=1,000 ms`) | Start FP | Peak FP (`<=230 MB`) | +22s FP (`<=190 MB`) | +22s RSS | Change Med (`<=250 ms`) | Idle CPU (`<=0.5%`) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | BASE (`079b3826`) | 111.2 ms | 75.0 MB | 128.6 MB | 128.6 MB | 164.1 MB | 39.2 ms | 0.014% |
+| 1 | HEAD (S5) | 675.7 ms | 75.3 MB | 125.0 MB | 116.0 MB | 149.8 MB | 34.0 ms | 0.023% |
+| 2 | BASE (`079b3826`) | 312.1 ms | 75.4 MB | 125.0 MB | 111.6 MB | 145.6 MB | 34.0 ms | 0.014% |
+| 2 | HEAD (S5) | 333.0 ms | 75.8 MB | 127.2 MB | 119.8 MB | 155.5 MB | 40.2 ms | 0.017% |
+| 3 | BASE (`079b3826`) | 300.2 ms | 75.4 MB | 125.5 MB | 114.9 MB | 149.8 MB | 33.4 ms | 0.018% |
+| 3 | HEAD (S5) | 322.3 ms | 75.4 MB | 125.5 MB | 112.5 MB | 146.8 MB | 35.1 ms | 0.015% |
+
+All 3 HEAD runs pass every V1 graduation ceiling: peak `phys_footprint` 125.0–127.2 MB (`<=230 MB`), +22s `phys_footprint` 112.5–119.8 MB (`<=190 MB`), startup 322.3–675.7 ms (`<=1,000 ms`), median change latency 34.0–40.2 ms (`<=250 ms`), and idle CPU 0.015–0.023% (`<=0.5%`).
+
+### Schema-2 Cutover & Recovery Procedure
+
+1. **Opt-in (`.Legacy -> .Shadow -> .Durable`)**: Enable `.Shadow` first in Board Settings (zero live `wf:` writes, zero external effects, redacted parity diffs logged in memory). When ready for `.Durable`, drain any active Legacy starts, sends, outbox letters, ambiguous receipts, or unresolved merge intents; Board Settings confirms via `kit.question` and the engine writes and verifies `clawban.pre-schema2.backup.bdb` at Schema 1 before atomically upgrading `About.schema` from `1` to `2` (`owner_epoch` rotated, `wf:meta` persisted).
+2. **Emergency Stop (including disk-full)**: Pressing **Stop Durable Workflows** in Board Settings (or calling `WorkflowCommand.StopDurable`) immediately adds the board to `Owner.wf.stopped_boards` before touching disk so new durable and legacy dispatches are fenced even under `ENOSPC`, then persists `stopped = true` and rotated `owner_epoch` using reserved workflow quota.
+3. **Backup Restore Hold & Rearm**: Restoring any backup strips `wf:`, suspends all `.Durable` boards with zero auto-starts, and displays the amber recovery-hold banner (`mac/banners.blood`) with **Review & Rearm…** (`kit.sheet` showing reconciled active threads, worktrees, outbox, PRs, and Workshop ops + inline error reporting if rearm commit fails) and **Keep Paused** (dismisses banner while boards remain suspended; per-board rearm stays available under Settings → `From Before`).
+4. **Rollback (`.Durable -> .Legacy`)**: Rolling back cancels open `wf:run:` and `wf:gate:` rows, clears pending `wf:due:` rows, retains `wf:exit:` and `wf:proof:` receipts, rotates `owner_epoch`, and stops durable scheduling while **`clawban.bdb` remains at `About.schema = 2`**. To reopen the folder with a pre-Schema-2 binary, restore `clawban.pre-schema2.backup.bdb` (taken automatically before the first Schema-2 upgrade) or run a drained export.
+
+### Graduation Matrix Summary
+
+- **100-kill + 16-seed cut matrix**: `scripts/engine/check.sh` (`kill 100`, `wf-kill 100`, `wf-trial`, `wf-cutover` across all 16 fixed seeds & boundary cuts `pre_rename`, `rename_before_sync`, `sync_before_reopen`, `after_commit_before_reply`, plus `trial/check.py`) and `engine/graduation_tests.blood` pass with zero lost letters, zero unmarked duplicate deliveries, and zero Schema-2 regressions.
+- **Prior binary compatibility**: Real `origin/main` (`079b382606`) binary opens untouched Legacy copies on Schema 1 and refuses post-rollback Schema-2 copies with exit code `1` (`NoDb.Newer`) and `0` bytes mutated (`sha256` identical before and after).
+- **Test map & static invariants**: `scripts/facts.py deps` and `scripts/facts.py map` report 3,661 mapped rows with 0 dangling rows; `scripts/check.sh --base origin/main` and `scripts/check.sh --all` (including ASan/UBSan) pass with 0 lint warnings.

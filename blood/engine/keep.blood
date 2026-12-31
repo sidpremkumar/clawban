@@ -53,6 +53,10 @@ pub shareable service Keeper {
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed };
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed };
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed };
+    /// Writes and checksum-verifies a pre-Schema-2 backup before first `.Durable` opt-in.
+    fn verified_backup(home: str, name: str) fails { data.Refused };
+    /// Plans a reserved rollback cleanup batch for open `wf:run:` and `wf:due:` rows on `board`, preserving receipts.
+    fn plan_rollback(home: str, board: base.Id<base.of.Board>, next_epoch: u64, at_ms: i64, redactor: keys.Redactor) -> redact.CleanWorkflowBatch fails { data.Refused };
 }
 
 @derive(Copy, Eq) pub enum Which { Data, Icons, Photos, Logs, Digests, Renders, Asks, Attachments }
@@ -140,6 +144,14 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
     fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { folder.load_here(name, most)? }
     fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { folder.append(name, entry, most)? }
     fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { folder.is_away(name)? }
+    fn verified_backup(home: str, name: str) fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
+        from_store(Shared.with_mutex(held) { h => try { h.verified_backup(name)? } })?
+    }
+    fn plan_rollback(home: str, board: base.Id<base.of.Board>, next_epoch: u64, at_ms: i64, redactor: keys.Redactor) -> redact.CleanWorkflowBatch fails { data.Refused } {
+        if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
+        from_store(Shared.with_mutex(held) { h => try { h.wf_plan_board_rollback(board, next_epoch, at_ms, redactor)? } })?
+    }
 }
 
 priv fn from_store<T>(move came: Result<T, store.NotSaved>) -> T fails { data.Refused } { match move came { .Ok(it) => it, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } } }
@@ -171,10 +183,11 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
         h.keep_older(seen.at, { name => name == RUSTS || (name.contains("/") && !now.contains_str(name.lower())) }) catch { e => fail data.Refused { why: e.text() } }
     } }
     if older.is_first { hold_back(mut boards, seen.at) }
-    let (needs_save, had_wf, wf_epoch): (bool, bool, u64) = Shared.with_mutex(held) { mut h =>
-        (h.needs_save(), h.wf_has_any(), h.wf_meta().epoch)
+    let (needs_save, had_wf, wf_epoch, db_schema): (bool, bool, u64, u32) = Shared.with_mutex(held) { mut h =>
+        (h.needs_save(), h.wf_has_any(), h.wf_meta().epoch, h.db_schema())
     }
     let has_durable: bool = boards.value.boards.any({ b => b.value.is_durable() })
+    let next_meta_epoch: u64 = wf_epoch
     let start_res: Option<SaveResult> = if !is_quiet && needs_save {
         if older.is_first && (has_durable || had_wf) {
             // Backup restore or workspace.json takeover drops Durable authority (already suspended in hold_back),
@@ -184,8 +197,9 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
                 let be = b.value.workflow_epoch()
                 if be > next_epoch { next_epoch = be }
             }
+            next_meta_epoch = next_epoch
             let restore_wf = redact.CleanWorkflowBatch.of_reserved([
-                redact.clean_wf_meta(1u32, next_epoch, 1u64, true, .Some(seen.at.ms))
+                redact.clean_wf_meta(if db_schema >= store.DB_SCHEMA_DURABLE { 2u32 } else { 1u32 }, next_epoch, 1u64, true, .Some(seen.at.ms))
             ])
             .Some(Keeper.save_with_workflows(place.path(), .Some(boards.clone()), restore_wf, [], .DropPrior)?)
         } else {
@@ -207,8 +221,11 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     o.older = older.copy.clone()
     o.reads_journal()
     o.reads_spent()
+    o.wf.schema = Shared.with_mutex(held) { h => h.db_schema() }
+    o.wf.owner_epoch = std.num.max<u64>(next_meta_epoch, 1u64)
     o.wf.trial_enabled = !is_quiet && trial_wf == .Throwaway && is_throwaway_home(place.path())
-    if o.wf.trial_enabled {
+    o.sync_board_workflow_state()
+    if !is_quiet && o.wf_persistence_enabled() {
         o.restore_gates_from_held(held)
         o.restore_s4_state_from_held(held)
         o.sync_trial_letters(workflows.ClockReading { mono_ms: 0i64, utc_ms: o.seen.at.ms }, true)

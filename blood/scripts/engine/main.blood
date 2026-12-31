@@ -5,7 +5,7 @@
 /// It is there as `clawban`, the app, or as the MCP server, and `clawban-engine` is the program of `trial` in the same folder, or where `ENGINE` says. All work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
 namespace engine.rounds
 
-const USAGE: str = "kill ROUNDS | say CALL | hold | begins | wf-trial | wf-kill ROUNDS"
+const USAGE: str = "kill ROUNDS | say CALL | hold | begins | wf-trial | wf-kill ROUNDS | wf-cutover"
 const BUILD: str = data.BUILD
 const MS: u64 = 1_000_000
 
@@ -34,7 +34,7 @@ priv fn run() -> u8 needs { Needs } {
             std.sys.Stdio.write_out("99 was closed\n") catch { _ => fail Stop { why: "nobody listens" } }
         } else if what == "wf-trial" { wf_trial(place)? } else if what == "wf-kill" && args.len() == 2 {
             wf_kill(place, std.num.parse_u64(args[1]) ?? 100)?
-        } else { fail Stop { why: USAGE } }
+        } else if what == "wf-cutover" { wf_cutover(place)? } else { fail Stop { why: USAGE } }
         0
     } catch { Stop { why } => { std.sys.Stdio.eprintln(why); 1 } }
 }
@@ -47,7 +47,9 @@ priv fn started(place: store.Place, extra_env: Vec<str> = []) -> std.sys.IoChild
     let command = std.sys.command(std.sys.Env.var("ENGINE") ?? "${std.path.parent(std.sys.Process.self_path() ?? "") ?? ""}/clawban-engine")
     if !extra_env.is_empty() {
         let env: Vec<str> = []
-        for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+        for (k, v) in std.sys.Env.vars() {
+            if !extra_env.any({ item => item.starts_with("$k=") }) { env.push("$k=$v") }
+        }
         for item in extra_env { env.push(item.clone()) }
         command.env = .Some(env)
     }
@@ -447,4 +449,215 @@ priv fn wf_kill(place: store.Place, rounds: u64) needs { Needs } fails { Stop } 
     // Verify zero Captain outbox letters were ever emitted by gate resolutions (only wf-msg-* letters exist).
     let out = "$rounds wf-kill rounds: ${expected_tokens.len()} confirmed letters in ledger (lost=$lost, unmarked_repeats=$unmarked_repeats, marked_retries=$marked_retries, seat_a_ambiguous=$ambig_events, seat_b_unblocked=$seat_b_delivered), $gates_resolved gates resolved once (0 Captain turns)\n"
     std.sys.Stdio.write_out(out) catch { _ => fail Stop { why: "nobody listens" } }
+}
+
+priv fn quit_engine(move child: std.sys.IoChild, move line: Line) needs { Needs } {
+    let _ = line.ask(.Quit)
+    let _ = (try child.wait_within(10_000 * MS)).is_ok()
+    line.close()
+    std.sys.IoChild.abort(move child)
+}
+
+/// S5 end-to-end signed cutover & 16-seed boundary-cut harness against real `clawban-engine` (trial):
+/// Legacy-only Schema-1 -> Shadow (0 live wf: writes) -> drain refusal -> interrupted migration twice ->
+/// verified backup + Schema-2 opt-in -> prior Schema-1 NoDb.Newer refusal (0 bytes changed) ->
+/// StopDurable (incl. disk-full) -> backup restore hold + Keep Paused + failed Rearm + Rearm success ->
+/// RollbackDurable (retains receipts, keeps Schema 2) -> 16-seed boundary cuts.
+priv fn wf_cutover(place: store.Place) needs { Needs } fails { Stop } {
+    provide { files.NoNotes } {
+        let base_dir = place.path()
+        let arm_file = "$base_dir/.cut-arm"
+        let leg_dir = "$base_dir/legacy-only"
+        let cut_dir = "$base_dir/cutover"
+        std.sys.Fs.make_dir_all(leg_dir) catch { _ => fail Stop { why: "mkdir legacy-only failed" } }
+        std.sys.Fs.make_dir_all(cut_dir) catch { _ => fail Stop { why: "mkdir cutover failed" } }
+        let leg_place = store.Place.new(leg_dir) catch { e => fail Stop { why: e.text() } }
+        let cut_place = store.Place.new(cut_dir) catch { e => fail Stop { why: e.text() } }
+
+        // 1. Untouched Legacy-only copy stays at Schema 1 with 0 wf: keys.
+        let (lc, ll) = joined(leg_place, ["CLAWBAN_HOME=$leg_dir"])?
+        if !(ll.ask(act("leg-b", .Board(.Create { name: "LegacyOnly", columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }], edits: [] }))) is .Some(.Did(_))) {
+            quit_engine(move lc, move ll)
+            fail Stop { why: "legacy-only create board failed" }
+        }
+        quit_engine(move lc, move ll)
+        if true {
+            let lh = store.Held.take(leg_place, .Engine) catch { _ => fail Stop { why: "legacy-only take failed" } }
+            defer lh.release()
+            let _ = lh.open()
+            if lh.db_schema() != store.DB_SCHEMA_LEGACY { fail Stop { why: "legacy-only folder not Schema 1" } }
+            if !((try lh.wf_keys("wf:")).ok() ?? []).is_empty() { fail Stop { why: "legacy-only folder has wf: keys" } }
+            if lh.probe_schema1_open().is_err() { fail Stop { why: "legacy-only Schema-1 probe failed" } }
+        }
+
+        // 2. Shadow mode -> 0 live wf: writes, drain blocker refuses Durable opt-in.
+        let board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4510, lo: 0x8000_0000_0000_0001 } }
+        let at_now = base.Moment { ms: 1_760_000_000_000i64 }
+        if true {
+            let h = store.Held.take(cut_place, .Engine) catch { _ => fail Stop { why: "cutover seed take failed" } }
+            defer h.release()
+            let _ = h.open()
+            let ws = data.Workspace {
+                boards: [json.keep(data.Board {
+                    id: board_id, name: "Harbor", created_at: at_now, sort_order: json.Order { value: 1.0 }
+                    columns: [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 0x4511, lo: 1u64 } }, name: "To Do", role: .Todo })]
+                    captain: .Some(json.keep(data.Coordinator { started_at: at_now, thread_id: base.TextId<base.of.Thread> { text: "cap-cut" } }))
+                })]
+            }
+            h.save(json.keep(ws)) catch { e => fail Stop { why: e.text() } }
+        }
+        let (c1, l1) = joined(cut_place, ["CLAWBAN_HOME=$cut_dir"])?
+        if !(l1.ask(act("sh-on", .Board(.Edit { board: board_id, edits: [.WorkflowMode(.Shadow)] }))) is .Some(.Did(_))) {
+            quit_engine(move c1, move l1)
+            fail Stop { why: "Shadow mode enable failed" }
+        }
+        // Enqueue a Legacy letter on the Shadow board so Durable opt-in MUST refuse until drained.
+        if !(l1.ask(act("tell-1", .Crew(.Tell { board: board_id, seat: .Captain, card: .None, text: "Undrained", notes: [] }))) is .Some(.Did(_))) {
+            quit_engine(move c1, move l1)
+            fail Stop { why: "Shadow Legacy tell failed" }
+        }
+        let blocked = l1.ask(act("opt-blk", .Board(.Edit { board: board_id, edits: [.WorkflowMode(.Durable)] })))
+        if !(blocked is .Some(.Refused(why)) && why.why.contains("drains")) {
+            quit_engine(move c1, move l1)
+            fail Stop { why: "Durable opt-in did not refuse undrained Legacy outbox" }
+        }
+        quit_engine(move c1, move l1)
+        // Verify Shadow produced 0 live wf: keys & stayed Schema 1, then drain outbox for clean cutover.
+        if true {
+            let h = store.Held.take(cut_place, .Engine) catch { _ => fail Stop { why: "shadow check take failed" } }
+            defer h.release()
+            let .Boards(ws) = h.open() else { fail Stop { why: "shadow check open failed" } }
+            if h.db_schema() != store.DB_SCHEMA_LEGACY { fail Stop { why: "Shadow mode bumped schema" } }
+            if !((try h.wf_keys("wf:")).ok() ?? []).is_empty() { fail Stop { why: "Shadow mode wrote live wf: keys" } }
+            ws.value.outbox.clear()
+            h.save(ws) catch { e => fail Stop { why: e.text() } }
+        }
+
+        // 3. Interrupted migration #1: pre-rename ENOSPC -> stays Schema 1 + Shadow!
+        let _ = (try std.sys.Fs.remove(arm_file)).is_ok()
+        let (c2, l2) = joined(cut_place, ["CLAWBAN_HOME=$cut_dir", "FAULT_CUT=pre_rename", "FAULT_ARM_FILE=$arm_file"])?
+        let _ = (try std.sys.Fs.write(arm_file, std.bytes.of_str("1"))).is_ok()
+        let intr1 = l2.ask(act("opt-i1", .Board(.Edit { board: board_id, edits: [.WorkflowMode(.Durable)] })))
+        quit_engine(move c2, move l2)
+        let _ = (try std.sys.Fs.remove(arm_file)).is_ok()
+        if !(intr1 is .Some(.Refused(_))) { fail Stop { why: "interrupted migration #1 (pre_rename) did not fail cleanly" } }
+        if true {
+            let h = store.Held.take(cut_place, .Engine) catch { _ => fail Stop { why: "intr1 check take failed" } }
+            defer h.release()
+            let _ = h.open()
+            if h.db_schema() != store.DB_SCHEMA_LEGACY { fail Stop { why: "intr1 unexpectedly upgraded schema" } }
+        }
+
+        // 4. Interrupted migration #2: post-rename dir-sync fault -> converges to Schema 2 + Durable + pre-Schema-2 backup!
+        let (c3, l3) = joined(cut_place, ["CLAWBAN_HOME=$cut_dir", "FAULT_CUT=rename_before_sync", "FAULT_ARM_FILE=$arm_file"])?
+        let _ = (try std.sys.Fs.write(arm_file, std.bytes.of_str("1"))).is_ok()
+        let _ = l3.ask(act("opt-i2", .Board(.Edit { board: board_id, edits: [.WorkflowMode(.Durable)] })))
+        quit_engine(move c3, move l3)
+        let _ = (try std.sys.Fs.remove(arm_file)).is_ok()
+        if true {
+            let h = store.Held.take(cut_place, .Engine) catch { _ => fail Stop { why: "intr2 check take failed" } }
+            defer h.release()
+            let .Boards(ws) = h.open() else { fail Stop { why: "intr2 check open failed" } }
+            if h.db_schema() != store.DB_SCHEMA_DURABLE { fail Stop { why: "intr2 did not converge to Schema 2" } }
+            if !((try std.sys.Fs.exists("$cut_dir/${store.PRE_SCHEMA2_BACKUP}")).ok() ?? false) { fail Stop { why: "missing pre-schema2 backup" } }
+            let .Some(b) = ws.value.board(board_id) else { fail Stop { why: "board missing after opt-in" } }
+            if !b.is_durable_active() { fail Stop { why: "board not Durable active after opt-in" } }
+            // Prior Schema-1 open MUST fail with NoDb.Newer without mutating clawban.bdb bytes!
+            let before_b = std.sys.Fs.read("$cut_dir/${store.APP_DB}") catch { _ => fail Stop { why: "read db failed" } }
+            if !(h.probe_schema1_open() is .Err(.Newer)) { fail Stop { why: "Schema-1 probe did not return NoDb.Newer" } }
+            let after_b = std.sys.Fs.read("$cut_dir/${store.APP_DB}") catch { _ => fail Stop { why: "read db2 failed" } }
+            if before_b != after_b { fail Stop { why: "Schema-1 probe mutated clawban.bdb" } }
+        }
+
+        // 5. Disk-full StopDurable -> returns error while fencing immediately; then clean Stop -> Restore hold -> Keep Paused -> failed Rearm -> Rearm success!
+        let (c4, l4) = joined(cut_place, ["CLAWBAN_HOME=$cut_dir", "FAULT_CUT=full_disk_commit", "FAULT_ARM_FILE=$arm_file"])?
+        let _ = (try std.sys.Fs.write(arm_file, std.bytes.of_str("1"))).is_ok()
+        let df_stop = l4.ask(act("stop-df", .Workflow(.StopDurable { board: board_id, reason: "Disk full" })))
+        quit_engine(move c4, move l4)
+        let _ = (try std.sys.Fs.remove(arm_file)).is_ok()
+        if !(df_stop is .Some(.Refused(why)) && why.why.contains("fenced immediately")) {
+            fail Stop { why: "disk-full StopDurable did not report immediate fence" }
+        }
+
+        let (c5, l5) = joined(cut_place, ["CLAWBAN_HOME=$cut_dir"])?
+        if !(l5.ask(act("stop-ok", .Workflow(.StopDurable { board: board_id, reason: "Planned pause" }))) is .Some(.Did(_))) {
+            quit_engine(move c5, move l5)
+            fail Stop { why: "clean StopDurable failed" }
+        }
+        let bp_stop = l5.ask(.Read(.Before))
+        if !(bp_stop is .Some(.Page(.Own(.Before(bp)))) && bp.holds.len() == 1u64 && !bp.hold_dismissed) {
+            quit_engine(move c5, move l5)
+            fail Stop { why: "BeforePage.holds missing stopped board" }
+        }
+        if !(l5.ask(act("kp-1", .Crew(.FromBefore(.KeepPaused)))) is .Some(.Did(_))) {
+            quit_engine(move c5, move l5)
+            fail Stop { why: "KeepPaused failed" }
+        }
+        quit_engine(move c5, move l5)
+
+        // Failed Rearm under disk-full keeps hold active!
+        let (c6, l6) = joined(cut_place, ["CLAWBAN_HOME=$cut_dir", "FAULT_CUT=full_disk_commit", "FAULT_ARM_FILE=$arm_file"])?
+        let _ = (try std.sys.Fs.write(arm_file, std.bytes.of_str("1"))).is_ok()
+        let rm_err = l6.ask(act("rm-fail", .Crew(.FromBefore(.RearmAllDurable))))
+        quit_engine(move c6, move l6)
+        let _ = (try std.sys.Fs.remove(arm_file)).is_ok()
+        if !(rm_err is .Some(.Refused(_))) { fail Stop { why: "disk-full RearmAllDurable unexpectedly succeeded" } }
+
+        // Clean Rearm succeeds, then RollbackDurable keeps Schema 2 and retains receipts!
+        let (c7, l7) = joined(cut_place, ["CLAWBAN_HOME=$cut_dir"])?
+        if !(l7.ask(act("rm-ok", .Crew(.FromBefore(.RearmAllDurable)))) is .Some(.Did(_))) {
+            quit_engine(move c7, move l7)
+            fail Stop { why: "clean RearmAllDurable failed" }
+        }
+        if !(l7.ask(act("rb-ok", .Workflow(.RollbackDurable { board: board_id }))) is .Some(.Did(_))) {
+            quit_engine(move c7, move l7)
+            fail Stop { why: "RollbackDurable failed" }
+        }
+        quit_engine(move c7, move l7)
+        if true {
+            let h = store.Held.take(cut_place, .Engine) catch { _ => fail Stop { why: "post-rb take failed" } }
+            defer h.release()
+            let .Boards(ws) = h.open() else { fail Stop { why: "post-rb open failed" } }
+            if h.db_schema() != store.DB_SCHEMA_DURABLE { fail Stop { why: "rollback did not keep Schema 2" } }
+            if !(h.probe_schema1_open() is .Err(.Newer)) { fail Stop { why: "post-rollback Schema-1 probe did not return NoDb.Newer" } }
+            let .Some(b) = ws.value.board(board_id) else { fail Stop { why: "board missing after rollback" } }
+            if b.is_durable() { fail Stop { why: "board still Durable after rollback" } }
+        }
+
+        // 6. 16-seed real-process boundary cut matrix across pre_rename, rename_before_sync, sync_before_reopen, after_commit_before_reply.
+        let cuts: [str; 4] = ["pre_rename", "rename_before_sync", "sync_before_reopen", "after_commit_before_reply"]
+        for seed in 0u64..16u64 {
+            let mode = cuts[seed % 4u64]
+            let sdir = "$base_dir/seed-$seed"
+            std.sys.Fs.make_dir_all(sdir) catch { _ => fail Stop { why: "mkdir seed-$seed failed" } }
+            let sp = store.Place.new(sdir) catch { e => fail Stop { why: e.text() } }
+            let sarm = "$sdir/.arm"
+            // Seed board cleanly.
+            let (sc0, sl0) = joined(sp, ["CLAWBAN_HOME=$sdir"])?
+            let smade = sl0.ask(act("sb-$seed", .Board(.Create { name: "Seed-$seed", columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }], edits: [] })))
+            let .Some(.Did(sans)) = smade else { quit_engine(move sc0, move sl0); fail Stop { why: "seed-$seed create failed" } }
+            let .Board(sbid) = sans.made[0] else { quit_engine(move sc0, move sl0); fail Stop { why: "seed-$seed board id missing" } }
+            quit_engine(move sc0, move sl0)
+
+            // Apply boundary cut during Durable opt-in (Schema 1 -> 2), then restart & verify/complete cleanly.
+            let (sc1, sl1) = joined(sp, ["CLAWBAN_HOME=$sdir", "FAULT_CUT=$mode", "FAULT_ARM_FILE=$sarm"])?
+            let _ = (try std.sys.Fs.write(sarm, std.bytes.of_str("1"))).is_ok()
+            let _ = sl1.ask(act("sopt-$seed", .Board(.Edit { board: sbid, edits: [.WorkflowMode(.Durable)] })))
+            quit_engine(move sc1, move sl1)
+            let _ = (try std.sys.Fs.remove(sarm)).is_ok()
+
+            let (sc2, sl2) = joined(sp, ["CLAWBAN_HOME=$sdir"])?
+            let retry = sl2.ask(act("sopt-$seed-retry", .Board(.Edit { board: sbid, edits: [.WorkflowMode(.Durable)] })))
+            quit_engine(move sc2, move sl2)
+            if !(retry is .Some(.Did(_))) { fail Stop { why: "seed-$seed ($mode) recovery retry failed" } }
+            let sh = store.Held.take(sp, .Engine) catch { _ => fail Stop { why: "seed-$seed verify take failed" } }
+            let .Boards(sws) = sh.open() else { sh.release(); fail Stop { why: "seed-$seed verify open failed" } }
+            let ok_s = sh.db_schema() == store.DB_SCHEMA_DURABLE && sws.value.board(sbid) is .Some(sb) && sb.is_durable_active()
+            sh.release()
+            if !ok_s { fail Stop { why: "seed-$seed ($mode) post-recovery invariant failed" } }
+        }
+
+        let msg = "wf-cutover ok: legacy Schema-1 verified, Shadow (0 wf: writes), drain blocker, 2x interrupted migration, Schema-2 + NoDb.Newer (0 bytes changed), disk-full Stop, restore hold + Keep Paused + Rearm fail/ok, Rollback (Schema 2 kept), 16-seed cut matrix passed\n"
+        std.sys.Stdio.write_out(msg) catch { _ => fail Stop { why: "nobody listens" } }
+    }
 }

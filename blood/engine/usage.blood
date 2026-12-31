@@ -69,7 +69,7 @@ pub fn Owner.reserve_workflow_budget(
         reservation_id, board_id, card_id, provider, estimated_tokens, estimated_cost_cents, budget, o.usage.quotas, at
     )
     if decision is .Reserved { reservation } {
-        if o.wf.trial_enabled {
+        if o.wf_persistence_enabled() {
             let rec = redact.clean_wf_op(redact.RawWorkflowOp {
                 op_id: "budget-${reservation.reservation_id}"
                 run_id: "card-${card_id.text()}"
@@ -104,7 +104,7 @@ pub fn Owner.settle_workflow_budget(
     let .Some(cur) = o.budget_reservations.lookup(reservation_id) else { return .None }
     let next = workflows.settle_budget_reservation(cur, final_tokens, final_cost_cents)
     o.budget_reservations.insert(reservation_id.clone(), next.clone())
-    if o.wf.trial_enabled {
+    if o.wf_persistence_enabled() {
         let rec = redact.clean_wf_op(redact.RawWorkflowOp {
             op_id: "budget-$reservation_id"
             run_id: "card-${next.card_id.text()}"

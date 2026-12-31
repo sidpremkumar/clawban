@@ -83,7 +83,7 @@ pub fn Held.save_left<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs {
     if !is_kept && !(db.is_there() ?? true) { fail .NotKept }
     try {
         // One that isn't whole starts over, as it does when it is read.
-        if db.is_there()? && !((try h.opens_left(mut db)) is .Err(.Broken { .. })) { h.opens_left(mut db)?; db.commit([change])? } else { db.replace([change], About { schema: DB_SCHEMA })? }
+        if db.is_there()? && !((try h.opens_left(mut db)) is .Err(.Broken { .. })) { h.opens_left(mut db)?; db.commit([change])? } else { db.replace([change], About { schema: DB_SCHEMA_LEGACY })? }
     } catch { e => fail no_db(e) }
     if is_kept { let _ = (try h.folder.remove(LEFT)).is_ok() }
 }

@@ -1034,3 +1034,19 @@ What the older app has more than once, or only because of its language or toolki
 | The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |
 | The engine beside the app | Yes, on the captain's six conditions, see [Three programs](#three-programs) |
+
+## Controlled Durable Opt-In, Schema-2 Cutover & Recovery Hold (D4 / D5)
+
+Per-board workflow mode (`data.WorkflowMode`: `.Legacy | .Shadow | .Durable`, defaulting to `.Legacy` when absent) and per-repo D2 auto-merge / kill-switch settings (`data.RepoAutoMergePolicy`, `data.AutoMergeKillSwitch`) are `.User`-only edits (`rules/boards.blood`).
+
+- **Legacy (`.Legacy`)**: Untouched data folders remain at `About.schema = 1` (`store.DB_SCHEMA_LEGACY`) with zero `wf:` keys and full backward compatibility with Schema-1 binaries.
+- **Shadow (`.Shadow`)**: Runs `Owner.observe_shadow_parity` strictly in memory after Legacy `Owner.due` commits; performs zero live `wf:` writes and zero external effects/mail/approvals, logging redacted parity diffs (`data.ShadowParityDiff`).
+- **Durable opt-in (`.Durable`, D4)**:
+  1. `Owner.legacy_drain_blockers` refuses opt-in until active Legacy starts, in-flight sends, pending outbox letters, ambiguous receipts, and unresolved merge intents drain (naming each blocker).
+  2. Before the first Schema-2 upgrade, `Held.verified_backup` writes and verifies `clawban.pre-schema2.backup.bdb` at Schema 1 (aborting opt-in on backup failure).
+  3. `Held.save_with_workflows(..., .UpgradeToSchema2)` atomically upgrades `About.schema` from `1` to `2` (`store.DB_SCHEMA_DURABLE`), rotates `owner_epoch`, and writes `wf:meta`. Older Schema-1 binaries refuse Schema-2 folders with `NoDb.Newer` without mutating disk bytes.
+  4. Competing Legacy scheduling (`crew/upkeep.blood` auto-pull and `engine/outbox.blood` legacy dispatch) is suppressed only on `.Durable` boards.
+- **Persisted Stop & Rollback (D4 / D5)**:
+  - `WorkflowCommand.StopDurable` fences dispatch in memory BEFORE touching disk (so Stop wins immediately even under `ENOSPC` / disk-full), then persists `stopped = true`, rotated `owner_epoch`, and `wf:op:stop-*` using reserved quota.
+  - `WorkflowCommand.RollbackDurable` (or `.Durable -> .Legacy` Board Settings edit via `kit.question`) cancels open `wf:run:` and `wf:gate:` rows, removes pending `wf:due:` rows, retains `wf:exit:` and `wf:proof:` receipts, rotates `owner_epoch`, and stops durable scheduling while **`clawban.bdb` stays at `About.schema = 2`** (older binaries require restoring `clawban.pre-schema2.backup.bdb` or running a drained export).
+- **Backup restore recovery-hold UX**: Restoring a backup strips `wf:`, suspends all `.Durable` boards with zero auto-starts, populates `BeforePage.holds` (`active_threads`, `worktrees`, `outbox`, `prs`, `workshop_ops`), and displays the amber top banner (`mac/banners.blood`) with **Review & Rearm…** (`kit.sheet`, inline failure state on rearm commit error, rotating `owner_epoch` on confirm) and **Keep Paused** (dismissing the banner while boards stay paused; also accessible in Settings → `From Before`).
