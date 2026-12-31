@@ -216,6 +216,36 @@ pub fn board_card_for_issue(boards: Workspace, issue_id: str) -> Option<(base.Id
     .None
 }
 
+priv fn is_default_misc_board_name(name: str) -> bool {
+    let low: str = std.text.lower(name.trim())
+    low == "misc" || low == "inbox" || low == "general"
+}
+
+/// Active non-review, non-today boards that can receive a Linear issue (falling back to any active board).
+pub fn linear_target_boards(boards: [BoardRow]) -> Vec<BoardRow> {
+    let regular: Vec<BoardRow> = [b.clone() for b in boards if !b.completed && !b.today && b.review.is_none()]
+    if !regular.is_empty() { return regular }
+    [b.clone() for b in boards if !b.completed]
+}
+
+/// Picks the target board from `boards` for sending / diving into a Linear issue:
+/// explicit pick -> engine suggestion -> non-Linear Misc/Inbox/General -> first non-Linear -> first active.
+pub fn pick_board_for_linear(boards: [BoardRow], picked: Option<base.Id<base.of.Board>>, suggested: Option<base.Id<base.of.Board>>) -> Option<BoardRow> {
+    let active: Vec<BoardRow> = linear_target_boards(boards)
+    if active.is_empty() { return .None }
+    if picked is .Some(pid) {
+        if active.find({ b => b.id == pid }) is .Some(b) { return .Some(b) }
+    }
+    if suggested is .Some(sid) {
+        if active.find({ b => b.id == sid }) is .Some(b) { return .Some(b) }
+    }
+    for b in active {
+        if !b.linear && is_default_misc_board_name(b.name) { return .Some(b.clone()) }
+    }
+    for b in active { if !b.linear { return .Some(b.clone()) } }
+    .Some(active[0].clone())
+}
+
 /// Picks the best default board for sending / diving into a Linear issue:
 /// 1. Active board synced to matching Linear team + project.
 /// 2. Active board synced to matching Linear team (no project filter).
@@ -240,9 +270,7 @@ pub fn suggest_board_for_linear(boards: Workspace, team_id: str, project_id: Opt
         }
     }
     for b in active {
-        if b.linear.is_some() { continue }
-        let low: str = std.text.lower(b.name.trim())
-        if low == "misc" || low == "inbox" || low == "general" {
+        if b.linear.is_none() && is_default_misc_board_name(b.name) {
             return .Some((b.id, b.name.clone()))
         }
     }

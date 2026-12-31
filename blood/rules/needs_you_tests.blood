@@ -319,11 +319,24 @@ test "actionable unread Linear notifications enter NeedsYou without noise or pol
     let page: data.NeedsYouPage = provide { Rules } { data.BoardRules.needs_you(w, seen, [], []) }
     assert page.is_sound()
     assert page.total == 3 && page.linear_notifications == 3 && page.unlinked_reviews == 0 && page.by_board.is_empty()
+    assert page.unlinked().is_empty()
     let ids: Vec<str> = [it.subject_id.clone() for it in page.items]
     assert ids == ["n-mention", "n-assign", "n-triage"]
     // Mention links back to existing card 40; assigned suggests Garden via team+project match.
     assert page.items[0].what is .Linear { card: .Some(cid), .. } && cid == n<base.of.Card>(40)
     assert page.items[1].what is .Linear { card: .None, suggested_board: .Some(bid), suggested_board_name, .. } && bid == n<base.of.Board>(GARDEN) && suggested_board_name == "Garden"
+
+    // Shared BoardRow target picker respects: picked > suggested > Misc/Inbox/General > first non-Linear > first active.
+    let rows: Vec<data.BoardRow> = [
+        data.BoardRow { id: n<base.of.Board>(1), name: "Linear Synced", symbol: "sailboat", linear: true }
+        data.BoardRow { id: n<base.of.Board>(2), name: "Personal", symbol: "tray", linear: false }
+        data.BoardRow { id: n<base.of.Board>(3), name: "Misc", symbol: "tray", linear: false }
+    ]
+    assert data.pick_board_for_linear(rows, .Some(n<base.of.Board>(2)), .Some(n<base.of.Board>(1))).map({ move b => b.id }) == .Some(n<base.of.Board>(2))
+    assert data.pick_board_for_linear(rows, .None, .Some(n<base.of.Board>(1))).map({ move b => b.id }) == .Some(n<base.of.Board>(1))
+    assert data.pick_board_for_linear(rows, .None, .None).map({ move b => b.id }) == .Some(n<base.of.Board>(3))
+    assert data.pick_board_for_linear([rows[0].clone(), rows[1].clone()], .None, .None).map({ move b => b.id }) == .Some(n<base.of.Board>(2))
+    assert data.pick_board_for_linear([rows[0].clone()], .None, .None).map({ move b => b.id }) == .Some(n<base.of.Board>(1))
 }
 
 test "DiveInIssue imports the Linear issue onto the chosen board and optionally starts an agent and marks notification read" {

@@ -96,29 +96,13 @@ pub fn Screen.take(mut s: Screen, page: data.Page) {
 }
 
 /// Active non-review, non-today boards that can receive a Linear issue via Dive in.
-pub fn Screen.active_boards(s: Screen) -> Vec<data.BoardRow> {
-    let regular: Vec<data.BoardRow> = [b.clone() for b in s.boards.boards if !b.completed && !b.today && b.review.is_none()]
-    if !regular.is_empty() { return regular }
-    [b.clone() for b in s.boards.boards if !b.completed]
-}
+pub fn Screen.active_boards(s: Screen) -> Vec<data.BoardRow> { data.linear_target_boards(s.boards.boards) }
 
 /// Chosen or suggested target board for diving into `item`.
 pub fn Screen.target_board(s: Screen, item: data.AssignedLinearIssue) -> Option<data.BoardRow> {
-    let active: Vec<data.BoardRow> = s.active_boards()
-    if active.is_empty() { return .None }
     let iid: str = item.issue.link.issue_id.text.clone()
-    if s.board_picks.find({ p => p.0 == iid }) is .Some((_, picked)) {
-        if active.find({ b => b.id == picked }) is .Some(b) { return .Some(b) }
-    }
-    if item.suggested_board is .Some(sid) {
-        if active.find({ b => b.id == sid }) is .Some(b) { return .Some(b) }
-    }
-    for b in active {
-        let low: str = std.text.lower(b.name.trim())
-        if !b.linear && (low == "misc" || low == "inbox" || low == "general") { return .Some(b.clone()) }
-    }
-    for b in active { if !b.linear { return .Some(b.clone()) } }
-    .Some(active[0].clone())
+    let picked: Option<base.Id<base.of.Board>> = if s.board_picks.find({ p => p.0 == iid }) is .Some((_, id)) { .Some(id) } else { .None }
+    data.pick_board_for_linear(s.boards.boards, picked, item.suggested_board)
 }
 
 /// Issues matching the current `show_boarded` toggle and `search` filter, sorted by state or priority.
@@ -338,20 +322,12 @@ priv fn Screen.send_reply(mut s: Screen, issue_id: str) {
 fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("body").child("side").child("list") }
 fn Screen.pane_id(s: Screen) -> ui.Id { s.at.child("body").child("detail").child("pane") }
 
-priv fn is_field_focused<Msg>(w: ui.Scene<Msg>) -> bool {
-    let focused: ui.Id = w.focused()
-    if focused.is_none() { return false }
-    let decl: view ui.engine.Decl = w.slab.v.decl
-    let .Some(at) = decl.find(focused) else { return false }
-    decl.marks.any({ m => m.node == at && (m.field_label.is_some() || m.multiline_field) })
-}
-
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>) -> bool {
     if !kit.is_there(w, s.at) {
         s.is_typing = false
         return false
     }
-    let typing: bool = kit.has_focus_in(w, s.at) && is_field_focused(w)
+    let typing: bool = kit.has_focus_in(w, s.at) && kit.is_field_focused(w)
     if typing != s.is_typing {
         s.is_typing = typing
         return true

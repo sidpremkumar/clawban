@@ -1,5 +1,5 @@
 /// `clawban_navigate`: read-only typed UI navigation for the active Clawban window.
-/// Jumps cleanly to Home, Work (optional board/card), Reviews (optional PR), Workshop (optional repo/world),
+/// Jumps cleanly to Home, Work (optional board/card), Reviews (optional PR), My Linear, Workshop (optional repo/world),
 /// Memory (optional board), or Settings (optional section). Never mutates state or boots worlds.
 namespace mcp.tools
 
@@ -14,7 +14,7 @@ namespace mcp.tools
     @std.Json(omit_empty: true) link: Option<str> = .None
 }
 
-const DESTINATIONS: [str; 6] = ["home", "work", "reviews", "workshop", "memory", "settings"]
+const DESTINATIONS: [str; 7] = ["home", "work", "reviews", "linear", "workshop", "memory", "settings"]
 
 priv fn navigate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let raw_dest: str = call.needed("destination")?
@@ -64,6 +64,10 @@ priv fn navigate(call: Call) -> Said needs { data.Engine } fails { data.Refused,
                 label = "Reviews"
             }
             .Reviews { pr: key }
+        }
+        "linear" => {
+            label = "My Linear"
+            .MyLinear
         }
         "workshop" => {
             let world: Option<data.WorldId> = if world_arg is .Some(w) {

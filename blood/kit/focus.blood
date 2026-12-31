@@ -12,3 +12,12 @@ pub fn has_in<Msg>(w: ui.Scene<Msg>, view_id: ui.Id, id: ui.Id) -> bool {
     let (.Some(all), .Some(at)) = (decl.find(view_id), decl.find(id)) else { return false }
     at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64()
 }
+
+/// Whether the currently focused control is a text field (single-line or multiline).
+pub fn is_field_focused<Msg>(w: ui.Scene<Msg>) -> bool {
+    let focused: ui.Id = w.focused()
+    if focused.is_none() { return false }
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let .Some(at) = decl.find(focused) else { return false }
+    decl.marks.any({ m => m.node == at && (m.field_label.is_some() || m.multiline_field) })
+}

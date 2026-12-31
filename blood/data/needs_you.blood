@@ -62,7 +62,9 @@ pub fn NeedsYouPage.at(page: NeedsYouPage, at: base.Moment) -> NeedsYouPage { Ne
 pub fn NeedsYouPage.on(page: NeedsYouPage, board: base.Id<base.of.Board>) -> u32 { page.by_board.lookup(board.text()) ?? 0 }
 
 /// The pull requests of no board.
-pub fn NeedsYouPage.unlinked(page: NeedsYouPage) -> Vec<ActionItem> { [item.clone() for item in page.items if item.board_id.is_none()] }
+pub fn NeedsYouPage.unlinked(page: NeedsYouPage) -> Vec<ActionItem> {
+    [item.clone() for item in page.items if item.board_id.is_none() && !(item.what is .Linear { .. })]
+}
 
 /// Every pull request waiting on the user at `at`, in order: the single source of truth shared by the Reviews badge and Reviews screen.
 pub fn NeedsYouPage.reviews(page: NeedsYouPage, at: base.Moment) -> Vec<ActionItem> {

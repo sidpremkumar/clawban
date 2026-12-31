@@ -33,21 +33,16 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
     actor: Option<NameRow> = .None, comment: Option<CommentRow> = .None, created_at: str, id: str, issue: Option<NotifIssueRow> = .None
     read_at: Option<str> = .None, snoozed_until_at: Option<str> = .None, @std.Json(rename: "type") kind: str
 }
-@derive(std.Json) @std.Json(rename_all: "camelCase") struct RichIssueRow {
-    archived_at: Option<str> = .None, assignee: Option<Person> = .None, comments: Option<Page<CommentRow>> = .None, created_at: Option<str> = .None, description: Option<str> = .None, due_date: Option<str> = .None
-    id: str, identifier: str, labels: Option<Rows<NameRow>> = .None, parent: Option<ParentRow> = .None, priority: f64 = 0.0, project: Option<ProjectMeta> = .None
-    project_milestone: Option<Ref> = .None, sort_order: Option<f64> = .None, state: StateMeta, team: TeamMeta, title: str, updated_at: str, url: str
-}
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct ViewerRow {
-    assigned_issues: Option<Page<RichIssueRow>> = .None
+    assigned_issues: Option<Page<IssueRow>> = .None
     name: Option<str> = .None
 }
 @derive(std.Json) struct ParentRow { identifier: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Person { avatar_url: Option<str> = .None, is_me: Option<bool> = .None, name: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct IssueRow {
     archived_at: Option<str> = .None, assignee: Option<Person> = .None, comments: Option<Page<CommentRow>> = .None, created_at: Option<str> = .None, description: Option<str> = .None, due_date: Option<str> = .None
-    id: str, identifier: str, labels: Option<Rows<NameRow>> = .None, parent: Option<ParentRow> = .None, priority: f64, project: Option<Ref> = .None
-    project_milestone: Option<Ref> = .None, sort_order: Option<f64> = .None, state: Ref, team: Ref, title: str, updated_at: str, url: str
+    id: str, identifier: str, labels: Option<Rows<NameRow>> = .None, parent: Option<ParentRow> = .None, priority: f64, project: Option<ProjectMeta> = .None
+    project_milestone: Option<Ref> = .None, sort_order: Option<f64> = .None, state: StateMeta, team: TeamMeta, title: str, updated_at: str, url: str
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct PageInfo { end_cursor: Option<str> = .None, has_next_page: bool }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Page<T> { nodes: Vec<T>, page_info: PageInfo }
@@ -359,16 +354,8 @@ priv fn notification_of(row: NotificationRow) -> Option<data.LinearNotification>
     }.sanitized())
 }
 
-priv fn assigned_of(row: RichIssueRow) -> data.AssignedLinearIssue {
-    let base_row: IssueRow = IssueRow {
-        archived_at: row.archived_at.clone(), assignee: row.assignee.clone(), comments: row.comments.clone(), created_at: row.created_at.clone()
-        description: row.description.clone(), due_date: row.due_date.clone(), id: row.id.clone(), identifier: row.identifier.clone()
-        labels: row.labels.clone(), parent: row.parent.clone(), priority: row.priority
-        project: row.project.clone().map({ move p => Ref { id: p.id } }), project_milestone: row.project_milestone.clone()
-        sort_order: row.sort_order, state: Ref { id: row.state.id.clone() }, team: Ref { id: row.team.id.clone() }
-        title: row.title.clone(), updated_at: row.updated_at.clone(), url: row.url.clone()
-    }
-    let issue: data.Issue = issue_of(base_row)
+priv fn assigned_of(row: IssueRow) -> data.AssignedLinearIssue {
+    let issue: data.Issue = issue_of(row)
     if row.comments is .Some(said) {
         for c in said.nodes { issue.comments.push(comment_of(c)) }
         issue.more_comments = said.page_info.has_next_page
@@ -402,7 +389,7 @@ priv fn gql_assigned_issues(key: outside.Secret) -> Vec<data.AssignedLinearIssue
     let query: str = "query($$after: String) { viewer { assignedIssues(first: 100, after: $$after, filter: { state: { type: { nin: [\"completed\", \"canceled\"] } } }) { nodes { $RICH_ISSUE } $PAGE } } }"
     for _ in 0..MOST_ASSIGNED_PAGES {
         let viewer: ViewerRow = ask(key, query, "{\"after\":${std.json.encode<Option<str>>(after)}}", true)?.viewer ?? { fail unreadable() }
-        let page: Page<RichIssueRow> = viewer.assigned_issues ?? { fail unreadable() }
+        let page: Page<IssueRow> = viewer.assigned_issues ?? { fail unreadable() }
         for row in page.nodes { out.push(assigned_of(row)) }
         if !page.page_info.has_next_page { return out }
         after = .Some(page.page_info.end_cursor.clone() ?? { fail unreadable() })

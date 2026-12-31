@@ -31,6 +31,10 @@ test "clawban_navigate dispatches typed NavigateTarget for all six destinations 
     let reviews_short: Did = does(w, "navigate", "{\"destination\":\"reviews\",\"pr\":\"acme/garden#84\"}")
     assert nav_cmds(reviews_short) == [data.Command.App(.Navigate { target: .Reviews { pr: .Some(expected_pr) } })]
 
+    let linear: Did = does(w, "navigate", "{\"destination\":\"linear\"}")
+    assert linear.words() == "Asked Clawban to show My Linear. If the user is busy there, they are asked first." && linear.at("destination") == "linear"
+    assert nav_cmds(linear) == [data.Command.App(.Navigate { target: .MyLinear })]
+
     let ws_world: Did = does(w, "navigate", "{\"destination\":\"workshop\",\"repo\":\"/code/garden\",\"world\":\"w-1\"}")
     assert ws_world.at("world") == "w-1" && ws_world.at("repo") == "/code/garden"
     assert nav_cmds(ws_world) == [data.Command.App(.Navigate { target: .Workshop { repo: .Some("/code/garden"), world: .Some(data.WorldId.new("w-1")) } })]

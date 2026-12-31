@@ -52,6 +52,11 @@ test "Back goes from what Clawban knows of a project to where the user was" {
     assert r.a.window.on_memory() && r.a.window.side.on == .Memory(samples.pier())
     r.hear(.Do { it: .Back })
     assert r.a.window.side.on is .Pulls && !r.a.window.on_memory()
+    r.a.goes_for_test(.MyLinear)
+    r.hear(.Minute)
+    assert r.a.window.side.on is .MyLinear && r.a.window.cards.screen.bar.title == "My Linear"
+    r.hear(.Do { it: .Back })
+    assert r.a.window.side.on is .Pulls
     r.hear(.Do { it: .Back })
     assert r.a.window.side.on is .Home
 }
@@ -59,7 +64,7 @@ priv fn Mac.goes_for_test(mut a: Mac, place: screens.command.FlowPlace) { let cm
 
 test "the bar opens from every place of the window, and the same key closes it" {
     let r = at_home()
-    for on in [sidebar.On.Home, .Memory(samples.pier()), .Bridge, .Pulls, .Workshop, .Board(samples.pier())] {
+    for on in [sidebar.On.Home, .MyLinear, .Memory(samples.pier()), .Bridge, .Pulls, .Workshop, .Board(samples.pier())] {
         r.a.window.side.on = on
         r.hear(.Minute)
         r.hear(.Do { it: .Clawban })

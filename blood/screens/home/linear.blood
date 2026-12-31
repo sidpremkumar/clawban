@@ -19,28 +19,12 @@ fn Home.is_linear_settled(s: Home, id: str) -> bool {
 }
 
 /// Active non-review, non-today boards that can receive a Linear issue.
-fn Home.linear_boards(s: Home) -> Vec<data.BoardRow> {
-    let regular: Vec<data.BoardRow> = [b.clone() for b in s.boards.boards if !b.completed && !b.today && b.review.is_none()]
-    if !regular.is_empty() { return regular }
-    [b.clone() for b in s.boards.boards if !b.completed]
-}
+fn Home.linear_boards(s: Home) -> Vec<data.BoardRow> { data.linear_target_boards(s.boards.boards) }
 
 /// Chosen or suggested target board for sending a Linear notification's issue to a board.
 fn Home.target_board_for_linear(s: Home, key: str, suggested: Option<base.Id<base.of.Board>>) -> Option<data.BoardRow> {
-    let active: Vec<data.BoardRow> = s.linear_boards()
-    if active.is_empty() { return .None }
-    if s.linear_board_picks.find({ p => p.0 == key }) is .Some((_, picked)) {
-        if active.find({ b => b.id == picked }) is .Some(b) { return .Some(b) }
-    }
-    if suggested is .Some(sid) {
-        if active.find({ b => b.id == sid }) is .Some(b) { return .Some(b) }
-    }
-    for b in active {
-        let low: str = std.text.lower(b.name.trim())
-        if !b.linear && (low == "misc" || low == "inbox" || low == "general") { return .Some(b.clone()) }
-    }
-    for b in active { if !b.linear { return .Some(b.clone()) } }
-    .Some(active[0].clone())
+    let picked: Option<base.Id<base.of.Board>> = if s.linear_board_picks.find({ p => p.0 == key }) is .Some((_, id)) { .Some(id) } else { .None }
+    data.pick_board_for_linear(s.boards.boards, picked, suggested)
 }
 
 /// Current reply draft for a Linear notification key.

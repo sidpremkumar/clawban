@@ -1641,14 +1641,6 @@ priv fn Home.answers(mut s: Home, item: data.ActionItem, ask: screens.sent.Ask, 
     }
 }
 
-priv fn is_field_focused<Msg>(w: ui.Scene<Msg>) -> bool {
-    let focused = w.focused()
-    if focused.is_none() { return false }
-    let decl: view ui.engine.Decl = w.slab.v.decl
-    let .Some(at) = decl.find(focused) else { return false }
-    decl.marks.any({ m => m.node == at && (m.field_label.is_some() || m.multiline_field) })
-}
-
 /// After a layout, also of a window without it. True when it has to be laid out again.
 pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
     let list = s.list_id().child("rows").child("strip")
@@ -1672,7 +1664,7 @@ pub fn Home.measured<Msg>(mut s: Home, w: ui.Scene<Msg>) -> bool {
         s.sync_plan_pages()
         return true
     }
-    let typing = kit.has_focus_in(w, s.at) && is_field_focused(w)
+    let typing = kit.has_focus_in(w, s.at) && kit.is_field_focused(w)
     if typing != s.is_typing {
         s.is_typing = typing
         return true

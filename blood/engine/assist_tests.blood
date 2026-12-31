@@ -61,8 +61,10 @@ test "assist_bar sends scrubbed workspace context to Haiku and validates returne
         }
         // "work" is no longer a valid navigation target for the assistant.
         assert !assist_prompt().contains("\"work\"")
+        assert assist_prompt().contains("\"linear\"")
         assert parse_bar_reply("{\"kind\":\"go\",\"place\":\"work\"}", .Some(w.clone()), Passes.redactor()).kind == "unknown"
         assert parse_bar_reply("{\"kind\":\"go\",\"place\":\"home\"}", .Some(w.clone()), Passes.redactor()).place == "home"
+        assert parse_bar_reply("{\"kind\":\"go\",\"place\":\"linear\"}", .Some(w.clone()), Passes.redactor()).place == "linear"
         // Dry run refuses to spawn Claude.
         provide { outside.FakeSystem(mac) } {
             provide { outside.DryRun(.Dry) } {
