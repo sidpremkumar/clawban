@@ -540,3 +540,92 @@ test "existing Schema-1 board with workflow=.None auto-promotes on live startup,
         }
     } }
 }
+
+test "restore or workspace.json takeover with boards.before skips auto-promotion and preserves pre-Schema-2 backup" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-restore-no-promo")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+
+        // 1. Seed a Schema-1 folder, promote it once so clawban.pre-schema2.backup.bdb exists, then restore that Schema-1 backup!
+        let restore_place = store.Place.new(dir.join("restore-s1")?)?
+        let bak_path = "${restore_place.path()}/${store.PRE_SCHEMA2_BACKUP}"
+        let db_path = "${restore_place.path()}/clawban.bdb"
+        if true {
+            let ws = cutover_workspace(AT)
+            ws.boards = [ws.boards[0].clone()]
+            let h1 = hold(restore_place)?
+            defer let_go(move h1)
+            provide { InStore(restore_place, h1) } {
+                let _ = Owner.start("seed-s1", restore_place, h1, seen(), ws)?
+            }
+        }
+        if true {
+            let h2 = hold(restore_place)?
+            defer let_go(move h2)
+            provide { InStore(restore_place, h2) } {
+                let o = Owner.start("promo-once", restore_place, h2, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                assert o.wf.schema == store.DB_SCHEMA_DURABLE
+                assert std.sys.Fs.exists(bak_path)?
+            }
+        }
+        // Copy clawban.pre-schema2.backup.bdb into clawban.bdb (simulating user restoring the Schema-1 backup while keeping the backup file).
+        let orig_bak = std.sys.Fs.read(bak_path)?
+        std.sys.Fs.write(db_path, orig_bak)?
+
+        // Boot after restore: older.is_first sets boards.before -> MUST skip auto-promotion, stay Schema 1, and preserve the backup byte-for-byte!
+        if true {
+            let h3 = hold(restore_place)?
+            defer let_go(move h3)
+            provide { InStore(restore_place, h3) } {
+                let o = Owner.start("after-restore", restore_place, h3, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                assert o.boards.value.before.is_some()
+                assert o.wf.schema == store.DB_SCHEMA_LEGACY
+                assert Shared.with_mutex(h3) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+                assert o.boards.value.board(CUT_BOARD) is .Some(b_restored) && b_restored.workflow.is_none()
+                assert !o.has_promotable_durable_board()
+                assert o.due(AT.plus(base.Span.seconds(5))).is_empty()
+                assert o.wf.schema == store.DB_SCHEMA_LEGACY
+                assert o.boards.value.board(CUT_BOARD) is .Some(b_still) && b_still.workflow.is_none()
+                assert std.sys.Fs.read(bak_path)? == orig_bak
+            }
+        }
+
+        // Subsequent restart while boards.before is still present MUST ALSO skip auto-promotion and preserve the backup!
+        if true {
+            let h4 = hold(restore_place)?
+            defer let_go(move h4)
+            provide { InStore(restore_place, h4) } {
+                let o = Owner.start("after-restore-restart", restore_place, h4, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                assert o.boards.value.before.is_some()
+                assert o.wf.schema == store.DB_SCHEMA_LEGACY
+                assert Shared.with_mutex(h4) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+                assert o.boards.value.board(CUT_BOARD) is .Some(b_still2) && b_still2.workflow.is_none()
+                assert !o.has_promotable_durable_board()
+                assert o.due(AT.plus(base.Span.seconds(10))).is_empty()
+                assert std.sys.Fs.read(bak_path)? == orig_bak
+            }
+        }
+
+        // 2. Legacy workspace.json takeover (older.is_first -> hold_back) also stays Schema 1 under recovery hold without auto-promoting!
+        let takeover_place = store.Place.new(dir.join("takeover-json")?)?
+        std.sys.Fs.make_dir_all(takeover_place.path())?
+        let ws_json = cutover_workspace(AT)
+        ws_json.boards = [ws_json.boards[0].clone()]
+        std.sys.write_text("${takeover_place.path()}/workspace.json", std.json.encode<json.Kept<data.Workspace>>(json.keep(ws_json)))?
+        if true {
+            let h5 = hold(takeover_place)?
+            defer let_go(move h5)
+            provide { InStore(takeover_place, h5) } {
+                let o = Owner.start("takeover-live", takeover_place, h5, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                assert o.boards.value.before.is_some()
+                assert o.wf.schema == store.DB_SCHEMA_LEGACY
+                assert Shared.with_mutex(h5) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+                assert o.boards.value.board(CUT_BOARD) is .Some(b_tk) && b_tk.workflow.is_none()
+                assert !std.sys.Fs.exists("${takeover_place.path()}/${store.PRE_SCHEMA2_BACKUP}")?
+                assert !o.has_promotable_durable_board()
+                assert o.due(AT.plus(base.Span.seconds(5))).is_empty()
+                assert o.wf.schema == store.DB_SCHEMA_LEGACY
+            }
+        }
+    } }
+}

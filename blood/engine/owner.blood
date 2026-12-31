@@ -300,17 +300,24 @@ fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment
     done
 }
 
-/// Whether `pull` is currently governed by an S4 verified workflow (explicitly tracked OR linked to a card on a Durable board).
+/// Whether `pull` is currently governed by an S4 verified/D2 workflow:
+/// explicitly tracked in `governed_pulls` / `merge_intents`, linked to a card on a Durable board/repo with
+/// D2 auto-merge enabled (`requires_autonomous_writer_isolation`), or in a repo with D2 auto-merge opted in on a Durable board.
 pub fn Owner.is_governed_pull(o: Owner, pull: str) -> bool {
     let key = data.pull_key(pull)
     if key.is_empty() { return false }
     if o.governed_pulls.contains(key) { return true }
+    if o.merge_intents.values_view().any({ intent => data.pull_key(intent.pr_url) == key }) { return true }
     for card in o.boards.value.cards {
-        let on_durable = o.boards.value.boards.any({ b => b.value.id == card.value.board_id && b.value.is_durable() })
-        if !on_durable { continue }
         if card.value.agent is .Some(agent) && agent.value.pull_requests.any({ p => data.pull_key(p.value.url) == key }) {
-            return true
+            if o.requires_autonomous_writer_isolation(card.value.board_id, .Some(card.value.clone())) {
+                return true
+            }
         }
+    }
+    let repo = data.pull_repo(pull)
+    if !repo.is_empty() && o.boards.value.boards.any({ b => b.value.is_durable() && b.value.auto_merge_policy() is .Some(p) && p.opt_in && std.text.lower(p.repo.trim()) == repo }) {
+        return true
     }
     false
 }

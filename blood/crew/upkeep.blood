@@ -427,13 +427,13 @@ priv fn auto_pull_message(cards: Vec<data.Card>) -> str {
 }
 
 /// Wakes the coordinator (minion, else captain) of any open board with `auto_pull_todo` enabled when eligible To Do cards wait and a slot is free.
-/// Suppresses competing Legacy auto-pull scheduling on `.Durable` boards while leaving `.Legacy` and `.Shadow` boards untouched.
+/// Skips fenced/paused/stopped `.Durable` boards while allowing active `.Durable`, `.Legacy`, and `.Shadow` boards to enqueue `.Crew(.Tell ...)` into the outbox.
 fn Upkeep.auto_pull(mut u: Upkeep, boards: data.Workspace, woken: Vec<str>, now: base.Moment) needs { data.Engine, outside.Agents } fails { data.Gone } {
-    let enabled: Vec<str> = [b.value.id.text() for b in boards.boards if b.value.completed_at.is_none() && !b.value.is_durable() && b.value.auto_pull_todo == .Some(true)]
+    let enabled: Vec<str> = [b.value.id.text() for b in boards.boards if b.value.completed_at.is_none() && !(b.value.is_durable() && !b.value.is_durable_active()) && b.value.auto_pull_todo == .Some(true)]
     u.auto_pulls.retain { key, _ => enabled.contains(key) }
     for kept in boards.boards {
         let board: view data.Board = kept.value
-        if board.completed_at.is_some() || board.is_durable() || board.auto_pull_todo != .Some(true) { continue }
+        if board.completed_at.is_some() || (board.is_durable() && !board.is_durable_active()) || board.auto_pull_todo != .Some(true) { continue }
         let target: Option<Worker> = if board.minion is .Some(who) {
             .Some(Worker { board: board.id, name: board.name.clone(), seat: .Minion, who: who.value.clone() })
         } else if board.captain is .Some(who) {
