@@ -181,11 +181,11 @@ test "backup restore strips wf:, suspends Durable boards, rotates epoch, starts 
             assert Shared.with_mutex(restored) { h => try h.wf_keys("wf:run:") }?.is_empty()
             assert Shared.with_mutex(restored) { h => try h.wf_keys("wf:due:") }?.is_empty()
 
-            // Durable board is suspended with rotated epoch (1 -> 2); Legacy board stays untouched (.None).
+            // Durable board is suspended with rotated epoch (1 -> 2); restored Legacy board is pinned to explicit `.Legacy` so it won't auto-promote.
             let dur = o.boards.value.board(WF_BOARD) ?? { assert false; return }
             let leg = o.boards.value.board(LEGACY_BOARD) ?? { assert false; return }
             assert dur.is_durable() && !dur.is_durable_active() && dur.workflow_epoch() == 2u64
-            assert !leg.is_durable() && leg.workflow.is_none()
+            assert !leg.is_durable() && leg.workflow_mode() == .Legacy && leg.workflow.is_some()
 
             // wf:meta recorded rotated epoch and restored_from_backup = true.
             let meta = Shared.with_mutex(restored) { h => h.wf_meta() }
