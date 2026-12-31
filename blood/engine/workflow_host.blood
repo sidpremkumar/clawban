@@ -696,34 +696,75 @@ priv fn letter_wf_batch(st: workflows.LetterState, redactor: keys.Redactor, at: 
 
 @derive(std.Json) priv struct LetterReceiptDoc { letter_id: str, receipt_id: str, seat_key: str }
 
+/// Live routing eligibility + seat-busy state for an outbox letter tracked in `Owner.wf.letters`.
+/// Shared by `Owner.due_workflow_letters` and `Owner.next_workflow_wait_ms` so both paths agree on
+/// eligibility, active thread holds (`o.holds` / `o.free_at`), and in-flight / `on_way` seat locks.
+priv struct WorkflowLetterCheck {
+    st: workflows.LetterState
+    seat_busy: bool
+    hold_until: Option<base.Moment>
+}
+
+priv fn Owner.check_workflow_letter(o: Owner, l: view data.Letter, at: base.Moment) -> Option<WorkflowLetterCheck> {
+    if l.given_up.is_some() { return .None }
+    let .Some(st) = o.wf.letters.get_view(l.id) else { return .None }
+    if st.status.is_terminal() { return .None }
+    if !o.is_durable_routing_board(l.board) { return .None }
+    let .Some(board) = o.boards.value.board(l.board) else { return .None }
+    if !board.is_durable_active() { return .None }
+    if st.epoch != board.workflow_epoch() { return .None }
+    let .Some(to) = seated(o.boards.value, l.board, l.seat).0 else { return .None }
+    let thread_key = data.thread_key(to.thread_id)
+    let seat_busy: bool = o.wf.in_flight_seats.contains(st.seat_key)
+        || o.wf.in_flight_seats.contains(thread_key)
+        || o.on_way.values_view().any({ way => data.same_thread(way.to, to.thread_id) || data.thread_key(way.to) == st.seat_key })
+    let hold_until = o.free_at(to.thread_id, at)
+    .Some(WorkflowLetterCheck { st: st.to_owned(), seat_busy, hold_until })
+}
+
 /// Dispatches due trial durable letters under `<= 2` global workflow cap, `1/board/turn`, fair rotation,
 /// and 1 in-flight slot per actual seat/thread. Persists `is_out = true` + `wf:op:` atomically BEFORE returning jobs.
 /// Performs ZERO writes when nothing is due!
 pub fn Owner.due_workflow_letters(mut o: Owner, reading: workflows.ClockReading) -> Vec<WorkflowLetterJob> needs { Rules, Saves, outside.Hashes } {
-    if o.is_quiet || !o.wf_persistence_enabled() { return [] }
+    if o.is_quiet || !o.wf_persistence_enabled() || o.hushed().is_some() { return [] }
     let at = base.Moment { ms: reading.utc_ms }
     if at.ms < o.not_before.ms { return [] }
     o.wf.last_clock = .Some(reading)
     o.sync_trial_letters(reading, false)
     if o.wf.letters.is_empty() || o.wf.in_flight.len() >= MOST_WF_JOBS { return [] }
-    let any_due: bool = for st in o.wf.letters.values_view() {
+    let any_maybe_due: bool = for st in o.wf.letters.values_view() {
         if !st.status.is_terminal() && st.status != .InFlight && workflows.is_deadline_due(st.due, reading) {
             break true
         }
     } else { false }
-    if !any_due { return [] }
+    if !any_maybe_due { return [] }
 
-    // Build ordered queue matching `boards.value.outbox` FIFO order.
+    // Build ordered queue matching `boards.value.outbox` FIFO order using the exact same eligibility &
+    // busy-seat/hold filtering as `Owner.next_workflow_wait_ms` so blocked/ineligible heads never consume
+    // `MOST_WF_JOBS` slots, never starve ready seats/boards, and never cause `Poll.wait(0)` busy-spins.
     let queue: Vec<workflows.LetterState> = []
-    for kept in o.boards.value.outbox {
-        if o.wf.letters.lookup(kept.value.id) is .Some(st) { queue.push(st) }
-    }
-    // Busy seats include both in-flight workflow seats AND held/on_way threads.
     let busy_seats: Vec<str> = o.wf.in_flight_seats.clone()
     for way in o.on_way.values_view() {
         let k = data.thread_key(way.to)
         if !busy_seats.contains(k) { busy_seats.push(k) }
     }
+    let seen_seats: Vec<str> = []
+    let any_due: bool = false
+    for kept in o.boards.value.outbox {
+        let l: view data.Letter = kept.value
+        let .Some(chk) = o.check_workflow_letter(l, at) else { continue }
+        if (chk.seat_busy || chk.hold_until.is_some()) && !busy_seats.contains(chk.st.seat_key) {
+            busy_seats.push(chk.st.seat_key.clone())
+        }
+        if !seen_seats.contains(chk.st.seat_key) {
+            seen_seats.push(chk.st.seat_key.clone())
+            if chk.st.status != .InFlight && !chk.seat_busy && chk.hold_until.is_none() && workflows.is_deadline_due(chk.st.due, reading) {
+                any_due = true
+            }
+        }
+        queue.push(chk.st)
+    }
+    if !any_due { return [] }
     let plan = workflows.select_dispatchable_letters(queue, busy_seats, o.wf.in_flight.len(), o.wf.board_cursor, reading, MOST_WF_JOBS)
     if plan.letter_ids.is_empty() { return [] }
 
@@ -929,20 +970,12 @@ pub fn Owner.next_workflow_wait_ms(o: Owner, reading: workflows.ClockReading) ->
         let seen_seats: Vec<str> = []
         for kept in o.boards.value.outbox {
             let l: view data.Letter = kept.value
-            if l.given_up.is_some() { continue }
-            let .Some(st) = o.wf.letters.get_view(l.id) else { continue }
-            if st.status.is_terminal() { continue }
-            if seen_seats.contains(st.seat_key) { continue }
-            seen_seats.push(st.seat_key.clone())
-            if st.status == .InFlight { continue }
-            if !o.is_durable_routing_board(l.board) { continue }
-            let .Some(board) = o.boards.value.board(l.board) else { continue }
-            if st.epoch != board.workflow_epoch() { continue }
-            if o.wf.in_flight_seats.contains(st.seat_key) { continue }
-            let .Some(to) = seated(o.boards.value, l.board, l.seat).0 else { continue }
-            if o.on_way.values_view().any({ way => data.same_thread(way.to, to.thread_id) || data.thread_key(way.to) == st.seat_key }) { continue }
-            let rem: u64 = workflows.remaining_ms(st.due, reading)
-            if o.free_at(to.thread_id, at) is .Some(until) {
+            let .Some(chk) = o.check_workflow_letter(l, at) else { continue }
+            if seen_seats.contains(chk.st.seat_key) { continue }
+            seen_seats.push(chk.st.seat_key.clone())
+            if chk.st.status == .InFlight || chk.seat_busy { continue }
+            let rem: u64 = workflows.remaining_ms(chk.st.due, reading)
+            if chk.hold_until is .Some(until) {
                 let hold_rem: u64 = if until.ms > reading.utc_ms { (until.ms - reading.utc_ms).to_u64() } else { 0u64 }
                 if hold_rem > rem { rem = hold_rem }
             }
