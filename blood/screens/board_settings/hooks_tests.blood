@@ -89,7 +89,7 @@ test "board settings D2 auto-merge defaults OFF, validates repo name, and persis
     let r = rig(chores())
     r.go(.AutoMerge)
     assert !r.a.s.draft.hooks.auto_merge_opt_in && !r.a.s.draft.hooks.kill_switch_tripped
-    assert r.says().contains("Default OFF")
+    assert r.says().contains("Default OFF per repo") && r.says().contains("IsolationUnverified")
 
     // Opting in without a repo blocks save fail-closed.
     r.tell(.Hooks { what: .AutoMergeOptIn })

@@ -168,12 +168,16 @@ priv fn folder_in(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, 
 @derive(Copy, Eq, Show)
 pub enum WorkflowTrial { Off, Throwaway }
 
+/// Whether live default-Durable auto-promotion is enabled for boards with `Board.workflow == .None`.
+@derive(Copy, Eq, Show)
+pub enum DurableDefault { Off, AutoPromote }
+
 /// Reads the boards and the settings once, at the start of the engine. Boards in the files of a Clawban before this one are saved at once, which
 /// takes those files over. Where there are none and never were, they are saved at once too, with
 /// `first` unless an older Clawban left something there (`Held.is_bare`): a folder with settings and no boards would be taken for one that
 /// lost them. A quiet one makes no first board, saves nothing, clears nothing away and makes no copy: the next ordinary start does. After any
 /// refusal nothing was written, and nothing can be.
-pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen, first: data.Workspace = data.Workspace {}, is_quiet: bool = false, trial_wf: WorkflowTrial = .Off) -> Owner needs { Rules, Saves, files.Notes } fails { data.Refused } {
+pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen, first: data.Workspace = data.Workspace {}, is_quiet: bool = false, trial_wf: WorkflowTrial = .Off, durable_default: DurableDefault = .Off) -> Owner needs { Rules, Saves, files.Notes } fails { data.Refused } {
     let (found, is_bare): (data.Opened, bool) = Shared.with_mutex(held) { mut h => let found = h.open(); (found, h.is_bare()) }
     if found.refusal(place.path()) is .Some(why) { fail why }
     let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(if !is_quiet && is_bare { first.clone() } else { data.Workspace {} }) }
@@ -202,6 +206,17 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
                 redact.clean_wf_meta(if db_schema >= store.DB_SCHEMA_DURABLE { 2u32 } else { 1u32 }, next_epoch, 1u64, true, .Some(seen.at.ms))
             ])
             .Some(Keeper.save_with_workflows(place.path(), .Some(boards.clone()), restore_wf, [], .DropPrior)?)
+        } else if has_durable {
+            let init_epoch: u64 = std.num.max<u64>(wf_epoch, 1u64)
+            for b in boards.value.boards {
+                let be = b.value.workflow_epoch()
+                if be > init_epoch { init_epoch = be }
+            }
+            next_meta_epoch = init_epoch
+            let init_wf = redact.CleanWorkflowBatch.of_reserved([
+                redact.clean_wf_meta(2u32, init_epoch, 1u64, false, .None)
+            ])
+            .Some(Keeper.save_with_workflows(place.path(), .Some(boards.clone()), init_wf, [], .UpgradeToSchema2)?)
         } else {
             .Some(Keeper.save_with_workflows(place.path(), .Some(boards.clone()), redact.CleanWorkflowBatch.empty(), [], .KeepPrior)?)
         }
@@ -224,7 +239,11 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     o.wf.schema = Shared.with_mutex(held) { h => h.db_schema() }
     o.wf.owner_epoch = std.num.max<u64>(next_meta_epoch, 1u64)
     o.wf.trial_enabled = !is_quiet && trial_wf == .Throwaway && is_throwaway_home(place.path())
+    o.wf.auto_durable = !is_quiet && durable_default == .AutoPromote
     o.sync_board_workflow_state()
+    if !is_quiet && o.wf.auto_durable {
+        let _ = o.promote_default_durable(o.seen.at)
+    }
     if !is_quiet && o.wf_persistence_enabled() {
         o.restore_gates_from_held(held)
         o.restore_s4_state_from_held(held)

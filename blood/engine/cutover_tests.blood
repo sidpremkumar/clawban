@@ -401,3 +401,142 @@ test "D2 auto-merge policy clear and kill-switch auto-trip/reset stay synced acr
         }
     } }
 }
+
+test "newly created board starts in Durable automatically on Schema 2 with D2 auto-merge OFF" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-new-dur")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.join("data")?)?
+        let held = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            // Start with an empty Schema-1 store and add a new board via BoardCommand.Create.
+            let o: Owner = Owner.start("new-dur", place, held, seen())?
+            assert o.wf.schema == store.DB_SCHEMA_LEGACY
+            let created = o.act_all([user_ask("c-1", .Board(.Create { name: "Fresh", columns: [], edits: [] }))], AT)
+            assert created.answers[0] is .Ok(ans) && ans.made.len() == 1
+            let .Ok(ans) = created.answers[0].clone() else { assert false; return }
+            let .Board(bid) = ans.made[0] else { assert false; return }
+            let b = o.boards.value.board(bid) ?? { assert false; return }
+            assert b.is_durable_active()
+            assert b.auto_merge_policy().is_none() && !b.requires_autonomous_writer_isolation()
+            assert o.wf.schema == store.DB_SCHEMA_DURABLE
+            assert Shared.with_mutex(held) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+            assert std.sys.Fs.exists("${place.path()}/${store.PRE_SCHEMA2_BACKUP}")?
+        }
+    } }
+}
+
+test "existing Schema-1 board with workflow=.None auto-promotes on live startup, defers when blocked until due() drains, preserves explicit Legacy/Shadow, and never mutates on quiet open" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-auto-dur")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+
+        // 1. Quiet open on a Schema-1 DB with workflow=.None performs ZERO writes and ZERO schema mutation.
+        let q_place = store.Place.new(dir.join("quiet-s1")?)?
+        if true {
+            let h1 = hold(q_place)?
+            defer let_go(move h1)
+            provide { InStore(q_place, h1) } {
+                let _ = Owner.start("seed-q", q_place, h1, seen(), cutover_workspace(AT))?
+                assert Shared.with_mutex(h1) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+            }
+        }
+        let before_bytes = std.sys.Fs.read("${q_place.path()}/${store.APP_DB}")?
+        if true {
+            let h2 = hold(q_place)?
+            defer let_go(move h2)
+            provide { InStore(q_place, h2) } {
+                let q = Owner.start("quiet-open", q_place, h2, seen(), data.Workspace {}, true, .Off, .AutoPromote)?
+                assert q.wf.schema == store.DB_SCHEMA_LEGACY
+                assert !q.wf.auto_durable
+                assert q.boards.value.board(CUT_BOARD) is .Some(b) && b.workflow.is_none()
+            }
+        }
+        let after_bytes = std.sys.Fs.read("${q_place.path()}/${store.APP_DB}")?
+        assert before_bytes == after_bytes
+        assert !std.sys.Fs.exists("${q_place.path()}/${store.PRE_SCHEMA2_BACKUP}")?
+
+        // 2. Normal live startup (auto_durable=true) on a Schema-1 DB with workflow=.None automatically backs up,
+        //    upgrades Schema 1 -> 2, and promotes to Durable with zero opt-in clicks!
+        let auto_place = store.Place.new(dir.join("auto-s1")?)?
+        if true {
+            let h1 = hold(auto_place)?
+            defer let_go(move h1)
+            provide { InStore(auto_place, h1) } {
+                let _ = Owner.start("seed-auto", auto_place, h1, seen(), cutover_workspace(AT))?
+                assert Shared.with_mutex(h1) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+            }
+        }
+        if true {
+            let h2 = hold(auto_place)?
+            defer let_go(move h2)
+            provide { InStore(auto_place, h2) } {
+                let o = Owner.start("live-auto", auto_place, h2, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                assert o.wf.schema == store.DB_SCHEMA_DURABLE
+                assert Shared.with_mutex(h2) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+                assert std.sys.Fs.exists("${auto_place.path()}/${store.PRE_SCHEMA2_BACKUP}")?
+                assert o.boards.value.board(CUT_BOARD) is .Some(b1) && b1.is_durable_active()
+                assert o.boards.value.board(CUT_LEGACY) is .Some(b2) && b2.is_durable_active()
+                assert !o.requires_autonomous_writer_isolation(CUT_BOARD)
+
+                // Explicitly roll back CUT_BOARD to .Legacy and set CUT_LEGACY to .Shadow.
+                let _ = o.rollback_durable_board(CUT_BOARD, AT)?
+                let sh = o.act_all([user_ask("sh-keep", .Board(.Edit { board: CUT_LEGACY, edits: [.WorkflowMode(.Shadow)] }))], AT)
+                assert sh.answers[0].is_ok()
+            }
+        }
+        // Restart live engine (auto_durable=true): explicit .Legacy and .Shadow MUST stay preserved (never re-promoted)!
+        if true {
+            let h3 = hold(auto_place)?
+            defer let_go(move h3)
+            provide { InStore(auto_place, h3) } {
+                let o2 = Owner.start("live-restart", auto_place, h3, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                let _ = o2.due(AT.plus(base.Span.seconds(5)))
+                assert o2.boards.value.board(CUT_BOARD) is .Some(b1) && b1.workflow_mode() == .Legacy && b1.workflow.is_some()
+                assert o2.boards.value.board(CUT_LEGACY) is .Some(b2) && b2.workflow_mode() == .Shadow && b2.workflow.is_some()
+            }
+        }
+
+        // 3. Schema-1 board with active Legacy outbox letter at boot defers promotion until drained, then promotes in Owner.due!
+        let defer_place = store.Place.new(dir.join("defer-s1")?)?
+        if true {
+            let ws_blocked = cutover_workspace(AT)
+            ws_blocked.boards = [ws_blocked.boards[0].clone()]
+            ws_blocked.outbox = [json.keep(data.Letter {
+                id: "legacy-pending-1", board: CUT_BOARD, seat: .Captain
+                lines: [json.keep(data.LetterLine { text: "Finish legacy send first" })]
+                at: AT, since: AT
+            })]
+            let h1 = hold(defer_place)?
+            defer let_go(move h1)
+            provide { InStore(defer_place, h1) } {
+                let _ = Owner.start("seed-defer", defer_place, h1, seen(), ws_blocked)?
+                assert Shared.with_mutex(h1) { h => h.db_schema() } == store.DB_SCHEMA_LEGACY
+            }
+        }
+        if true {
+            let h2 = hold(defer_place)?
+            defer let_go(move h2)
+            provide { InStore(defer_place, h2) } {
+                let o = Owner.start("live-defer", defer_place, h2, seen(), data.Workspace {}, false, .Off, .AutoPromote)?
+                // Blocked at startup -> stays Schema 1 and workflow=.None!
+                assert o.wf.schema == store.DB_SCHEMA_LEGACY
+                assert o.boards.value.board(CUT_BOARD) is .Some(b_wait) && b_wait.workflow.is_none()
+                assert !std.sys.Fs.exists("${defer_place.path()}/${store.PRE_SCHEMA2_BACKUP}")?
+
+                // Legacy outbox dispatches and finishes cleanly.
+                let msgs = o.due(AT)
+                assert msgs.len() == 1u64 && msgs[0].id == "legacy-pending-1"
+                let _ = o.sent("legacy-pending-1", .Arrived, AT.plus(base.Span.seconds(1)))
+                // Now blockers are empty: next_due wakes immediately and due() promotes cleanly to Schema-2 Durable!
+                assert o.has_promotable_durable_board() && o.next_due().is_some()
+                let _ = o.due(AT.plus(base.Span.seconds(2)))
+                assert o.wf.schema == store.DB_SCHEMA_DURABLE
+                assert Shared.with_mutex(h2) { h => h.db_schema() } == store.DB_SCHEMA_DURABLE
+                assert std.sys.Fs.exists("${defer_place.path()}/${store.PRE_SCHEMA2_BACKUP}")?
+                assert o.boards.value.board(CUT_BOARD) is .Some(b_done) && b_done.is_durable_active()
+            }
+        }
+    } }
+}

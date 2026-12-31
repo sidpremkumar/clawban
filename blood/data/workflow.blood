@@ -1,13 +1,16 @@
 /// Durable workflow board configuration and persistence/inspection DTOs.
-/// Legacy boards keep `Board.workflow = .None` (omitted from JSON) with zero schema migration.
+/// New and live boards default to `.Durable` on Schema-2 `clawban.bdb`; explicit `.Legacy` / `.Shadow` overrides
+/// remain persisted on `Board.workflow` so rollback and shadow diagnostics survive restarts.
 namespace data
 
 /// Canonical inline refusal message shown when a decision gate moved on before resolution.
 pub const STALE_GATE_COPY: str = "This decision already moved on (head or status changed). Refreshing…"
 
-/// Per-board execution mode. Default is `Legacy` (omitted on `Board`).
+/// Per-board execution mode.
+/// New boards and live existing boards with `Board.workflow == .None` default to `Durable` on Schema-2 `clawban.bdb`
+/// (after verified `clawban.pre-schema2.backup.bdb` and Legacy drain).
+/// `Legacy` and `Shadow` remain available as explicit rollback/diagnostic overrides.
 /// `Shadow` observes after Legacy commits in memory only (0 live `wf:` writes, 0 side effects).
-/// `Durable` runs on Schema-2 `clawban.bdb` after verified backup and Legacy drain.
 @derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "camelCase")
 pub enum WorkflowMode {
     Legacy
@@ -190,9 +193,22 @@ pub fn Board.is_shadow(b: Board) -> bool {
     b.workflow_mode() == .Shadow
 }
 
-/// Whether the board has opted into Durable workflow mode.
+/// Whether the board is in Durable workflow mode.
 pub fn Board.is_durable(b: Board) -> bool {
     b.workflow_mode() == .Durable
+}
+
+/// Whether this board has never had an explicit workflow mode persisted (`workflow == .None`)
+/// and is therefore eligible for automatic promotion to `.Durable` on live engine startup / drain.
+pub fn Board.needs_durable_promotion(b: Board) -> bool {
+    b.workflow.is_none()
+}
+
+/// Whether autonomous (non-user) writer launches on this board require verified process sandboxing
+/// (`.AutonomousWriter`, failing closed with `IsolationUnverified` on ambient T3/Rex).
+/// Scoped strictly to `.Durable` boards with D2 auto-merge explicitly opted in (default OFF).
+pub fn Board.requires_autonomous_writer_isolation(b: Board) -> bool {
+    b.is_durable() && b.auto_merge_policy() is .Some(p) && p.opt_in
 }
 
 /// Whether the board has an active persisted stop fence.

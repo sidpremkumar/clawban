@@ -445,12 +445,12 @@ test "a new board's captain starts only when the user says so, and never from he
     assert !r.says().contains("Start a captain") && r.a.s.crew(id(7)).is_empty()
 }
 
-test "workflow mode defaults to Legacy, explains Schema-2 opt-in and rollback clearly, and uses kit.question confirmation" {
+test "workflow mode reflects Durable-by-default, Legacy/Shadow overrides, Schema-2 warning, and kit.question confirmation" {
     let r = rig_with(in_t3(), data.Settings {})
     r.go(.Workflow)
     assert r.a.s.draft.agents.workflow_mode == .Legacy
     assert r.says().contains("Workflow mode")
-    assert r.says().contains("Schema 1") && r.says().contains("Schema 2")
+    assert r.says().contains("Explicit Legacy override") && r.says().contains("Schema 2")
 
     // Switching to Shadow saves directly with zero Schema-2 confirmation dialog.
     r.tell(.Agents { what: .WorkflowMode { pick: kit.Pick { ix: 1, focus: .None } } })
@@ -458,14 +458,14 @@ test "workflow mode defaults to Legacy, explains Schema-2 opt-in and rollback cl
     assert r.says().contains("zero live wf: writes")
     assert r.edits() == [.WorkflowMode(.Shadow)]
 
-    // Switching to Durable displays explicit D4 opt-in copy and opens kit.question before saving.
+    // Switching back to Durable displays default-Durable + Schema-2 copy and opens kit.question before saving.
     let d = rig_with(in_t3(), data.Settings {})
     d.go(.Workflow)
     d.tell(.Agents { what: .WorkflowMode { pick: kit.Pick { ix: 2, focus: .None } } })
-    assert d.says().contains("verified backup") && d.says().contains("Schema 2") && d.says().contains("stays at Schema 2")
+    assert d.says().contains("on by default for all boards") && d.says().contains("Schema 2") && d.says().contains("stays at Schema 2")
     d.press("Save")
-    assert d.outs().is_empty() && d.says().contains("Upgrade to Durable mode (Schema 2)?")
-    d.press("Opt In & Upgrade")
+    assert d.outs().is_empty() && d.says().contains("Switch board to Durable mode (Schema 2)?")
+    d.press("Switch to Durable")
     let sent = std.mem.replace(mut d.a.s.outs, [])
     assert sent.len() == 1 && sent[0] == .Do(.Board(.Together([.Edit { board: id(1), edits: [.WorkflowMode(.Durable)] }])))
 
@@ -477,7 +477,7 @@ test "workflow mode defaults to Legacy, explains Schema-2 opt-in and rollback cl
     assert rb.says().contains(hands.spoken("Active · epoch 3")) && rb.says().contains("Stop Durable Workflows")
     rb.tell(.Agents { what: .WorkflowMode { pick: kit.Pick { ix: 0, focus: .None } } })
     let rollback_shown = rb.says()
-    assert rollback_shown.contains("stays at Schema 2") && rollback_shown.contains("pre-upgrade backup") && rollback_shown.contains("drained export")
+    assert rollback_shown.contains("stays at Schema 2") && rollback_shown.contains("pre-schema2.backup.bdb") && rollback_shown.contains("drained export")
     rb.press("Save")
     assert rb.outs().is_empty() && rb.says().contains("Roll back board to Legacy?")
     rb.press("Roll Back to Legacy")

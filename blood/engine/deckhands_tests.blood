@@ -91,3 +91,28 @@ test "a deckhand that is switched off does nothing, and one that can't start say
         assert runs.len() == 1 && runs[0].state == .Failed && runs[0].why == .Some("T3 Code isn't running.")
     }
 }
+
+test "deckhand on Durable board uses Interactive when D2 auto-merge is OFF and AutonomousWriter only when D2 auto-merge is ON" {
+    provide { Real } {
+        let o: Owner = yard("one")?
+        o.boards.value.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 2u64 }))
+        let Done { answers, after } = o.act_all([to_review("dur-off", FIRST)], minutes_on(1))
+        assert answers[0].is_ok() && deckhand_errands(after) == 1
+        let chair_off = o.deckhand_chair(FIRST, MATE, minutes_on(1))?
+        assert chair_off is .Free { launch, .. } && launch.isolation == .Interactive
+        // Succeeds cleanly on ambient T3 when D2 auto-merge is OFF.
+        let (starts, runs): (u64, Vec<data.DeckhandRun>) = sails(move o, after, outside.Known {})?
+        assert starts == 1 && runs.len() == 1 && runs[0].state == .Started
+    }
+    provide { Real } {
+        let o: Owner = yard("two")?
+        o.boards.value.boards[0].value.workflow = .Some(json.keep(data.BoardWorkflowConfig {
+            mode: .Durable, authority: .Active, epoch: 2u64
+            auto_merge: .Some(json.keep(data.RepoAutoMergePolicy { repo: "acme/garden", opt_in: true }))
+        }))
+        let Done { answers, .. } = o.act_all([to_review("dur-on", FIRST)], minutes_on(1))
+        assert answers[0].is_ok()
+        let chair_on = o.deckhand_chair(FIRST, MATE, minutes_on(1))?
+        assert chair_on is .Free { launch, .. } && launch.isolation == .AutonomousWriter && !launch.t3_sandbox_verified
+    }
+}
