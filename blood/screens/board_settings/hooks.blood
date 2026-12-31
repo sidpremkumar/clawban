@@ -12,6 +12,12 @@ pub enum HooksIn {
     Command { what: kit.FieldIn }
     Required
     Clear
+    AutoMergeOptIn
+    AutoMergeRepo { what: kit.FieldIn }
+    AutoMergeMethod { pick: kit.Pick }
+    AutoMergeTrivial
+    AutoMergeLow
+    KillSwitch
 }
 
 struct HooksDraft {
@@ -24,6 +30,14 @@ struct HooksDraft {
     target: ui.TextField = ui.TextField {}
     command: ui.TextField = ui.TextField {}
     required: bool = false
+    /// D2 per-repo opt-in auto-merge policy (strictly default OFF!).
+    auto_merge_opt_in: bool = false
+    auto_merge_repo: ui.TextField = ui.TextField {}
+    auto_merge_method: data.MergeMethod = .Squash
+    auto_merge_trivial: bool = true
+    auto_merge_low: bool = true
+    /// D2 auto-merge kill-switch (halts all automatic merges when tripped).
+    kill_switch_tripped: bool = false
 }
 
 priv fn cost_field_text(cents: u64) -> str {
@@ -35,6 +49,14 @@ priv fn cost_field_text(cents: u64) -> str {
 
 fn HooksDraft.of(board: data.Board) -> HooksDraft {
     let d = HooksDraft {}
+    if board.auto_merge_policy() is .Some(p) {
+        d.auto_merge_opt_in = p.opt_in
+        d.auto_merge_repo.set(p.repo)
+        d.auto_merge_method = p.merge_method
+        d.auto_merge_trivial = p.allow_trivial
+        d.auto_merge_low = p.allow_low
+    }
+    d.kill_switch_tripped = board.kill_switch_state().tripped
     let .Some(kept) = board.lifecycle_hooks else { return d }
     let h = kept.value.clone()
     d.trust = h.repo_trust
@@ -110,6 +132,9 @@ fn HooksDraft.built(d: HooksDraft, base_trust: data.RepoTrust) -> Result<Option<
 }
 
 fn HooksDraft.wrong(d: HooksDraft, base_trust: data.RepoTrust) -> str {
+    if d.auto_merge_opt_in && d.auto_merge_repo.value.trim().is_empty() {
+        return "Auto-merge policy needs a repository (owner/repo)."
+    }
     match d.built(base_trust) { .Ok(_) => "", .Err(why) => why }
 }
 
@@ -117,6 +142,78 @@ fn HooksDraft.edit(d: HooksDraft, was: data.Board, base_trust: data.RepoTrust) -
     let .Ok(now) = d.built(base_trust) else { return .None }
     let had: Option<data.LifecycleHooks> = if was.lifecycle_hooks is .Some(kept) { .Some(kept.value.clone()) } else { .None }
     if now == had { .None } else { .Some(.LifecycleHooks(now)) }
+}
+
+/// Emits D2 per-repo auto-merge and kill-switch `BoardEdit`s when changed.
+fn HooksDraft.d2_edits(d: HooksDraft, was: data.Board) -> Vec<data.BoardEdit> {
+    let out: Vec<data.BoardEdit> = []
+    let now_policy: Option<data.RepoAutoMergePolicy> = if d.auto_merge_opt_in {
+        let repo = d.auto_merge_repo.value.trim().clone()
+        if repo.is_empty() { .None } else {
+            .Some(data.RepoAutoMergePolicy {
+                repo
+                opt_in: true
+                allow_trivial: d.auto_merge_trivial
+                allow_low: d.auto_merge_low
+                merge_method: d.auto_merge_method
+            })
+        }
+    } else { .None }
+    let had_policy = was.auto_merge_policy()
+    if now_policy != had_policy { out.push(.AutoMerge(now_policy)) }
+    let had_ks = was.kill_switch_state().tripped
+    if d.kill_switch_tripped != had_ks {
+        out.push(.AutoMergeKillSwitch {
+            tripped: d.kill_switch_tripped
+            reason: if d.kill_switch_tripped { .Some("Tripped in Board Settings.") } else { .None }
+        })
+    }
+    out
+}
+
+/// Follows live updates to `board.workflow`'s D2 auto-merge policy & kill-switch while Board Settings is open
+/// without clobbering unsaved user edits or emitting stale `.AutoMerge` / `.AutoMergeKillSwitch` edits on Save.
+fn Draft.follow_hooks(mut d: Draft, now: data.Board) {
+    let had_policy = d.was.auto_merge_policy()
+    let now_policy = now.auto_merge_policy()
+    let had_ks_state = d.was.kill_switch_state()
+    let now_ks_state = now.kill_switch_state()
+    if had_policy == now_policy && had_ks_state == now_ks_state { return }
+    let draft_policy: Option<data.RepoAutoMergePolicy> = if d.hooks.auto_merge_opt_in {
+        .Some(data.RepoAutoMergePolicy {
+            repo: d.hooks.auto_merge_repo.value.trim().clone()
+            opt_in: true
+            allow_trivial: d.hooks.auto_merge_trivial
+            allow_low: d.hooks.auto_merge_low
+            merge_method: d.hooks.auto_merge_method
+        })
+    } else { .None }
+    let policy_untouched = draft_policy == had_policy
+    let ks_untouched = d.hooks.kill_switch_tripped == had_ks_state.tripped
+    if policy_untouched && had_policy != now_policy {
+        if now_policy is .Some(p) {
+            d.hooks.auto_merge_opt_in = p.opt_in
+            d.hooks.auto_merge_repo.set(p.repo)
+            d.hooks.auto_merge_method = p.merge_method
+            d.hooks.auto_merge_trivial = p.allow_trivial
+            d.hooks.auto_merge_low = p.allow_low
+        } else {
+            d.hooks.auto_merge_opt_in = false
+            d.hooks.auto_merge_repo = ui.TextField {}
+            d.hooks.auto_merge_method = .Squash
+            d.hooks.auto_merge_trivial = true
+            d.hooks.auto_merge_low = true
+        }
+        let wf = d.was.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
+        wf.value.auto_merge = now_policy.map({ move p => json.keep(move p) })
+        d.was.workflow = .Some(wf)
+    }
+    if ks_untouched && had_ks_state != now_ks_state {
+        d.hooks.kill_switch_tripped = now_ks_state.tripped
+        let wf = d.was.workflow.clone() ?? json.keep(data.BoardWorkflowConfig {})
+        wf.value.kill_switch = if now.workflow is .Some(nwf) { nwf.value.kill_switch.clone() } else { .None }
+        d.was.workflow = .Some(wf)
+    }
 }
 
 /// Live preview of effective hooks while editing board overrides in the sheet.
@@ -149,5 +246,26 @@ fn Screen.on_hooks(mut s: Screen, move what: HooksIn, mut cmds: ui.Cmds<In>) {
         .MaxTokens { .. } | .MaxCost { .. } | .WarnPct { .. } | .Recipe { .. } | .Target { .. } | .Command { .. } => ()
         .Required => s.draft.hooks.required = !s.draft.hooks.required
         .Clear => s.draft.hooks.clear()
+        .AutoMergeOptIn => {
+            s.draft.hooks.auto_merge_opt_in = !s.draft.hooks.auto_merge_opt_in
+            if s.draft.hooks.auto_merge_opt_in && s.draft.hooks.auto_merge_repo.value.trim().is_empty() {
+                let fallback = if s.draft.was.t3 is .Some(t3) && !t3.value.project_title.trim().is_empty() {
+                    t3.value.project_title.clone()
+                } else if s.draft.was.rex is .Some(rex) && !rex.value.repo_title.trim().is_empty() {
+                    rex.value.repo_title.clone()
+                } else { "" }
+                if !fallback.is_empty() { s.draft.hooks.auto_merge_repo.set(fallback) }
+            }
+        }
+        .AutoMergeRepo { what: .Change { change } } => { let _ = s.draft.hooks.auto_merge_repo.apply_change(change) }
+        .AutoMergeRepo { what: .Submit } => s.save()
+        .AutoMergeRepo { .. } => ()
+        .AutoMergeMethod { pick } => {
+            s.draft.hooks.auto_merge_method = match pick.ix { 1 => .Merge, 2 => .Rebase, _ => .Squash }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .AutoMergeTrivial => s.draft.hooks.auto_merge_trivial = !s.draft.hooks.auto_merge_trivial
+        .AutoMergeLow => s.draft.hooks.auto_merge_low = !s.draft.hooks.auto_merge_low
+        .KillSwitch => s.draft.hooks.kill_switch_tripped = !s.draft.hooks.kill_switch_tripped
     }
 }

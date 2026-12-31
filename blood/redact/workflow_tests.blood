@@ -139,3 +139,46 @@ test "workflow JSON scrubbing catches camelCase/kebab-case secret keys while pre
         assert out.contains("hdr-idem-7")
     } }
 }
+
+test "clean_wf_cancel_gate shares CleanGateDoc builder: keeps 200/500 truncation and deadline/receipt/successor/resolved_change_id" {
+    let redactor = keys.Redactor.new()
+    redactor.register("secret-gate-tok")
+    let long_title = "secret-gate-tok-${"T".repeat(260)}"
+    let long_summary = "secret-gate-tok-${"S".repeat(620)}"
+    let rec = clean_wf_cancel_gate("wf:gate:g-preserve", RawWorkflowGate {
+        gate_id: "g-preserve"
+        run_id: "run-9"
+        board_id: "board-9"
+        kind: "trial_decision"
+        status: "open"
+        generation: .Some("gen-2")
+        target: .Some("target-a")
+        title: .Some(long_title)
+        summary: .Some(long_summary)
+        created_at_ms: 1_000i64
+        deadline_utc_ms: .Some(9_500i64)
+        resolved_at_ms: .Some(5_000i64)
+        receipt_id: .Some("rcpt-42")
+        successor_id: .Some("succ-99")
+        resolved_change_id: .Some("chg-7")
+    }, redactor)
+    assert rec.is_some()
+    let .Some(r) = rec else { return }
+    assert r.key() == "wf:gate:g-preserve" && r.is_reserved() && r.is_terminal()
+    let raw = r.json_str() ?? ""
+    let doc: CleanGateDoc = std.json.decode<CleanGateDoc>(raw)?
+    assert doc.status == "canceled"
+    let title_s = doc.title ?? ""
+    let summary_s = doc.summary ?? ""
+    assert !title_s.is_empty() && title_s.len() <= 200u64 && !title_s.contains("secret-gate-tok")
+    assert !summary_s.is_empty() && summary_s.len() <= 500u64 && !summary_s.contains("secret-gate-tok")
+    assert doc.deadline_utc_ms == .Some(9_500i64)
+    assert doc.resolved_at_ms == .Some(5_000i64)
+    assert doc.receipt_id == .Some("rcpt-42")
+    assert doc.successor_id == .Some("succ-99")
+    assert doc.resolved_change_id == .Some("chg-7")
+    // Invalid keys are still rejected without requiring outside.Hashes.
+    assert clean_wf_cancel_gate("wf:run:wrong-prefix", RawWorkflowGate {
+        gate_id: "x", run_id: "r", board_id: "b", kind: "k", status: "open", created_at_ms: 1i64
+    }, redactor).is_none()
+}
