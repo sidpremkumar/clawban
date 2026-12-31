@@ -1,0 +1,102 @@
+/// Paper Cuts in the Mac window: connects `screens.papercuts` to `Read.PaperCuts`, engine commands,
+/// sidebar open counts, board/card/mission/thread jumps, and clipboard copy.
+namespace mac
+
+struct AtPaperCuts {
+    screen: screens.papercuts.Screen
+    page: Option<data.PaperCutsPage> = .None
+    /// Maps `(window_command_n, screen_n)` for in-flight paper-cut commands.
+    asked: Vec<(u64, u64)> = []
+}
+
+fn AtPaperCuts.new(at: ui.Id) -> AtPaperCuts {
+    AtPaperCuts {
+        screen: screens.papercuts.Screen.new(
+            at.child("rest").child("middle").child("papercuts").child("all")
+            ui.key("mac").child("papercuts_over").child("all")
+        )
+    }
+}
+
+fn Window.shows_papercuts(mut w: Window, board: Option<base.Id<base.of.Board>> = .None, id: Option<str> = .None) {
+    w.heads(.None)
+    w.side.on = .PaperCuts
+    w.papercuts.screen.focus(board, id)
+}
+
+fn Window.papercuts_reads(w: Window) -> Vec<data.Read> {
+    if w.side.on is .PaperCuts { [.PaperCuts] } else { [] }
+}
+
+priv fn open_board_options(boards: Vec<data.BoardRow>) -> Vec<screens.papercuts.BoardOption> {
+    let out: Vec<screens.papercuts.BoardOption> = []
+    for b in boards {
+        if !b.completed && b.review.is_none() {
+            out.push(screens.papercuts.BoardOption { id: b.id, name: b.name.clone() })
+        }
+    }
+    out
+}
+
+priv fn Window.sync_papercuts(mut w: Window) {
+    let apart: str = if w.stand is .Apart { why, .. } { why.why.clone() } else { "" }
+    w.papercuts.screen.width = std.num.max(w.panel.room, 320.0)
+    w.papercuts.screen.show(w.papercuts.page.clone(), open_board_options(w.boards.boards), w.side.now, apart)
+}
+
+fn Window.papercuts_takes(mut w: Window, came: Came) {
+    if came is .Page { it } && it.page is .Own(.PaperCuts(page)) {
+        w.papercuts.page = .Some(page.clone())
+        w.sync_papercuts()
+    }
+}
+
+fn Window.papercuts_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(idx) = w.papercuts.asked.view_of().find_index({ pair => pair.0 == n }) else { return false }
+    let screen_n: u64 = w.papercuts.asked[idx].1
+    let _ = w.papercuts.asked.try_remove(idx)
+    let err: Option<str> = match how.plain() {
+        .Done => .None
+        .Refused(it) => .Some("${it.why} ${it.quoted}".trim().clone())
+        .Gone(_) => .Some("Clawban's engine didn't answer.")
+    }
+    w.papercuts.screen.went(screen_n, err)
+    true
+}
+
+fn Mac.on_papercuts(mut a: Mac, what: screens.papercuts.In, mut cmds: ui.Cmds<Msg>) {
+    kit.hand_on(mut cmds, { move what => Msg.PaperCuts { what: move what } }) { mut asked => a.window.papercuts.screen.on(what.clone(), mut asked) }
+}
+
+fn Mac.heed_papercuts(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.window.sync_papercuts()
+    for out in std.mem.replace(mut a.window.papercuts.screen.outs, []) {
+        match out {
+            .Do { n, command } => {
+                a.window.act(command.clone())
+                a.window.papercuts.asked.push((a.window.count, n))
+            }
+            .OpenBoard(bid) => a.on_side(.Go(.Board(bid)), mut cmds)
+            .OpenMission { board, mission } => a.window.open_subject_on_board(board, .Mission { board, mission })
+            .OpenCard(cid) => a.goes(.Task(cid, .Task), mut cmds)
+            .OpenThread(tid) => a.window.show_thread(tid)
+            .Copy { text } => {
+                a.window.chats.asks.push(.Copy { text: text.clone() })
+                a.show(kit.Toast { mood: .Info, title: "Copied paper cut report", key: "papercut-copy" }, mut cmds)
+            }
+            .Say { text } => a.window.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+}
+
+fn draw_papercuts(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("papercuts", { move what: screens.papercuts.In => Msg.PaperCuts { what: move what } }) { mut v =>
+        screens.papercuts.draw(mut v, "all", w.papercuts.screen, t)
+    }
+}
+
+fn draw_papercuts_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("papercuts_over", { move what: screens.papercuts.In => Msg.PaperCuts { what: move what } }) { mut v =>
+        screens.papercuts.draw_over(mut v, "all", w.papercuts.screen, t)
+    }
+}

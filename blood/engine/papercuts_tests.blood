@@ -1,0 +1,146 @@
+/// Tests for engine Paper Cuts: persistence in `clawban.bdb`, deduplication & distinct-thread ranking,
+/// regression reopening, secret redaction, role authorization, card promotion, and sidebar open count.
+namespace engine
+
+priv fn papercuts_of(o: Owner) -> data.PaperCutsPage needs { Rules } fails { data.Refused } {
+    if o.read(.PaperCuts)? is .Own(.PaperCuts(page)) { page } else { data.PaperCutsPage {} }
+}
+
+priv fn sidebar_open_cuts(o: Owner) -> u32 needs { Rules } fails { data.Refused } {
+    if o.read(.Boards)? is .Boards(page) { page.open_paper_cuts } else { 0 }
+}
+
+priv fn report_cmd(
+    scope: data.PaperCutScope
+    category: data.PaperCutCategory
+    severity: data.PaperCutSeverity
+    title: str
+    detail: str
+    thread: str
+    same_as: Option<str> = .None
+) -> data.Command {
+    .PaperCut(.Report {
+        scope, category, severity, title: title.clone(), detail: detail.clone()
+        source: data.PaperCutSource { thread: if thread.is_empty() { .None } else { .Some(base.TextId<base.of.Thread> { text: thread.clone() }) } }
+        same_as: same_as.clone()
+    })
+}
+
+test "paper cuts persist across restart, redact secrets, dedupe by thread count, and update sidebar count" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        o.redactor.register("sk-secret-token-999999")
+        assert sidebar_open_cuts(o)? == 0
+
+        let r1: data.Answer = o.act(says("pc-1", report_cmd(.Clawban, .Bug, .Slowed, "update_card drops notes", "Failed with sk-secret-token-999999 on save.", "t-1"), .Agent), AT)?
+        assert r1.notes == ["pc-1", "created"]
+        assert sidebar_open_cuts(o)? == 1
+
+        // Secret is redacted before saving.
+        let page1: data.PaperCutsPage = papercuts_of(o)?
+        assert page1.rows.len() == 1 && !page1.rows[0].cut.detail.contains("sk-secret-token-999999")
+
+        // Same thread repeating raises hits but NOT threads.
+        let r2: data.Answer = o.act(says("pc-2", report_cmd(.Clawban, .Bug, .Slowed, "Update_Card drops notes!", "Hit it again.", "t-1"), .Agent), AT)?
+        assert r2.notes == ["pc-1", "duplicate"]
+        let page2: data.PaperCutsPage = papercuts_of(o)?
+        assert page2.rows.len() == 1 && page2.rows[0].cut.hits == 2 && page2.rows[0].cut.threads == 1
+
+        // Different thread raises threads and escalates severity.
+        let r3: data.Answer = o.act(says("pc-3", report_cmd(.Clawban, .Bug, .Misled, "update_card drops notes", "Returned ok but dropped notes.", "t-2"), .Agent), AT)?
+        assert r3.notes == ["pc-1", "duplicate"]
+        let page3: data.PaperCutsPage = papercuts_of(o)?
+        assert page3.rows[0].cut.hits == 3 && page3.rows[0].cut.threads == 2 && page3.rows[0].cut.severity == .Misled
+
+        // Survives restart from `clawban.bdb`.
+        let again: Owner = opened("two")?
+        again.reads_papercuts()
+        let reloaded: data.PaperCutsPage = papercuts_of(again)?
+        assert reloaded.rows.len() == 1 && reloaded.rows[0].cut.id == "pc-1" && reloaded.rows[0].cut.threads == 2
+        assert sidebar_open_cuts(again)? == 1
+    }
+}
+
+test "resolved paper cuts reopen on recurrence; dismissed cuts reopen after 3 new distinct threads" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        let _ = o.act(says("a1", report_cmd(.Clawban, .Tooling, .Blocked, "check.sh fails in worktree", "Fails on missing db.", "t-1"), .Agent), AT)?
+
+        // Agents cannot resolve without a note, and cannot dismiss.
+        let cap: data.Caller = .Captain { board: HOME }
+        assert (try o.act(says("a2", .PaperCut(.Resolve { id: "pc-1", status: .Resolved, note: "" }), cap), AT)).is_err()
+        assert (try o.act(says("a3", .PaperCut(.Resolve { id: "pc-1", status: .Dismissed, note: "nah" }), cap), AT)).is_err()
+
+        // Captain CAN resolve with a note.
+        let _ = o.act(says("a4", .PaperCut(.Resolve { id: "pc-1", status: .Resolved, note: "Fixed in PR #42" }), cap), AT)?
+        assert papercuts_of(o)?.rows[0].status == .Resolved && sidebar_open_cuts(o)? == 0
+
+        // Recurrence reopens resolved cut marked "Came back".
+        let rec: data.Answer = o.act(says("a5", report_cmd(.Clawban, .Tooling, .Blocked, "check.sh fails in worktree", "Broke again.", "t-2"), .Agent), AT)?
+        assert rec.notes == ["pc-1", "reopened"]
+        let p: data.PaperCutsPage = papercuts_of(o)?
+        assert p.rows[0].status == .Open && p.rows[0].cut.reopened && p.rows[0].cut.reopen_reason == "Came back"
+
+        // Interactive / User can dismiss; stays dismissed until 3 new distinct threads hit it.
+        let _ = o.act(says("a6", .PaperCut(.Resolve { id: "pc-1", status: .Dismissed, note: "won't fix" }), .User), AT)?
+        assert papercuts_of(o)?.rows[0].status == .Dismissed
+        let _ = o.act(says("a7", report_cmd(.Clawban, .Tooling, .Slowed, "check.sh fails in worktree", "Still hit", "t-3"), .Agent), AT)?
+        let _ = o.act(says("a8", report_cmd(.Clawban, .Tooling, .Slowed, "check.sh fails in worktree", "Still hit", "t-4"), .Agent), AT)?
+        assert papercuts_of(o)?.rows[0].status == .Dismissed
+        let r_reopen: data.Answer = o.act(says("a9", report_cmd(.Clawban, .Tooling, .Slowed, "check.sh fails in worktree", "Still hit", "t-5"), .Agent), AT)?
+        assert r_reopen.notes == ["pc-1", "reopened"]
+        let p2: data.PaperCutsPage = papercuts_of(o)?
+        assert p2.rows[0].status == .Open && p2.rows[0].cut.reopened && p2.rows[0].cut.reopen_reason == "Still happening"
+    }
+}
+
+test "promote creates a local_only card with brainstorm fallback, tracks Planned -> Fixed on Done, and keeps Fixed if card deleted" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let todo_id: base.Id<base.of.Column> = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }
+        let done_id: base.Id<base.of.Column> = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 2 } }
+        o.boards.value.boards[0].value.columns = [
+            json.keep(data.Column { id: todo_id, name: "To Do", role: .Todo })
+            json.keep(data.Column { id: done_id, name: "Done", role: .Done })
+        ]
+        let _ = o.act(says("p1", report_cmd(.Clawban, .Ux, .Misled, "Modal steals Escape", "Escape closes sheet and parent page.", "t-1"), .Agent), AT)?
+        assert sidebar_open_cuts(o)? == 1
+
+        // Only User may promote.
+        assert (try o.act(says("p2", .PaperCut(.Promote { id: "pc-1", board: HOME }), .Agent), AT)).is_err()
+
+        let promoted: data.Answer = o.act(says("p3", .PaperCut(.Promote { id: "pc-1", board: HOME }), .User), AT)?
+        let .Some(.Card(fix_card_id)) = promoted.made.get_cloned(0) else { assert false; return }
+
+        // Status is Planned, open count dropped to 0, last_clawban_board remembered, card gets papercut + brainstorm labels (no Backlog column).
+        let page: data.PaperCutsPage = papercuts_of(o)?
+        assert page.rows[0].status == .Planned && page.rows[0].cut.card_id == .Some(fix_card_id)
+        assert page.open_count == 0 && page.last_clawban_board == .Some(HOME)
+        let .Some(fix_card) = o.boards.value.cards.find({ c => c.value.id == fix_card_id }) else { assert false; return }
+        assert fix_card.value.labels.contains("papercut") && fix_card.value.labels.contains("brainstorm") && fix_card.value.priority == 2
+
+        // Moving the fix card to Done auto-transitions the paper cut to Fixed.
+        let _ = o.act(says("p4", .Card(.Move { card: fix_card_id, column: done_id, before: .None }), .User), AT)?
+        assert papercuts_of(o)?.rows[0].status == .Fixed
+
+        // Deleting a landed fix card stamps `closed = Fixed` so the paper cut stays Fixed instead of reopening.
+        let _ = o.act(says("p5", .Card(.Delete { card: fix_card_id }), .User), AT)?
+        let after_del: data.PaperCutsPage = papercuts_of(o)?
+        assert after_del.rows[0].status == .Fixed && after_del.rows[0].cut.closed is .Some(closed) && closed.kind == .Fixed
+    }
+}
+
+test "card agents may only resolve paper cuts they reported or are fixing" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        let card_a: base.Id<base.of.Card> = FIRST
+        let other_card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: 99 } }
+        let _ = o.act(says("c1", report_cmd(.Project, .Bug, .Slowed, "Flaky test", "Intermittent failure.", "t-a"), .CardAgent { board: HOME, card: card_a }), AT)?
+
+        // Different card agent is refused.
+        assert (try o.act(says("c2", .PaperCut(.Resolve { id: "pc-1", status: .Resolved, note: "fixed" }), .CardAgent { board: HOME, card: other_card }), AT)).is_err()
+        // Same card agent succeeds.
+        let _ = o.act(says("c3", .PaperCut(.Resolve { id: "pc-1", status: .Resolved, note: "fixed in PR #7" }), .CardAgent { board: HOME, card: card_a }), AT)?
+        assert papercuts_of(o)?.rows[0].status == .Resolved
+    }
+}

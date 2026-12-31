@@ -42,7 +42,7 @@ pub struct Window {
     asked_by: Vec<(u64, (Asker, u64))> = []
     bridge: screens.bridge.Bridge
     home: AtHome
-    work: AtWork, memory: AtMemory
+    work: AtWork, memory: AtMemory, papercuts: AtPaperCuts
     command: AtCommand
     hears: AtVoice = AtVoice {}
     tryit: TryIt = TryIt {}
@@ -150,7 +150,7 @@ fn Window.new() -> Window {
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
     let home = AtHome.new(at)
     let work = AtWork.new(at, home.screen.desk_id())
-    Window { side, home, work, memory: AtMemory.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT).drawn_in(at.child("rest").child("middle")), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
+    Window { side, home, work, memory: AtMemory.new(at), papercuts: AtPaperCuts.new(at), command: AtCommand.new(), chats: Chats.new(panel.room_id()), cards: Cards.new(at), card: CardHere.new(at.child("rest").child("middle")), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), canvases: Canvases.new(), yard: new_yard(panel.at), workshop: WorkshopHere.new(at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT).drawn_in(at.child("rest").child("middle")), orders: [.Show([.Boards, .NeedsYou, .Connections, .Settings, .Before, .Health])] }
 }
 
 /// Beside Home in the sidebar stands what waits on the user now, the same number as on the Dock and in the menu bar.
@@ -222,7 +222,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // A completed PR review or merge drops from NeedsYou everywhere immediately, whichever screen sent it.
         w.reviewed(n, how)
         // The screen says it where the user pressed.
-        if w.screen_went(n, how) || w.voice_went(n, how) || w.memory_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) || w.workshop_went(n, how) { return .None }
+        if w.screen_went(n, how) || w.voice_went(n, how) || w.memory_went(n, how) || w.papercuts_went(n, how) || w.mission_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.prefs_went(n, how) || w.pulls_went(n, how) || w.board_prefs_went(n, how) || w.workshop_went(n, how) { return .None }
     }
     if what is .Ended { n, how } {
         if w.gate.press == .Some(n) { w.gate.press = .None }
@@ -451,6 +451,7 @@ fn Window.read(mut w: Window) {
     }
     if w.has_work_page() { for one in w.work.screen.page_reads() { if (w.is_open && w.is_seen || !(one is .Chat { .. })) && !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.memory_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.papercuts_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     // Its rows come with what waits, which is there already.
     if w.side.on is .Bridge { for one in w.bridge.reads() { if one != .Bridge && !reads.contains(one) { reads.push(one.clone()) } } }
     for one in w.command.bar.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
@@ -630,6 +631,7 @@ fn Window.land_on(mut w: Window, on: sidebar.On) {
         .Memory(_) => ()
         .Pulls => w.land_pulls()
         .Workshop => w.land_workshop()
+        .PaperCuts => ()
         .Board(id) => w.land_board(id)
         .Bridge | .Nothing => ()
     }
@@ -729,6 +731,7 @@ fn Window.place(w: Window) -> str {
         .Memory(board) => "memory ${board.text()}"
         .Bridge => "bridge"
         .Pulls => "pulls"
+        .PaperCuts => "papercuts"
         _ => if w.on is .Some(board) { "board ${board.text()} ${w.on_queue()} ${w.has_yard()} ${w.shows_board_task()} ${w.beside() == .Some(.Inbox)} ${w.beside() == .Some(.Canvas)}" } else { "" }
     }
 }
@@ -746,7 +749,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if !w.diagnosing.is_open() && !w.tryit.full && w.landing() is .Some(b) { draw_banner(b, t, mut v) }
             // The panel beside a board has its own, as it stays while the board turns.
             let (fade, plain) = (w.fade.style(w.place(), v.now_ns), ui.Style {})
-            let is_board = !w.diagnosing.is_open() && !w.tryit.full && !(w.side.on is .Home | .Memory(_) | .Bridge | .Pulls | .Workshop) && !w.on_queue()
+            let is_board = !w.diagnosing.is_open() && !w.tryit.full && !(w.side.on is .Home | .Memory(_) | .Bridge | .Pulls | .Workshop | .PaperCuts) && !w.on_queue()
             // Only a width slides. If the places did too, a drawing meanwhile would have a panel trail behind the board's edge.
             v.row("middle", ui.Box { w: .Fill, h: .Fill, snap: true, style: v.style(if is_board { plain } else { fade }) }) { mut v =>
                 if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
@@ -760,6 +763,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
                 if w.side.on is .Memory(_) { return draw_memory_page(w, t, mut v) }
                 if w.side.on is .Bridge { return draw_bridge(w, t, mut v) }
                 if w.side.on is .Workshop { return draw_stage(w, t, mut v) }
+                if w.side.on is .PaperCuts { return draw_papercuts(w, t, mut v) }
                 if w.side.on is .Pulls { return draw_reviews(w, t, mut v) }
                 if w.shows_board_task() {
                     draw_work_task(w, t, mut v)
@@ -786,6 +790,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.page is .Some(_) { v.scope("lists", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_over(mut v, "all", w.cards.screen, t) } }
     draw_inbox_over(w, t, mut v)
     if w.side.on is .Memory(_) { draw_memory_over(w, t, mut v) }
+    if w.side.on is .PaperCuts { draw_papercuts_over(w, t, mut v) }
     if w.side.on is .Home && w.shows_home_graph() { draw_home_graph_over(w, t, mut v) }
     if w.side.on is .Workshop || w.tryit.has_sheet(w.workshop) { v.scope("workshop_over", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_over(mut v, "sheet", w.workshop.screen, t) } }
     draw_page_over(w, t, mut v)

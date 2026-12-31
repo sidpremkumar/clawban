@@ -1,0 +1,547 @@
+/// Agent-reported paper cuts: persisted under `store.PAPERCUTS` in `clawban.bdb`, independent of any single board.
+/// Handles deduplication, distinct-thread counting, regression reopening, secret redaction before truncation,
+/// role-based resolution rules, and user-only promotion into `local_only` fix cards.
+namespace engine
+
+const MAX_PAPERCUT_TITLE: u64 = 120
+const MAX_PAPERCUT_DETAIL: u64 = 4_000
+const MAX_PAPERCUT_FIX: u64 = 2_000
+const MAX_PAPERCUT_EVIDENCE: u64 = 2_000
+const MAX_PAPERCUT_WORKAROUND: u64 = 1_000
+const MAX_PAPERCUT_NOTE: u64 = 1_000
+const MAX_PAPERCUT_SIGHTINGS: u64 = 20
+const MAX_PAPERCUT_CLOSED: u64 = 200
+const MAX_PAPERCUT_NEW_PER_DAY_PER_REPORTER: u64 = 20
+const DAY_MS: i64 = 86_400_000
+/// Distinct new reporter threads required to automatically reopen a dismissed paper cut.
+const DISMISSED_REOPEN_THREADS: u32 = 3
+
+/// Loads saved paper cuts from `clawban.bdb` on engine startup.
+fn Owner.reads_papercuts(mut o: Owner) needs { Keeper } {
+    let bytes: Option<Vec<u8>> = Keeper.doc(o.home, store.PAPERCUTS) catch { data.Refused { .. } => .None }
+    if bytes is .Some(there) {
+        if (try std.json.decode<data.PaperCutBook>(std.text.from_utf8_lossy(there))) is .Ok(book) {
+            o.papercuts = book
+        }
+    }
+}
+
+/// Persists `o.papercuts` atomically into `clawban.bdb`.
+priv fn Owner.saves_papercuts(o: Owner) needs { Keeper } fails { data.Refused } {
+    if o.hushed() is .Some(why) { fail why }
+    Keeper.keep(o.home, [store.put_text(store.PAPERCUTS, std.json.encode<data.PaperCutBook>(o.papercuts))])?
+}
+
+/// Redacts secrets & PII first, then trims and truncates to `max_chars` so secrets are never partially truncated.
+priv fn Owner.clean_papercut_text(o: Owner, raw: str, max_chars: u64, one_line: bool = false) -> str {
+    let scrubbed: str = redact.strip_secrets_and_pii(raw, o.redactor)
+    let shaped: str = if one_line { base.one_line(scrubbed) } else { scrubbed.trim().clone() }
+    base.first_chars(shaped, max_chars)
+}
+
+priv fn caller_role_label(by: data.Caller) -> str {
+    match by {
+        .User => "user"
+        .Agent => "interactive"
+        .Captain { .. } => "captain"
+        .MissionMate { .. } => "mission_mate"
+        .Minion { .. } => "minion"
+        .CardAgent { .. } => "card"
+        .Harbour => "harbour"
+        .Clawban => "clawban"
+    }
+}
+
+/// Builds a live `PaperCutRow` by checking whether source board/mission/card and linked fix card still exist.
+priv fn row_of_papercut(boards: data.Workspace, cut: data.PaperCut) -> data.PaperCutRow {
+    let board_exists: bool = if cut.source.board is .Some(bid) { boards.boards.any({ b => b.value.id == bid }) } else { false }
+    let mission_exists: bool = if cut.source.board is .Some(bid) && cut.source.mission is .Some(mid) {
+        boards.mission(bid, mid).is_some()
+    } else { false }
+    let card_exists: bool = if cut.source.card is .Some(cid) {
+        boards.cards.any({ c => c.value.id == cid && !c.value.pending_archive })
+    } else { false }
+    let fix: Option<data.FixCardInfo> = if cut.card_id is .Some(cid) { data.fix_card_info(boards, cid) } else { .None }
+    let status: data.PaperCutStatus = data.papercut_status(cut, fix)
+    let (fix_title, fix_board, fix_board_name, fix_col, fix_merged): (str, Option<base.Id<base.of.Board>>, str, str, bool) = if fix is .Some(info) {
+        (info.title, .Some(info.board), info.board_name, info.column, info.merged)
+    } else { ("", cut.card_board, "", "", false) }
+    data.PaperCutRow {
+        cut: cut.clone(), status, board_exists, mission_exists, card_exists
+        fix_card_title: fix_title, fix_card_board: fix_board, fix_card_board_name: fix_board_name
+        fix_card_column: fix_col, fix_card_merged: fix_merged
+    }
+}
+
+/// Counts untriaged `Open` paper cuts for the quiet sidebar badge.
+pub fn Owner.open_paper_cuts_count(o: Owner) -> u32 {
+    let count: u32 = 0
+    for item in o.papercuts.items {
+        let fix: Option<data.FixCardInfo> = if item.value.card_id is .Some(cid) { data.fix_card_info(o.boards.value, cid) } else { .None }
+        if data.papercut_status(item.value, fix) == .Open { count += 1 }
+    }
+    count
+}
+
+priv fn status_bucket(s: data.PaperCutStatus) -> u8 {
+    match s {
+        .Open => 0
+        .Planned => 1
+        .Fixed => 2
+        .Resolved => 3
+        .Dismissed => 4
+    }
+}
+
+/// Builds the sorted `PaperCutsPage` served to the Mac UI and `clawban_list_papercuts`.
+pub fn Owner.papercuts_page(o: Owner) -> data.PaperCutsPage {
+    let rows: Vec<data.PaperCutRow> = []
+    let (open_count, clawban_open, project_open): (u32, u32, u32) = (0, 0, 0)
+    for item in o.papercuts.items {
+        let row: data.PaperCutRow = row_of_papercut(o.boards.value, item.value)
+        if row.status == .Open {
+            open_count += 1
+            if row.cut.scope == .Clawban { clawban_open += 1 } else { project_open += 1 }
+        }
+        rows.push(row)
+    }
+    rows.sort_by({ a, b =>
+        let ba: u8 = status_bucket(a.status)
+        let bb: u8 = status_bucket(b.status)
+        if ba != bb { return ba.cmp(bb) }
+        if a.status == .Open {
+            if a.cut.reopened != b.cut.reopened { return if a.cut.reopened { .Less } else { .Greater } }
+            let ra: u8 = a.cut.severity.rank()
+            let rb: u8 = b.cut.severity.rank()
+            if ra != rb { return rb.cmp(ra) }
+            if a.cut.threads != b.cut.threads { return b.cut.threads.cmp(a.cut.threads) }
+        }
+        b.cut.last_at.ms.cmp(a.cut.last_at.ms)
+    })
+    let last_board: Option<base.Id<base.of.Board>> = if o.papercuts.last_clawban_board is .Some(bid) && o.boards.value.boards.any({ b => b.value.id == bid && b.value.completed_at.is_none() }) {
+        .Some(bid)
+    } else { .None }
+    data.PaperCutsPage { rows, open_count, clawban_open, project_open, last_clawban_board: last_board }
+}
+
+/// Fills in missing source names and project/repo path from the live workspace and caller identity.
+priv fn Owner.enrich_source(o: Owner, raw: data.PaperCutSource, by: data.Caller) -> data.PaperCutSource {
+    let src: data.PaperCutSource = raw.clone()
+    src.role = caller_role_label(by)
+    match by {
+        .Captain { board } | .Minion { board } => {
+            if src.board.is_none() { src.board = .Some(board) }
+        }
+        .MissionMate { board, mission } => {
+            if src.board.is_none() { src.board = .Some(board) }
+            if src.mission.is_none() { src.mission = .Some(mission) }
+        }
+        .CardAgent { board, card } => {
+            // Card agents are pinned to their own board and card so they cannot spoof another card's context.
+            src.board = .Some(board)
+            src.card = .Some(card)
+        }
+        _ => ()
+    }
+    if src.card is .Some(cid) {
+        if o.boards.value.cards.find({ c => c.value.id == cid }) is .Some(c) {
+            if src.board.is_none() { src.board = .Some(c.value.board_id) }
+            if src.card_title.is_empty() { src.card_title = o.clean_papercut_text(c.value.title, MAX_PAPERCUT_TITLE, true) }
+            if src.mission.is_none() && c.value.mission_id is .Some(mid) { src.mission = .Some(mid) }
+            if src.thread.is_none() && c.value.agent is .Some(agent) { src.thread = .Some(agent.value.thread_id.clone()) }
+        }
+    }
+    if src.board is .Some(bid) {
+        if o.boards.value.boards.find({ b => b.value.id == bid }) is .Some(b) {
+            if src.board_name.is_empty() { src.board_name = o.clean_papercut_text(b.value.name, MAX_PAPERCUT_TITLE, true) }
+            if src.project.is_empty() {
+                let root: str = if b.value.t3 is .Some(t3) && !t3.value.workspace_root.trim().is_empty() {
+                    t3.value.workspace_root.clone()
+                } else if b.value.rex is .Some(rex) && !rex.value.repo_path.trim().is_empty() {
+                    rex.value.repo_path.clone()
+                } else { b.value.name.clone() }
+                src.project = o.clean_papercut_text(root, 200, true)
+            }
+            if src.mission is .Some(mid) && src.mission_title.is_empty() {
+                if o.boards.value.mission(bid, mid) is .Some(m) {
+                    src.mission_title = o.clean_papercut_text(m.title, MAX_PAPERCUT_TITLE, true)
+                }
+            }
+        }
+    }
+    if !src.project.is_empty() { src.project = o.clean_papercut_text(src.project, 200, true) }
+    if !src.board_name.is_empty() { src.board_name = o.clean_papercut_text(src.board_name, MAX_PAPERCUT_TITLE, true) }
+    if !src.mission_title.is_empty() { src.mission_title = o.clean_papercut_text(src.mission_title, MAX_PAPERCUT_TITLE, true) }
+    if !src.card_title.is_empty() { src.card_title = o.clean_papercut_text(src.card_title, MAX_PAPERCUT_TITLE, true) }
+    src
+}
+
+/// Processes all `.PaperCut(...)` asks in a batch, persisting to `clawban.bdb` and populating `chosen`.
+fn Owner.handle_papercuts(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment, mut chosen: Map<u64, Result<data.Answer, data.Refused>>) needs { Rules, Saves } {
+    for i in 0..asks.len() {
+        let .PaperCut(what) = asks[i].command else { continue }
+        let came: Result<data.Answer, data.Refused> = try o.apply_papercut(asks[i], what, at)
+        chosen.insert(i, move came)
+    }
+}
+
+priv fn Owner.apply_papercut(mut o: Owner, ask: data.Ask, what: data.PaperCutCommand, at: base.Moment) -> data.Answer needs { Rules, Saves } fails { data.Refused } {
+    if only_proposed(ask) is .Some(why) { fail why }
+    match what {
+        .Report { scope, category, severity, title, detail, suggested_fix, evidence, workaround, source, same_as } =>
+            o.report_papercut(ask.by, PaperCutReport {
+                scope, category, severity
+                title: title.clone(), detail: detail.clone(), suggested_fix: suggested_fix.clone()
+                evidence: evidence.clone(), workaround: workaround.clone()
+                source: source.clone(), same_as: same_as.clone()
+            }, at)?
+        .Resolve { id, status, note, card, card_board } =>
+            o.resolve_papercut(ask.by, id, status, note, card, card_board, at)?
+        .Reopen { id } => o.reopen_papercut(ask.by, id)?
+        .Promote { id, board } => o.promote_papercut(ask, id, board, at)?
+        .ChangeScope { id, scope } => o.change_papercut_scope(ask.by, id, scope)?
+    }
+}
+
+priv struct PaperCutReport {
+    scope: data.PaperCutScope
+    category: data.PaperCutCategory
+    severity: data.PaperCutSeverity
+    title: str
+    detail: str
+    suggested_fix: str
+    evidence: str
+    workaround: str
+    source: data.PaperCutSource
+    same_as: Option<str>
+}
+
+priv fn Owner.report_papercut(mut o: Owner, by: data.Caller, report: PaperCutReport, at: base.Moment) -> data.Answer needs { Keeper } fails { data.Refused } {
+    let title: str = o.clean_papercut_text(report.title, MAX_PAPERCUT_TITLE, true)
+    let detail: str = o.clean_papercut_text(report.detail, MAX_PAPERCUT_DETAIL, false)
+    let suggested_fix: str = o.clean_papercut_text(report.suggested_fix, MAX_PAPERCUT_FIX, false)
+    let evidence: str = o.clean_papercut_text(report.evidence, MAX_PAPERCUT_EVIDENCE, false)
+    let workaround: str = o.clean_papercut_text(report.workaround, MAX_PAPERCUT_WORKAROUND, false)
+    if title.is_empty() { fail data.Refused { why: "A paper cut needs a short `title`." } }
+    if detail.is_empty() { fail data.Refused { why: "A paper cut needs `detail` describing what happened." } }
+    let source: data.PaperCutSource = o.enrich_source(report.source, by)
+    let scope: data.PaperCutScope = report.scope
+    let category: data.PaperCutCategory = report.category
+    let severity: data.PaperCutSeverity = report.severity
+    let same_as: Option<str> = report.same_as
+    let rep_key: str = data.papercut_reporter_key(source)
+    let sighting: data.PaperCutSighting = data.PaperCutSighting { at, source: source.clone(), evidence: evidence.clone(), workaround: workaround.clone() }
+
+    let prev: data.PaperCutBook = o.papercuts.clone()
+    let match_idx: Option<u64> = if same_as is .Some(target) {
+        let want: str = target.trim()
+        let .Some(found) = o.papercuts.items.find_index({ item => std.text.eq_ignore_ascii_case(item.value.id, want) }) else {
+            fail data.Refused { why: "No paper cut with id \"$want\"." }
+        }
+        .Some(found)
+    } else {
+        o.papercuts.items.find_index({ item => data.papercut_matches(item.value, scope, source.project, source.board, category, title) })
+    }
+
+    let (cut_id, kind_note): (str, str) = if match_idx is .Some(idx) {
+        let cut: data.PaperCut = o.papercuts.items[idx].value.clone()
+        let fix: Option<data.FixCardInfo> = if cut.card_id is .Some(cid) { data.fix_card_info(o.boards.value, cid) } else { .None }
+        let cur_status: data.PaperCutStatus = data.papercut_status(cut, fix)
+        cut.hits += 1
+        if !cut.seen_keys.contains(rep_key) {
+            cut.seen_keys.push(rep_key.clone())
+            cut.threads += 1
+        }
+        cut.sightings.push(sighting)
+        while cut.sightings.len() > MAX_PAPERCUT_SIGHTINGS { let _ = cut.sightings.try_remove(0) }
+        cut.last_at = at
+        if severity.rank() > cut.severity.rank() { cut.severity = severity }
+        if cut.suggested_fix.is_empty() && !suggested_fix.is_empty() { cut.suggested_fix = suggested_fix }
+        if cut.evidence.is_empty() && !evidence.is_empty() { cut.evidence = evidence }
+        if cut.workaround.is_empty() && !workaround.is_empty() { cut.workaround = workaround }
+
+        let note: str = "duplicate"
+        if cur_status is .Fixed | .Resolved {
+            if cut.card_id is .Some(old_card) && !cut.past_card_ids.contains(old_card) { cut.past_card_ids.push(old_card) }
+            cut.card_id = .None
+            cut.card_board = .None
+            cut.closed = .None
+            cut.reopened = true
+            cut.reopen_reason = "Came back"
+            note = "reopened"
+        } else if cur_status == .Dismissed && cut.threads >= cut.dismissed_threads + DISMISSED_REOPEN_THREADS {
+            cut.closed = .None
+            cut.reopened = true
+            cut.reopen_reason = "Still happening"
+            note = "reopened"
+        }
+        o.papercuts.items[idx].value = cut.clone()
+        (cut.id, note)
+    } else {
+        // Flood guard: cap new paper cuts from one reporter within 24 hours.
+        let recent_new: u64 = 0
+        for item in o.papercuts.items {
+            if at.ms - item.value.first_at.ms < DAY_MS && item.value.seen_keys.get_cloned(0) == .Some(rep_key.clone()) {
+                recent_new += 1
+            }
+        }
+        if by != .User && recent_new >= MAX_PAPERCUT_NEW_PER_DAY_PER_REPORTER {
+            fail data.Refused { why: "Paper cut rate limit reached for this session (${MAX_PAPERCUT_NEW_PER_DAY_PER_REPORTER} new reports per 24h). Pass `same_as` to attach to an existing paper cut." }
+        }
+        let seq: u64 = o.papercuts.next_seq
+        o.papercuts.next_seq = seq + 1
+        let id: str = "pc-$seq"
+        let fresh: data.PaperCut = data.PaperCut {
+            id: id.clone(), scope, category, severity, title, detail, suggested_fix, evidence, workaround
+            source, sightings: [sighting], hits: 1, threads: 1, seen_keys: [rep_key], first_at: at, last_at: at
+        }
+        o.papercuts.items.push(json.keep(fresh))
+        o.prune_closed_papercuts()
+        (id, "created")
+    }
+
+    if (try o.saves_papercuts()) is .Err(why) {
+        o.papercuts = prev
+        fail why
+    }
+    o.revision += 1
+    o.waits_at = .None
+    o.tell([.PaperCuts, .Boards])
+    data.Answer { made: [], notes: [cut_id, kind_note] }
+}
+
+priv fn Owner.prune_closed_papercuts(mut o: Owner) {
+    let closed_indices: Vec<u64> = []
+    for i in 0..o.papercuts.items.len() {
+        let fix: Option<data.FixCardInfo> = if o.papercuts.items[i].value.card_id is .Some(cid) { data.fix_card_info(o.boards.value, cid) } else { .None }
+        let status: data.PaperCutStatus = data.papercut_status(o.papercuts.items[i].value, fix)
+        if !status.is_active() { closed_indices.push(i) }
+    }
+    if closed_indices.len() <= MAX_PAPERCUT_CLOSED { return }
+    let drop_count: u64 = closed_indices.len() - MAX_PAPERCUT_CLOSED
+    // Drop oldest closed by `last_at`.
+    closed_indices.sort_by({ a, b => o.papercuts.items[a].value.last_at.ms.cmp(o.papercuts.items[b].value.last_at.ms) })
+    let to_drop: Set<u64> = Set.new()
+    for k in 0..drop_count { let _ = to_drop.insert(closed_indices[k]) }
+    let kept: Vec<json.Kept<data.PaperCut>> = []
+    for i in 0..o.papercuts.items.len() { if !to_drop.contains(i) { kept.push(o.papercuts.items[i].clone()) } }
+    o.papercuts.items = kept
+}
+
+priv fn card_owns_papercut(cut: data.PaperCut, card: base.Id<base.of.Card>) -> bool {
+    cut.source.card == .Some(card) || cut.card_id == .Some(card) || cut.sightings.any({ s => s.source.card == .Some(card) })
+}
+
+priv fn Owner.resolve_papercut(
+    mut o: Owner
+    by: data.Caller
+    raw_id: str
+    status: data.PaperCutResolveKind
+    raw_note: str
+    card: Option<base.Id<base.of.Card>>
+    _card_board: Option<base.Id<base.of.Board>>
+    at: base.Moment
+) -> data.Answer needs { Keeper } fails { data.Refused } {
+    let want: str = raw_id.trim()
+    let .Some(idx) = o.papercuts.items.find_index({ item => std.text.eq_ignore_ascii_case(item.value.id, want) }) else {
+        fail data.Refused { why: "No paper cut with id \"$want\"." }
+    }
+    let note: str = o.clean_papercut_text(raw_note, MAX_PAPERCUT_NOTE, false)
+    let cut: data.PaperCut = o.papercuts.items[idx].value.clone()
+
+    match status {
+        .Dismissed => {
+            if !(by is .User | .Agent) {
+                fail data.Refused { why: "Only the user or an interactive caller may dismiss a paper cut. Agents may mark a paper cut `resolved` (with a note) or `planned` (with a fix card)." }
+            }
+            cut.closed = .Some(data.PaperCutClosed { kind: .Dismissed, at, by: caller_role_label(by), note })
+            cut.dismissed_threads = cut.threads
+            cut.reopened = false
+            cut.reopen_reason = ""
+        }
+        .Resolved => {
+            if by != .User && note.is_empty() {
+                fail data.Refused { why: "Pass `note` explaining how this paper cut was resolved (e.g. PR URL, commit SHA, or fix summary)." }
+            }
+            if by is .CardAgent { card: caller_card, .. } && !card_owns_papercut(cut, caller_card) {
+                fail data.Refused { why: "A card agent may only resolve paper cuts it reported or is fixing." }
+            }
+            cut.closed = .Some(data.PaperCutClosed { kind: .Resolved, at, by: caller_role_label(by), note })
+            cut.reopened = false
+            cut.reopen_reason = ""
+        }
+        .Planned => {
+            let .Some(cid) = card else {
+                fail data.Refused { why: "Marking a paper cut `planned` requires `card` (the card that will fix it)." }
+            }
+            if by is .CardAgent { card: caller_card, .. } && cid != caller_card {
+                fail data.Refused { why: "A card agent may only link its own card as the fix card for a paper cut." }
+            }
+            let .Some(found_card) = o.boards.value.cards.find({ c => c.value.id == cid && !c.value.pending_archive }) else {
+                fail data.Refused { why: "Fix card \"${cid.text()}\" was not found." }
+            }
+            if cut.card_id is .Some(old_cid) && old_cid != cid && !cut.past_card_ids.contains(old_cid) {
+                cut.past_card_ids.push(old_cid)
+            }
+            cut.card_id = .Some(cid)
+            cut.card_board = .Some(found_card.value.board_id)
+            cut.closed = .None
+            cut.reopened = false
+            cut.reopen_reason = ""
+        }
+    }
+
+    let prev: data.PaperCutBook = o.papercuts.clone()
+    o.papercuts.items[idx].value = cut.clone()
+    o.prune_closed_papercuts()
+    if (try o.saves_papercuts()) is .Err(why) {
+        o.papercuts = prev
+        fail why
+    }
+    o.revision += 1
+    o.waits_at = .None
+    o.tell([.PaperCuts, .Boards])
+    data.Answer { made: [], notes: [cut.id] }
+}
+
+priv fn Owner.reopen_papercut(mut o: Owner, by: data.Caller, raw_id: str) -> data.Answer needs { Keeper } fails { data.Refused } {
+    if by != .User { fail data.Refused { why: "Only the user may reopen a paper cut." } }
+    let want: str = raw_id.trim()
+    let .Some(idx) = o.papercuts.items.find_index({ item => std.text.eq_ignore_ascii_case(item.value.id, want) }) else {
+        fail data.Refused { why: "No paper cut with id \"$want\"." }
+    }
+    let prev: data.PaperCutBook = o.papercuts.clone()
+    let cut: data.PaperCut = o.papercuts.items[idx].value.clone()
+    if cut.card_id is .Some(cid) {
+        if data.fix_card_info(o.boards.value, cid) is .Some(info) && info.landed {
+            if !cut.past_card_ids.contains(cid) { cut.past_card_ids.push(cid) }
+            cut.card_id = .None
+            cut.card_board = .None
+        }
+    }
+    cut.closed = .None
+    cut.reopened = false
+    cut.reopen_reason = ""
+    o.papercuts.items[idx].value = cut.clone()
+    if (try o.saves_papercuts()) is .Err(why) {
+        o.papercuts = prev
+        fail why
+    }
+    o.revision += 1
+    o.waits_at = .None
+    o.tell([.PaperCuts, .Boards])
+    data.Answer { made: [], notes: [cut.id] }
+}
+
+priv fn Owner.change_papercut_scope(mut o: Owner, by: data.Caller, raw_id: str, scope: data.PaperCutScope) -> data.Answer needs { Keeper } fails { data.Refused } {
+    if by != .User { fail data.Refused { why: "Only the user may change a paper cut's scope." } }
+    let want: str = raw_id.trim()
+    let .Some(idx) = o.papercuts.items.find_index({ item => std.text.eq_ignore_ascii_case(item.value.id, want) }) else {
+        fail data.Refused { why: "No paper cut with id \"$want\"." }
+    }
+    let prev: data.PaperCutBook = o.papercuts.clone()
+    o.papercuts.items[idx].value.scope = scope
+    if (try o.saves_papercuts()) is .Err(why) {
+        o.papercuts = prev
+        fail why
+    }
+    o.revision += 1
+    o.waits_at = .None
+    o.tell([.PaperCuts, .Boards])
+    data.Answer { made: [], notes: [o.papercuts.items[idx].value.id.clone()] }
+}
+
+/// User-only: creates a `local_only` fix card on `board` (in Backlog if present, else To Do + `brainstorm` label
+/// so `auto_pull_todo` does not wake a coordinator automatically) and links it to the paper cut.
+priv fn Owner.promote_papercut(mut o: Owner, ask: data.Ask, raw_id: str, board_id: base.Id<base.of.Board>, at: base.Moment) -> data.Answer needs { Rules, Saves } fails { data.Refused } {
+    if ask.by != .User { fail data.Refused { why: "Only the user may create a card from a paper cut." } }
+    let want: str = raw_id.trim()
+    let .Some(idx) = o.papercuts.items.find_index({ item => std.text.eq_ignore_ascii_case(item.value.id, want) }) else {
+        fail data.Refused { why: "No paper cut with id \"$want\"." }
+    }
+    let .Some(board_idx) = o.boards.value.boards.find_index({ b => b.value.id == board_id }) else {
+        fail data.Refused { why: "That board no longer exists." }
+    }
+    let target_board: data.Board = o.boards.value.boards[board_idx].value.clone()
+    if target_board.completed_at.is_some() {
+        fail data.Refused { why: "Cannot create a card on completed board \"${target_board.name}\"." }
+    }
+    let cut: data.PaperCut = o.papercuts.items[idx].value.clone()
+    let backlog_col: Option<base.Id<base.of.Column>> = if target_board.columns.find({ col => col.value.role == .Backlog }) is .Some(col) { .Some(col.value.id) } else { .None }
+    let todo_col: Option<base.Id<base.of.Column>> = if target_board.columns.find({ col => col.value.role == .Todo }) is .Some(col) { .Some(col.value.id) } else { .None }
+    let chosen_col: Option<base.Id<base.of.Column>> = if backlog_col.is_some() { backlog_col } else { todo_col }
+    // Without a Backlog column, tag `brainstorm` so `auto_pull_todo` does not wake a coordinator automatically.
+    let labels: Vec<str> = if backlog_col.is_none() { ["papercut", "brainstorm"] } else { ["papercut"] }
+    let draft: data.CardDraft = data.CardDraft {
+        title: cut.title.clone()
+        column: chosen_col
+        local_only: true
+        edits: [
+            .Notes(data.papercut_card_notes(cut))
+            .Priority(data.papercut_card_priority(cut.severity))
+            .Labels(labels)
+        ]
+    }
+    let card_answer: data.Answer = o.act(data.Ask {
+        change: "${ask.change}/promote-card"
+        by: .User
+        command: .Card(.Add { board: board_id, cards: [draft] })
+        origin: ask.origin
+    }, at)?
+    let created_card: Option<base.Id<base.of.Card>> = .None
+    for place in card_answer.made {
+        if place is .Card(cid) { created_card = .Some(cid); break }
+    }
+    let .Some(card_id) = created_card else {
+        fail data.Refused { why: "The fix card was not created." }
+    }
+
+    let prev: data.PaperCutBook = o.papercuts.clone()
+    // Re-find in case indices shifted.
+    if o.papercuts.items.find_index({ item => std.text.eq_ignore_ascii_case(item.value.id, want) }) is .Some(now_idx) {
+        let updated: data.PaperCut = o.papercuts.items[now_idx].value.clone()
+        if updated.card_id is .Some(old_cid) && old_cid != card_id && !updated.past_card_ids.contains(old_cid) {
+            updated.past_card_ids.push(old_cid)
+        }
+        updated.card_id = .Some(card_id)
+        updated.card_board = .Some(board_id)
+        updated.closed = .None
+        updated.reopened = false
+        updated.reopen_reason = ""
+        o.papercuts.items[now_idx].value = updated
+    }
+    if cut.scope == .Clawban { o.papercuts.last_clawban_board = .Some(board_id) }
+    if (try o.saves_papercuts()) is .Err(why) {
+        o.papercuts = prev
+        fail why
+    }
+    o.revision += 1
+    o.waits_at = .None
+    o.tell([.PaperCuts, .Boards])
+    data.Answer { made: [.Card(card_id)], notes: ["Created card on \"${target_board.name}\"."] }
+}
+
+/// Keeps paper cuts consistent after any board/card change:
+/// - If a landed fix card (or its board) was deleted, stamps `closed = Fixed` so the paper cut does not reopen.
+/// - Returns true if any paper cut's derived row changed so callers emit `Topic.PaperCuts`.
+fn Owner.sync_papercuts_with_boards(mut o: Owner, old: data.Workspace, new: data.Workspace, at: base.Moment) -> bool needs { Keeper } {
+    if o.papercuts.items.is_empty() { return false }
+    let (changed_any, dirty_store): (bool, bool) = (false, false)
+    for i in 0..o.papercuts.items.len() {
+        let cut: data.PaperCut = o.papercuts.items[i].value.clone()
+        let before_row: data.PaperCutRow = row_of_papercut(old, cut)
+        if cut.closed.is_none() && cut.card_id is .Some(cid) {
+            let was_landed: bool = data.fix_card_info(old, cid) is .Some(info) && info.landed
+            let gone_now: bool = data.fix_card_info(new, cid).is_none()
+            if was_landed && gone_now {
+                cut.closed = .Some(data.PaperCutClosed { kind: .Fixed, at, by: "clawban", note: "Fix card landed before deletion." })
+                o.papercuts.items[i].value = cut.clone()
+                dirty_store = true
+            }
+        }
+        let after_row: data.PaperCutRow = row_of_papercut(new, cut)
+        if before_row != after_row { changed_any = true }
+    }
+    if dirty_store { let _ = (try o.saves_papercuts()).is_ok() }
+    changed_any
+}
