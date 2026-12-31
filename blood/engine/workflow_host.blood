@@ -180,21 +180,27 @@ pub fn Owner.requires_autonomous_writer_isolation(o: Owner, board_id: base.Id<ba
     false
 }
 
+/// Whether an unclosed restore/takeover recovery hold (`boards.before` with `is_closed == false`) is active.
+fn Owner.has_open_before_hold(o: Owner) -> bool {
+    o.boards.value.before is .Some(old) && !old.value.is_closed
+}
+
 /// Whether at least one existing board with `workflow == .None` has zero Legacy drain blockers and is ready
-/// for automatic default-Durable promotion (skipped while a restore/takeover recovery hold `boards.before` exists).
+/// for automatic default-Durable promotion (skipped while an unclosed restore/takeover hold `boards.before` exists).
 pub fn Owner.has_promotable_durable_board(o: Owner) -> bool {
-    if o.is_quiet || !o.wf.auto_durable || o.hushed().is_some() || o.boards.value.before.is_some() { return false }
+    if o.is_quiet || !o.wf.auto_durable || o.hushed().is_some() || o.has_open_before_hold() { return false }
     o.boards.value.boards.any({ b => b.value.needs_durable_promotion() && o.legacy_drain_blockers(b.value.id).is_empty() })
 }
 
 /// Automatically promotes any existing board whose `Board.workflow` is `.None` (never explicitly set to `.Legacy`
 /// or `.Shadow`) to `.Durable` once its Legacy drain blockers are empty.
-/// Skipped when `boards.before` is present (backup restore or `workspace.json` takeover recovery hold) so
-/// restored Schema-1 boards stay under recovery hold and `clawban.pre-schema2.backup.bdb` is never overwritten.
+/// Skipped while an unclosed `boards.before` recovery hold is active (restored Schema-1 boards also get an
+/// explicit `.Legacy` override in `hold_back`, while already-migrated folders with `before.is_closed == true`
+/// and `workflow == .None` auto-promote cleanly).
 /// Takes a verified `clawban.pre-schema2.backup.bdb` and atomically upgrades `About.schema` 1 -> 2 when needed.
 /// Returns `true` iff at least one board was promoted and persisted.
 pub fn Owner.promote_default_durable(mut o: Owner, at: base.Moment) -> bool needs { Rules, Saves } {
-    if o.is_quiet || !o.wf.auto_durable || o.hushed().is_some() || o.boards.value.before.is_some() { return false }
+    if o.is_quiet || !o.wf.auto_durable || o.hushed().is_some() || o.has_open_before_hold() { return false }
     let ready_indices: Vec<u64> = []
     let promoted_ids: Vec<base.Id<base.of.Board>> = []
     for bi in 0..o.boards.value.boards.len() {

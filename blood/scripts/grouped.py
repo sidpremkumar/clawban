@@ -36,7 +36,7 @@ ANY = 5
 # about as long as running all of its tests. A package with more tests is in PARTS parts, by its test files, each in a group of its own, so that its
 # programs are made side by side. grouped_tests.py fails when a package has more than COHORT tests in one part.
 COHORT = 512
-PARTS = {"mac": 2}
+PARTS = {"mac": 2, "engine": 2}
 # More than these aren't late because the Mac is busy: something hangs.
 MOST_LATE = 10
 # --slowest of main's fill: more than there are tests, so that Blood names how long each took.
