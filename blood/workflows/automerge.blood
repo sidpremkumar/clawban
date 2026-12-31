@@ -135,24 +135,13 @@ priv fn is_catchall_glob(glob_norm: str) -> bool {
     true
 }
 
-/// Verifies that a GitHub `pr_url` matches the pinned `<repo>/pull/<pr_number>` with an anchored boundary
-/// (end-of-string, `/`, `?`, or `#`) so `.../pull/42` never matches `pr_number == 4`.
+/// Verifies that a GitHub `pr_url` matches the pinned `<repo>/pull/<pr_number>` via `data.pull_parts`
+/// so `.../pull/42` never matches `pr_number == 4` and mismatched repos/hosts fail closed.
 priv fn pr_url_matches_pin(pr_url: str, clean_pr_repo: str, pr_number: u64) -> bool {
     let lo_url = std.text.lower(pr_url.trim())
     if !lo_url.contains("github.com/") { return true }
-    let after_scheme = if lo_url.starts_with("https://") {
-        lo_url[8..].clone()
-    } else if lo_url.starts_with("http://") {
-        lo_url[7..].clone()
-    } else {
-        lo_url.clone()
-    }
-    let after_www = if after_scheme.starts_with("www.") { after_scheme[4..].clone() } else { after_scheme.clone() }
-    let needle = "github.com/${std.text.lower(clean_pr_repo)}/pull/$pr_number"
-    if !after_www.starts_with(needle) { return false }
-    if after_www.len() == needle.len() { return true }
-    let next_b = std.bytes.of_str(after_www)[needle.len()]
-    next_b == '/' || next_b == '?' || next_b == '#'
+    let .Some((url_repo, url_num)) = data.pull_parts(lo_url) else { return false }
+    url_num == pr_number && std.text.eq_ignore_ascii_case(url_repo, clean_pr_repo)
 }
 
 /// Built-in D2 forbidden sensitive-path detector (auth, migrations, workflows, secrets, CI, hooks).

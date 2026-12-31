@@ -40,8 +40,8 @@ test "lifecycle hooks schema validation rejects invalid budgets, recipes, target
     assert (try validate_lifecycle_hooks(with_cmd, .Untrusted, .RepoFile)).is_err()
     assert (try validate_lifecycle_hooks(with_cmd, .Untrusted, .BoardOverride)).is_err()
 
-    // Shell metacharacters and blocked wrappers refused even when trusted
-    for bad_cmd in ["npm test; rm -rf /", "npm test && echo hi", "npm test | cat", "echo $(whoami)", "echo `id`", "sh -c whoami", "/bin/bash -c ls", "sudo npm test", "curl https://evil.test", "npm test\nwhoami"] {
+    // Shell metacharacters and blocked wrappers (including quoted binaries) refused even when trusted
+    for bad_cmd in ["npm test; rm -rf /", "npm test && echo hi", "npm test | cat", "echo $(whoami)", "echo `id`", "sh -c whoami", "\"sh\" -c whoami", "'/bin/bash' -c ls", "/bin/bash -c ls", "sudo npm test", "\"sudo\" npm test", "'/usr/bin/curl' https://evil.test", "curl https://evil.test", "\"\" npm test", "npm test\nwhoami"] {
         assert (try validate_ui_verify_command(bad_cmd, .Trusted)).is_err()
     }
 
