@@ -100,6 +100,23 @@ priv fn criterion_state(one: data.Acceptance) -> TestState {
     }
 }
 
+/// Cache key identifying the selected item and the revision of Home's underlying card/PR/mission data.
+@derive(Eq) struct WhatToTestKey {
+    item_key: str = ""
+    card_id: Option<base.Id<base.of.Card>> = .None
+    pr_number: Option<u64> = .None
+    rev: u64 = 0
+}
+
+/// Memoized "What to test" checklist for the selected Home item so `draw_desk` avoids re-parsing
+/// markdown (`parse_proof_section`) and scanning `s.missions` on every frame.
+struct WhatToTestCache {
+    key: WhatToTestKey = WhatToTestKey {}
+    item_what: Option<data.Waits> = .None
+    valid: bool = false
+    checks: Vec<TestItem> = []
+}
+
 priv fn Home.stage_for_card(s: Home, card_id: base.Id<base.of.Card>) -> Option<(data.MissionRow, data.StageRow)> {
     for (_, rows) in s.missions {
         for row in rows {
@@ -111,8 +128,61 @@ priv fn Home.stage_for_card(s: Home, card_id: base.Id<base.of.Card>) -> Option<(
     .None
 }
 
-/// Builds the "What to test" checklist for an action item from mission criteria, card proof/checkpoints, and PR proof.
+/// Refreshes the memoized "What to test" checklist for the currently selected item only when
+/// selection or underlying NeedsYou/Boards/Inbox/Card/Pull/Missions data changed.
+fn Home.sync_what_to_test(mut s: Home) {
+    if s.picked == "" {
+        s.what_to_test_cache = WhatToTestCache {}
+        return
+    }
+    if s.what_to_test_cache.valid
+        && s.what_to_test_cache.key.rev == s.what_to_test_rev
+        && s.what_to_test_cache.key.item_key == s.picked
+    {
+        return
+    }
+    let .Some(item) = s.selected_item() else {
+        s.what_to_test_cache = WhatToTestCache {}
+        return
+    }
+    let card_id = s.card_id_of(item)
+    let pr_number: Option<u64> = if s.pull_page_for(item) is .Some(pp) {
+        .Some(pp.pull.number)
+    } else if s.pull_for(item) is .Some(p) {
+        .Some(p.number)
+    } else {
+        .None
+    }
+    let key = WhatToTestKey { item_key: key_of(item), card_id, pr_number, rev: s.what_to_test_rev }
+    let checks = s.compute_what_to_test(item)
+    s.what_to_test_builds += 1
+    s.what_to_test_cache = WhatToTestCache { key, item_what: .Some(item.what.clone()), valid: true, checks }
+}
+
+/// O(1) memoized "What to test" lookup for `draw_desk`'s selected item; falls back to computing if uncached.
+fn Home.selected_what_to_test(s: Home, item: data.ActionItem) -> Vec<TestItem> {
+    if s.what_to_test_cache.valid
+        && s.what_to_test_cache.key.rev == s.what_to_test_rev
+        && s.what_to_test_cache.key.item_key == key_of(item)
+    {
+        return s.what_to_test_cache.checks.clone()
+    }
+    s.compute_what_to_test(item)
+}
+
+/// Builds (or returns the memoized) "What to test" checklist for an action item from mission criteria, card proof/checkpoints, and PR proof.
 pub fn Home.what_to_test(s: Home, item: data.ActionItem) -> Vec<TestItem> {
+    if s.what_to_test_cache.valid
+        && s.what_to_test_cache.key.rev == s.what_to_test_rev
+        && s.what_to_test_cache.key.item_key == key_of(item)
+        && s.what_to_test_cache.item_what == .Some(item.what.clone())
+    {
+        return s.what_to_test_cache.checks.clone()
+    }
+    s.compute_what_to_test(item)
+}
+
+priv fn Home.compute_what_to_test(s: Home, item: data.ActionItem) -> Vec<TestItem> {
     let out: Vec<TestItem> = []
     let card_id = s.card_id_of(item)
     // 1. Mission acceptance criteria and stage proof (only for cards and wave-scoped Continue items).

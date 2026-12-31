@@ -1,0 +1,91 @@
+/// The Shipping Yard on the phone: the Mac's list of what is next on a board, its chats, its missions and its agents. The Mac has it left
+/// of the chat. Here it is a sheet over the captain's chat, and a finger from the left edge brings it there.
+namespace ios
+
+/// A board without a captain has none.
+fn Phone.has_yard(p: Phone) -> bool { p.board is .Some(page) && page.board.captain.is_some() }
+
+/// How many steps of the board wait for the user.
+fn Phone.yard_steps(p: Phone) -> u64 { if p.on is .Some(on) { screens.yard.steps(on, p.missions, p.bridge.rows, p.now).len() } else { 0 } }
+
+/// Gives it the pages, while it is on the screen.
+fn Phone.show_yard(mut p: Phone) {
+    if !(p.sheet is .Some(.Yard)) { return }
+    let .Some(board) = p.board.clone() else { return }
+    let crew: Vec<data.CrewMessage> = []
+    for held in p.pages.held { if held.page is .Missions(page) && held.read == .Missions(board.board.id) { crew = page.crew.clone() } }
+    p.yard.look(p.now)
+    p.yard.show(board, data.MissionsPage { crew, missions: p.missions.clone() }, p.bridge.rows)
+    p.yard.pick(if p.card is .Some(card) { .Agent(card) } else if p.wall.is_some() { .Crew } else if p.crew.on is .Some(id) { .Mission(id) } else { .Board })
+}
+
+fn Phone.in_yard(mut p: Phone, move what: screens.yard.In, mut cmds: ui.Cmds<In>) {
+    kit.give(move what, mut cmds, { move what => In.Yard { what: move what } }) { move what, mut asked => p.yard.on(move what, mut asked) }
+    for out in std.mem.take(mut p.yard.outs) {
+        match out {
+            .Show(.Board) => p.to_captain()
+            .Show(.Crew) => { p.to_captain(); p.open_wall(true) }
+            .Show(.Mission(id)) => p.go(.Captain, .None, .None, .Some(id))
+            .Show(.Agent(id)) => p.goes_to(.Some(id))
+            .Inbox => if p.on is .Some(on) { p.to_tray(on) }
+            .Reopen(id) => p.todo.push((.Mission(.Reopen { mission: id }), .Mission { of: .Some(id) }))
+            .Close => p.sheet = .None
+            // Only a key and a pointer together ask for it.
+            .MentionMission(_) | .MentionCard(_) => {}
+        }
+    }
+}
+
+/// To the chat of the board's captain, out of a mission's.
+priv fn Phone.to_captain(mut p: Phone) {
+    p.go(.Captain, .None, .None)
+    if p.crew.on.is_some() { p.crew.open(.None); p.moved() }
+}
+
+/// Of the mission on screen the cards that wait for the user, the questions first. The mission itself names only its pull requests.
+fn Phone.waiting_cards(p: Phone) -> Vec<data.CardRow> {
+    let (.Some(id), .Some(board)) = (p.crew.on, p.board.clone()) else { return [] }
+    let (first, then): (Vec<data.CardRow>, Vec<data.CardRow>) = ([], [])
+    for card in board.cards {
+        if card.mission != .Some(id) || !card.can_chat { continue }
+        match card.asks(p.now) { .Some(.Answer) | .Some(.Failed) => first.push(card.clone()), .Some(.Review) => if wants_review(card, p.now) { then.push(card.clone()) }, .Some(.Look) => then.push(card.clone()), .None => {} }
+    }
+    first.append_move(then)
+    first
+}
+
+/// More than these are for the Yard, which has them all.
+priv const WAITING_MOST: u64 = 2
+
+/// Over a mission's box, where the captain's chat has its tray: who waits, each a way to its chat.
+fn draw_waiting(mut v: ui.View<In>, p: Phone) {
+    // On its side a phone has no room beside the mission and its chat.
+    if p.room.typing || !p.talk.has_box() || v.vp().h < LOW { return }
+    let cards = p.waiting_cards()
+    if cards.is_empty() { return }
+    let t = p.bars(v.vp().h)
+    let shown = if cards.len() > WAITING_MOST || v.vp().h < SMALL { 1u64 } else { cards.len() }
+    v.col("waiting", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        v.describe(0, "Waiting on you")
+        for i in 0..shown {
+            let card = cards[i].clone()
+            let word = match card.needs { .Some(.Answer) => "asks", .Some(.Failed) => "failed", .Some(.Review) => "review", _ => "your turn" }
+            waiting_row(mut v, card.id.text(), card.title, word, t, .Open { card: card.id })
+        }
+        if cards.len() > shown { waiting_row(mut v, "more", "${cards.len() - shown} more waiting on you", "", t, .Sheet { which: .Some(.Yard) }) }
+    }
+}
+
+priv fn waiting_row(mut v: ui.View<In>, key: str, words: str, state: str, t: kit.Theme, move msg: In) {
+    let (ink, name) = (t.color(t.asking_tone(.AmberText)), if state == "" { words.clone() } else { "$words, $state" })
+    v.col(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        kit.rule(mut v, "over", t)
+        let wash = v.style(ui.Style { bg: .Some(t.laid(t.asking(), 0.10)) })
+        tap(mut v, "row", name, .Fill, ui.Box { min_h: std.num.max(t.scaled(36.0), t.touch()), gap: 8.0, align: .Center, pad: ui.Insets.xy(SIDE, 0.0), style: wash }, t, move msg) { mut v =>
+            kit.symbol(mut v, "icon", "hand.raised", t.icon(.Micro), ink)
+            kit.one_line(mut v, "words", words, t.strong(mut v, .Meta, .Text))
+            if state != "" { v.text("state", state, t.words(mut v, .Meta, t.asking_tone(.AmberText))) }
+            kit.symbol(mut v, "arrow", "chevron.right", t.icon(.Micro), ink)
+        }
+    }
+}

@@ -110,6 +110,54 @@ test "a page above the view that turns out higher moves nothing of what the user
 
 priv fn Stage.highs(a: Stage) -> Vec<f32> { [n.h for n in a.s.talks[0].near] }
 
+test "room over the first message scrolls with it, stays over the first one when older ones come, and moves nothing that is on screen" {
+    let many = [words("m$i", .Agent, "Message $i") for i in 0..40u64]
+    let (a, w) = staged([talk(many)])
+    a.s.talks[0].has_older = true
+    assert a.s.place().1
+    a.s.set_head(200.0)
+    a.frame(mut w)
+    assert a.s.place().1 && a.s.head_id() is .Some(_)
+    // Who looks at it is not shown something else, and isn't taken further back either.
+    a.s.to_top()
+    a.frame(mut w)
+    a.frame(mut w)
+    let c = a.s.talks[0]
+    assert a.s.place().0 == 0.0 && !c.asked_older && c.top(0) == 200.0 && c.top(1) == c.scroll.top(1)
+    // In the middle of the messages what is there stays where it is, whatever happens above.
+    a.s.talks[0].scroll.to(260.0)
+    a.frame(mut w)
+    let before = a.s.talks[0].top(a.s.talks[0].row_of(a.s.talks[0].first + (a.s.talks[0].find("m5") ?? 0))) - a.s.place().0
+    a.s.set_head(320.0)
+    a.frame(mut w)
+    assert a.s.talks[0].top(a.s.talks[0].row_of(a.s.talks[0].first + (a.s.talks[0].find("m5") ?? 0))) - a.s.place().0 == before
+    a.s.talks[0].older([words("old$i", .Agent, "Older $i") for i in 0..20u64], false)
+    a.frame(mut w)
+    let now = a.s.talks[0]
+    assert now.top(now.row_of(now.first + (now.find("m5") ?? 0))) - a.s.place().0 == before && now.top(0) == 320.0
+}
+
+test "a line that is only a link to what stands under its message isn't shown, words around a link are, and copying has it all" {
+    let (one, other) = ("clawban://card/6A1C0E52-0D7F-4B57-9D2E-5A4F3C2B1A12", "clawban://card/7B1C0E52-0D7F-4B57-9D2E-5A4F3C2B1A12")
+    let told = "Ready.\n\n$one\n\n$other"
+    let (a, w) = staged([talk([words("a", .Agent, told), words("b", .Agent, "See $one"), words("c", .Agent, told)])])
+    let was = a.highs()
+    a.s.talks[0].hang(["a", "b"], [("a", [one.clone()]), ("b", [one.clone()])])
+    for item in ["a", "b"] { a.s.talks[0].size_drawn(item, 90.0) }
+    a.frame(mut w)
+    let now = a.highs()
+    // The room under each is 98 high. "a" is lower by a line, "b" by nothing.
+    assert now[0] < was[0] + 98.0 && now[1] == was[1] + 98.0 && now[2] == was[2]
+    // Then the other one's card stands there too.
+    a.s.talks[0].hang(["a", "b"], [("a", [one.clone(), other.clone()]), ("b", [one.clone()])])
+    a.frame(mut w)
+    assert a.highs()[0] < now[0] && a.room("a") == 90.0
+    assert a.s.talks[0].linking()[0].1 == told
+    a.s.talks[0].hang([])
+    a.frame(mut w)
+    assert a.highs() == was
+}
+
 test "a chat that nobody hangs anything in has no more under a message that links to a card than under any other" {
     let link = "clawban://card/6A1C0E52-0D7F-4B57-9D2E-5A4F3C2B1A12"
     let long = std.text.join(["Paragraph $i goes on for a while, and then for a while more, so that this message is cut into several rows." for i in 0..12], "\n\n")

@@ -1,0 +1,151 @@
+/// Tests for `clawban_report_papercut`, `clawban_list_papercuts`, and `clawban_resolve_papercut`.
+namespace mcp.tools
+
+priv fn sample_papercuts_page() -> data.PaperCutsPage {
+    let c1: data.PaperCut = data.PaperCut {
+        id: "pc-1", scope: .Clawban, category: .Bug, severity: .Misled
+        title: "clawban_update_card drops notes", detail: "Returned ok with truncated notes."
+        suggested_fix: "Check body size limit.", hits: 3, threads: 2, seen_keys: ["t:1", "t:2"]
+        source: data.PaperCutSource { role: "captain", board: .Some(n<base.of.Board>(GARDEN)), board_name: "Garden", project: "/work/garden" }
+        first_at: NOW, last_at: NOW
+    }
+    let c2: data.PaperCut = data.PaperCut {
+        id: "pc-2", scope: .Project, category: .Docs, severity: .Annoyed
+        title: "Stale setup readme", detail: "Mentions removed flag."
+        hits: 1, threads: 1, seen_keys: ["c:11"]
+        source: data.PaperCutSource { role: "card", board: .Some(n<base.of.Board>(GARDEN)), board_name: "Garden", project: "/work/garden", card: .Some(n<base.of.Card>(11)), card_title: "Mend the fence" }
+        first_at: NOW, last_at: NOW
+    }
+    let c3: data.PaperCut = data.PaperCut {
+        id: "pc-3", scope: .Project, category: .Tooling, severity: .Slowed
+        title: "Slow lint step", detail: "Takes 40s."
+        hits: 1, threads: 1, seen_keys: ["c:12"]
+        source: data.PaperCutSource { role: "card", board: .Some(n<base.of.Board>(GARDEN)), board_name: "Garden", project: "/work/garden", card: .Some(n<base.of.Card>(12)), card_title: "Plant beans" }
+        closed: .Some(data.PaperCutClosed { kind: .Resolved, at: NOW, by: "captain", note: "Cached in PR #9" })
+        first_at: NOW, last_at: NOW
+    }
+    data.PaperCutsPage {
+        rows: [
+            data.PaperCutRow { cut: c1, status: .Open, board_exists: true }
+            data.PaperCutRow { cut: c2, status: .Open, board_exists: true, card_exists: true }
+            data.PaperCutRow { cut: c3, status: .Resolved, board_exists: true, card_exists: true }
+        ]
+        open_count: 2, clawban_open: 1, project_open: 1
+    }
+}
+
+priv fn papercut_world() -> World {
+    let w: World = world()
+    w.missions.push((GARDEN, data.Mission {
+        id: n<base.of.Mission>(1), title: "Spring Planting", goal: "Prepare beds and sow seeds"
+        phase: .Planning, created_at: NOW, updated_at: NOW
+    }))
+    w.missions.push((GARDEN, data.Mission {
+        id: n<base.of.Mission>(2), title: "Winter Greenhouse", goal: "Repair glass panes"
+        phase: .Planning, created_at: NOW, updated_at: NOW
+    }))
+    w.more.push((.PaperCuts, .Own(.PaperCuts(sample_papercuts_page()))))
+    w
+}
+
+test "clawban_report_papercut validates arguments, auto-fills caller context, and pins card agents" {
+    let w: World = papercut_world()
+    // Missing required fields refused.
+    assert does(w, "report_papercut", "{\"title\":\"x\"}").said.is_none()
+    assert does(w, "report_papercut", "{\"title\":\"x\",\"detail\":\"y\",\"scope\":\"mars\",\"category\":\"bug\"}").said.is_none()
+    assert does(w, "report_papercut", "{\"title\":\"x\",\"detail\":\"y\",\"scope\":\"clawban\",\"category\":\"bug\",\"severity\":\"huge\"}").said.is_none()
+
+    // Captain caller auto-fills its board.
+    let cap: data.Caller = .Captain { board: n<base.of.Board>(GARDEN) }
+    let did: Did = with_engine(w, a_call("report_papercut", "{\"title\":\"clawban_update_card drops notes\",\"detail\":\"Truncated.\",\"scope\":\"clawban\",\"category\":\"bug\",\"severity\":\"misled\"}", cap, false), data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] })
+    assert did.said.is_some() && did.asks.len() == 1
+    assert did.asks[0].command is .PaperCut(.Report { scope: .Clawban, category: .Bug, severity: .Misled, source, .. }) && source.board == .Some(n<base.of.Board>(GARDEN))
+
+    // Card agent is pinned to its own card and cannot spoof card 12.
+    let card_11: data.Caller = .CardAgent { board: n<base.of.Board>(GARDEN), card: n<base.of.Card>(11) }
+    let spoof: Did = held(w, "report_papercut", "{\"title\":\"x\",\"detail\":\"y\",\"scope\":\"project\",\"category\":\"bug\",\"card\":\"${card_id(12)}\"}", card_11)
+    assert spoof.said.is_none() && spoof.asks.is_empty() && spoof.why.contains("own card")
+}
+
+test "clawban_report_papercut resolves missions via Call.mission links/letters and pins MissionMate" {
+    let w: World = papercut_world()
+    let m1: base.Id<base.of.Mission> = n<base.of.Mission>(1)
+    let m2: base.Id<base.of.Mission> = n<base.of.Mission>(2)
+    let cap: data.Caller = .Captain { board: n<base.of.Board>(GARDEN) }
+
+    // Resolves `clawban://mission/<id>` link.
+    let by_link: Did = with_engine(
+        w
+        a_call("report_papercut", "{\"title\":\"Link test\",\"detail\":\"Details.\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"clawban://mission/${m2.text()}\"}", cap, false)
+        data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] }
+    )
+    assert by_link.said.is_some() && by_link.asks.len() == 1
+    assert by_link.asks[0].command is .PaperCut(.Report { source, .. }) && source.mission == .Some(m2) && source.mission_title == "Winter Greenhouse"
+
+    // Resolves via `base.letters_of` fuzzy match (punctuation/case/spacing ignored).
+    let by_letters: Did = with_engine(
+        w
+        a_call("report_papercut", "{\"title\":\"Letters test\",\"detail\":\"Details.\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"spring-planting!\"}", cap, false)
+        data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] }
+    )
+    assert by_letters.said.is_some() && by_letters.asks.len() == 1
+    assert by_letters.asks[0].command is .PaperCut(.Report { source, .. }) && source.mission == .Some(m1) && source.mission_title == "Spring Planting"
+
+    // Non-mate caller with an unmatched mission string falls back to free-text `mission_title`.
+    let fallback: Did = with_engine(
+        w
+        a_call("report_papercut", "{\"title\":\"Fallback test\",\"detail\":\"Details.\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"Ad-hoc cleanup\"}", cap, false)
+        data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] }
+    )
+    assert fallback.said.is_some() && fallback.asks.len() == 1
+    assert fallback.asks[0].command is .PaperCut(.Report { source, .. }) && source.mission.is_none() && source.mission_title == "Ad-hoc cleanup"
+
+    // MissionMate for m1 CANNOT overwrite its pinned mission with m2 (by title or link).
+    let mate_1: data.Caller = .MissionMate { board: n<base.of.Board>(GARDEN), mission: m1 }
+    let spoof_title: Did = held(w, "report_papercut", "{\"title\":\"x\",\"detail\":\"y\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"Winter Greenhouse\"}", mate_1)
+    assert spoof_title.said.is_none() && spoof_title.asks.is_empty() && spoof_title.why.contains("Spring Planting")
+    let spoof_link: Did = held(w, "report_papercut", "{\"title\":\"x\",\"detail\":\"y\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"clawban://mission/${m2.text()}\"}", mate_1)
+    assert spoof_link.said.is_none() && spoof_link.asks.is_empty() && spoof_link.why.contains("Spring Planting")
+
+    // MissionMate passing its own mission succeeds and stays pinned to m1.
+    let own: Did = with_engine(
+        w
+        a_call("report_papercut", "{\"title\":\"Own mission\",\"detail\":\"Details.\",\"scope\":\"project\",\"category\":\"bug\",\"mission\":\"clawban://mission/${m1.text()}\"}", mate_1, false)
+        data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1", "created"] }] }
+    )
+    assert own.said.is_some() && own.asks.len() == 1
+    assert own.asks[0].command is .PaperCut(.Report { source, .. }) && source.mission == .Some(m1) && source.mission_title == "Spring Planting"
+}
+
+test "clawban_list_papercuts filters by scope, status, category, and isolates card agents to their own card" {
+    let w: World = papercut_world()
+    // Default returns active (open + planned) only: pc-1 and pc-2, not resolved pc-3.
+    let active: Did = does(w, "list_papercuts", "{}")
+    assert active.said is .Some(s) && s.words.contains("pc-1") && s.words.contains("pc-2") && !s.words.contains("pc-3")
+
+    // Filter by scope=clawban.
+    let claw: Did = does(w, "list_papercuts", "{\"scope\":\"clawban\"}")
+    assert claw.said is .Some(s) && s.words.contains("pc-1") && !s.words.contains("pc-2")
+
+    // Filter by status=all includes resolved pc-3.
+    let all: Did = does(w, "list_papercuts", "{\"status\":\"all\"}")
+    assert all.said is .Some(s) && s.words.contains("pc-1") && s.words.contains("pc-2") && s.words.contains("pc-3")
+
+    // Card agent on card 11 sees ONLY pc-2 (its own card), even when unconfined (filtered on call.by).
+    let card_11: data.Caller = .CardAgent { board: n<base.of.Board>(GARDEN), card: n<base.of.Card>(11) }
+    let scoped: Did = with_engine(w, a_call("list_papercuts", "{\"status\":\"all\"}", card_11, false), data.Pretend {})
+    assert scoped.said is .Some(s) && s.words.contains("pc-2") && !s.words.contains("pc-1") && !s.words.contains("pc-3")
+}
+
+test "clawban_resolve_papercut dispatches resolved, planned with card, and dismissed commands" {
+    let w: World = papercut_world()
+    let res: Did = with_engine(w, a_call("resolve_papercut", "{\"id\":\"pc-1\",\"status\":\"resolved\",\"note\":\"Fixed in PR #10\"}", .Agent, false), data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1"] }] })
+    assert res.said.is_some() && res.asks.len() == 1
+    assert res.asks[0].command == .PaperCut(.Resolve { id: "pc-1", status: .Resolved, note: "Fixed in PR #10", card: .None, card_board: .None })
+
+    let planned: Did = with_engine(w, a_call("resolve_papercut", "{\"id\":\"pc-1\",\"status\":\"planned\",\"card\":\"Mend the fence\"}", .Agent, false), data.Pretend { answers: [data.Answer { made: [], notes: ["pc-1"] }] })
+    assert planned.said.is_some() && planned.asks.len() == 1
+    assert planned.asks[0].command == .PaperCut(.Resolve { id: "pc-1", status: .Planned, note: "", card: .Some(n<base.of.Card>(11)), card_board: .Some(n<base.of.Board>(GARDEN)) })
+
+    assert does(w, "resolve_papercut", "{\"id\":\"pc-1\",\"status\":\"bogus\"}").said.is_none()
+}

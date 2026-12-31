@@ -9,6 +9,8 @@ priv fn Rig.under(r: Rig, name: str) -> Option<ui.Id> {
     .None
 }
 
+priv fn Rig.stands_at(r: Rig, name: str) -> ui.Rect { r.w.rect_of(r.under(name) ?? ui.Id.none()) ?? ui.Rect.zero() }
+
 /// Presses it as often in one go: the engine has its turn only after that.
 priv fn Rig.press_under(mut r: Rig, name: str, times: u64 = 1) -> bool { r.press_in(captain_id(r.p.at).child("talk").child("chat"), name, times) }
 
@@ -87,9 +89,67 @@ test "the buttons under a message lead to their card, mission and pull request" 
     assert r.press_under("Open Mission") && r.p.crew.on == .Some(ios.made_up.mission_id(2)) && r.p.place == .Captain
     let q = captains()
     assert q.press_under("#172") && q.p.links == ["https://example.com/clawban/pull/172"]
-    // The made-up engine can't do that, and says so where it was pressed.
-    assert q.press_under("Dismiss") && q.says("These boards are made up, so that can't be done here.")
-    assert q.press_under("Open Chat") && q.p.card.is_some()
+    // What is refused is said where it was pressed, and what is done is gone from there.
+    let lost = std.mem.replace(mut q.made.boards[0].cards, [])
+    assert q.press_under("Reviewed") && q.says("That card is gone.")
+    q.made.boards[0].cards = move lost
+    let waited = q.p.waiting()
+    assert q.press_under("Reviewed") && !q.says("That card is gone.") && q.p.waiting() == waited - 1
+    assert q.press_under("Canvas links open in the wrong board") && q.p.card == .Some(ios.made_up.card_id(208))
+}
+
+test "a link on a line of its own isn't shown when what it leads to stands under the message, and any other link is" {
+    let r = captains()
+    // The three missions and four cards of the sample chat all stand there.
+    assert !r.says("Open card") && !r.says("Open mission") && r.says("Two PRs are ready")
+    let (known, unknown) = (url_to(.Card, card(219)), url_to(.Card, card(9999)))
+    // Nobody knows the second, so its link is all there is of it. The first is part of a sentence there.
+    r.captain_says("5", "Look at $known first\n\n$unknown")
+    assert r.live()[4].starts_with("5: CLW-219")
+    let shown = [id for id in r.w.slab.v.decl.id if r.w.a11y.speak(id).ends_with("Open card")].len()
+    assert shown >= 2
+    // A question stands under the last message that links to it. Under the one before is its card as a plain row, which needs no link either.
+    r.captain_says("6", "Still this one:\n\n${url_to(.Card, card(212))}")
+    assert r.live().any({ one => one.starts_with("6: asks agent-") }) && r.live().any({ one => one.starts_with("2: CLW-212") }) && [id for id in r.w.slab.v.decl.id if r.w.a11y.speak(id).ends_with("Open card")].len() == shown
+}
+
+test "a question under a message is there once, in a box as wide as the rows of cards, and all of it is inside" {
+    for text in [1.0f32, 2.0] {
+        let r = captains()
+        let _ = r.p.set_room(Room { text, top: 59.0 })
+        r.settle()
+        let asked = [w.clone() for w in r.words() if w.contains(hands.spoken("Should the review step block merging, or only warn?"))]
+        assert "$text ${asked.len()}" == "$text 1"
+        let boxes: Vec<ui.Rect> = []
+        for under in r.p.live {
+            let .Some(room) = r.p.talk.room_of(under.item) else { continue }
+            for one in under.rows {
+                let .Asks { key, .. } = one else { continue }
+                let at = room.child("live").child(key)
+                let form = r.w.rect_of(at.child("whole").child("form"))
+                boxes.push(form ?? r.w.rect_of(at) ?? ui.Rect.zero())
+            }
+        }
+        // Two questions and two finished cards.
+        assert boxes.len() == 4 && boxes.all({ b => b.w > 300.0 && b.x == boxes[0].x && b.w == boxes[0].w })
+        for name in ["Only warn, and let me merge anyway", "Your answer", "Open Mission"] {
+            let at = r.stands_at(name)
+            assert "$text $name ${at.w > 0.0 && at.x >= boxes[0].x && at.x + at.w <= boxes[0].x + boxes[0].w}" == "$text $name true"
+        }
+    }
+}
+
+test "a card whose agent is done is one short row under a message, and with large text its buttons go under its title" {
+    let r = captains()
+    let (title, pull, done) = (r.stands_at("Canvas links open"), r.stands_at("#168"), r.stands_at("Reviewed"))
+    assert title.h > 0.0 && title.h < 80.0 && pull.x >= title.x + title.w && pull.y < title.y + title.h
+    assert done.w > 0.0 && r.under("Dismiss").is_none() && r.under("Open Card").is_none() && !r.says("PULL REQUESTS")
+    // What an agent asks is still all there.
+    assert r.under("Only warn, and let me merge anyway").is_some()
+    let _ = r.p.set_room(Room { text: 2.0, top: 59.0 })
+    r.settle()
+    let (large, under) = (r.stands_at("Canvas links open"), r.stands_at("#168"))
+    assert large.w > title.w && under.y >= large.y + large.h && under.x + under.w <= 393.0
 }
 
 test "a secret typed under a message goes to its agent, is shown and kept nowhere, and is gone wherever the user goes" {

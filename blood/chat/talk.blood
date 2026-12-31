@@ -40,6 +40,8 @@ pub struct Talk {
     first: u64 = 4_294_967_296
     rows: Vec<Row> = []
     scroll: kit.Scroll
+    /// The room over the first row for what whoever draws the chat puts there, which scrolls with it: see `Screen.set_head`. Mostly 0.
+    head: f32 = 0.0
     open: Vec<u64> = []
     near: Vec<Near> = []
     laid_for: Room = Room { w: 0.0, zoom: 0.0 }
@@ -50,6 +52,8 @@ pub struct Talk {
     drawn: Map<str, f32> = Map.new()
     /// The messages that `hang` said have something under them.
     live: Vec<str> = []
+    /// The links, by their message, that stand there themselves: see `Talk.is_below`.
+    below: Vec<(str, Vec<str>)> = []
     /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
     draft: kit.composer.Draft
     dressed: Option<(u64, str)> = .None
@@ -146,6 +150,20 @@ fn Talk.row_at(c: Talk, y: f32) -> u64 {
 fn Talk.under(c: Talk, ix: u64) -> f32 {
     if ix + 1 >= c.rows.len() || c.rows[ix + 1].seq != c.rows[ix].seq { return BETWEEN }
     if c.rows[ix + 1].tight { 4.0 } else { 10.0 }
+}
+
+/// The room over a row, which its height includes too: only the first has any.
+fn Talk.over(c: Talk, ix: u64) -> f32 { if ix == 0 { c.head } else { 0.0 } }
+
+/// Where what a row itself has begins in the list.
+fn Talk.top(c: Talk, ix: u64) -> f32 { c.scroll.top(ix) + c.over(ix) }
+
+/// Another first row, or another height over it. What is on screen stays where it is.
+fn Talk.shift_first(mut c: Talk, by: f32) {
+    if by == 0.0 || c.rows.len() == 0 { return }
+    let (held, first, offset) = (c.scroll.at_end(), c.scroll.first() == 0, c.scroll.offset())
+    c.scroll.resize(0, std.num.max(c.scroll.size(0) + by, 1.0))
+    if held { c.scroll.to_end() } else if first && offset > 0.0 { c.scroll.to(std.num.max(offset + by, 0.0)) }
 }
 
 /// About how high a row will be. The layout corrects it once the row is near.
@@ -343,6 +361,11 @@ pub fn Talk.older(mut c: Talk, move items: Vec<Item>, more: bool) {
     let was = std.mem.replace(mut c.items, move items)
     c.items.append_move(move was)
     c.first -= n
+    // The room at the top is over another row now. Who looks at what stands there goes on doing so.
+    let (head, at) = (c.head, c.scroll.offset())
+    let looks = head > 0.0 && at < head && !c.scroll.at_end()
+    c.head = 0.0
+    c.shift_first(-head)
     let rows: Vec<Row> = []
     for i in 0..n { if joins(rows, c.items, i) { rows[rows.len() - 1].count += 1 } else { rows.append_copy(rows_of(c.items[i], c.first + i)) } }
     for i in 0..rows.len() {
@@ -351,6 +374,9 @@ pub fn Talk.older(mut c: Talk, move items: Vec<Item>, more: bool) {
     }
     rows.append_copy(c.rows)
     c.rows = move rows
+    c.head = head
+    c.shift_first(head)
+    if looks { c.scroll.to(at) }
     if c.asked is .None { c.seek_question() }
 }
 
@@ -400,7 +426,7 @@ fn Talk.lay_near(mut c: Talk, room: Room, t: kit.Theme, index: kit.text.LinkInde
         let shown = c.scroll.shown()
         c.lay_rows(shown.first, shown.end, room, t, index, mut sizes, measure)
         let is_other = false
-        for i in shown.first..shown.end { if c.near_of(c.rows[i]) is .Some(at) && c.scroll.knows(i, c.near[at].h + c.under(i)) { is_other = true } }
+        for i in shown.first..shown.end { if c.near_of(c.rows[i]) is .Some(at) && c.scroll.knows(i, c.over(i) + c.near[at].h + c.under(i)) { is_other = true } }
         if !is_other { return }
     }
 }

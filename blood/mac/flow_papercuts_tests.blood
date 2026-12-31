@@ -1,0 +1,91 @@
+/// Regression tests for Paper Cuts Mac integration: Asker.PaperCuts + Ended.why() command routing,
+/// crash recovery of unsent resolve/dismiss notes, and live resize width sync in `Mac.prepare`.
+namespace mac
+
+priv fn sample_papercuts() -> data.PaperCutsPage {
+    let at: base.Moment = base.Moment { ms: 1_772_400_000_000 }
+    let cut: data.PaperCut = data.PaperCut {
+        id: "pc-1", scope: .Clawban, category: .Bug, severity: .Blocked
+        title: "Sheet swallows Escape", detail: "Escape closed both sheet and parent screen."
+        hits: 2, threads: 2, seen_keys: ["t:1", "t:2"]
+        source: data.PaperCutSource { board: .Some(number(1)), board_name: "Board 1", role: "captain" }
+        first_at: at, last_at: at
+    }
+    data.PaperCutsPage {
+        rows: [data.PaperCutRow { cut, status: .Open, board_exists: true }]
+        open_count: 1, clawban_open: 1, project_open: 0
+    }
+}
+
+priv fn at_papercuts() -> Rig {
+    let r: Rig = rig()
+    r.page(boards(1))
+    r.hear(.Came { it: .Page { it: data.Held { read: .PaperCuts, revision: 2, page: .Own(.PaperCuts(sample_papercuts())) } } })
+    r.a.window.shows_papercuts()
+    r.hear(.Minute)
+    let _ = r.commands()
+    r
+}
+
+priv fn take_acts(mut r: Rig) -> Vec<(u64, data.Command)> {
+    let out: Vec<(u64, data.Command)> = []
+    for o in std.mem.replace(mut r.a.window.orders, []) {
+        if o is .Act { n, command, .. } { out.push((n, command.clone())) }
+    }
+    out
+}
+
+test "paper-cut commands route through Asker.PaperCuts and Ended.why(), preserving Gone.may_have_acted guidance and success toasts" {
+    let r: Rig = at_papercuts()
+
+    // Trigger a command from Paper Cuts and fail with Gone { may_have_acted: true }.
+    r.hear(.PaperCuts { what: .PromoteTo { id: "pc-1", board: number(1) } })
+    let sent1: Vec<(u64, data.Command)> = take_acts(mut r)
+    assert sent1.len() == 1 && sent1[0].1 is .PaperCut(.Promote { id: "pc-1", .. })
+
+    r.hear(.Came { it: .Ended { n: sent1[0].0, how: .Gone(data.Gone { may_have_acted: true }) } })
+    assert r.a.window.papercuts.screen.trouble.contains("may be done already")
+    assert r.a.window.papercuts.screen.busy_id.is_none()
+    assert r.a.toasts.is_empty()
+
+    // Gone { may_have_acted: false } keeps the distinct "wasn't done" wording.
+    r.hear(.PaperCuts { what: .PromoteTo { id: "pc-1", board: number(1) } })
+    let sent2: Vec<(u64, data.Command)> = take_acts(mut r)
+    assert sent2.len() == 1
+    r.hear(.Came { it: .Ended { n: sent2[0].0, how: .Gone(data.Gone { may_have_acted: false }) } })
+    assert r.a.window.papercuts.screen.trouble.contains("wasn't done")
+
+    // Did with notes clears trouble and lets Window.came surface the confirmation toast.
+    r.hear(.PaperCuts { what: .PromoteTo { id: "pc-1", board: number(1) } })
+    let sent3: Vec<(u64, data.Command)> = take_acts(mut r)
+    assert sent3.len() == 1
+    r.hear(.Came { it: .Ended { n: sent3[0].0, how: .Did(data.Answer { made: [], notes: ["Created card on \"Board 1\"."] }) } })
+    assert r.a.window.papercuts.screen.trouble.is_empty() && !r.a.toasts.is_empty()
+}
+
+test "unsent paper-cut close note survives Mac.work and Mac.restore, and live window resize updates width in Mac.prepare" {
+    let r: Rig = at_papercuts()
+
+    // Open Resolve sheet and type an unsent note.
+    r.hear(.PaperCuts { what: .OpenCloseSheet { id: "pc-1", mode: .Resolve } })
+    r.hear(.PaperCuts { what: .CloseNote { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: "Fixed in PR #42" } } } })
+    let saved: recover.Work = r.a.work()
+    assert saved.screen == "papercuts" && saved.papercuts.contains("pc-1") && saved.papercuts.contains("Fixed in PR #42")
+
+    // Restore into a fresh Mac instance before PaperCutsPage arrives, then deliver the page.
+    let next: Rig = rig()
+    next.a.restore(recover.Start { work: saved })
+    assert next.a.window.side.on is .PaperCuts
+    assert next.a.window.papercuts.screen.closing is .Some(sh) && sh.id == "pc-1" && sh.note.value == "Fixed in PR #42"
+    next.hear(.Came { it: .Page { it: data.Held { read: .PaperCuts, revision: 1, page: .Own(.PaperCuts(sample_papercuts())) } } })
+    assert next.a.window.papercuts.screen.closing is .Some(sh2) && sh2.title == "Sheet swallows Escape"
+
+    // Live resize across TWO_PANES updates `papercuts.screen.width` directly in `Mac.prepare` with no extra message.
+    let wide_room: f32 = 1100.0 - next.a.window.side.wide()
+    shell.App.prepare(mut next.a, Win.Main, ui.Size { w: 1100.0, h: 800.0 }, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
+    assert next.a.window.papercuts.screen.is_split() && next.a.window.papercuts.screen.width == std.num.max(wide_room, 320.0)
+
+    let narrow_w: f32 = next.a.window.side.wide() + 560.0
+    shell.App.prepare(mut next.a, Win.Main, ui.Size { w: narrow_w, h: 800.0 }, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
+    assert !next.a.window.papercuts.screen.is_split() && next.a.window.papercuts.screen.width == 560.0
+}

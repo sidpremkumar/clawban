@@ -61,7 +61,9 @@ fn acts_of(row: data.MissionRow) -> Vec<(str, Act)> {
             .Plan => out.push(("Plan it", .Plan)), .Approve => out.push(("Approve plan", .Approve)), .SendBack => out.push((if row.verdict == .Some(.Blocked) { data.SEND_BACK } else { "Keep planning" }, .KeepPlanning)), .ApproveAnyway => out.push(("Approve anyway", .ApproveAnyway))
             .ResolveAmendment => out.append_move([("Approve change", Act.TakeChange), ("Leave it as it was", Act.LeaveChange)])
             .Continue { wave, stages, .. } => out.push((data.continues(wave, stages), .Continue))
-            .Rerun => out.push(("Run the checks again", .Rerun)), .FinishAnyway => out.push(("Finish anyway", .FinishAnyway)), .Reopen => out.push(("Reopen", .Reopen))
+            .Rerun => if row.mission.has_timed_out_check() && !row.is_fixing() { out.push(("Run the checks again", .Rerun)) }
+            .FinishAnyway => ()
+            .Reopen => out.push(("Reopen", .Reopen))
             .MarkDone => out.push(("Mark as done", .MarkDone)), .Decline | .Cancel(_) => ()
         }
     }
@@ -271,7 +273,7 @@ priv fn draw_controls(mut v: ui.View<In>, s: Work, row: data.MissionRow, t: kit.
     v.col("controls", ui.Box { gap: 10.0, pad: ui.Insets.all(INSIDE), style: v.style(well(t)) }) { mut v =>
         v.row("about", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.text("rev", if row.mission.plan_revision is .Some(n) { "Plan, rev $n" } else { "No plan yet" }, t.strong(mut v, .Body, .Text))
-            kit.badge(mut v, "phase", row.mission.phase.label(), kit.BadgeLook { as_: .Pill }, t)
+            kit.badge(mut v, "phase", row.phase_label(), kit.BadgeLook { as_: .Pill }, t)
             if row.mission.base_branch is .Some(branch) { kit.one_line(mut v, "branch", "onto $branch", t.words(mut v, .Meta, .TextDim)) }
         }
         let now = s.now_of(row)
