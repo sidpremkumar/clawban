@@ -182,3 +182,28 @@ test "clean_wf_cancel_gate shares CleanGateDoc builder: keeps 200/500 truncation
         gate_id: "x", run_id: "r", board_id: "b", kind: "k", status: "open", created_at_ms: 1i64
     }, redactor).is_none()
 }
+
+test "is_terminal_status includes passed and succeeded and clean_wf_due persists optional shard_key" {
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let redactor = keys.Redactor.new()
+        for s in ["completed", "failed", "canceled", "resolved", "approved", "rejected", "timed_out", "passed", "succeeded"] {
+            assert is_terminal_status(s)
+        }
+        for s in ["pending", "running", "waiting", "suspended", "open"] {
+            assert !is_terminal_status(s)
+        }
+        let passed_proof = clean_wf_proof(RawWorkflowProof {
+            proof_id: "pf-passed", run_id: "r1", board_id: "b1", digest: "deadbeef0123", status: "passed", recorded_at_ms: 4_200i64
+        }, redactor)
+        assert passed_proof.is_terminal() && passed_proof.terminal_at_ms() == .Some(4_200i64)
+        let waiting_proof = clean_wf_proof(RawWorkflowProof {
+            proof_id: "pf-wait", run_id: "r1", board_id: "b1", digest: "deadbeef0123", status: "waiting", recorded_at_ms: 4_300i64
+        }, redactor)
+        assert !waiting_proof.is_terminal() && waiting_proof.terminal_at_ms().is_none()
+
+        let due_with_shard = clean_wf_due(1_000i64, 5u64, 42i64, "r1", 1u64, redactor, .Some("clawban:board:7"))
+        assert (due_with_shard.json_str() ?? "").contains("\"shard_key\":\"clawban:board:7\"")
+        let due_without_shard = clean_wf_due(1_000i64, 6u64, 43i64, "r1", 1u64, redactor)
+        assert !(due_without_shard.json_str() ?? "").contains("shard_key")
+    } }
+}
