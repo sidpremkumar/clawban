@@ -303,57 +303,24 @@ test "a new user's folder has the one file, the lock and nothing else" {
     }
 }
 
-/// Fault-injection Fs layer: after `Fs.rename` installs `target_path`, fails BOTH directory open (causing
-/// `DirSyncFailed`) AND target reopen (`d.open()` inside `reconcile_replace`).
-@derive(Copy) priv struct DirSyncAndReopenState {
-    renamed: bool
-    dir_fails: u32
-    reopen_fails: u32
-}
-
-priv layer DirSyncAndReopenFailFs(
-    st: Shared<std.sync.Mutex<DirSyncAndReopenState>>
-    target_path: str
-    dir_path: str
-): std.sys.Fs needs { std.sys.Fs } {
-    fn rename(from: str, to: str) fails { std.sys.IoError } {
-        std.sys.Fs.rename(from, to)?
-        if to == target_path {
-            Shared.with_mutex(st) { mut s => s.renamed = true }
-        }
-    }
-    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
-        let should_fail = Shared.with_mutex(st) { mut s =>
-            if s.renamed && path == dir_path && s.dir_fails > 0u32 {
-                s.dir_fails -= 1u32
-                true
-            } else if s.renamed && path == target_path && s.reopen_fails > 0u32 {
-                s.reopen_fails -= 1u32
-                true
-            } else {
-                false
-            }
-        }
-        if should_fail { fail std.sys.io_of(std.os.EIO, path) }
-        std.sys.Fs.open(path, how)?
-    }
-    ..
-}
-
 test "reconcile_replace after DirSyncFailed + failed d.open() freezes and returns ReconciledNew instead of RolledBack" {
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
         let target = "$AT/$APP_DB"
         let d = db_at(AT)?
         defer d.close()
         d.replace([put_text("k", "old")], About { schema: DB_SCHEMA_LEGACY })?
-        let st = Shared.new_mutex<DirSyncAndReopenState>(DirSyncAndReopenState {
+        let st = Shared.new_mutex<FaultState>(FaultState {
+            mode: 4u32
             renamed: false
-            dir_fails: 4u32
-            reopen_fails: 4u32
+            dir_synced: false
+            fails_left: 4u32
+            reopen_fails_left: 4u32
+            dir_sync_attempts: 0u32
+            reopen_attempts: 0u32
         })
-        defer Shared.release_mutex<DirSyncAndReopenState>(move st)
+        defer Shared.release_mutex<FaultState>(move st)
 
-        let outcome = provide { DirSyncAndReopenFailFs(st, target, AT) } {
+        let outcome = provide { FaultFs(st, target, AT) } {
             d.rebuild_outcome([put_text("k", "new")], redact.CleanWorkflowBatch.empty(), false, .Some(DB_SCHEMA_DURABLE))
         }
         // Rename already replaced `clawban.bdb` on disk: MUST freeze and return ReconciledNew (NEVER RolledBack!).
@@ -366,5 +333,37 @@ test "reconcile_replace after DirSyncFailed + failed d.open() freezes and return
         assert !d.is_frozen && !d.is_doubtful && d.is_open()
         assert d.about.schema == DB_SCHEMA_DURABLE
         assert d.get("k")? == .Some(std.bytes.of_str("new"))
+    }
+}
+
+test "reconcile_replace and reconcile_commit keep DB frozen and return ReconciledNew when verification reads return Err" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let d = db_at(AT)?
+        defer d.close()
+        d.replace([], About { schema: DB_SCHEMA_DURABLE })?
+        // Write a valid-checksum raw BloodDB row that fails `Wrapped` decode (`ERR_VALUE`) inside `d.get("poison")`,
+        // so `d.open()` succeeds while verification inside `reconcile_replace` / `reconcile_commit` gets `matched is .Err(_)`.
+        let poison_bytes = std.bytes.Bytes.new()
+        poison_bytes.push_str("{\"not_wrapped\":true}")
+        let .Some(h_raw) = std.mem.replace(mut d.handle, .None) else { assert false; return }
+        let raw_ok: Option<u64> = try blooddb.commit_batch(mut h_raw, [.PutJson { id: "poison", doc: poison_bytes }], "")
+        d.takes(move h_raw)
+        assert raw_ok.is_some()
+
+        let rep_out = d.reconcile_replace(
+            [put_text("poison", "new")]
+            About { schema: DB_SCHEMA_DURABLE }
+            NoDb.Broken { name: APP_DB, code: "ERR_DIR_SYNC" }
+            false
+        )
+        assert rep_out is .ReconciledNew { .. }
+        assert d.is_frozen && d.is_doubtful && d.about.schema == DB_SCHEMA_DURABLE
+
+        let cmt_out = d.reconcile_commit(
+            [put_text("poison", "new")]
+            NoDb.Broken { name: APP_DB, code: "ERR_COMMIT" }
+        )
+        assert cmt_out is .ReconciledNew { .. }
+        assert d.is_frozen && d.is_doubtful
     }
 }

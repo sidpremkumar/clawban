@@ -342,7 +342,7 @@ fn AppDb.commit_outcome(mut d: AppDb, changes: [Change], wf_batch: redact.CleanW
 }
 
 /// Freezes writes, reloads the file (repairing any torn tail), and compares disk against `expected`.
-priv fn AppDb.reconcile_commit(mut d: AppDb, expected: [Change], why: NoDb) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
+fn AppDb.reconcile_commit(mut d: AppDb, expected: [Change], why: NoDb) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
     d.is_frozen = true
     d.is_doubtful = true
     d.shut()
@@ -356,14 +356,24 @@ priv fn AppDb.reconcile_commit(mut d: AppDb, expected: [Change], why: NoDb) -> C
             if d.get(one.key)? != one.value { break false }
         } else { true }
     }
-    if matched is .Ok(true) {
-        d.is_frozen = false
-        d.is_doubtful = false
-        .ReconciledNew { why: why.clone() }
-    } else {
-        d.is_frozen = false
-        d.is_doubtful = false
-        .RolledBack(why.clone())
+    match matched {
+        .Ok(true) => {
+            d.is_frozen = false
+            d.is_doubtful = false
+            .ReconciledNew { why: why.clone() }
+        }
+        .Ok(false) => {
+            d.is_frozen = false
+            d.is_doubtful = false
+            .RolledBack(why.clone())
+        }
+        .Err(verify_err) => {
+            // Verification read failed after an ambiguous commit: disk state is unverified,
+            // so keep the handle frozen instead of unfreezing and claiming `.RolledBack`.
+            d.is_frozen = true
+            d.is_doubtful = true
+            .ReconciledNew { why: verify_err.clone() }
+        }
     }
 }
 
@@ -503,7 +513,7 @@ fn AppDb.replace_outcome(mut d: AppDb, all: Vec<Change>, about: About) -> Commit
 }
 
 /// Freeze + reload + compare reconciliation for post-rename dir-sync or post-sync reopen failures.
-priv fn AppDb.reconcile_replace(mut d: AppDb, expected: [Change], expected_about: About, why: NoDb, dir_synced: bool) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
+fn AppDb.reconcile_replace(mut d: AppDb, expected: [Change], expected_about: About, why: NoDb, dir_synced: bool) -> CommitOutcome needs { std.sys.Fs, std.sys.Random } {
     d.is_frozen = true
     d.is_doubtful = true
     d.shut()
@@ -526,10 +536,21 @@ priv fn AppDb.reconcile_replace(mut d: AppDb, expected: [Change], expected_about
             } else { true }
         }
     }
-    if !(matched is .Ok(true)) {
-        d.is_frozen = false
-        d.is_doubtful = false
-        return .RolledBack(why.clone())
+    match matched {
+        .Ok(true) => ()
+        .Ok(false) => {
+            d.is_frozen = false
+            d.is_doubtful = false
+            return .RolledBack(why.clone())
+        }
+        .Err(verify_err) => {
+            // Verification read (`keys`/`get`) failed after `Fs.rename` already replaced disk.
+            // Never unfreeze or report `.RolledBack` — stay frozen and reconcile as NEW.
+            d.is_frozen = true
+            d.is_doubtful = true
+            d.about = expected_about.clone()
+            return .ReconciledNew { why: verify_err.clone() }
+        }
     }
     if !dir_synced {
         // Retry dir-sync once now that reload proved the new file is in place.

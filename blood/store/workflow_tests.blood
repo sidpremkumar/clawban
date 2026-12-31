@@ -220,19 +220,21 @@ test "copy_to preserves source About.schema and strips journal/ + wf: BEFORE pay
 }
 
 /// Fault-injection Fs layer failing specific phases of replace/commit:
-/// `mode == 1`: fail dir-sync after rename (`fail_times` times).
-/// `mode == 2`: fail reopen after dir-sync (`fail_times` times).
+/// `mode == 1`: fail dir-sync after rename (`fails_left` times).
+/// `mode == 2`: fail reopen after dir-sync (`fails_left` times).
 /// `mode == 3`: fail rename itself (pre-rename rollback).
-@derive(Copy) priv struct FaultState {
+/// `mode == 4`: fail BOTH dir-sync (`fails_left` times) AND target reopen (`reopen_fails_left` times) after rename.
+@derive(Copy) struct FaultState {
     mode: u32
     renamed: bool
     dir_synced: bool
     fails_left: u32
+    reopen_fails_left: u32 = 0u32
     dir_sync_attempts: u32
     reopen_attempts: u32
 }
 
-priv layer FaultFs(st: Shared<std.sync.Mutex<FaultState>>, target_path: str, dir_path: str): std.sys.Fs needs { std.sys.Fs } {
+layer FaultFs(st: Shared<std.sync.Mutex<FaultState>>, target_path: str, dir_path: str): std.sys.Fs needs { std.sys.Fs } {
     fn rename(from: str, to: str) fails { std.sys.IoError } {
         if to == target_path {
             let pre_fail = Shared.with_mutex(st) { mut s =>
@@ -245,12 +247,16 @@ priv layer FaultFs(st: Shared<std.sync.Mutex<FaultState>>, target_path: str, dir
     }
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
         let should_fail = Shared.with_mutex(st) { mut s =>
-            if s.mode == 1u32 && s.renamed && path == dir_path && s.fails_left > 0u32 {
+            if (s.mode == 1u32 || s.mode == 4u32) && s.renamed && path == dir_path && s.fails_left > 0u32 {
                 s.fails_left -= 1u32
                 s.dir_sync_attempts += 1u32
                 true
             } else if s.mode == 2u32 && s.renamed && s.dir_synced && path == target_path && s.fails_left > 0u32 {
                 s.fails_left -= 1u32
+                s.reopen_attempts += 1u32
+                true
+            } else if s.mode == 4u32 && s.renamed && path == target_path && s.reopen_fails_left > 0u32 {
+                s.reopen_fails_left -= 1u32
                 s.reopen_attempts += 1u32
                 true
             } else {
@@ -588,24 +594,31 @@ test "wf_get_raw, wf_keys, wf_plan_board_rollback, save_request, and save_reply 
             try h.save_with_workflows(.None, seed)
         }?
 
-        // Freeze DB with handle closed (ReconciledNew after reopen failure: is_frozen == true, !is_open()).
+        // Freeze DB with handle closed during Schema-2 upgrade (ReconciledNew after reopen failure: is_frozen == true, !is_open()).
         let st = Shared.new_mutex<FaultState>(FaultState { mode: 2u32, renamed: false, dir_synced: false, fails_left: 9u32, dir_sync_attempts: 0u32, reopen_attempts: 0u32 })
         defer Shared.release_mutex<FaultState>(move st)
         Shared.with_mutex(shared) { mut h => h.is_backed_up = false }
         let frozen_outcome = provide { FaultFs(st, target, dir) } {
             Shared.with_mutex(shared) { mut h =>
-                try h.save_with_workflows(.Some(json.keep(data.Workspace { minor: 3 })), redact.CleanWorkflowBatch.empty())
+                try h.save_with_workflows(.Some(json.keep(data.Workspace { minor: 3 })), redact.CleanWorkflowBatch.empty(), [], .UpgradeToSchema2)
             }
         }?
         assert frozen_outcome is .ReconciledNew(_)
         assert Shared.with_mutex(shared) { h => h.db.is_frozen && !h.db.is_open() }
+        // db_schema MUST preserve Schema 2 while frozen instead of falling back to DB_SCHEMA_LEGACY.
+        assert Shared.with_mutex(shared) { h => h.db_schema() } == DB_SCHEMA_DURABLE
 
-        // Every read/rollback/storage path MUST fail explicitly instead of silently returning empty or dropping replies!
+        // Every read/rollback/backup/export/storage path MUST fail explicitly instead of silently returning empty or dropping replies!
         assert Shared.with_mutex(shared) { h => try h.wf_get_raw("wf:msg:201") } is .Err(.Frozen { .. })
         assert Shared.with_mutex(shared) { h => try h.wf_inspect("wf:msg:201") } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.wf_keys("wf:") } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.wf_plan_board_rollback(board_id, 2u64, WF_NOW_MS + 100i64, redactor) } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.wf_plan_board_rollback_chunks(board_id, 2u64, WF_NOW_MS + 100i64, redactor) } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.verified_backup("frozen.bak.bdb") } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.export_copy("frozen.exp.bdb") } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.doc(SETTINGS) } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.words() } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => h.journal([board_id], .None).2 } == [board_id]
         provide { BloodDbMessageStorageLayer(shared, redactor) } {
             assert (try blood_cluster_core.MessageStorage.save_request(wf_msg(202i64, 0i32, "{}"), .Some("pk-freeze-201"), .None)).is_err()
             assert (try blood_cluster_core.MessageStorage.save_reply(.WithExit { id: 301i64, request_id: 201i64, exit_json: "{\"ok\":true}" })).is_err()
@@ -624,9 +637,15 @@ test "wf_get_raw, wf_keys, wf_plan_board_rollback, save_request, and save_reply 
         }?
         assert frozen_open is .ReconciledNew(_)
         assert Shared.with_mutex(shared) { h => h.db.is_frozen && h.db.is_open() }
+        assert Shared.with_mutex(shared) { h => h.db_schema() } == DB_SCHEMA_DURABLE
         assert Shared.with_mutex(shared) { h => try h.wf_get_raw("wf:msg:201") } is .Err(.Frozen { .. })
         assert Shared.with_mutex(shared) { h => try h.wf_keys("wf:") } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.wf_plan_board_rollback(board_id, 2u64, WF_NOW_MS + 100i64, redactor) } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.verified_backup("frozen-open.bak.bdb") } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.export_copy("frozen-open.exp.bdb") } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.doc(SETTINGS) } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.words() } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => h.journal([board_id], .None).2 } == [board_id]
     } }
 }
 
@@ -672,6 +691,9 @@ test "board rollback with >80 open wf:run:, wf:gate:, and wf:due: rows chunks cl
         ])
         assert h.save_with_workflows(.None, receipts_and_other)? is .Installed
 
+        // Single-batch wf_plan_board_rollback MUST fail explicitly with WorkflowLimit on >1 chunk (never half-roll back!).
+        assert (try h.wf_plan_board_rollback(board_a, 3u64, WF_NOW_MS + 5_000i64, redactor)) is .Err(.WorkflowLimit { .. })
+
         // Plan chunks and assert EVERY chunk strictly obeys WF_MAX_DELTA_OPS and WF_MAX_DELTA_BYTES.
         let meta_rec = redact.clean_wf_meta(2u32, 3u64, 1u64, false, .None)
         let chunks = h.wf_plan_board_rollback_chunks(board_a, 3u64, WF_NOW_MS + 5_000i64, redactor, 1u64, meta_rec.physical_bytes())?
@@ -706,7 +728,7 @@ test "board rollback with >80 open wf:run:, wf:gate:, and wf:due: rows chunks cl
         let gb_doc: redact.CleanGateDoc = std.json.decode<redact.CleanGateDoc>(h.wf_inspect("wf:gate:gate-b-0")? ?? "")?
         assert rb_doc.status == "running" && gb_doc.status == "open"
 
-        // Also verify incremental wf_plan_board_rollback_chunk loop drains >80 rows cleanly.
+        // Also verify manual chunk commit via wf_plan_board_rollback_chunks drains >80 rows cleanly.
         for chunk_start in [0u64, 45u64] {
             let seed = redact.CleanWorkflowBatch.of_reserved([])
             let chunk_end = std.num.min(chunk_start + 45u64, 85u64)
@@ -717,16 +739,13 @@ test "board rollback with >80 open wf:run:, wf:gate:, and wf:due: rows chunks cl
             }
             assert h.save_with_workflows(.None, seed)? is .Installed
         }
-        let turns: u64 = 0u64
-        while true {
-            let (chunk, has_more) = h.wf_plan_board_rollback_chunk(board_b, 4u64, WF_NOW_MS + 9_000i64, redactor)?
+        assert (try h.wf_plan_board_rollback(board_b, 4u64, WF_NOW_MS + 9_000i64, redactor)) is .Err(.WorkflowLimit { .. })
+        let b_chunks = h.wf_plan_board_rollback_chunks(board_b, 4u64, WF_NOW_MS + 9_000i64, redactor)?
+        assert b_chunks.len() >= 2u64
+        for chunk in b_chunks {
             assert chunk.len() <= WF_MAX_DELTA_OPS && chunk.physical_bytes() <= WF_MAX_DELTA_BYTES
             assert h.save_with_workflows(.None, chunk)? is .Installed
-            turns += 1u64
-            if !has_more { break }
-            assert turns < 10u64
         }
-        assert turns >= 2u64
         assert h.wf_keys("wf:due:")?.is_empty()
         assert h.wf_inspect("wf:op:rollback-${board_b.text()}-e4")?.is_some()
     } }

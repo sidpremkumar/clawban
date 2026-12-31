@@ -92,11 +92,17 @@ pub fn Held.open(mut h: Held) -> data.Opened needs { std.sys.Fs, std.sys.Random,
     found
 }
 
-/// Current `About.schema` of the open `clawban.bdb` (`1` for untouched Legacy folders, `2` after first Durable opt-in).
-pub fn Held.db_schema(h: Held) -> u32 { if h.db.is_open() { h.db.schema() } else { DB_SCHEMA_LEGACY } }
+/// Current `About.schema` of `clawban.bdb` (`1` for untouched Legacy folders, `2` after first Durable opt-in).
+/// Preserves `h.db.about.schema` while frozen/doubtful so a closed frozen handle never masks Schema 2 as Legacy.
+pub fn Held.db_schema(h: Held) -> u32 {
+    if h.db.is_open() || h.db.is_frozen || h.db.is_doubtful { h.db.schema() } else { DB_SCHEMA_LEGACY }
+}
 
 /// Writes and checksum-verifies a pre-upgrade backup (`PRE_SCHEMA2_BACKUP` by default) without mutating `clawban.bdb`.
 pub fn Held.verified_backup(h: Held, name: str = PRE_SCHEMA2_BACKUP) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
+    if h.db.is_frozen || h.db.is_doubtful {
+        fail no_db(.Frozen { name: h.db.name.clone(), why: "backup refused while database is frozen pending recovery" })
+    }
     if !(h.boards is .Open) || !h.db.is_open() { fail .NotOpened }
     if !h.folder.is_same() { fail .Moved }
     h.db.verified_backup_to(name) catch { e => fail no_db(e) }

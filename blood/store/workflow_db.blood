@@ -707,24 +707,6 @@ pub fn Held.wf_plan_board_rollback_chunks(
     pack_rollback_chunks(records, rollback_op, WF_MAX_DELTA_OPS, WF_MAX_DELTA_BYTES, reserve_tail_ops, reserve_tail_bytes)
 }
 
-/// Plans one bounded rollback chunk `(batch, has_more)` strictly obeying `<= max_ops` (capped at 64)
-/// and `<= max_bytes` (capped at 64 KiB). Callers can commit `batch` in a loop until `has_more == false`;
-/// the rollback audit op is emitted in the final chunk (`has_more == false`).
-pub fn Held.wf_plan_board_rollback_chunk(
-    h: Held
-    board_id: base.Id<base.of.Board>
-    next_epoch: u64
-    at_ms: i64
-    redactor: keys.Redactor
-    max_ops: u64 = WF_MAX_DELTA_OPS
-    max_bytes: u64 = WF_MAX_DELTA_BYTES
-) -> (redact.CleanWorkflowBatch, bool) needs { std.sys.Fs } fails { NotSaved } {
-    let records = h.collect_board_rollback_records(board_id, next_epoch, at_ms, redactor)?
-    let rollback_op = redact.clean_wf_rollback_op(board_id.text(), next_epoch, at_ms, redactor)
-    let chunks = pack_rollback_chunks(records, rollback_op, max_ops, max_bytes, 0u64, 0u64)
-    if chunks.is_empty() { (redact.CleanWorkflowBatch.reserved_empty(), false) } else { (chunks[0].clone(), chunks.len() > 1u64) }
-}
-
 /// Commits all chunked rollback batches for `board_id` until drained, placing `final_boards` and
 /// `final_extra` (such as `wf:meta` rotation) atomically into the final chunk.
 pub fn Held.wf_commit_board_rollback(
@@ -761,10 +743,11 @@ pub fn Held.wf_commit_board_rollback(
     .Installed
 }
 
-/// Builds a reserved cleanup batch (bounded to leave 2 ops / 1 KiB headroom for `wf:meta` + kill-switch)
+/// Builds a single reserved cleanup batch (leaving 2 ops / 1 KiB headroom for `wf:meta` + kill-switch)
 /// that cancels open `wf:run:`/`wf:gate:` rows and removes pending `wf:due:` rows for `board_id` while
-/// retaining all `wf:exit:` and `wf:proof:` receipts intact. For boards with >61 open rows, prefer
-/// `wf_plan_board_rollback_chunks` / `wf_plan_board_rollback_chunk` / `wf_commit_board_rollback`.
+/// retaining all `wf:exit:` and `wf:proof:` receipts intact.
+/// Fails explicitly with `NotSaved.WorkflowLimit` if the board requires more than one bounded batch;
+/// callers handling large boards must use `wf_plan_board_rollback_chunks` or `wf_commit_board_rollback`.
 pub fn Held.wf_plan_board_rollback(
     h: Held
     board_id: base.Id<base.of.Board>
@@ -772,7 +755,11 @@ pub fn Held.wf_plan_board_rollback(
     at_ms: i64
     redactor: keys.Redactor
 ) -> redact.CleanWorkflowBatch needs { std.sys.Fs } fails { NotSaved } {
-    (h.wf_plan_board_rollback_chunk(board_id, next_epoch, at_ms, redactor, WF_MAX_DELTA_OPS - 2u64, WF_MAX_DELTA_BYTES - 1024u64)?).0
+    let chunks = h.wf_plan_board_rollback_chunks(board_id, next_epoch, at_ms, redactor, 2u64, 1024u64)?
+    if chunks.len() > 1u64 {
+        fail .WorkflowLimit { why: "board rollback requires ${chunks.len()} chunks; use wf_plan_board_rollback_chunks or wf_commit_board_rollback" }
+    }
+    if chunks.is_empty() { redact.CleanWorkflowBatch.reserved_empty() } else { chunks[0].clone() }
 }
 
 // ============================================================================
