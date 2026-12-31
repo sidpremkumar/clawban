@@ -9,7 +9,7 @@
 // Events as Blood's `ui` package numbers them; places are in sixteenths of a point.
 enum { Tick = 1, Resize = 2, Move = 3, Down = 4, Up = 5, Scroll = 6 };
 // ios/host.blood: what an event answers, the steps of a card in hand, and what phone_field writes.
-enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32, Tells = 64, Shares = 128, NewScreen = 256, Menu = 512 };
+enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16, Other = 32, Tells = 64, Shares = 128, NewScreen = 256, Menu = 512, Deeper = 1024, WentBack = 2048, Elsewhere = 4096 };
 enum { Marked = 0, Words = 1, WordsThatWereMarked = 2, Return = 3, Delete = 4, Closed = 5 };
 enum { Began = 0, There = 1, LetGo = 2, TakenAway = 3 };
 enum { CopySelected = 0, SelectAll = 1, CopyMessage = 2 };
@@ -189,6 +189,8 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
 }
 
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { (void)host; return 0; }
+// Nothing of UIKit's goes by it: the window has the look already.
+uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) { (void)host, (void)light; return 0; }
 
 uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t quadCount, const TriInst *tris, uint64_t triCount,
                                 const IconRun *icons, uint64_t iconCount, const TextRun *runs, uint64_t runCount, const uint8_t *text, uint64_t textLength,
@@ -244,6 +246,17 @@ static BOOL called(void (^call)(void)) {
     uint64_t _handle;
     CADisplayLink *_link;
     CGSize _size;
+    /// How large the user wants text, and the setting that was asked for it.
+    float _textSize;
+    UIContentSizeCategory _textOf;
+    /// A picture of the screen from before the event that is under way, and of each page that lies under this one, for the way back.
+    UIView *_before;
+    NSMutableArray<UIView *> *_under;
+    /// A finger from the edge moves the page. What UIKit says of the safe area then goes by where the page is, so the last from before counts.
+    BOOL _drags;
+    UIEdgeInsets _safe;
+    UIView *_dim;
+    uint32_t _looks;
     /// In the background, where nothing may draw; the last frame had no room in Metal; Blood failed this view.
     BOOL _asleep, _again, _failed;
 
@@ -257,10 +270,13 @@ static BOOL called(void (^call)(void)) {
     BOOL _across;
     CGPoint _from;
     CGFloat _was, _speed;
+    /// How far the finger went since the last frame, which takes it all at once: the screen shows no more than one place a frame.
+    CGFloat _owes;
+    /// When the frame before this one began.
+    CFTimeInterval _frameAt;
     /// The board's columns go on to where one of them is at the edge, and have so far to go.
     BOOL _lands;
     CGFloat _left;
-    CFTimeInterval _wentAt;
 
     /// What is selected in the chat: its handles, the one at the start first, its menu, and what the menu mustn't cover.
     NSArray<Grip *> *_grips;
@@ -313,6 +329,7 @@ static BOOL called(void (^call)(void)) {
         [self addGestureRecognizer:one];
     }
     _pages = [NSMutableDictionary dictionary];
+    _under = [NSMutableArray array];
     _missed = [NSMutableArray array];
     _spins = [UIView new];
     _spins.userInteractionEnabled = NO;
@@ -322,7 +339,7 @@ static BOOL called(void (^call)(void)) {
     _text.delegate = self;
     _text.hidden = YES;
     _text.backgroundColor = UIColor.clearColor;
-    _text.textColor = [UIColor colorWithWhite:0.93 alpha:1];
+    _text.textColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) { return [UIColor colorWithWhite:t.userInterfaceStyle == UIUserInterfaceStyleLight ? 0.13 : 0.93 alpha:1]; }];
     _text.textContainerInset = inBox;
     _text.textContainer.lineFragmentPadding = 0;
     [self addSubview:_text];
@@ -372,6 +389,7 @@ static BOOL called(void (^call)(void)) {
     [center addObserver:self selector:@selector(wake) name:UIApplicationWillEnterForegroundNotification object:nil];
     [center addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillChangeFrameNotification object:nil];
     [self registerForTraitChanges:@[UITraitPreferredContentSizeCategory.class] withTarget:self action:@selector(setNeedsLayout)];
+    [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withTarget:self action:@selector(dressed)];
     return self;
 }
 
@@ -423,8 +441,13 @@ static BOOL called(void (^call)(void)) {
 /// Tells Blood what the phone takes of the screen, lets it have its turn, and puts the text view where it left room.
 - (void)turn:(uint32_t (^)(uint64_t handle))turn {
     if (!_handle) return;
-    UIEdgeInsets safe = self.safeAreaInsets;
-    float text = (float)([[UIFontMetrics defaultMetrics] scaledValueForValue:17 compatibleWithTraitCollection:self.traitCollection] / 17);
+    UIEdgeInsets safe = _drags ? _safe : self.safeAreaInsets;
+    BOOL light = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight;
+    if (_textOf != self.traitCollection.preferredContentSizeCategory) {
+        _textOf = self.traitCollection.preferredContentSizeCategory;
+        _textSize = (float)([[UIFontMetrics defaultMetrics] scaledValueForValue:17 compatibleWithTraitCollection:self.traitCollection] / 17);
+    }
+    float text = _textSize;
     // While the keyboard moves, what is drawn goes with it.
     BOOL moves = CACurrentMediaTime() < _dockMoves;
     CALayer *dock = moves ? _dock.layer.presentationLayer ?: _dock.layer : _dock.layer;
@@ -443,7 +466,7 @@ static BOOL called(void (^call)(void)) {
     }
 #endif
     int32_t zone = (int32_t)NSTimeZone.localTimeZone.secondsFromGMT;
-    if (![self ran:^(uint64_t h) { phone_room(h, text, (float)safe.left, (float)safe.top, (float)safe.right, bottom, typing, zone, clock, foot); }]) return;
+    if (![self ran:^(uint64_t h) { phone_room(h, text, (float)safe.left, (float)safe.top, (float)safe.right, bottom, (typing ? 1u : 0) | (light ? 2u : 0), zone, clock, foot); }]) return;
     __block uint32_t wants = 0, refills = 0;
     __block Field field = { 0 };
     if (![self ran:^(uint64_t h) { wants = turn(h); }]) return;
@@ -454,16 +477,23 @@ static BOOL called(void (^call)(void)) {
     // The keyboard waits for the finger: it may only scroll.
     if (!_finger || _keys.isFirstResponder) [self type:(wants & Types) != 0 secret:(wants & Secret) != 0 other:(wants & Other) != 0];
     if (![self placePages] || ![self placeSpins]) return;
+    [self went:wants];
+    [self wears];
     if (wants & Link) [self openLinks];
     if (wants & Tells) [self tellPages];
     if (wants & Shares) [self share];
     if (wants & NewScreen && UIAccessibilityIsVoiceOverRunning()) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, nil);
-    _link.paused = _failed || !(_again || _holds || _speed || moves || (wants & WantsFrame) || (_finger && asked(@"-layouts")) || self.gripped);
+    _link.paused = _failed || !(_again || _holds || _speed || self.pans || moves || (wants & WantsFrame) || (_finger && asked(@"-layouts")) || self.gripped);
     [self wind];
 }
 
+/// Once nothing has moved for a while, the next web page is made ahead, so that no scroll waits for one.
+- (void)rests { if (_link.paused && !_asleep && !_failed && !_finger) [PageView prepareIn:self]; }
+
 /// With nothing to draw, the times on screen still go on.
 - (void)wind {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(rests) object:nil];
+    if (_link.paused) [self performSelector:@selector(rests) withObject:nil afterDelay:0.4];
     [_clock invalidate];
     _clock = nil;
     __block int64_t due = -1;
@@ -494,6 +524,8 @@ static BOOL called(void (^call)(void)) {
     _link = nil;
     if (!self.window) return;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+    // Without a range, iOS holds an app that draws itself at 60 on a screen that can do 120.
+    _link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
@@ -506,8 +538,11 @@ static BOOL called(void (^call)(void)) {
         _metal = ui_metal_create((__bridge void *)self.layer, (uint32_t)size.width, (uint32_t)size.height, scale, false);
         NSData *folder = [[PhoneView folder] dataUsingEncoding:NSUTF8StringEncoding];
         if (![self ran:^(uint64_t h) { (void)h; self->_handle = phone_open(folder.bytes, folder.length, phoneFaults()); }]) return;
+        _looks = PhoneView.looks == UIUserInterfaceStyleUnspecified ? 0 : PhoneView.looks == UIUserInterfaceStyleLight ? 1 : 2;
+        if (![self ran:^(uint64_t h) { phone_dress(h, self->_looks); }]) return;
     } else if (!CGSizeEqualToSize(_size, size)) {
         ui_metal_resize(_metal, (uint32_t)size.width, (uint32_t)size.height, scale);
+        [self forgets:0]; // They have another shape.
     }
     _size = size;
     // Of the size it has already, Blood only draws again.
@@ -528,7 +563,7 @@ static BOOL called(void (^call)(void)) {
     return folder.path;
 }
 
-- (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self setNeedsLayout]; }
+- (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; if (!_drags) [self setNeedsLayout]; }
 
 - (void)sleep {
     // A card in hand goes back: no finger is on it when the app returns.
@@ -569,12 +604,50 @@ static BOOL called(void (^call)(void)) {
     _link.paused = _asleep || _failed;
 }
 
+#if DEBUG
+/// With -paces: scrolls what is in the middle of Captain, the Inbox and the Board up and down, and says how long the frames of each took.
+- (BOOL)paces {
+    enum { Each = 300 };
+    static double took[Each], sorted[Each];
+    static int n;
+    NSArray<NSString *> *places = @[@"Captain", @"Inbox", @"Board"];
+    if (!asked(@"-paces") || n >= Each * (int)places.count) return NO;
+    // As a user would, after the app is there and has had a moment.
+    static CFTimeInterval began;
+    if (!began) { began = CACurrentMediaTime(); [self performSelector:@selector(tick) withObject:nil afterDelay:1.2]; return NO; }
+    if (CACurrentMediaTime() < began + 1.2) return NO;
+    int at = n % Each;
+    NSString *place = places[(NSUInteger)(n / Each)];
+    if (!at) {
+        for (id one in self.accessibilityElements) if ([one isKindOfClass:Drawn.class] && [[one accessibilityLabel] hasPrefix:place]) { [one accessibilityActivate]; break; }
+        [self send:Move at:CGPointMake(_size.width / 2, _size.height / 2)];
+    }
+    uint64_t from = now();
+    [self scroll:n++ / 75 % 2 ? 14 : -14];
+    took[at] = sorted[at] = (double)(now() - from) / 1e6;
+    if (at < Each - 1) return YES;
+    qsort_b(sorted, Each, sizeof *sorted, ^int(const void *a, const void *b) { double x = *(double *)a, y = *(double *)b; return x < y ? -1 : x > y; });
+    NSMutableString *slow = [NSMutableString string];
+    for (int i = 0; i < Each; i++) if (took[i] > 8) [slow appendFormat:@" %d:%.0f", i, took[i]];
+    NSLog(@"Clawban paces %@: half %.2f ms, 95%% %.2f, 99%% %.2f, over 8 ms:%@", place, sorted[Each / 2], sorted[Each * 95 / 100], sorted[Each * 99 / 100], slow.length ? slow : @" none");
+    return YES;
+}
+#endif
+
 - (void)tick {
+#if DEBUG
+    if (self.paces) { _link.paused = NO; return; }
+#endif
+    // By the screen's own beat: the time at which this runs is a little off each time, and what glides would tremble.
+    CFTimeInterval gone = MIN(MAX(_link.timestamp - _frameAt, 0), 0.1);
+    _frameAt = _link.timestamp;
     if (_finger && asked(@"-layouts")) [self setNeedsLayout];
-    if (_speed) [self glide];
-    if (_holds) [self hold:There];
-    else if (self.gripped) [self grip:There start:self.gripped.start at:self.gripped.place];
-    else [self send:_again ? Resize : Tick at:CGPointMake(_size.width, _size.height)];
+    if (_speed) [self glide:gone];
+    if (_holds) { [self hold:There]; return; }
+    if (self.gripped) { [self grip:There start:self.gripped.start at:self.gripped.place]; return; }
+    // A scroll brings the time along, so it is a frame by itself.
+    if (!_again && [self scrolls]) return;
+    [self send:_again ? Resize : Tick at:CGPointMake(_size.width, _size.height)];
 }
 
 - (uint64_t)painted:(uint64_t (^)(UiMetal *))paint {
@@ -592,9 +665,11 @@ static BOOL called(void (^call)(void)) {
     if (_speed) {
         // A tap on a list that still moves stops it, and presses nothing. Beside it every tap counts.
         // Columns on their way to the edge get there, unless a finger moves them.
+        // Under a point a frame it looks still, or it is at its end already: then the tap is meant for what is under it.
+        BOOL looksStill = !_lands && fabs(_speed) < 60;
         if (!_lands) _speed = 0;
-        __block BOOL stops = YES;
-        [self ran:^(uint64_t h) { stops = phone_stops(h, (float)self->_from.x, (float)self->_from.y); }];
+        __block BOOL stops = !looksStill;
+        if (stops) [self ran:^(uint64_t h) { stops = phone_stops(h, (float)self->_from.x, (float)self->_from.y); }];
         if (stops) return;
     }
     // What an input method has marked belongs to the field it was typed in, not to the one under the finger.
@@ -611,7 +686,9 @@ static BOOL called(void (^call)(void)) {
     if (!_finger || ![touches containsObject:_finger]) return;
     CGPoint at = [_finger locationInView:self];
     _finger = nil;
+    [self pictures];
     [self send:Up at:at];
+    _before = nil;
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
@@ -663,13 +740,18 @@ static BOOL called(void (^call)(void)) {
 }
 
 - (void)edged {
+    if (_drags || (_edge.state == UIGestureRecognizerStateBegan && [self lifts])) { [self drags]; return; }
     if (_edge.state != UIGestureRecognizerStateChanged || [_edge translationInView:self].x < 50) return;
     // Once for each finger.
     _edge.enabled = NO;
     _edge.enabled = YES;
     _speed = 0;
+    [self pictures];
     [self turn:^uint32_t(uint64_t h) { return phone_edge(h, now()); }];
+    _before = nil;
 }
+
+- (BOOL)pans { return _pan.state == UIGestureRecognizerStateBegan || _pan.state == UIGestureRecognizerStateChanged; }
 
 - (void)panned {
     CGPoint gone = [_pan translationInView:self], speed = [_pan velocityInView:self];
@@ -677,15 +759,27 @@ static BOOL called(void (^call)(void)) {
         // UIKit counts from here, where the finger has already gone a little.
         CGPoint at = [_pan locationInView:self];
         _across = fabs(at.x - _from.x) > fabs(at.y - _from.y);
-        _was = _speed = 0;
+        _was = _speed = _owes = 0;
         if (!_across && at.y > _from.y) { [_text resignFirstResponder]; [_keys resignFirstResponder]; }
         // Blood scrolls what is under the place it last heard of.
         [self send:Move at:_from];
     }
     CGFloat to = _across ? gone.x : gone.y;
-    [self scroll:to - _was];
+    _owes += to - _was;
     _was = to;
-    if (_pan.state != UIGestureRecognizerStateEnded) return;
+    _link.paused = _failed || _asleep;
+    if (self.pans) return;
+    BOOL ended = _pan.state == UIGestureRecognizerStateEnded;
+    if (!_across) {
+        // A sheet under the finger goes on by itself.
+        [self scrolls];
+        __block BOOL sheet = NO;
+        [self ran:^(uint64_t h) { sheet = phone_lets_go(h, ended ? (float)speed.y : 0); }];
+        if (sheet) { _speed = _owes = 0; _link.paused = _failed || _asleep; return; }
+    }
+    if (!ended) return;
+    // Where the columns land is asked of where they are.
+    [self scrolls];
     _speed = _across ? speed.x : speed.y;
     if (fabs(_speed) < 60) _speed = 0;
     _lands = NO;
@@ -695,26 +789,207 @@ static BOOL called(void (^call)(void)) {
         [self ran:^(uint64_t h) { left = phone_lands(h, (float)gone); }];
         if (!isnan(left)) { _lands = YES; _left = left; _speed = left; }
     }
-    _wentAt = CACurrentMediaTime();
-    _link.paused = !_speed && _link.paused;
+    _frameAt = _link.timestamp;
+    // The last piece of the way had a turn, which may have stopped it.
+    if (_speed) _link.paused = _failed || _asleep;
 }
-- (void)scroll:(CGFloat)by { [self send:Scroll mods:UI_WHEEL_PRECISE a:_across ? sixteenths(by) : 0 b:_across ? 0 : sixteenths(by)]; }
+/// Hands Blood what is owed, in the sixteenths it counts in; the rest waits for the next frame. False when there is nothing.
+- (BOOL)scrolls {
+    int32_t by = sixteenths(_owes);
+    if (!by) return NO;
+    _owes -= by / 16.0;
+    [self send:Scroll mods:UI_WHEEL_PRECISE a:_across ? by : 0 b:_across ? 0 : by];
+    return YES;
+}
+- (void)scroll:(CGFloat)by { _owes += by; [self scrolls]; }
 
-/// After the finger is off: slower by the rate of a UIScrollView.
-- (void)glide {
-    CFTimeInterval at = CACurrentMediaTime(), gone = MIN(at - _wentAt, 0.1);
-    _wentAt = at;
+/// After the finger is off: slower by the rate of a UIScrollView. `gone` is how long the frame was.
+- (void)glide:(CFTimeInterval)gone {
     if (_lands) {
         CGFloat part = fabs(_left) < 0.5 ? _left : _left * (1 - exp(-12 * gone));
         _left -= part;
         if (!_left) _speed = 0;
-        [self scroll:part];
+        _owes += part;
         return;
     }
-    CGFloat by = _speed * gone;
-    _speed *= pow(UIScrollViewDecelerationRateNormal, gone * 1000);
-    if (fabs(_speed) < 20) _speed = 0;
-    [self scroll:by];
+    // How far it goes while it slows down, and not at the speed it began with: the way is the same at 60 frames and at 120.
+    double slows = log(UIScrollViewDecelerationRateNormal) * 1000, left = exp(slows * gone);
+    _owes += _speed * (left - 1) / slows;
+    _speed *= left;
+    if (fabs(_speed) < 8) _speed = 0;
+}
+
+// MARK: From page to page
+
+/// The pages themselves are moved by Core Animation, which draws nothing anew for it, so they go at the screen's full rate whatever is on them.
+
++ (UIColor *)ground {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+        return t.userInterfaceStyle == UIUserInterfaceStyleLight ? [UIColor colorWithRed:0xF5 / 255.0 green:0xF5 / 255.0 blue:0xF8 / 255.0 alpha:1] : [UIColor colorWithRed:0x0E / 255.0 green:0x0E / 255.0 blue:0x11 / 255.0 alpha:1];
+    }];
+}
+
++ (UIUserInterfaceStyle)looks {
+    if (asked(@"-fresh")) return UIUserInterfaceStyleUnspecified;
+    NSInteger looks = [NSUserDefaults.standardUserDefaults integerForKey:@"looks"];
+    return looks == 1 ? UIUserInterfaceStyleLight : looks == 2 ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
+}
+
+/// The user picked another look in Settings.
+- (void)wears {
+    __block uint32_t looks = 0;
+    if (![self ran:^(uint64_t h) { looks = phone_looks(h); }] || looks == _looks) return;
+    _looks = looks;
+    if (!asked(@"-fresh")) [NSUserDefaults.standardUserDefaults setInteger:looks forKey:@"looks"];
+    UIWindow *window = self.window;
+    // Not in the middle of a turn, which the new look needs another of.
+    dispatch_async(dispatch_get_main_queue(), ^{ window.overrideUserInterfaceStyle = looks == 1 ? UIUserInterfaceStyleLight : looks == 2 ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified; });
+}
+
+/// The phone has another look now. One goes over into the other.
+- (void)dressed {
+    [self forgets:0];
+    if (!_metal || _asleep) return;
+    [self pictures];
+    UIView *old = _before;
+    _before = nil;
+    [self send:Resize at:CGPointMake(_size.width, _size.height)];
+    if (old) [self fades:old for:0.25];
+}
+
+- (void)pictures {
+    if (!self.superview || _asleep || _drags) { _before = nil; return; }
+    _before = [self snapshotViewAfterScreenUpdates:NO];
+    _before.userInteractionEnabled = NO;
+    _before.accessibilityElementsHidden = YES;
+}
+
+static CAAnimation *slide(CGFloat from, CGFloat to) {
+    CASpringAnimation *all = [[CASpringAnimation alloc] initWithPerceptualDuration:0.36 bounce:0];
+    all.keyPath = @"transform.translation.x";
+    all.fromValue = @(from);
+    all.toValue = @(to);
+    all.duration = all.settlingDuration;
+    all.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+    return all;
+}
+
+- (void)fades:(UIView *)old for:(NSTimeInterval)seconds {
+    old.frame = self.frame;
+    [self.superview insertSubview:old aboveSubview:self];
+    [UIView animateWithDuration:seconds delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{ old.alpha = 0; } completion:^(BOOL done) {
+        (void)done;
+        [old removeFromSuperview];
+        old.alpha = 1;
+    }];
+}
+
+/// What is under the page in front is a little darker, the more so the further in front that is.
+- (UIView *)dimBelow:(UIView *)front {
+    UIView *dim = [[UIView alloc] initWithFrame:self.superview.bounds];
+    dim.backgroundColor = UIColor.blackColor;
+    dim.userInteractionEnabled = NO;
+    [self.superview insertSubview:dim belowSubview:front];
+    return dim;
+}
+- (CGFloat)dark { return self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight ? 0.10 : 0.35; }
+
+/// Lets go of the pictures of pages before, all but the first `from`.
+- (void)forgets:(NSUInteger)from {
+    while (_under.count > from) {
+        [_under.lastObject removeFromSuperview];
+        [_under removeLastObject];
+    }
+}
+/// After a turn that went somewhere: the new page comes over the old one, or the old one goes and shows what was under it.
+- (void)went:(uint32_t)wants {
+    if (!(wants & (Deeper | WentBack | Elsewhere))) return;
+    UIView *old = _before, *front = nil;
+    _before = nil;
+    if (wants & Deeper) [_under addObject:old ?: [UIView new]];
+    else if (wants & WentBack && _under.count) [self forgets:_under.count - 1];
+    else {
+        __block uint32_t deep = 0;
+        [self ran:^(uint64_t h) { deep = phone_deep(h); }];
+        if (!deep) [self forgets:0];
+    }
+    if (!old || _drags) return;
+    if (wants & Elsewhere) [[UISelectionFeedbackGenerator new] selectionChanged];
+    if (wants & Elsewhere || UIAccessibilityIsReduceMotionEnabled()) { [self fades:old for:0.15]; return; }
+    CGFloat wide = self.bounds.size.width, far = wide * 0.3, dark = self.dark;
+    BOOL deeper = (wants & Deeper) != 0;
+    old.frame = self.frame;
+    if (deeper) [self.superview insertSubview:old belowSubview:self];
+    else [self.superview insertSubview:old aboveSubview:self];
+    front = deeper ? self : old;
+    UIView *dim = [self dimBelow:front];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        // The page before stays right under this one, which hides it: out of the window a picture of a Metal layer loses what it shows.
+        if (![self->_under containsObject:old]) [old removeFromSuperview];
+        [old.layer removeAllAnimations];
+        [dim removeFromSuperview];
+    }];
+    // The view stays where it is for UIKit, and with it its safe area.
+    [self.layer addAnimation:slide(deeper ? wide : -far, 0) forKey:@"page"];
+    CAAnimation *goes = slide(0, deeper ? -far : wide);
+    goes.fillMode = kCAFillModeForwards;
+    goes.removedOnCompletion = NO;
+    [old.layer addAnimation:goes forKey:@"page"];
+    CABasicAnimation *dims = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    dims.fromValue = @(deeper ? 0 : dark);
+    dims.toValue = @(deeper ? dark : 0);
+    dims.duration = 0.36;
+    dims.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    dims.fillMode = kCAFillModeForwards;
+    dims.removedOnCompletion = NO;
+    [dim.layer addAnimation:dims forKey:@"page"];
+    [CATransaction commit];
+}
+
+/// A finger from the edge takes the page in front along, if there is a picture of the one under it.
+- (BOOL)lifts {
+    __block uint32_t deep = 0;
+    [self ran:^(uint64_t h) { deep = phone_deep(h); }];
+    if (!deep || !_under.count || !self.superview || UIAccessibilityIsReduceMotionEnabled()) return NO;
+    _speed = _owes = 0;
+    [_text resignFirstResponder];
+    [_keys resignFirstResponder];
+    _safe = self.safeAreaInsets;
+    _drags = YES;
+    UIView *under = _under.lastObject;
+    under.frame = self.superview.bounds;
+    [self.superview insertSubview:under belowSubview:self];
+    _dim = [self dimBelow:self];
+    return YES;
+}
+- (void)leans:(CGFloat)x {
+    CGFloat wide = self.bounds.size.width, part = wide > 0 ? MIN(MAX(x / wide, 0), 1) : 0;
+    self.transform = CGAffineTransformMakeTranslation(MAX(x, 0), 0);
+    _under.lastObject.transform = CGAffineTransformMakeTranslation(-0.3 * wide * (1 - part), 0);
+    _dim.alpha = self.dark * (1 - part);
+}
+- (void)drags {
+    CGFloat x = [_edge translationInView:self.superview].x, speed = [_edge velocityInView:self.superview].x, wide = self.bounds.size.width;
+    if (_edge.state == UIGestureRecognizerStateBegan || _edge.state == UIGestureRecognizerStateChanged) { [self leans:x]; return; }
+    BOOL goes = _edge.state == UIGestureRecognizerStateEnded && x + speed * 0.2 > wide / 2;
+    CGFloat way = (goes ? wide : 0) - MAX(x, 0);
+    _edge.enabled = NO;
+    [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:1 initialSpringVelocity:fabs(way) > 1 ? speed / way : 0 options:UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ [self leans:goes ? wide : 0]; } completion:^(BOOL done) { (void)done; [self lands:goes]; }];
+}
+- (void)lands:(BOOL)goes {
+    UIView *under = _under.lastObject;
+    // Blood draws the page before, behind its picture, which then goes.
+    if (goes) [self turn:^uint32_t(uint64_t h) { return phone_edge(h, now()); }];
+    self.transform = CGAffineTransformIdentity;
+    under.transform = CGAffineTransformIdentity;
+    [_dim removeFromSuperview];
+    _dim = nil;
+    _drags = NO;
+    _edge.enabled = YES;
+    if (goes && under) [self fades:under for:0.12];
+    [self setNeedsLayout];
 }
 
 // MARK: Selected text
@@ -769,11 +1044,13 @@ static BOOL called(void (^call)(void)) {
 - (void)place:(Field)field refills:(uint32_t)refills {
     BOOL shown = field.shown != 0;
     if (_text.font.pointSize != field.size) _text.font = [UIFont systemFontOfSize:field.size];
-    if (shown) _text.frame = CGRectMake(field.x, field.y, field.w, field.h);
+    // Setting it lays a text view out anew, also when it stays where it is.
+    CGRect at = CGRectMake(field.x, field.y, field.w, field.h);
+    if (shown && !CGRectEqualToRect(_text.frame, at)) _text.frame = at;
     if (!shown && _text.isFirstResponder) [_text resignFirstResponder];
     if (_text.hidden == shown) _elements = nil;
     _text.hidden = !shown;
-    _text.scrollEnabled = field.h >= field.high;
+    if (_text.scrollEnabled != (field.h >= field.high)) _text.scrollEnabled = field.h >= field.high;
     if (refills == _refills) return;
     _text.text = [self wordsFor:NO];
     _refills = refills;
@@ -941,7 +1218,7 @@ static BOOL called(void (^call)(void)) {
         PageView *page = _pages[@(slot)];
         if (!page) {
             __weak PhoneView *view = self;
-            page = [[PageView alloc] initWithScrolls:at.scrolls != 0 did:^(PageDid what, NSString *text) { [view page:slot did:what text:text]; }];
+            page = [PageView pageWithScrolls:at.scrolls != 0 did:^(PageDid what, NSString *text) { [view page:slot did:what text:text]; }];
             page.hidden = YES;
             [self insertSubview:page belowSubview:_text];
             _pages[@(slot)] = page;
@@ -1107,7 +1384,9 @@ static BOOL holds(uint8_t role) { return role <= UI_A11Y_ROLE_LIST_ITEM || role 
 
 /// Two fingers that draw a Z go back, as in every app.
 - (BOOL)accessibilityPerformEscape {
+    [self pictures];
     [self turn:^uint32_t(uint64_t h) { return phone_back(h, now()); }];
+    _before = nil;
     return !_failed;
 }
 

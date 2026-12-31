@@ -182,17 +182,17 @@ fn floating(t: Theme, surface: Tone, radius: f32, pad: ui.Insets) -> ui.Style {
 /// In light it is there and gone at once: macOS adds the window to what Blood has already lightened, so a panel that fades would be white
 /// from its first frame, before its words can be seen.
 pub fn over_all(leaves: bool, t: Theme) -> ui.Style {
-    let fades = t.look is .Dark
+    let fades = t.look is .Dark || t.device is .IPhone
     ui.Style { overlay: true, blocks_input: true, fade_enter: fades, fade_exit: leaves && fades }
 }
 
 /// Whether a layer over the window fades out (`leaves`) or appears without motion (`now`).
 @derive(Copy) struct OverMotion { leaves: bool = false, now: bool = false }
 
-/// The same, and where it fades it comes from `dy` points below its place. With `now` it is there at once: on an iPhone always, as the time
-/// of its scene only goes on with a touch.
+/// The same, and where it fades it comes from `dy` points below its place. With `now` it is there at once. A light window of the Mac shows no
+/// fade, see `over_all`. An iPhone draws the whole screen itself.
 fn comes_over(how: OverMotion, t: Theme, spring: motion.Spring, dy: f32) -> ui.Style {
-    let is_still = how.now || t.look is .Light || t.device is .IPhone
+    let is_still = how.now || (t.look is .Light && t.device is .Mac)
     let look = over_all(how.leaves, t)
     if is_still { look.fade_enter = false; look.fade_exit = false }
     coming(look, spring, dy, is_still)
@@ -248,13 +248,28 @@ pub struct SheetLook {
     pub taken: ui.Insets = ui.Insets.zero()
     /// It says the same for as long as it is there, so it can fade out.
     pub leaves: bool = false
+    /// It stands on the lower edge of the window, as a phone's do, and is this far below its place.
+    pub rises: Option<f32> = .None
 }
 
-/// How wide the sheet is in that window. Its `foot` goes by it.
-pub fn SheetLook.wide(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0) }
+/// How round the upper corners of a sheet are that stands on the lower edge, and the most it is wide.
+priv const RISEN: f32 = 22.0
+priv const RISEN_WIDE: f32 = 640.0
+/// What is drawn at its top for the finger that pulls it away.
+priv const GRABBER: ui.Size = ui.Size { w: 36.0, h: 5.0 }
 
-/// How high it is there.
-fn SheetLook.high(s: SheetLook, window: ui.Size) -> f32 {
+/// How wide the sheet is in that window. Its `foot` goes by it.
+pub fn SheetLook.wide(s: SheetLook, window: ui.Size) -> f32 {
+    if s.rises.is_some() { return std.num.min(window.w - s.taken.left - s.taken.right, RISEN_WIDE) }
+    std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0)
+}
+
+/// How high it is there. One that rises has what the window's lower edge takes under its body.
+pub fn SheetLook.high(s: SheetLook, window: ui.Size) -> f32 {
+    if s.rises.is_some() {
+        let most = window.h - s.taken.top - SPACE_SM
+        return if s.h > 0.0 { std.num.min(s.h + s.taken.bottom, most) } else { most }
+    }
     let most = window.h - s.taken.top - s.taken.bottom - EDGE * 2.0
     if s.h > 0.0 { std.num.min(s.h, most) } else { most }
 }
@@ -272,7 +287,10 @@ pub fn sheets<Msg>(w: ui.Scene<Msg>) -> u64 {
 pub fn sheet_head<Msg>(w: ui.Scene<Msg>) -> Option<ui.Rect> {
     let front = ui.Id.none()
     for id in w.slab.v.decl.id { if w.a11y.node(id) is .Some(sem) && sem.role is .Dialog { front = id } }
-    w.rect_of(front.child("head"))
+    let head = w.rect_of(front.child("head"))?
+    // What a finger pulls at is over it.
+    let .Some(grabber) = w.rect_of(front.child("grabber")) else { return .Some(head) }
+    .Some(ui.Rect { y: grabber.y, h: head.h + grabber.h, ..head })
 }
 
 /// A sheet over the window that draws all of its inside itself. Every sheet is made with this or with `sheet`, or `sheets` misses it.
@@ -281,9 +299,21 @@ pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, 
     let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
     let panel = ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }
     if s.h <= 0.0 { panel.h = .Hug; panel.max_h = h }
-    cover(mut v, key, ui.Style { bg: .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), ..comes_over(OverMotion { leaves: s.leaves, now: s.now }, t, COMING, 0.0) }, move close) { mut v =>
-        v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
-            raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
+    let place = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }
+    let dims = ui.Style { bg: .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), ..comes_over(OverMotion { leaves: s.leaves, now: s.now }, t, COMING, 0.0) }
+    if s.rises is .Some(down) {
+        // It goes on below the window, for the finger that pulls it up a little. Its lower corners would show what is behind it.
+        let look = ui.Style { radii: .Some(ui.CornerRadii { tl: RISEN, tr: RISEN, br: 0.0, bl: 0.0 }), border: .Some(t.color(.Hairline)), ..floating(t, .Canvas, RISEN, ui.Insets.zero()) }
+        panel = ui.Box { w: pt(w), h: pt(h + SPACE_XL), pad: ui.Insets { bottom: SPACE_XL }, style: v.style(look) }
+        place = ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets { left: s.taken.left, right: s.taken.right, top: v.vp().h - h + std.num.max(down, -SPACE_XL) } }
+        // What it dims goes with it, so nothing here moves by itself.
+        let shows = (1.0 - std.num.min(std.num.max(down / h, 0.0), 1.0)).to_f64()
+        dims = ui.Style { overlay: true, blocks_input: true, bg: .Some(t.laid(black((if t.look is .Dark { 0.55 } else { 0.30 }) * shows))), transition: .Snap }
+    }
+    cover(mut v, key, dims, move close) { mut v =>
+        v.row("place", place) { mut v =>
+            v.stack("raised", ui.Box { w: pt(w) }) { mut v =>
+                if s.rises.is_none() { draw_shadow(mut v, 14.0, 6.0, 0.35, .Some(RADIUS_LG), t) }
                 v.col("panel", panel) { mut v =>
                     v.describe_dialog()
                     v.describe(0, s.title)
@@ -317,6 +347,12 @@ pub fn sheet<Msg: std.Clone>(
     plain_sheet(mut v, key, look, t, move close) { mut v =>
         let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
         let pad = ui.Insets.xy(SPACE_XL, 6.0)
+        if s.rises.is_some() {
+            pad = ui.Insets { left: SPACE_XL, right: SPACE_SM, top: 2.0, bottom: 2.0 }
+            v.row("grabber", ui.Box { w: .Fill, h: pt(GRABBER.h + 8.0), align: .End, justify: .Center, style: bar }) { mut v =>
+                v.rect("bar", ui.Box { w: pt(GRABBER.w), h: pt(GRABBER.h), style: v.style(ui.Style { radius: GRABBER.h / 2.0, bg: .Some(t.wash(0.22)) }) })
+            }
+        }
         v.row("head", ui.Box { min_h: tall, gap: 10.0, align: .Center, style: bar, pad }) { mut v =>
             if s.icon != "" { symbol(mut v, "icon", s.icon, t.icon(.Title), t.color(.Text)) }
             v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
@@ -327,6 +363,7 @@ pub fn sheet<Msg: std.Clone>(
         }
         rule(mut v, "under", t)
         v.col("body", inside) { mut v => body(mut v) }
+        if s.rises.is_some() { return }
         rule(mut v, "over", t)
         v.row("foot", ui.Box { min_h: tall, gap: SPACE_MD, align: .Center, style: bar, pad }) { mut v => foot(mut v) }
     }

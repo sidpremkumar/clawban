@@ -6,8 +6,8 @@ namespace ios
 @derive(Copy, Eq, Show) pub enum Place { Captain, Inbox, Board }
 
 /// What the phone says of itself: the text size, what the clock and the home indicator take of each side, and whether `bottom` is the
-/// keyboard, and how many seconds its clock is ahead of UTC. An iPhone is always drawn dark, as in the app of today.
-@derive(Copy, Eq) pub struct Room { pub text: f32 = 1.0, pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0, pub typing: bool = false, pub zone_s: i32 = 0
+/// keyboard, and how many seconds its clock is ahead of UTC. `light` is the look it has now.
+@derive(Copy, Eq) pub struct Room { pub text: f32 = 1.0, pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0, pub typing: bool = false, pub zone_s: i32 = 0, pub light: bool = false
     /// What UIKit keeps free for itself at the top and the bottom of a column at the right edge. 0 for `clock` when it doesn't say.
     pub clock: f32 = 0.0, pub foot: f32 = 0.0
 }
@@ -26,6 +26,8 @@ pub enum In {
     Across { what: kit.ScrollIn }, Lane { col: u64, what: kit.ScrollIn }, Body { what: kit.ScrollIn }
     /// Time for replies to come in. The host asks the engine for news at every event.
     Look
+    /// Always light or dark, or as the phone is.
+    Dress { looks: Looks }
     /// The message board over Captain or not, and whom to write to there.
     Wall { on: bool }, Reader { key: str }
     /// The canvas over everything or not, what is pressed in its place, and a copy of it for another app.
@@ -85,6 +87,9 @@ pub struct Phone {
     /// The message board is open, and that is the key of whom its box is for.
     pub wall: Option<str> = .None
     pub sheet: Option<Sheet> = .None
+    pub moves: Moves = Moves {}
+    /// Which the phone keeps for the next time.
+    pub looks: Looks = .Auto
     yard: screens.yard.Yard
     /// What is searched for in the sheet with the boards, and how far a sheet is scrolled.
     search: ui.TextField = ui.TextField {}
@@ -152,26 +157,37 @@ pub struct Phone {
 pub fn Phone.new(at: ui.Id) -> Phone {
     let main = main_id(at)
     let (bridge, crew) = (screens.bridge.Bridge.new(main.child("inbox").child("all"), PAGE_SLOT), screens.missions.Screen.new(captain_id(at).child("top").child("missions").child("all"), at.child("asks").child("over")))
-    bridge.pages.dress(palette(), 1.0)
-    let p = Phone { at, t: theme(1.0), low: theme(1.0), small: theme(1.0), yard: screens.yard.Yard.new(kit.sheet_inside(sheet_id(at)).child("yard").child("all")), tray: screens.inbox.Inbox.new(main_id(at).child("wall").child("list").child("all"), tray_id(at), SLOT_BOARD, TRAY_SLOT), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), drawn: screens.page.Holder.new(SLOT_CANVAS), found: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
-    p.drawn.dress(palette(), 1.0)
-    p.tray.pages.dress(palette(), 1.0)
+    bridge.pages.dress(palette(.Dark), 1.0)
+    let p = Phone { at, t: theme(.Dark, 1.0), low: theme(.Dark, 1.0), small: theme(.Dark, 1.0), yard: screens.yard.Yard.new(kit.sheet_inside(sheet_id(at)).child("yard").child("all")), tray: screens.inbox.Inbox.new(main_id(at).child("wall").child("list").child("all"), tray_id(at), SLOT_BOARD, TRAY_SLOT), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), drawn: screens.page.Holder.new(SLOT_CANVAS), found: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
+    p.drawn.dress(palette(.Dark), 1.0)
+    p.tray.pages.dress(palette(.Dark), 1.0)
     p.tray.is_crew_alone = true
     p.crew.asks_in_tray = true
     p.yard.is_framed = true
     p
 }
 
-/// The app's own dark, a little lighter than on the Mac, and red and faint text that reads on it.
-fn palette() -> kit.Palette {
-    let own: [(kit.Tone, kit.Srgb); 16] = [
-        (.Canvas, hex("#0E0E11")), (.Toolbar, hex("#121215")), (.Sidebar, hex("#141418")), (.Column, hex("#141418")), (.Card, hex("#1A1A1F")), (.CardHover, hex("#212127"))
+/// Which look the user wants: that of the phone, or always the same.
+@derive(Copy, Eq, Show) pub enum Looks { Auto, Light, Dark }
+
+/// The app's own dark, a little lighter than on the Mac, and red and faint text that reads on it. In light the cards are white on a grey that
+/// is hardly one, as in the phone's own apps.
+fn palette(look: kit.Look) -> kit.Palette {
+    let dark: [(kit.Tone, kit.Srgb); 16] = [
+        (.Canvas, hex("#0E0E11")), (.Toolbar, hex("#0E0E11")), (.Sidebar, hex("#141418")), (.Column, hex("#141418")), (.Card, hex("#1A1A1F")), (.CardHover, hex("#212127"))
         (.CardBorder, kit.white(0.10)), (.Hairline, kit.white(0.10)), (.TextDim, kit.white(0.60)), (.TextFaint, kit.white(0.50)), (.Purple, hex("#A87BFF"))
         (.Amber, hex("#FAB838")), (.AmberText, hex("#FAB838")), (.Green, hex("#4DCC85")), (.Red, hex("#FF7A7A")), (.RedText, hex("#FF7A7A"))
     ]
-    kit.Palette.plain(.Dark).with(own)
+    let light: [(kit.Tone, kit.Srgb); 19] = [
+        (.Canvas, hex("#F5F5F8")), (.Toolbar, hex("#F5F5F8")), (.Sidebar, hex("#EFEFF3")), (.Column, hex("#ECECF1")), (.Card, hex("#FFFFFF")), (.CardHover, hex("#F0F0F4"))
+        (.CardBorder, kit.black(0.09)), (.Hairline, kit.black(0.09)), (.TextDim, hex("#5C5C66")), (.TextFaint, hex("#6B6B75")), (.Purple, hex("#7440CC"))
+        (.Amber, hex("#A05A00")), (.AmberText, hex("#915200")), (.Green, hex("#0F7A46")), (.Red, hex("#C92A35")), (.RedText, hex("#C02430"))
+        // Edges as thin as they look on dark.
+        (.HairlineStrong, kit.black(0.15)), (.SelectionFill, kit.black(0.07)), (.SelectionBorder, kit.black(0.16))
+    ]
+    if look is .Dark { kit.Palette.plain(look).with(dark) } else { kit.Palette.plain(look).with(light) }
 }
-fn theme(text: f32) -> kit.Theme { kit.Theme.of(palette(), .IPhone, kit.Zoom.of_phone(text)) }
+fn theme(look: kit.Look, text: f32) -> kit.Theme { kit.Theme.of(palette(look), .IPhone, kit.Zoom.of_phone(text)) }
 fn hex(text: str) -> kit.Srgb { kit.parse_hex(text) ?? kit.white(1.0) }
 
 /// A window lower than this is a phone on its side, or a small one. What stands around the chat grows no further there than this text
@@ -187,17 +203,19 @@ fn Phone.bars(p: Phone, h: f32) -> kit.Theme { if h < LOW { p.low } else if h < 
 /// True when it has to be drawn anew.
 pub fn Phone.set_room(mut p: Phone, room: Room) -> bool {
     if room == p.room { return false }
-    if room.text != p.room.text {
-        p.t = theme(room.text)
-        p.low = theme(std.num.min(room.text, LOW_TEXT))
-        p.small = theme(std.num.min(room.text, SMALL_TEXT))
-        p.drawn.dress(palette(), room.text)
-        p.bridge.pages.dress(palette(), room.text)
-        p.tray.pages.dress(palette(), room.text)
+    if room.text != p.room.text || room.light != p.room.light {
+        let look: kit.Look = if room.light { .Light } else { .Dark }
+        p.t = theme(look, room.text)
+        p.low = theme(look, std.num.min(room.text, LOW_TEXT))
+        p.small = theme(look, std.num.min(room.text, SMALL_TEXT))
+        p.drawn.dress(palette(look), room.text)
+        p.bridge.pages.dress(palette(look), room.text)
+        p.tray.pages.dress(palette(look), room.text)
     }
     // Who begins to write to the captain sees the chat, not what else waits. A field in the tray keeps it open.
     if room.typing && !p.room.typing && p.field == ui.Id.none() && p.tray_open && p.is_with_captain() { p.in_tray(.Tray, mut ui.Cmds.new<In>()) }
     p.room = room
+    p.bridge.foot = if room.typing { 0.0 } else { room.bottom }
     p.crew.taken = ui.Insets { left: room.left, top: room.top, right: room.right, bottom: room.bottom }
     true
 }
@@ -681,6 +699,7 @@ fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Body { what } => p.body.on(what, mut cmds, { w => In.Body { what: w } })
         .Look => {}
+        .Dress { looks } => p.looks = looks
         .Over { on } => if on != p.is_over && !(on && p.canvas_of() is .None) {
             p.is_over = on
             p.trouble = ""

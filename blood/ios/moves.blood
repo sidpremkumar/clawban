@@ -1,0 +1,76 @@
+/// What moves on the phone. Blood moves the sheets, which are live while they go, with the finger and by themselves. Whole screens are
+/// UIKit's to move: it has pictures of them, and `Phone.spot` only says which way the user went.
+namespace ios
+
+/// A place that goes to 0 without going past it, as UIKit's sheets do.
+@derive(Copy, Eq, Show) struct Slide { x: f32 = 0.0, v: f32 = 0.0 }
+
+/// How fast: it is as good as there after 0.35 seconds.
+priv const STIFF: f32 = 17.0
+
+/// So much later it is there, by the spring that comes to rest soonest. By time and not by frame, so it takes as long at 60 as at 120.
+fn Slide.goes(s: Slide, to: f32, seconds: f32) -> Slide {
+    let (off, fades) = (s.x - to, std.f32.exp(-STIFF * seconds))
+    let push = s.v + STIFF * off
+    Slide { x: to + (off + push * seconds) * fades, v: (s.v - STIFF * push * seconds) * fades }
+}
+priv fn Slide.rests(s: Slide, at: f32) -> bool { (s.x - at).abs() < 0.3 && s.v.abs() < 8.0 }
+
+/// The sheet on screen, also while it leaves, how far below its place it is, and whether a finger has it.
+@derive(Copy) pub struct Moves { shown: Option<Sheet> = .None, down: Slide = Slide {}, pub held: bool = false }
+
+/// Which sheet is drawn.
+fn Phone.drawn_sheet(p: Phone) -> Option<Sheet> { if p.sheet.is_some() { p.sheet } else { p.moves.shown } }
+
+/// Before a frame, `seconds` after the last. With `still` everything is at its place at once. True while something moves.
+pub fn Phone.moves_on(mut p: Phone, window: ui.Size, seconds: f32, still: bool) -> bool {
+    let high = if p.drawn_sheet() is .Some(which) { p.sheet_look(which).high(window) } else { 0.0 }
+    if p.sheet is .Some(which) {
+        if p.moves.shown.is_none() { p.moves.down = Slide { x: high } }
+        p.moves.shown = .Some(which)
+    }
+    if p.moves.shown.is_none() { return false }
+    if p.moves.held && p.sheet.is_some() { return false }
+    let to = if p.sheet.is_some() { 0.0 } else { high }
+    p.moves.down = if still { Slide { x: to } } else { p.moves.down.goes(to, seconds) }
+    if !p.moves.down.rests(to) { return true }
+    p.moves.down = Slide { x: to }
+    if p.sheet.is_none() { p.moves = Moves {} }
+    false
+}
+
+/// A finger pulls the sheet. Above its place it follows less and less.
+pub fn Phone.pulls(mut p: Phone, by: f32) {
+    p.moves.held = true
+    let to = p.moves.down.x + (if p.moves.down.x + by < 0.0 { by * 0.2 } else { by })
+    p.moves.down = Slide { x: std.num.max(to, -kit.SPACE_XL) }
+}
+
+/// It lets go, at so many points a second. True when the sheet is to go: it is pulled down by a quarter, or thrown.
+pub fn Phone.lets_go(mut p: Phone, window: ui.Size, speed: f32) -> bool {
+    p.moves.held = false
+    let .Some(which) = p.sheet else { return false }
+    p.moves.down.v = speed
+    speed > 600.0 || (speed > -100.0 && p.moves.down.x > p.sheet_look(which).high(window) / 4.0)
+}
+
+/// Whether the list in the sheet is at its top: then a finger that goes down there takes the sheet along.
+pub fn Phone.sheet_at_top(p: Phone) -> bool {
+    match p.sheet { .Some(.Yard) => p.yard.list.offset() <= 0.5, .Some(_) => p.found.offset() <= 0.5, .None => false }
+}
+
+/// Where the user is: how many pages lie over the place, and a name for what is there.
+@derive(Eq, Show) pub struct Spot { pub deep: u64 = 0, pub place: Place = .Captain, pub name: str = "" }
+
+pub fn Phone.spot(p: Phone) -> Spot {
+    let deep: u64 = 0
+    let name = "${if p.on is .Some(id) { id.text() } else { "" }} "
+    if p.card is .Some(id) { deep += 1; name = "$name card ${id.text()}" }
+    else if p.place is .Captain && p.crew.on is .Some(id) { name = "$name mission ${id.text()}" }
+    if p.wall.is_some() { deep += 1; name = "$name wall" }
+    if p.is_over { deep += 1; name = "$name canvas" }
+    Spot { deep, place: p.place, name }
+}
+
+/// Whether something lies over the page the user is on.
+pub fn Phone.drawn_over(p: Phone, w: ui.Scene<In>) -> bool { p.is_covered(w) }

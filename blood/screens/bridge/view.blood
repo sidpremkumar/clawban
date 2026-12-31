@@ -83,7 +83,8 @@ priv fn draw_line(mut v: ui.View<In>, s: Bridge, i: u64, t: kit.Theme) {
             v.text("count", "$count", t.words(mut v, .Micro, .TextFaint))
         }
         .Item { at } => {
-            let pad = ui.Insets { left: SIDE, right: SIDE, bottom: if s.is_wide() { 2.0 } else { 10.0 } }
+            let under = if i + 1 == s.lines.len() { s.foot } else { 0.0 }
+            let pad = ui.Insets { left: SIDE, right: SIDE, bottom: under + if s.is_wide() { 2.0 } else { 10.0 } }
             kit.held(mut v, key_of(s.rows[at]), s.list.list, i, pad) { mut v => draw_item(mut v, s, s.rows[at], t) }
         }
     }

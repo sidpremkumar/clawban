@@ -179,7 +179,7 @@ test "toasts fade in and out, and those under one that goes glide up" {
     assert mid < was && mid > r.top(card) && r.seen(card) == 1.0
 }
 
-test "in light or on an iPhone toasts appear and leave at once without fading" {
+test "in light on the Mac toasts appear and leave at once without fading, and on an iPhone they fade in either look" {
     for (look, device) in [(Look.Light, Device.Mac), (.Dark, .IPhone), (.Light, .IPhone)] {
         let (r, cmds) = (fading(), ui.Cmds.new<Did>())
         r.a.look = look
@@ -189,10 +189,14 @@ test "in light or on an iPhone toasts appear and leave at once without fading" {
         let id = r.a.toasts.show(Toast { mood: .Info, title: "Saved", stays: true }, mut cmds, { what => Did.Toast { what } })
         r.changed()
         let card = ui.key("window").child("toasts").child("stack").index(id)
-        std.test.assert_eq("seen", r.seen(card), 1.0)
-        std.test.assert_eq("wants", r.w.wants_frame_now(), false)
+        let fades = device is .IPhone
+        std.test.assert_eq("seen", r.seen(card) == 1.0, !fades)
+        std.test.assert_eq("wants", r.w.wants_frame_now(), fades)
+        if fades { let _ = r.rests() }
+        std.test.assert_eq("there", r.seen(card), 1.0)
         r.a.toasts.dismiss(id)
         r.changed()
+        if fades { assert r.w.wants_frame_now(); let _ = r.rests() }
         std.test.assert_eq("gone", r.seen(card), -1.0)
         std.test.assert_eq("gone wants", r.w.wants_frame_now(), false)
     }

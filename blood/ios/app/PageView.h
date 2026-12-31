@@ -10,6 +10,10 @@ typedef enum { PageLoaded = 1, PageFailed, PageSaid, PageLink } PageDid;
 @property(nonatomic, readonly) uint64_t version;
 /// It scrolls by itself. Else what is around it does.
 @property(nonatomic, readonly) BOOL scrolls;
+/// Makes the next one ahead. WebKit takes as long for it as several frames, so this is for when nothing moves.
++ (void)prepareIn:(UIView *)view;
+/// That one, which has shown nothing yet, or a new one.
++ (PageView *)pageWithScrolls:(BOOL)scrolls did:(void (^)(PageDid what, NSString *text))did;
 - (instancetype)initWithScrolls:(BOOL)scrolls did:(void (^)(PageDid what, NSString *text))did;
 - (void)show:(NSString *)html version:(uint64_t)version clear:(BOOL)clear;
 /// Puts it there, of which `clip` shows.

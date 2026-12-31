@@ -242,10 +242,11 @@ test "a swipe lights nothing up, leaves no keyboard's ring, and a tap stops only
     }
 }
 
-test "a sheet that is pulled down at its title goes, once, and what is under it stays where it is" {
+test "a sheet that is pulled down goes once the finger lets go of it far enough down or fast, and what is under it stays where it is" {
     provide { ui.WindowHost, std.sys.Clock.Test } {
-        // Where the finger begins, how far it goes in each step, and whether the sheet is gone then.
-        for (on_title, steps, gone) in [(true, [50i32, 50, 50], true), (true, [30i32, 30, -30], false), (true, [-50i32, -50, 60], false), (false, [50i32, 50, 50], false)] {
+        // Where the finger begins, how far it goes in each step, how fast it is as it lets go, and whether the sheet is gone then. In a list
+        // that is at its top a finger that goes down pulls too, and one that goes up scrolls.
+        for (on_title, steps, speed, gone) in [(true, [90i32, 90, 90], 0.0f32, true), (true, [30i32, 30, 0], 0.0, false), (true, [30i32, 30, 0], 900.0, true), (true, [90i32, 90, 90], -400.0, false), (true, [-50i32, -50, 60], 0.0, false), (false, [90i32, 90, 90], 0.0, true), (false, [-30i32, 90, 90], 0.0, false)] {
             let h = Host.new()
             h.phone.place = .Inbox
             let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 402 * 16, b: 874 * 16, t_ns: 1 }, true)
@@ -256,10 +257,63 @@ test "a sheet that is pulled down at its title goes, once, and what is under it 
             let (a, b) = (((title.x + 60.0) * 16.0).to_i32(), ((title.y + title.h / 2.0 + (if on_title { 0.0 } else { 200.0 })) * 16.0).to_i32())
             for (kind, a, b) in [(ui.engine.EV_DOWN, a, b), (ui.engine.EV_BLUR, 0, 0), (ui.engine.EV_MOVE, a, b)] { let _ = h.event(0, ui.engine.HostEvent { kind, mods: 0, a, b, t_ns: 20 }, true) }
             for by in steps { let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0, b: by * 16, t_ns: 30 }, true) }
-            assert h.phone.sheet.is_none() == gone && h.phone.place == .Inbox
+            assert h.phone.sheet.is_some() && h.phone.moves.held == (on_title || steps[0] > 0)
+            assert h.lets_go(speed) == (on_title || steps[0] > 0)
+            for n in 0..3u64 { let _ = h.turn(0, 31 + n) }
+            assert h.phone.sheet.is_none() == gone && h.phone.drawn_over(h.surface.window) == !gone && h.phone.place == .Inbox
             // The next finger scrolls again.
             let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 100 * 16, b: 5 * 16, t_ns: 40 }, true)
-            assert h.pull.is_none()
+            assert h.pull != .Some(true)
+        }
+    }
+}
+
+priv fn Host.sheet_top(h: Host) -> f32 { (h.surface.window.rect_of(kit.panel_id(ios.sheet_id(h.phone.at))) ?? ui.Rect { y: 874.0, ..ui.Rect.zero() }).y }
+
+test "a sheet comes up from the lower edge and leaves over it, by time and not by frames, and asks for no frame once it is there" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        for hertz in [60u64, 120] {
+            let h = Host.new()
+            let ns: u64 = 1_000_000_000
+            let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 402 * 16, b: 874 * 16, t_ns: ns }, false)
+            for n in 0..8u64 { let _ = h.turn(0, ns + n) }
+            let step = 1_000_000_000 / hertz
+            let t = 3 * ns
+            for opens in [true, false] {
+                h.phone.on(.Sheet { which: if opens { .Some(.Boards) } else { .None } }, mut ui.Cmds.new<ios.In>())
+                h.surface.window.invalidate()
+                let (was, half) = (if opens { 874.0f32 } else { h.sheet_top() }, 0.0f32)
+                let frames = hertz * 6 / 10
+                for n in 0..frames {
+                    let wants = h.turn(0, t)
+                    t += step
+                    let at = h.sheet_top()
+                    // Never back, and never past its place.
+                    assert if opens { at <= was + 0.01 } else { at >= was - 0.01 }
+                    if n < hertz / 10 { assert wants & WANTS_FRAME != 0 }
+                    if n == hertz / 10 { half = at }
+                    was = at
+                }
+                assert half > 260.0 && half < 700.0
+                t += ns
+                for n in 0..4u64 { let _ = h.turn(0, t + n) }
+                assert h.turn(0, t + 9) & WANTS_FRAME == 0 && h.phone.drawn_over(h.surface.window) == opens
+            }
+        }
+    }
+}
+
+test "the phone hears which way the user went, once" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = at_chat()
+        let ways = DEEPER | BACK | ELSEWHERE
+        assert h.turn(0, 20) & ways == 0
+        for (to, way) in [(ios.In.Go { place: .Inbox }, ELSEWHERE), (.Go { place: .Captain }, ELSEWHERE), (.Wall { on: true }, DEEPER), (.Wall { on: false }, BACK), (.OpenMission { mission: ios.made_up.mission_id(0) }, ELSEWHERE), (.Sheet { which: .Some(.Settings) }, 0)] {
+            h.phone.on(to.clone(), mut ui.Cmds.new<ios.In>())
+            let heard: u32 = 0
+            for n in 0..6u64 { heard = heard | (h.turn(0, 30 + n) & ways) }
+            assert heard == way
+            assert h.turn(0, 40) & ways == 0
         }
     }
 }
