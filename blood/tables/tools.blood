@@ -220,6 +220,7 @@ pub fn tools() -> Vec<Tool> {
         Tool {
             name: "start_agent", family: .Agents, who: CREW, about: "Start a T3 Code agent on a card: a new thread (in its own git worktree unless the board works in the project folder), with the card's title and notes as the prompt. The card then tracks the thread's status and PRs. The agent runs in the card's own T3 project (set with `project`), else the board's; one of them is required. Refused on hands-off cards, and on a parent card (one with subtasks on the board: work happens on the subtasks) unless `parent_ok` is true."
             args: on_card([
+                Arg { name: "base_branch", kind: .Text, about: "Optional git branch to cut the worktree from, overriding the mission's or board's base branch (e.g. to stack on an open PR branch). Cannot be combined with worktree: false. For mission stages with a single unmerged open prerequisite PR and PR stacking enabled, Clawban sets this automatically." }
                 Arg { name: "cli", kind: .OneOf(["claude", "codex", "agy"]), about: "For Rex boards: optional CLI provider override." }
                 Arg { name: "instructions", kind: .Text, about: "Extra instructions appended to the prompt." }
                 Arg { name: "model", kind: .Text, about: "Optional model for this agent: an id or name as T3 Code lists it (e.g. claude-opus-5-5), or an allowlisted slug on Rex. Leave it out to use the model the user set in Clawban; pass it only when the user or their instructions ask for one. An unknown model starts nothing and returns the available ones." }
@@ -345,6 +346,7 @@ pub fn tools() -> Vec<Tool> {
                 Arg { name: "board", kind: .Text, about: BOARD }
                 Arg { name: "goal", kind: .Text, about: "One sentence: what done looks like.", needed: true }
                 Arg { name: "milestone", kind: .Text, about: "A Linear milestone or project this follows, by name." }
+                Arg { name: "stack_prs", kind: .Flag, about: "Whether dependent stages may stack on an open prerequisite PR before it merges. Leave it out unless the user said so: the board's own setting decides then (default true)." }
                 Arg { name: "title", kind: .Text, about: "A short name, a few words. Defaults to the first words of the goal." }
             ]
         }

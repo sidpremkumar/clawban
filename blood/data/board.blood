@@ -281,7 +281,15 @@ pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_N
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ReviewPreset { NeedsReview, Mine }
 
 /// How a new mission of a board starts out when whoever proposes it doesn't say.
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct MissionDefaults { pub autonomy: Autonomy = .PauseEachStage, pub sync_to_linear: bool = false }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct MissionDefaults {
+    pub autonomy: Autonomy = .PauseEachStage
+    /// `.None` is true.
+    @std.Json(omit_empty: true) pub stack_prs: Option<bool> = .None
+    pub sync_to_linear: bool = false
+}
+
+/// Whether new missions on this board stack PRs by default. `.None` is true.
+pub fn MissionDefaults.stacks_prs(d: MissionDefaults) -> bool { d.stack_prs ?? true }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Board {
     /// `.None` is false.

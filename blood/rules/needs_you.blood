@@ -62,9 +62,10 @@ priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeR
                 }
                 ranked.push((1, one))
             }
-            .Continue { mission, wave, .. } => {
+            .Continue { mission, wave, stages, .. } => {
+                let gen: str = if stages.is_empty() { "$wave" } else { "$wave:${std.text.join(stages, ",")}" }
                 let one: data.ActionItem = data.ActionItem {
-                    id: data.ActionId { subject: "continue:${mission.text()}", generation: "$wave" }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
+                    id: data.ActionId { subject: "continue:${mission.text()}", generation: gen }, verb: .Unblock, board_id: .Some(row.board), board_name: row.board_name.clone()
                     subject_id: mission.text(), blocking: true, waiting_since: row.since, what: row.what.clone()
                 }
                 ranked.push((2, one))

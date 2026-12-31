@@ -127,6 +127,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .Do(.Mission(.MarkDone { mission })) => "done ${name_of(mission)}"
             .Do(.Mission(.Reopen { mission })) => "reopen ${name_of(mission)}"
             .Do(.Mission(.SetAutonomy { autonomy, .. })) => if autonomy == .RunToEnd { "run to the end" } else { "run with pauses" }
+            .Do(.Mission(.SetStackPrs { on, .. })) => "stack $on"
             .Do(.Mission(.SyncToLinear { on, .. })) => "sync $on"
             .Do(.Mission(.Answer { mission, question, answer })) => "answer ${name_of(mission)}${if question == samples.id(72) { " second" } else { "" }} $answer"
             .Do(.Mission(.ShowLive { mission, .. })) => if mission is .Some(id) { "show ${name_of(id)}" } else { "show the board" }
@@ -585,18 +586,23 @@ test "the closing checks run again, or the user finishes without them after a qu
 }
 
 test "a Continue says what starts at once, what waits, and what goes on once it is pressed" {
-    for (after, after3, shared, starts, on) in [
-        ("", "", true, "", "Authorized Wave 2 (S2, S3): up to 3 run in parallel, and the next one starts as each merges.")
-        ("", "S1", true, "One Continue authorizes all of Wave 2: S2 starts immediately; S3 starts once S1 merges.", "Authorized Wave 2 (S2, S3): S2 can start now; the others wait on S1 to merge.")
-        ("S1", "S1", true, "One Continue authorizes all of Wave 2 (S2, S3); starts once S1 merges.", "Authorized Wave 2 (S2, S3); starts after S1 merges.")
-        ("S1", "", false, "S2 builds on S1, so it starts once that PR is merged.", "Asked the mate to start S2; it starts after S1 merges.")
-        ("", "", false, "", "Asked the mate to start S2.")
+    for (stack_prs, after, after3, stacks2, shared, starts, on) in [
+        (true, "", "", "", true, "", "Authorized Wave 2 (S2, S3): up to 3 run in parallel, and the next one starts as a slot opens.")
+        (false, "", "", "", true, "", "Authorized Wave 2 (S2, S3): up to 3 run in parallel, and the next one starts as each merges.")
+        (true, "", "", "S1", true, "Starts immediately stacked on S1's open PR.", "Authorized Wave 2 (S2, S3): up to 3 run in parallel (stacked on S1), and the next one starts as a slot opens.")
+        (true, "", "", "S1", false, "Starts immediately stacked on S1's open PR.", "Asked the mate to start S2 stacked on S1's open PR.")
+        (false, "", "S1", "", true, "One Continue authorizes all of Wave 2: S2 starts immediately; S3 starts once S1 merges.", "Authorized Wave 2 (S2, S3): S2 can start now; the others wait on S1 to merge.")
+        (false, "S1", "S1", "", true, "One Continue authorizes all of Wave 2 (S2, S3); starts once S1 merges.", "Authorized Wave 2 (S2, S3); starts after S1 merges.")
+        (false, "S1", "", "", false, "S2 builds on S1, so it starts once that PR is merged.", "Asked the mate to start S2; it starts after S1 merges.")
+        (true, "", "", "", false, "", "Asked the mate to start S2.")
     ] {
         let row = samples.missions().missions[1].clone()
+        row.mission.stack_prs = .Some(stack_prs)
         for i in 1..3u64 {
             let of = if i == 1 { after.clone() } else { after3.clone() }
             row.stages[i].unblocked = of == ""
             row.stages[i].after = if of == "" { [] } else { [move of] }
+            row.stages[i].stacks_on = if i == 1 && stacks2 != "" { .Some(stacks2.clone()) } else { .None }
         }
         if !shared { row.stages.truncate(2) }
         let go = Go { wave: 2, stages: if shared { ["S2", "S3"] } else { ["S2"] }, shared }
@@ -609,6 +615,24 @@ test "a Continue says what starts at once, what waits, and what goes on once it 
         r.news()
         assert r.shows(on) && !r.shows("Continue to")
     }
+    // Diamond join with stack_prs on waits until at most one prerequisite remains unmerged.
+    let join_row = samples.missions().missions[1].clone()
+    join_row.mission.stack_prs = .Some(true)
+    join_row.stages[2].after = ["S1", "S2"]
+    join_row.stages[2].unblocked = false
+    let join_go = Go { wave: 3, stages: ["S3"], shared: false }
+    assert join_go.starts(join_row) == "S3 builds on S1, S2, so it starts once at most one remains unmerged."
+    assert join_go.goes_on(join_row, 3) == "Asked the mate to start S3; it starts once at most one of S1, S2 remains unmerged."
+    // Shared wave with one ready stage and one diamond-join stage.
+    let mixed_row = samples.missions().missions[1].clone()
+    mixed_row.mission.stack_prs = .Some(true)
+    mixed_row.stages[1].after = []
+    mixed_row.stages[1].unblocked = true
+    mixed_row.stages[2].after = ["S1", "S2"]
+    mixed_row.stages[2].unblocked = false
+    let mixed_go = Go { wave: 2, stages: ["S2", "S3"], shared: true }
+    assert mixed_go.starts(mixed_row) == "One Continue authorizes all of Wave 2: S2 starts immediately; S3 starts once at most one of S1, S2 remains unmerged."
+    assert mixed_go.goes_on(mixed_row, 3) == "Authorized Wave 2 (S2, S3): S2 can start now; the others start once at most one of S1, S2 remains unmerged."
 }
 
 test "a question is answered once, by a click, its number or own words, and a refusal is beside it" {

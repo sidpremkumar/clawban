@@ -68,6 +68,8 @@ test "a mission is proposed once, and the user starts it" {
     assert did.words().starts_with("Proposed mission \"Beds\". The user sees a card in the chat with Start planning and Not now;")
     assert did.at("id") == n<base.of.Mission>(1).text() && did.at("phase") == "proposed" && did.at("link") == mission_link(n<base.of.Mission>(1))
     assert did.asked() == [.Propose { board: n<base.of.Board>(GARDEN), goal: "Beds for good", title: .None, autonomy: .Some(.RunToEnd), milestone: .None }]
+    let no_stack: Did = p.captain("start_mission", r#"{"goal":"Beds for good","stack_prs":false}"#)
+    assert no_stack.asked() == [.Propose { board: n<base.of.Board>(GARDEN), goal: "Beds for good", title: .None, autonomy: .None, milestone: .None, stack_prs: .Some(false) }]
     p.answer.notes = ["That mission is already proposed or open."]
     assert p.captain("start_mission", r#"{"goal":"beds for good!"}"#).words() == "That mission already exists (Proposed); the user answers it in the chat."
     let wrong: Did = p.captain("start_mission", r#"{"goal":"x","autonomy":"always"}"#)

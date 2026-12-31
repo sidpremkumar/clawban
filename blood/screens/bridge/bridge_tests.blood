@@ -390,6 +390,23 @@ test "a loop-paused card and a loop-paused Inbox item can both be reset directly
     assert sent2 == [.Agent(.ResetLoop { card: id(5) })]
 }
 
+test "partial-wave Continue rows in the same wave get distinct keys so Sent state does not collide" {
+    let first = waits(2, true, 0, .Continue { mission: id(22), title: "Fence", wave: 2, stages: ["S3"] })
+    let second = waits(2, true, 0, .Continue { mission: id(22), title: "Fence", wave: 2, stages: ["S4"] })
+    let (k1, k2) = (key_of(first), key_of(second))
+    assert k1 != k2 && k1.ends_with("-2-S3") && k2.ends_with("-2-S4")
+    let r = rig([first], 1000.0)
+    r.click(r.button("go"))
+    let sent1: Vec<data.Command> = [command.clone() for out in std.mem.replace(mut r.a.s.outs, []) if out is .Do { command, .. }]
+    assert sent1 == [.Mission(.Continue { mission: id(22), stage: .Some("S3") })]
+    // When S4 unlocks later in the same wave, its Continue button is fresh and can still be sent.
+    r.rows = [second]
+    r.news()
+    r.click(r.button("go"))
+    let sent2: Vec<data.Command> = [command.clone() for out in std.mem.replace(mut r.a.s.outs, []) if out is .Do { command, .. }]
+    assert sent2 == [.Mission(.Continue { mission: id(22), stage: .Some("S4") })]
+}
+
 test "on a phone a card whose agent is done is a row, and one that is stuck keeps its reasons and its way out" {
     let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: NOW }), summary: .Some("PR #5 checks failing") }
     for stuck in [false, true] {

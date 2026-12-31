@@ -343,6 +343,114 @@ test "cross-wave fan-in S1/S2 -> S3 and S2 -> S4 emits exactly one S3 start in b
     assert !fake_done.looks().contains("Start S4")
 }
 
+test "PR stacking unblocks linear chains under RunToEnd and notifies when a parent merges underneath" {
+    let w: World = World.building(numbered(3), .RunToEnd, [])?
+    assert w.m().stacks_prs()
+    // S1 opens a non-draft PR on a known branch and stops: S2 starts immediately stacked on S1 in one combined message.
+    w.pr_on(0, .Open, "clawban/s1")
+    assert w.start(1, .None) == ""
+    let first: str = w.looks()
+    assert missing(first, ["S1 \"Stage 1\" has PR #40 up", "on branch `clawban/s1`", "Start S2 \"Stage 2\"'s agent now", "stacked on S1's branch `clawban/s1`"]) == []
+    assert !first.contains("don't start") && w.looks() == ""
+    assert w.m().stages[0].value.checkpoint_at.is_some() && w.m().stages[0].value.merged_note_at.is_none()
+    assert w.m().stages[1].value.start_note_at.is_some()
+
+    // S2 opens PR #41 on clawban/s2 while S1 is STILL unmerged: transitive reduction picks S2 as the unique tip, so S3 stacks on S2.
+    w.pr_on(1, .Open, "clawban/s2")
+    assert w.start(2, .None) == ""
+    let second: str = w.looks()
+    assert missing(second, ["S2 \"Stage 2\" has PR #41 up", "Start S3 \"Stage 3\"'s agent now", "stacked on S2's branch `clawban/s2`"]) == []
+    assert w.looks() == ""
+
+    // When S1 merges while S2 is still open, Clawban tells the mate to retarget/rebase S2.
+    w.pr_on(0, .Merged, "clawban/s1")
+    let rebase_hint: str = w.looks()
+    assert missing(rebase_hint, ["S1 \"Stage 1\" is merged", "S2 (PR #41)", "retarget and rebase"]) == []
+    assert w.looks() == ""
+}
+
+test "PauseEachStage with PR stacking starts immediately on Continue and does not block on slow unrelated siblings" {
+    // Two independent tracks: Wave 1 = [S1, S2]; Wave 2 = [S3 (deps: S1), S4 (deps: S2)].
+    let tracks: Vec<data.StageDraft> = [
+        staged(0, [], ["Sources/A/*.swift"]), staged(1, [], ["Sources/B/*.swift"])
+        staged(2, [0], ["Sources/C/*.swift"]), staged(3, [1], ["Sources/D/*.swift"])
+    ]
+    let w: World = World.building(tracks, .PauseEachStage, [])?
+    // S1 delivers PR #40 while S2 is still actively running.
+    w.pr_on(0, .Open, "clawban/s1")
+    w.agent(1, .Running)
+    let ck: str = w.looks()
+    assert ck.contains("Continue to S3") && !ck.contains("S4")
+    // Pressing Continue starts S3 immediately stacked on S1 without waiting for S1 to merge or S2 to finish.
+    assert w.does(.User, go_on(.Some("S3"))) == ""
+    let started: str = w.told()
+    assert missing(started, ["Start S3 \"Stage 3\"", "stacked on S1 branch `clawban/s1`", "Clawban bases its worktree on `clawban/s1`"]) == []
+    assert w.m().stages[2].value.start_note_at.is_some() && w.m().stages[3].value.continued_at.is_none()
+    w.agent(2, .Running)
+
+    // Later S2 delivers PR #41: now S4 unlocks for Continue on its own.
+    w.pr_on(1, .Open, "clawban/s2")
+    let ck2: str = w.looks()
+    assert ck2.contains("Continue to S4")
+    assert w.does(.User, go_on(.Some("S4"))) == ""
+    assert w.told().contains("stacked on S2 branch `clawban/s2`")
+}
+
+test "diamond joins wait until at most one prerequisite is unmerged, or accept explicit base_branch" {
+    let w: World = World.building(fan_in_dag(), .RunToEnd, [])?
+    // S1 and S2 both have open unmerged PRs with known branches.
+    w.pr_on(0, .Open, "clawban/s1")
+    w.pr_on(1, .Open, "clawban/s2")
+    // S4 depends only on S2 -> starts immediately stacked on S2. S3 depends on [S1, S2] -> blocked on 2 open PRs!
+    assert w.start(3, .None) == ""
+    let refused: str = w.start(2, .None)
+    assert missing(refused, ["2 prerequisite stages are still open and unmerged", "S1 (PR #40 is open)", "S2 (PR #41 is open)", "base_branch"]) == []
+    // Explicit base_branch allows starting the diamond join with a combined branch (still requires worktree).
+    assert w.start_from(2, .Some(true), .Some("feat/s1-s2-combined")) == ""
+    assert w.start_from(2, .Some(false), .Some("feat/s1-s2-combined")).contains("isolated worktrees")
+
+    let first: str = w.looks()
+    assert first.contains("Start S4") && !first.contains("Start S3")
+    w.pr_on(3, .Open, "clawban/s4")
+    let _ = w.looks()
+
+    // Once S1 merges, only S2 remains unmerged: S3 immediately stacks on S2!
+    w.pr_on(0, .Merged, "clawban/s1")
+    assert w.start(2, .None) == ""
+    let after_merge: str = w.looks()
+    assert missing(after_merge, ["S1 \"Stage 1\" is merged", "Start S3", "stacked on S2's branch `clawban/s2`"]) == []
+}
+
+test "PR stacking refuses draft PRs, active parents, missing worktrees, and respects SetStackPrs toggle" {
+    let w: World = World.building(numbered(2), .RunToEnd, [])?
+    // Draft PR does not unlock stacking.
+    w.pr_on(0, .Open, "clawban/s1")
+    w.read_pr(0, "## Proof\nRan.", .Some("abc1234"))
+    w.pulls[0].branch = .Some("clawban/s1")
+    w.pulls[0].draft = true
+    assert w.start(1, .None).contains("PR #40 is draft") && !w.looks().contains("Start S2")
+
+    // Non-draft PR while parent agent is still actively running does not unlock stacking.
+    w.pulls[0].draft = false
+    w.boards.cards[0].value.agent = w.boards.cards[0].value.agent.map { move a => json.Kept<data.Agent> { value: data.Agent { status: .Running, ..a.value }, extras: a.extras } }
+    assert w.start(1, .None).contains("prerequisite stage not yet merged")
+
+    // Once parent finishes, stacking requires an isolated worktree.
+    w.boards.cards[0].value.agent = w.boards.cards[0].value.agent.map { move a => json.Kept<data.Agent> { value: data.Agent { status: .Idle, ..a.value }, extras: a.extras } }
+    assert w.start(1, .Some(false)).contains("isolated worktrees") && w.start(1, .Some(true)) == ""
+
+    // Turning PR stacking off reverts to merge-gated behavior; only the user may toggle it.
+    assert w.does(mate(), .SetStackPrs { mission: mission_id(), on: false }).starts_with("Only the user")
+    assert w.does(.User, .SetStackPrs { mission: mission_id(), on: false }) == ""
+    assert !w.m().stacks_prs() && w.told().contains("turned PR stacking off")
+    assert w.start(1, .Some(true)).contains("Wait for the user to merge")
+    assert !w.looks().contains("Start S2")
+
+    // Turning PR stacking back on during Build immediately dispatches S2 stacked on S1.
+    assert w.does(.User, .SetStackPrs { mission: mission_id(), on: true }) == ""
+    assert w.m().stacks_prs() && missing(w.told(), ["turned PR stacking on", "Start S2", "clawban/s1"]) == []
+}
+
 test "Site.active counts already-told NotStarted stages so repeated polls never over-dispatch or strand queued stages" {
     // 3 ready Wave 2 stages (S2, S3, S4) behind S1 with max_parallel_stages = 2.
     let w: World = World.building(diamond(), .RunToEnd, [])?

@@ -926,3 +926,23 @@ test "a card's page_reads requests Card first with its board's inbox, and reopen
     let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
     assert a.says().contains("Opening the notes")
 }
+
+test "stacked stages keep their stack indicator in Work's stage status and plan pane" {
+    let stacked = data.StageRow { stage: data.Stage { id: samples.id(91), title: "Rails", brief: "Rails" }, tag: "S2", unblocked: true, stacks_on: .Some("S1") }
+    assert of_stage(stacked.clone(), .None) == Stands { state: .Planned, pill: "Stacks on S1" }
+    assert of_stage(data.StageRow { stands: .Working, ..stacked.clone() }, .None) == Stands { state: .InProgress, pill: "Stacks on S1" }
+    let waiting = data.StageRow { after: ["S1", "S2"], stacks_on: .None, unblocked: false, ..stacked.clone() }
+    assert of_stage(waiting, .None) == Stands { state: .Planned, pill: "After S1, S2" }
+
+    // Plan pane renders "stacks on S1" when `after` is cleared for a stacked stage.
+    let a = harbour()
+    let bid = samples.board().board.id
+    let missions = samples.missions()
+    missions.missions[1].stages[1].after = []
+    missions.missions[1].stages[1].unblocked = true
+    missions.missions[1].stages[1].stacks_on = .Some("S1")
+    a.s.take(.Missions(bid), .Missions(missions), 2)
+    a.s.opens(.Mission { board: bid, mission: samples.id(2) })
+    let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
+    assert a.says().contains("stacks on S1")
+}

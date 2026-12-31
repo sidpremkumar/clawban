@@ -159,3 +159,16 @@ test "a mission stage row records when its open pull request is in a merge queue
     w.pulls[0].state = .Merged
     assert !w.page(LATER).missions[0].stages[0].queued && w.page(LATER).missions[0].stages[0].queue_place.is_none()
 }
+
+test "a mission stage row marks unblocked and stacks_on when stacking on an open prerequisite PR" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr_on(0, .Open, "clawban/s1")
+    let row: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert row.stages.map({ s => s.unblocked }) == [true, true, true, true, false]
+    assert row.stages.map({ s => s.stacks_on.clone() }) == [.None, .Some("S1"), .Some("S1"), .Some("S1"), .None]
+    assert [s.after.len() for s in row.stages] == [0, 0, 0, 0, 3]
+    assert w.does(.User, .SetStackPrs { mission: mission_id(), on: false }) == ""
+    let off: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert off.stages.map({ s => s.unblocked }) == [true, false, false, false, false]
+    assert off.stages.all({ s => s.stacks_on.is_none() })
+}
