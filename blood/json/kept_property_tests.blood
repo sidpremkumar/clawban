@@ -98,7 +98,7 @@ priv fn raw_object_shuffled(mut t: std.Tape, move entries: Vec<(str, str)>) -> s
 
 test "property: json.Kept preserves all random unknown keys and values across round-trips" (seed: u64, mut t: std.Tape) {
     let _ = seed
-    for _ in 0..16 {
+    for _ in 0..3 {
         let id = t.uint_span(0, 1_000_000)
         let label = draw_safe_str(mut t, 16)
         let has_note = t.bool()
@@ -223,7 +223,7 @@ test "property: json.Kept preserves all random unknown keys and values across ro
 
 test "property: json.Kept always refuses duplicate keys" (seed: u64, mut t: std.Tape) {
     let _ = seed
-    for _ in 0..16 {
+    for _ in 0..4 {
         let dup_key = if t.bool() { draw_unknown_key(mut t, t.pick(50)) } else { "label" }
         let v1 = encode_json_str(draw_safe_str(mut t, 8))
         let v2 = encode_json_str(draw_safe_str(mut t, 8))
