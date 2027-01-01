@@ -40,7 +40,8 @@ pub enum Kind {
 fn Kind.busy_tone(kind: Kind) -> Tone { match kind { .Primary | .PrimaryDanger => .AccentForeground, .Danger => .RedText, _ => .TextDim } }
 
 /// One look of a control. A pressed or hovered edge is `hover_edge`.
-pub struct Paint {
+@sealed
+pub struct ControlPaint {
     pub fill: ui.Color
     pub hover: ui.Color
     pub press: ui.Color
@@ -57,7 +58,7 @@ pub struct Paint {
 fn Theme.is_own(t: Theme, tint: Option<Srgb>) -> bool { tint.is_none() || tint == .Some(t.shade(.Accent)) }
 
 /// The table. `tint` is a colour with a meaning, such as amber to warn; `on` is for one that stays on.
-pub fn Theme.paint(t: Theme, kind: Kind, tint: Option<Srgb>, on: bool) -> Paint {
+pub fn Theme.paint(t: Theme, kind: Kind, tint: Option<Srgb>, on: bool) -> ControlPaint {
     let clear = ui.Color.clear()
     let text = t.shade(.Text)
     let picked = t.color(.SelectionFill)
@@ -92,13 +93,13 @@ pub fn Theme.paint(t: Theme, kind: Kind, tint: Option<Srgb>, on: bool) -> Paint 
     }
 }
 
-priv fn Theme.shades_of(t: Theme, fill: ui.Color, hover: ui.Color, press: ui.Color, edge: ui.Color, hover_edge: ui.Color, ink: Srgb, hover_ink: Srgb, radius: f32) -> Paint {
-    Paint { fill, hover, press, edge, hover_edge, ink: t.written(ink), hover_ink: t.written(hover_ink), keys: t.written(ink, 0.78), radius }
+priv fn Theme.shades_of(t: Theme, fill: ui.Color, hover: ui.Color, press: ui.Color, edge: ui.Color, hover_edge: ui.Color, ink: Srgb, hover_ink: Srgb, radius: f32) -> ControlPaint {
+    ControlPaint { fill, hover, press, edge, hover_edge, ink: t.written(ink), hover_ink: t.written(hover_ink), keys: t.written(ink, 0.78), radius }
 }
 
 /// The style of a control with this look. Blood puts a label at the top of a control over 2.2 times its size, unless it is
 /// trimmed to its capitals: then it is always in the middle.
-pub fn Paint.style(p: Paint, font: ui.Font, pad: ui.Insets, opacity: f32 = 1.0) -> ui.Style {
+pub fn ControlPaint.style(p: ControlPaint, font: ui.Font, pad: ui.Insets, opacity: f32 = 1.0) -> ui.Style {
     ui.Style {
         font, pad, opacity, radius: p.radius, border_w: 1.0, text_align: .Some(.Center), text_trim: .Cap
         bg: .Some(p.fill), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press), pressed_opacity: .Some(opacity * PRESSED)

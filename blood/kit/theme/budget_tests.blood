@@ -1,0 +1,92 @@
+/// Blood 0.0.30 `@budget` allocation & step regression tests for `kit.Theme` and `kit.Paint`.
+/// Putting `@budget(max_heap_allocs: 0, max_buffer_copies: 0)` on private hot-path wrappers
+/// turns any accidental heap allocation inside draw loops into an immediate test trap.
+namespace kit
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_color(t: Theme, tone: Tone) -> ui.Color { t.color(tone) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_shade(t: Theme, tone: Tone) -> Srgb { t.shade(tone) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_laid(t: Theme, c: Srgb, by: f64) -> ui.Color { t.laid(c, by) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_written(t: Theme, c: Srgb, by: f64) -> ui.Color { t.written(c, by) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_wash(t: Theme, opacity: f64) -> ui.Color { t.wash(opacity) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_shadow(t: Theme, on_dark: f64) -> ui.Color { t.shadow(on_dark) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_paint_tone(t: Theme, tone: Tone) -> Paint { t.paint_tone(tone) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_paint_laid(t: Theme, c: Srgb, by: f64) -> Paint { t.paint_laid(c, by) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_paint_written(t: Theme, c: Srgb, by: f64) -> Paint { t.paint_written(c, by) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_paint_wash(t: Theme, opacity: f64) -> Paint { t.paint_wash(opacity) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_metrics(t: Theme) -> f32 {
+    t.scaled(14.0) + t.icon(.Body) + t.icon_button() + t.drawn() + t.touch() + t.bar(.Header)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0, max_steps: 20_000)
+priv fn hot_draw_loop_tones(t: Theme, tones: [Tone]) -> f32 {
+    let acc: f32 = 0.0
+    for tone in tones {
+        let p = t.paint_tone(tone)
+        let raw = p.raw()
+        acc = acc + raw.r + raw.g + raw.b + raw.a
+    }
+    acc
+}
+
+test "budget: Theme hot-path color, laid, written, and sealed Paint lookups do zero heap allocs" {
+    let all_tones = std.Variants.values<Tone>()
+    for look in [Look.Dark, .Light] {
+        for contrast in [false, true] {
+            let t = Theme.new(look, .Mac, Zoom.actual(), contrast)
+            let accent = hot_theme_shade(t, .Accent)
+            let text_srgb = hot_theme_shade(t, .Text)
+
+            let card = hot_theme_color(t, .Card)
+            let laid = hot_theme_laid(t, accent, 0.35)
+            let written = hot_theme_written(t, text_srgb, 0.85)
+            let wash = hot_theme_wash(t, 0.12)
+            let shadow = hot_theme_shadow(t, 0.25)
+
+            assert hot_theme_paint_tone(t, .Card).raw() == card
+            assert hot_theme_paint_laid(t, accent, 0.35).raw() == laid
+            assert hot_theme_paint_written(t, text_srgb, 0.85).raw() == written
+            assert hot_theme_paint_wash(t, 0.12).raw() == wash
+            assert shadow.a >= 0.0 && shadow.a <= 1.0
+            assert hot_theme_metrics(t) > 0.0
+
+            let sweep = hot_draw_loop_tones(t, all_tones)
+            assert sweep > 0.0
+        }
+    }
+}
+
+test "sealed kit.Paint matches Theme.color, Theme.laid, Theme.written, and Theme.wash" {
+    for look in [Look.Dark, .Light] {
+        let t = Theme.new(look)
+        for tone in std.Variants.values<Tone>() {
+            let p = t.paint_tone(tone)
+            assert p.raw() == t.color(tone)
+            assert p == t.paint_tone(tone)
+        }
+        let amber = t.shade(.Amber)
+        assert t.paint_laid(amber, 0.5).raw() == t.laid(amber, 0.5)
+        assert t.paint_written(amber, 0.8).raw() == t.written(amber, 0.8)
+        assert t.paint_wash(0.14).raw() == t.wash(0.14)
+    }
+}
