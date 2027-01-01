@@ -1,5 +1,5 @@
 /// Clicking any route in the sidebar (or invoking its shortcut) brings the user to that route's default landing state,
-/// whether coming from another route or re-clicking the route already on show.
+/// whether coming from another route or re-clicking the route already on show. Only a board comes back from elsewhere as it was left.
 namespace mac
 
 test "clicking Home or pressing ⌘1 lands on Triage even when already on Home in Still Going graph/chat or PR Diff" {
@@ -166,6 +166,76 @@ test "clicking a Board shows the board's own chat, although one of its missions 
     assert r.a.window.missions.screen.on == .Some(id) && r.a.window.chats.thread == .Some(chat_of("mate"))
     r.hear(.Side { what: .Go(.Board(number(1))) })
     assert !r.a.window.has_yard() && is_captain(r)
+}
+
+test "a Board comes back from elsewhere with what was open on it, also the next time, and without what is gone meanwhile" {
+    let ways: [str] = ["cards", "inbox", "canvas", "yard", "card"]
+    for way in ways {
+        for by_restart in [false, true] {
+            let r = on_board()
+            match way {
+                "inbox" => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+                "canvas" => {
+                    r.a.window.show_canvas(base.TextId { text: "reef" })
+                    r.hear(.Minute)
+                }
+                "yard" => r.hear(.Do { it: .ToggleShippingYard })
+                "card" => {
+                    r.a.window.open_board_task(.Card(number(21)))
+                    r.hear(.Minute)
+                }
+                _ => ()
+            }
+            // Over Home, over another board.
+            r.hear(.Side { what: .Go(.Home) })
+            r.hear(.Side { what: .Go(.Board(number(2))) })
+            r.shows(board_page(2, true))
+            assert r.a.window.has_cards() && !r.a.window.shows_board_task()
+            if by_restart {
+                let next = home_rig()
+                next.a.restore_left(r.a.window.left)
+                next.page(boards(2))
+                next.hear(.Side { what: .Go(.Home) })
+                r = move next
+            }
+            r.hear(.Side { what: .Go(.Board(number(1))) })
+            r.shows(harbour())
+            let w = r.a.window
+            let is_back = match way {
+                "inbox" => w.panel.place == .Inbox && !w.has_cards()
+                "canvas" => w.panel.place == .Canvas && w.panel.left.canvas == .Some(base.TextId { text: "reef" })
+                "yard" => w.has_yard()
+                "card" => w.work.board_task == .Some(.Card(number(21))) && w.shows_board_task()
+                _ => w.has_cards()
+            }
+            std.test.assert_eq("$way, restart $by_restart", is_back, true)
+            // A second click shows the cards, and that is what is kept then.
+            r.hear(.Side { what: .Go(.Board(number(1))) })
+            assert r.a.window.has_cards() && !r.a.window.shows_board_task() && !left_of(r, 1).shipping_yard && left_of(r, 1).place == .Cards && left_of(r, 1).task_card is .None
+        }
+    }
+    // The card was deleted while the user was away.
+    let r = on_board()
+    r.a.window.open_board_task(.Card(number(21)))
+    r.hear(.Minute)
+    r.hear(.Side { what: .Go(.Home) })
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    let page = harbour()
+    page.cards.retain { c => c.id != number(21) }
+    r.shows(page)
+    assert !r.a.window.shows_board_task() && r.a.window.has_cards() && left_of(r, 1).task_card is .None
+}
+
+test "a board stays in its yard when the user leaves it for another board's mission" {
+    let r = in_yard()
+    let id = samples.missions().missions[1].mission.id
+    r.hear(.Side { what: .Give(.Mission { board: number(2), mission: id }) })
+    r.shows(board_page(2, true))
+    r.missions(2, samples.missions())
+    assert r.a.window.has_yard() && r.a.window.missions.screen.on == .Some(id)
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.shows(board_page(1, true))
+    assert r.a.window.has_yard() && left_of(r, 2).shipping_yard
 }
 
 test "Workshop BackToOrigin preserves the open Board task instead of resetting the Board to its landing" {

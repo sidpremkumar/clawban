@@ -14,7 +14,7 @@ priv const READABLE: f32 = 860.0
 priv const RULE: f32 = 1.0
 
 /// What stands beside the chat, in the board's place.
-@derive(Copy, Eq) pub enum Place { Cards, Inbox, Canvas }
+@derive(std.Json, Copy, Eq, std.Enum) @std.Json(rename_all: "camelCase") pub enum Place { Cards, Inbox, Canvas }
 
 /// `Inbox` and `Canvas` were tabs of the panel once, and a file may still have them. To `Panel.open` they are the places.
 @derive(std.Json, Copy, Eq, std.Enum) @std.Json(rename_all: "camelCase") pub enum Tab { Chat, Minion, Inbox, Canvas }
@@ -33,6 +33,10 @@ priv const RULE: f32 = 1.0
     @std.Json(omit_empty: true) pub mission: Option<base.Id<base.of.Mission>> = .None
     /// As the user dragged it for this board. `.None` is as wide as on the others.
     @std.Json(omit_empty: true) pub width: Option<f64> = .None
+    /// What had the board's place, and the card or the mission whose page was open over it: the window keeps them for when the user comes back.
+    pub place: Place = .Cards
+    @std.Json(omit_empty: true) pub task_card: Option<base.Id<base.of.Card>> = .None
+    @std.Json(omit_empty: true) pub task_mission: Option<base.Id<base.of.Mission>> = .None
     /// The Shipping Yard shows the message board in place of the board's chat.
     pub crew_open: bool = false
     /// There the board's chat has all the room, without the board's canvas beside it.
