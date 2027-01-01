@@ -216,12 +216,8 @@ test "end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarde
                 clawban_worktree: true, program: "/usr/bin/python3", args: ["server.py", "--port", "$app_port"]
                 host: "127.0.0.1", port: app_port, port_allocated: true, approved: true
             })?
-            let ready = false
-            for _ in 0..200u64 {
-                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) {
-                    if r.ready { ready = true; break }
-                }
-                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            let ready = std.test.wait_until(std.time.seconds(10), std.time.millis(20)) {
+                (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) && r.ready
             }
             assert ready
             let proxy = worlds.ProxyService.start(app_port)?
@@ -240,12 +236,8 @@ test "end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarde
                 clawban_worktree: true, program: "/usr/bin/python3", args: ["server.py", "--port", "$app_port2"]
                 host: "127.0.0.1", port: app_port2, port_allocated: true, approved: true
             })?
-            let rebooted = false
-            for _ in 0..200u64 {
-                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port2, port_allocated: true, path: "/api/health", pid: proc2.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) {
-                    if r.ready { rebooted = true; break }
-                }
-                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            let rebooted = std.test.wait_until(std.time.seconds(10), std.time.millis(20)) {
+                (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port2, port_allocated: true, path: "/api/health", pid: proc2.pid, timeout_ms: 250 })) is .Ok(.Probed(r)) && r.ready
             }
             assert rebooted
             let stop2 = outside.Worlds.step(.Stop { handle: proc2.handle, grace_ms: 300 })?

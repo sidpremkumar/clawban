@@ -67,7 +67,7 @@ test "after a start on an older Clawban's folder its tokens and what was said in
                 std.sys.Fs.make_dir_all(home)?
                 std.sys.write_text("$home/workspace.json", std.json.encode(json.keep(data.Workspace {})))?
             }
-            std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+            assert std.test.wait_until(std.time.seconds(1), std.time.millis(2)) { engine.order.today().ms > before.ms + 5 }
             provide { Told(home, "/made/up"), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
                 let b: engine.order.Begun = engine.order.begun("7") catch { why => { std.test.fail_msg(why.why); return } }
                 // As `main` does it: there is no other way to one.
@@ -76,7 +76,8 @@ test "after a start on an older Clawban's folder its tokens and what was said in
                 b.server.owner.is_quiet = true
                 assert engine.order.since(b.server.owner).is_quiet
                 b.release()
-                std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+                let after_start = start.at ?? engine.order.today()
+                assert std.test.wait_until(std.time.seconds(1), std.time.millis(2)) { engine.order.today().ms > after_start.ms + 5 }
                 said.save("cb_2.block_2.json", "{}")?
                 let redactor: keys.Redactor = keys.Redactor.new()
                 let all: engine.Tokens = engine.Tokens.open(files.Folder.open(dir.join("tokens")?)?, mut redactor)

@@ -88,14 +88,52 @@ priv fn commit(folder: str, file: str) -> str needs { outside.Programs, std.sys.
     by_hand(folder, ["rev-parse", "HEAD"])?
 }
 
-priv fn Yard.settle(y: Yard) needs { outside.Programs, std.sys.Fs } fails { outside.Failed, std.sys.IoError } {
+priv const REMOTE_PLACEHOLDER: str = "__CLAWBAN_REMOTE_GIT__"
+
+priv fn cp_tree(from: Vec<str>, to: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let clone_args: Vec<str> = ["-cR"]
+    for p in from { clone_args.push(p.clone()) }
+    clone_args.push(to.clone())
+    if std.sys.Process.run_status(std.sys.Command { args: clone_args, ..std.sys.command("/bin/cp") })?.status == (.Code { code: 0 }) { return }
+    let fallback_args: Vec<str> = ["-R"]
+    for p in from { fallback_args.push(p.clone()) }
+    fallback_args.push(to.clone())
+    if std.sys.Process.run_status(std.sys.Command { args: fallback_args, ..std.sys.command("/bin/cp") })?.status != (.Code { code: 0 }) {
+        fail std.sys.io(.Other { code: 5 }, to)
+    }
+}
+
+priv fn ensure_template() -> str needs { Sys, outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed, std.sys.IoError } {
+    let root: str = std.sys.Fs.resolve("/tmp") ?? "/tmp"
+    let tpl = "$root/clawban-repos-tpl-v1-${Sys.user()}"
+    if (std.sys.Fs.exists("$tpl/.ready") ?? false) && (std.sys.Fs.exists("$tpl/app/.git/config") ?? false) && (std.sys.Fs.exists("$tpl/remote.git/HEAD") ?? false) {
+        return tpl
+    }
+    let rand = std.sys.Random.bytes(8) catch { std.os.Errno { code } => fail std.sys.io_of(code, tpl) }
+    let staging = "$tpl.tmp-${std.text.to_hex(rand)}"
+    let renamed = false
+    defer { if !renamed { let _ = try std.sys.Fs.remove_tree(staging) } }
+    let staging_app = "$staging/app"
+    let staging_remote = "$staging/remote.git"
+    for folder in [staging_app.clone(), staging_remote.clone()] { std.sys.Fs.make_dir_all(folder)? }
+    let _ = by_hand(staging_remote, ["init", "-q", "--bare", "-b", "main"])?
+    let _ = by_hand(staging_app, ["init", "-q", "-b", "main"])?
+    let _ = commit(staging_app, "README.md")?
+    let _ = by_hand(staging_app, ["remote", "add", "origin", staging_remote.clone()])?
+    let _ = by_hand(staging_app, ["push", "-q", "origin", "main"])?
+    let cfg = std.text.from_utf8_lossy(std.sys.Fs.read("$staging_app/.git/config")?)
+    std.sys.write_text("$staging_app/.git/config", cfg.replace(staging_remote, REMOTE_PLACEHOLDER))?
+    std.sys.write_text("$staging/.ready", "ok\n")?
+    if (try std.sys.Fs.rename(staging, tpl)).is_ok() { renamed = true }
+    tpl
+}
+
+priv fn Yard.settle(y: Yard) needs { Sys, outside.Programs, std.sys.Fs, std.sys.Process, std.sys.Random } fails { outside.Failed, std.sys.IoError } {
     y.say("lsof", "")
-    for folder in [y.app.clone(), "${y.home.path}/remote.git"] { std.sys.Fs.make_dir_all(folder)? }
-    let _ = by_hand("${y.home.path}/remote.git", ["init", "-q", "--bare", "-b", "main"])?
-    let _ = by_hand(y.app, ["init", "-q", "-b", "main"])?
-    let _ = commit(y.app, "README.md")?
-    let _ = by_hand(y.app, ["remote", "add", "origin", "${y.home.path}/remote.git"])?
-    let _ = by_hand(y.app, ["push", "-q", "origin", "main"])?
+    let tpl = ensure_template()?
+    cp_tree(["$tpl/app", "$tpl/remote.git"], y.home.path)?
+    let cfg = std.text.from_utf8_lossy(std.sys.Fs.read("${y.app}/.git/config")?)
+    std.sys.write_text("${y.app}/.git/config", cfg.replace(REMOTE_PLACEHOLDER, "${y.home.path}/remote.git"))?
 }
 
 priv fn made(y: Yard, branch: str) -> str needs { outside.Repos } fails { outside.Failed } { outside.Repos.make(y.app, branch, "main", .Git, .None)?.path }
@@ -294,15 +332,13 @@ test "a sweep goes by a pull request that was merged with exactly the commit the
     }
 }
 
-priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(to)?
-    for one in std.sys.Fs.list(from)? {
-        if is_folder("$from/${one.name}") { copy("$from/${one.name}", "$to/${one.name}")? } else { std.sys.Fs.write("$to/${one.name}", std.sys.Fs.read("$from/${one.name}")?)? }
-    }
+priv fn copy(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if (try std.path.parent(to)) is .Ok(parent) { std.sys.Fs.make_dir_all(parent)? }
+    cp_tree([from.clone()], to)?
 }
 
 /// As Clove makes one: a copy of the whole repository, on a branch of its own that is on the remote.
-priv fn cloned(y: Yard, name: str) -> str needs { outside.Programs, std.sys.Fs } fails { outside.Failed, std.sys.IoError } {
+priv fn cloned(y: Yard, name: str) -> str needs { outside.Programs, std.sys.Fs, std.sys.Process } fails { outside.Failed, std.sys.IoError } {
     let path = "${y.app}.clove/$name"
     copy(y.app, path)?
     let _ = by_hand(path, ["checkout", "-q", "-b", name.clone()])?

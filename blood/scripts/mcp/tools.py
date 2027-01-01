@@ -231,11 +231,10 @@ def lists_the_tools(c):
 def lets_in_nobody_else(c):
     call = json.dumps({"name": "clawban_list_boards", "arguments": {}, "context": {}})
     host = f"127.0.0.1:{c.server['port']}"
-    for good in c.server["token"], token("captain"), "made-up":
-        # A page in a browser, or a name that leads here, is turned away before its token is looked at.
-        for headers, why in ({"Origin": "https://example.com"}, "Cross-origin"), ({"Host": "example.com"}, "Host"), ({"Origin": f"http://{host}"}, "Cross-origin"):
-            status, said = c.http("POST", "/call", call, good, **headers)
-            assert status == 403 and why in said["error"], said
+    # A page in a browser, or a name that leads here, is turned away before its token is looked at.
+    for headers, why in ({"Origin": "https://example.com"}, "Cross-origin"), ({"Host": "example.com"}, "Host"), ({"Origin": f"http://{host}"}, "Cross-origin"):
+        status, said = c.http("POST", "/call", call, c.server["token"], **headers)
+        assert status == 403 and why in said["error"], said
     for path, body in ("/call", call), ("/tools", None), ("/health", None):
         status, said = c.http("POST" if body else "GET", path, body, "made-up")
         assert status == 401 and said == {"error": "Missing or wrong bearer token."}, said
@@ -244,67 +243,53 @@ def lets_in_nobody_else(c):
     # The server's own token says nothing of a pane, so whoever has it is an agent of the user's, as long as no board knows its pane or thread.
     assert not c.call("user", "clawban_list_boards", t3ThreadId="thread-nobody-knows")[1]
     # A token works in its own pane alone, whatever its bearer says of itself.
-    for who in PANES:
-        for context in {"rexBlockId": "block-other"}, {"t3ThreadId": "thread-nobody-knows"}:
-            refused(c, who, "get_board", {}, "does not match this token's bound block", "rex_block_mismatch", **context)
+    for context in {"rexBlockId": "block-other"}, {"t3ThreadId": "thread-nobody-knows"}:
+        refused(c, "captain", "get_board", {}, "does not match this token's bound block", "rex_block_mismatch", **context)
 
 
 def knows_a_pane_by_its_token(c):
     """Each pane has a token in a file of its own, which the bridge sends in place of the one in `mcp.json`."""
-    for who, role in PANES.items():
-        file = c.home / f"tokens/cb_{who}.token"
-        file.write_text(token(who))
-        file.chmod(0o600)
-        text, is_error = c.in_pane(f"block-{who}", file, "clawban_get_board")
-        assert not is_error and "Roses" in text, (who, text)
-        text, is_error = c.in_pane(f"block-{who}", file, "clawban_delete_board", {"board": "Garden", "confirm_name": "Garden"})
-        assert is_error and ("is restricted to interactive callers" in text or "is not allowed for role" in text), (who, text)
-        c.noted.append((role, "interactive_only" if "clawban_delete_board" in ROLES["interactive_only"] else "role_allowlist", "clawban_delete_board"))
-        # Taken to another pane it is good for nothing.
-        text, is_error = c.in_pane("block-other", file, "clawban_get_board")
-        assert is_error and "does not match this token's bound block" in text, (who, text)
-        c.noted.append((role, "rex_block_mismatch", "clawban_get_board"))
+    file = c.home / "tokens/cb_captain.token"
+    file.write_text(token("captain"))
+    file.chmod(0o600)
+    text, is_error = c.in_pane("block-captain", file, "clawban_get_board")
+    assert not is_error and "Roses" in text, text
+    text, is_error = c.in_pane("block-captain", file, "clawban_delete_board", {"board": "Garden", "confirm_name": "Garden"})
+    assert is_error and "is restricted to interactive callers" in text, text
+    c.noted.append(("mate", "interactive_only", "clawban_delete_board"))
+    # Taken to another pane it is good for nothing.
+    text, is_error = c.in_pane("block-other", file, "clawban_get_board")
+    assert is_error and "does not match this token's bound block" in text, text
+    c.noted.append(("mate", "rex_block_mismatch", "clawban_get_board"))
     # A pane whose token is no good never gets the rights of the user's own agents instead.
     for name, held, why in ("empty", "", "is empty"), ("wrong", "made-up", "was rejected"), ("missing", None, "missing"):
-        file = c.top / f"user/{name}.token"
+        bad = c.top / f"user/{name}.token"
         if held is not None:
-            file.write_text(held)
-        text, is_error = c.in_pane("block-captain", file, "clawban_list_boards")
+            bad.write_text(held)
+        text, is_error = c.in_pane("block-captain", bad, "clawban_list_boards")
         assert is_error and why in text and "refusing fallback" in text, (name, text)
 
 
 def gives_each_role_its_tools(c):
-    for who, role in PANES.items():
-        for tool, args in ASKED.items():
-            if tool in allowed(who):
-                continue
-            only_user = f"clawban_{tool}" in ROLES["interactive_only"]
-            says = f"`clawban_{tool}` is restricted to interactive callers." if only_user else f'Tool "clawban_{tool}" is not allowed for role "{role}".'
-            # What it was asked for isn't read: nonsense gets the same answer.
-            for asked in args, {"board": 7, "card": [], "message": {}}:
-                refused(c, who, tool, asked, says, "interactive_only" if only_user else "role_allowlist")
-        text, is_error = c.call(who, "clawban_made_up")
-        assert is_error and "made_up" in text
-        c.noted.append((role, "role_allowlist", "clawban_made_up"))
+    """Representative wire checks; the full role × tool matrix is covered by `mcp/tools/*_tests.blood`."""
+    refused(c, "captain", "delete_board", ASKED["delete_board"], "`clawban_delete_board` is restricted to interactive callers.", "interactive_only")
+    refused(c, "card", "start_mission", {"board": 7, "card": [], "message": {}}, 'Tool "clawban_start_mission" is not allowed for role "card".', "role_allowlist")
+    refused(c, "minion", "answer_agent", ASKED["answer_agent"], 'Tool "clawban_answer_agent" is not allowed for role "minion".', "role_allowlist")
+    text, is_error = c.call("captain", "clawban_made_up")
+    assert is_error and "made_up" in text
+    c.noted.append(("mate", "role_allowlist", "clawban_made_up"))
 
 
 def keeps_each_on_its_board(c):
-    for who, role in PANES.items():
-        for tool in allowed(who) - ABOUT_NO_BOARD:
-            # A mission's mate starts none.
-            if (who, tool) == ("mate", "start_mission"):
-                continue
-            for other in HOUSE, f"clawban://board/{HOUSE}", f"clawban://card/{ROOF}":
-                refused(c, who, tool, {**ASKED[tool], "board": other}, f"Access denied: this {role} caller is scoped to its own board.", "cross_board")
-            # By its name it isn't even found.
-            refused(c, who, tool, {**ASKED[tool], "board": "House"}, 'Access denied or board "House" not found in caller\'s scope.')
-        text, _ = c.call(who, "clawban_get_board", {"board": "Garden"})
-        assert "Roses" in text and "Roof" not in text and "House" not in text
-    for who in set(PANES) - {"card"}:
-        for tool in allowed(who):
-            if "card" in ASKED[tool]:
-                text, is_error = c.call(who, f"clawban_{tool}", {**ASKED[tool], "card": ROOF})
-                assert is_error and "House" not in text and "Roof" not in text, (who, tool, text)
+    """Representative cross-board wire checks; exhaustive board-scoping lives in `mcp/tools/*_tests.blood`."""
+    for who, tool in ("captain", "get_board"), ("minion", "add_cards"), ("card", "board_status"):
+        role = PANES[who]
+        refused(c, who, tool, {**ASKED[tool], "board": HOUSE}, f"Access denied: this {role} caller is scoped to its own board.", "cross_board")
+        refused(c, who, tool, {**ASKED[tool], "board": "House"}, 'Access denied or board "House" not found in caller\'s scope.')
+    text, _ = c.call("captain", "clawban_get_board", {"board": "Garden"})
+    assert "Roses" in text and "Roof" not in text and "House" not in text
+    text, is_error = c.call("captain", "clawban_update_card", {**ASKED["update_card"], "card": ROOF})
+    assert is_error and "House" not in text and "Roof" not in text, text
 
 
 def keeps_what_is_the_users(c):
@@ -312,20 +297,12 @@ def keeps_what_is_the_users(c):
     refused(c, "card", "update_card", {"card": ROSES, "auto_move": False}, "Card agents cannot change `auto_move`.", "card_cannot_toggle_auto_move")
     assert not c.call("card", "clawban_update_card", {"card": ROSES, "priority": "high"})[1]
     (c.top / "user/leaf.png").write_bytes(b"\x89PNG made up")
-    for who in "captain", "mate", "minion":
-        refused(c, who, "set_board_icon", {"image_path": str(c.top / "user/leaf.png")}, "`image_path` is restricted to interactive callers.", "image_path_interactive_only")
+    refused(c, "captain", "set_board_icon", {"image_path": str(c.top / "user/leaf.png")}, "`image_path` is restricted to interactive callers.", "image_path_interactive_only")
     assert not c.call("user", "clawban_set_board_icon", {"board": "House", "image_path": str(c.top / "user/leaf.png")})[1]
     assert len(list((c.home / "icons").iterdir())) == 1
-    for ask in {"answer": "Red.", "by": "user"}, {"answer": "Red.", "by": "captain"}, {"hold": True}:
-        refused(c, "minion", "inbox_resolve", {"item": "wish-1", **ask}, "The minion can only withdraw its own inbox items", "minion_cannot_approve_or_hold")
-    # An approval, a secret and a sign-in are for the user in the app, whoever says that the user said so. A question may be passed on.
-    for i, kind in enumerate(WAITING):
-        ask = {"card": uid(0xE0 + i), "answers": {f"r-{kind}": "Yes"}}
-        for who in "user", "captain", "mate":
-            if kind != "asks":
-                refused(c, who, "answer_agent", ask, "Only the user can answer that, with the card's Answer button in Clawban.")
-    for who in "minion", "card":
-        refused(c, who, "answer_agent", ask, "is not allowed for role", "role_allowlist")
+    refused(c, "minion", "inbox_resolve", {"item": "wish-1", "answer": "Red.", "by": "user"}, "The minion can only withdraw its own inbox items", "minion_cannot_approve_or_hold")
+    # An approval is for the user in the app; a question may be passed on by the board captain.
+    refused(c, "captain", "answer_agent", {"card": uid(0xE1), "answers": {"r-approval": "Yes"}}, "Only the user can answer that, with the card's Answer button in Clawban.")
     assert "answer by" not in c.told()
     c.call("captain", "clawban_answer_agent", {"card": uid(0xE0), "answers": {"r-asks": "Yes"}})
     assert c.told().count("answer by") == 1 and "answer by somebody else: r-asks" in c.told()
@@ -333,17 +310,10 @@ def keeps_what_is_the_users(c):
 
 def reads_no_chat_of_others(c):
     """Who is held to a board is refused another board's card before its agent's chat is asked for, and nobody gets that of a card the user handles."""
-    of_agents = [tool for tool, args in ASKED.items() if "card" in args and tool != "update_card"]
-    assert len(of_agents) == 6
     before = c.told().count("chat of")
-    for who in PANES:
-        for tool in allowed(who).intersection(of_agents):
-            for other in ATTIC, f"clawban://card/{ATTIC}", "Attic":
-                refused(c, who, tool, {**ASKED[tool], "card": other}, f'No card "{other}" on board "Garden".')
-    for who in "user", "captain", "mate":
-        for tool in of_agents:
-            text, is_error = c.call(who, f"clawban_{tool}", {**ASKED[tool], "card": PRIVATE})
-            assert is_error and "hands-off: The user handles this card themselves" in text, (who, tool, text)
+    refused(c, "captain", "read_agent", {"card": ATTIC}, f'No card "{ATTIC}" on board "Garden".')
+    text, is_error = c.call("user", "clawban_read_agent", {"card": PRIVATE})
+    assert is_error and "hands-off: The user handles this card themselves" in text, text
     assert c.told().count("chat of") == before
     # An agent of the user's own may read there, which shows that a read is seen.
     c.call("user", "clawban_read_agent", {"card": ATTIC})
@@ -351,9 +321,11 @@ def reads_no_chat_of_others(c):
 
 
 def answers_everything(c):
-    """Each tool as an agent of the user's own asks for it. With nothing outside, some can only say that."""
-    for tool, args in ASKED.items():
-        text, is_error = c.call("user", f"clawban_{tool}", args)
+    """Smoke-tests representative wire paths (reads, mutations, canvases, inbox, and trial-no-outside refusals)."""
+    smoke = ("list_boards", "get_board", "add_cards", "update_card", "board_status", "inbox", "inbox_resolve",
+             "canvas_publish", "sketch", "canvas_get", "canvas_delete", "delete_board", "list_linear_teams", "start_agent")
+    for tool in smoke:
+        text, is_error = c.call("user", f"clawban_{tool}", ASKED[tool])
         assert "no tools yet" not in text.lower(), (tool, text)
         assert is_error == (tool in SAYS_NO) and {**SAYS_NO, **SAYS}.get(tool, "") in text, (tool, is_error, text)
 

@@ -57,11 +57,7 @@ priv fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed { if got is
 /// Waits until the process whose id is in the file is gone. One that isn't our child is reaped by launchd soon after.
 priv fn wait_until_gone(file: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.Overflow } {
     let pid = std.num.parse_u64(std.sys.Fs.read_text(file)?.trim())?
-    let began = std.sys.Clock.now()
-    while (try std.sys.Process.kill(pid, 0)).is_ok() {
-        assert is_in_time(began)
-        std.sys.Clock.sleep(std.time.millis(10))
-    }
+    assert std.test.wait_until(std.time.seconds((LIVES_S / 2).to_i64()), std.time.millis(10)) { (try std.sys.Process.kill(pid, 0)).is_err() }
 }
 
 priv fn is_written(file: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read(file) ?? []).len() > 0 }
@@ -309,7 +305,7 @@ test "the last words of a program that was ended are read from both streams, how
             let h = Home.new()?
             defer Home.close(move h)
             let id = start(mac(h.path, "$body; echo > ready; exec sleep 600")?, rex([]), false)?
-            while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(5)) }
+            assert std.test.wait_until(std.time.seconds((LIVES_S / 2).to_i64()), std.time.millis(5)) { is_written("${h.path}/ready") }
             Sys.end(id, 0)
             let (said, errors) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
             let looks = Shared.new_mutex<u64>(0)
@@ -329,7 +325,7 @@ test "the two streams are read in turn, an exit is told of at once, and the one 
         defer Home.close(move h)
         let id = start(mac(h.path, "echo 0123456789; echo why >&2; echo > ready; exec sleep 600")?, rex([]), false)?
         defer Sys.forget(id)
-        while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(5)) }
+        assert std.test.wait_until(std.time.seconds((LIVES_S / 2).to_i64()), std.time.millis(5)) { is_written("${h.path}/ready") }
         // Two bytes at a time, so each has more to say at the next look.
         let buffer: [u8; 2] = [0u8; 2]
         let (length, number): (u64, i32) = (0, 0)
@@ -356,7 +352,7 @@ test "a child that is made just when its program is ended goes too" {
         // Two shells make at most 60 children each, and none lasts, so nothing stays on this Mac when the test fails.
         for _ in 0..12 {
             let id = start(mac(h.path, "trap '' TERM; echo > ready; for i in 1 2; do (for n in $$(seq 60); do /bin/sleep 5 & done) & done; exec sleep 5")?, rex([]), false)?
-            while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(1)) }
+            assert std.test.wait_until(std.time.seconds((LIVES_S / 2).to_i64()), std.time.millis(1)) { is_written("${h.path}/ready") }
             std.sys.Clock.sleep(std.time.millis(10))
             Sys.end(id, 0)
             // Whoever is left holds its streams.
