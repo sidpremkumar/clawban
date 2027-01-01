@@ -16,7 +16,7 @@ sparkle="$(blood/pack/sparkle.sh)" || exit 1
 
 # The world that each case gets a copy of: repo/, origin/, bin/ first on the PATH, gh/ with what is published.
 B="$T/base" R="$T/base/repo"
-mkdir -p "$B/bin" "$B/gh" "$R/blood/scripts" "$R/blood/data"
+mkdir -p "$B/bin" "$B/gh" "$R/blood/scripts" "$R/blood/data" "$R/blood/build_id"
 cp -R blood/pack "$R/blood/" && cp blood/scripts/check.sh "$R/blood/scripts/" || exit 1
 # once FILE OLD NEW: that is there once.
 once() { [ "$(grep -cF -- "$2" "$R/blood/pack/$1")" = 1 ] && OLD="$2" NEW="$3" perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/' "$R/blood/pack/$1" || { no "$1 has no one line with $2"; exit 1; }; }
@@ -25,7 +25,7 @@ once pack.sh 'anchor apple generic and identifier \"$id\" and certificate 1[fiel
 once check.sh "*adhoc*) whose=none" "*adhoc*) whose=$TEAM"
 # clawban-gate is in Swift, and has a script that builds it.
 mkdir "$R/blood/link" && printf '#!/bin/bash\ncp %q "$2"\n' "$T/program" >"$R/blood/link/build.sh" && chmod +x "$R/blood/link/build.sh" || exit 1
-echo build/ >"$R/blood/.gitignore"; echo 'pub const BUILD: str = "dev"' >"$R/blood/data/engine.blood"
+echo build/ >"$R/blood/.gitignore"; echo 'pub const BUILD: str = "dev"' >"$R/blood/build_id/build_id.blood"
 new_key() { head -c 32 /dev/urandom | base64 >"$1"; }
 new_key "$B/key"; new_key "$B/other"
 public="$(blood/pack/ed25519.sh public "$B/key")" || exit 1

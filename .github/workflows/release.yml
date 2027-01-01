@@ -76,15 +76,19 @@ jobs:
             blood/scripts/pack/space.sh 8
           fi
 
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      # Blood for what is checked out, in a stable folder shared across runs (as ci-bundle.sh does), so Blood's cache stays warm.
       - name: Blood
         id: blood
         timeout-minutes: 10
         run: |
-          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
-          echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+          want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin)"
+          bloods="${CLAWBAN_BLOODS:-$HOME/Library/Caches/clawban-blood-kept/bloods}"
+          mkdir -p "$bloods"
+          at="$bloods/blood-${want:0:16}"
+          lockf -k "$at.making" /bin/bash -c '[ -e "$1.done" ] || { [ ! -e "$1" ] || { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }; blood/pack/toolchain.sh "$1" && : >"$1.done"; }' _ "$at"
+          touch "$at.done"
+          echo "folder=$at" >> "$GITHUB_OUTPUT"
+          echo "$at/bin" >> "$GITHUB_PATH"
 
       - name: Check
         # Up to 50 minutes of waiting for a place beside other checkouts' checks, and then its own time.
@@ -173,17 +177,9 @@ jobs:
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
         timeout-minutes: 5
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
-          # What the check built. This comes to several GB in each checkout.
-          # Both are tried, whatever becomes of the first.
-          cleared=0
-          blood/scripts/pack/clear.sh blood/build || cleared=1
-          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
-          chmod -R u+w "$FOLDER" || true
-          rm -rf "$FOLDER"
-          exit "$cleared"
+          # What the check built. This comes to several GB in each checkout. The toolchain stays in bloods/ for reuse.
+          blood/scripts/pack/clear.sh blood/build
 
   # The only job that can write to the repo.
   release:
@@ -225,7 +221,7 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/space.sh 8
 
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      # Blood for what is checked out, in a stable toolchain folder, plus a short temporary folder for signed.sh's sockets.
       - name: Blood
         id: blood
         if: needs.check.outputs.plan == 'release'
@@ -233,8 +229,13 @@ jobs:
         run: |
           folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
           echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+          want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin)"
+          bloods="${CLAWBAN_RELEASE_BLOODS:-$HOME/Library/Caches/clawban-blood-toolchains}"
+          mkdir -p "$bloods"
+          at="$bloods/blood-${want:0:16}"
+          lockf -k "$at.making" /bin/bash -c '[ -e "$1.done" ] || { [ ! -e "$1" ] || { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }; blood/pack/toolchain.sh "$1" && : >"$1.done"; }' _ "$at"
+          touch "$at.done"
+          echo "$at/bin" >> "$GITHUB_PATH"
 
       # As in the dry run, with the certificate that the beta gets: an engine signed for a release takes its own app and nobody else's. If it doesn't,
       # nothing after this step runs. The log says neither the certificate nor the team, and nothing here sees the job's token.
@@ -258,9 +259,9 @@ jobs:
         if: needs.check.outputs.plan == 'release'
         timeout-minutes: 45
         run: |
-          # What an earlier run built isn't used.
+          # What an earlier run packed isn't used; reuse the clean DB from this job's signed.sh build when present.
           rm -rf "${GITHUB_WORKSPACE:?}/blood/build/pack"
-          BLOOD="$(command -v blood)" blood/pack/publish.sh
+          CLAWBAN_PACK_DB="$GITHUB_WORKSPACE/blood/build/db/build" BLOOD="$(command -v blood)" blood/pack/publish.sh
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
             --jq '[.[] | select(.tag_name | startswith("v"))][0] | "Published beta [\(.tag_name)](\(.html_url))"' >> "$GITHUB_STEP_SUMMARY"
 

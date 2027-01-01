@@ -2,6 +2,7 @@
 Package {
     name: "mcp.bridge", entry: "mcp.bridge.main", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], test_caps: [.Scheduler]
     deps: [
+        Dep { name: "build_id", source: .Path { path: "../../build_id" }, caps: [] }
         Dep { name: "json", source: .Path { path: "../../json" }, caps: [] }
         Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
         Dep { name: "files", source: .Path { path: "../../files" }, caps: [.Fs, .Random] }
@@ -9,4 +10,8 @@ Package {
         Dep { name: "store", source: .Path { path: "../../store" }, caps: [.Fs, .Random], allow_ffi: true }
     ]
     ffi: Ffi { symbols: ["CC_SHA256"] }
+    batches: [
+        Batch { name: "lib", include: ["mcp/bridge/*.blood"], exclude: ["mcp/bridge/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["mcp/bridge/*_tests.blood"] }
+    ]
 }

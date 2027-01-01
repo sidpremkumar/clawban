@@ -37,7 +37,7 @@ priv fn begin() -> u8 needs { std.Log, Mac } {
     std.sys.Process.ignore_sigpipe()
     if engine.order.is_led_astray() { return 1 }
     provide { outside.AppleHashes, engine.MacZone, engine.OnThisMac } { provide { rules.Rules, missions.Rules, linear.Sync, store.FileNotes } {
-        let b: engine.order.Begun = engine.order.begun(data.BUILD) catch { why => return refused(why) }
+        let b: engine.order.Begun = engine.order.begun(build_id.BUILD) catch { why => return refused(why) }
         let own: Own = Own.of(b.place, b.held) catch { why => {
             b.release()
             return refused(why)

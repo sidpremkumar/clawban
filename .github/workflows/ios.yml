@@ -72,36 +72,33 @@ jobs:
         timeout-minutes: 5
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      # Blood for what is checked out, in a stable folder shared across runs (as ci-bundle.sh does), so Blood's cache stays warm.
       - name: Blood
         id: blood
         timeout-minutes: 10
         run: |
-          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
-          echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+          want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin)"
+          bloods="${CLAWBAN_BLOODS:-$HOME/Library/Caches/clawban-blood-kept/bloods}"
+          mkdir -p "$bloods"
+          at="$bloods/blood-${want:0:16}"
+          lockf -k "$at.making" /bin/bash -c '[ -e "$1.done" ] || { [ ! -e "$1" ] || { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }; blood/pack/toolchain.sh "$1" && : >"$1.done"; }' _ "$at"
+          touch "$at.done"
+          echo "folder=$at" >> "$GITHUB_OUTPUT"
+          echo "$at/bin" >> "$GITHUB_PATH"
 
       # For a real iPhone, with an id that is nobody's, and no simulator on the build Mac.
       - name: Archive, not signed and not sent
         timeout-minutes: 30
         env:
-          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/blood/home/.cache/blood/v1/pkgs
+          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/home/.cache/blood/v1/pkgs
         run: blood/ios/app/build.sh archive 0.0.1 1
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
         timeout-minutes: 5
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
-          # Both are tried, whatever becomes of the first.
-          cleared=0
-          blood/scripts/pack/clear.sh blood/build || cleared=1
-          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
-          chmod -R u+w "$FOLDER" || true
-          rm -rf "$FOLDER"
-          exit "$cleared"
+          # What this job built goes; the toolchain stays in bloods/ for reuse.
+          blood/scripts/pack/clear.sh blood/build
 
   testflight:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -153,16 +150,20 @@ jobs:
         timeout-minutes: 5
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      # Blood for what is checked out, in a stable folder shared across runs (as ci-bundle.sh does), so Blood's cache stays warm.
       - name: Blood
         if: steps.plan.outputs.plan == 'testflight'
         id: blood
         timeout-minutes: 10
         run: |
-          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
-          echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+          want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin)"
+          bloods="${CLAWBAN_BLOODS:-$HOME/Library/Caches/clawban-blood-kept/bloods}"
+          mkdir -p "$bloods"
+          at="$bloods/blood-${want:0:16}"
+          lockf -k "$at.making" /bin/bash -c '[ -e "$1.done" ] || { [ ! -e "$1" ] || { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }; blood/pack/toolchain.sh "$1" && : >"$1.done"; }' _ "$at"
+          touch "$at.done"
+          echo "folder=$at" >> "$GITHUB_OUTPUT"
+          echo "$at/bin" >> "$GITHUB_PATH"
 
       - name: Upload to TestFlight
         if: steps.plan.outputs.plan == 'testflight'
@@ -170,7 +171,7 @@ jobs:
         env:
           # Don't hold a self-hosted build runner hostage for 15-20 min polling App Store Connect after upload + tag.
           NO_WAIT: "1"
-          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/blood/home/.cache/blood/v1/pkgs
+          BLOOD_PACKAGES: ${{ steps.blood.outputs.folder }}/home/.cache/blood/v1/pkgs
         run: |
           set -o pipefail
           mkdir -p build/ios
@@ -180,13 +181,6 @@ jobs:
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
         timeout-minutes: 5
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
-          # Both are tried, whatever becomes of the first.
-          cleared=0
-          blood/scripts/pack/clear.sh blood/build || cleared=1
-          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
-          chmod -R u+w "$FOLDER" || true
-          rm -rf "$FOLDER"
-          exit "$cleared"
+          # What this job built goes; the toolchain stays in bloods/ for reuse.
+          blood/scripts/pack/clear.sh blood/build

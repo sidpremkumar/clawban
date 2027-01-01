@@ -23,7 +23,6 @@ Package {
         Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
         Dep { name: "linear", source: .Path { path: "../linear" }, caps: [], allow_ffi: true }
         Dep { name: "missions", source: .Path { path: "../missions" }, caps: [], allow_ffi: true }
-        Dep { name: "monitor", source: .Path { path: "../monitor" }, caps: [.Clock], allow_ffi: true }
         Dep { name: "rules", source: .Path { path: "../rules" }, caps: [] }
     ]
     ffi: Ffi {
@@ -37,4 +36,8 @@ Package {
             }
         ]
     }
+    batches: [
+        Batch { name: "lib", include: ["engine/*.blood"], exclude: ["engine/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["engine/*_tests.blood"] }
+    ]
 }

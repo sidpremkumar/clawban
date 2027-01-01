@@ -2,13 +2,13 @@
 namespace engine
 
 const STARTS: str = "starts"
-const LEFT: str = "Clawban ended while the agent was starting. It may be running all the same, so look before you start another."
+pub const LEFT: str = "Clawban ended while the agent was starting. It may be running all the same, so look before you start another."
 
-@derive(std.Json, Eq) enum Starting { Card(base.Id<base.of.Card>), Seat { board: base.Id<base.of.Board>, seat: data.Seat }, Chat { board: base.Id<base.of.Board>, chat: str } }
-@derive(std.Json, Eq) struct Underway { what: Starting, since: base.Moment, is_left: bool = false }
+@derive(std.Json, Eq) pub enum Starting { Card(base.Id<base.of.Card>), Seat { board: base.Id<base.of.Board>, seat: data.Seat }, Chat { board: base.Id<base.of.Board>, chat: str } }
+@derive(std.Json, Eq) pub struct Underway { pub what: Starting, pub since: base.Moment, pub is_left: bool = false }
 
 fn underway(boards: json.Kept<data.Workspace>) -> Vec<Underway> { beside<Underway>(boards, STARTS) ?? [] }
-fn set_underway(mut boards: json.Kept<data.Workspace>, list: Vec<Underway>) { if list != underway(boards) { set_beside(mut boards, STARTS, list) } }
+pub fn set_underway(mut boards: json.Kept<data.Workspace>, list: Vec<Underway>) { if list != underway(boards) { set_beside(mut boards, STARTS, list) } }
 
 /// Whether an engine ended while somebody was starting there, and the user hasn't asked for another since.
 fn is_left(boards: json.Kept<data.Workspace>, board: base.Id<base.of.Board>, seat: data.Seat) -> bool { underway(boards).any({ u => u.is_left && u.what == .Seat { board, seat } }) }
@@ -57,7 +57,7 @@ fn Owner.start_over(mut o: Owner, what: Starting, at: base.Moment) needs { Rules
 }
 
 /// Before an engine does anything else: says of each start of the one before that brought nobody that it may be running. A seat stays noted until the user asks for it.
-fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
+pub fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
     if o.is_quiet { return [] }
     // A deckhand's run that was starting then may be running. None is started again by itself.
     let hands: json.Kept<data.Workspace> = o.boards.clone()

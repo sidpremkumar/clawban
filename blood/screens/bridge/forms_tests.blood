@@ -354,16 +354,26 @@ test "a typed answer waits while nobody knows yet what its agent asks, for that 
 }
 
 test "a mission plan approval in Bridge shows the shared synthesized plan graph and upgrades to a published canvas" {
-    let f = samples.flow()
-    let board = samples.beds_board()
-    let mrow = f.missions.missions[0]
+    let board = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + 0xB2 } }
+    let mission_id = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + 0xE3 } }
+    let s1 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + 1 } }
+    let s2 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + 2 } }
+    let mrow = data.MissionRow {
+        done: 0, next: [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        stages: [
+            data.StageRow { tag: "S1", after: [], wave: 1, unblocked: true, stage: data.Stage { id: s1, title: "Lay the hoses", brief: "One hose for each bed.", size: .Some(.S), deps: .Some([]), write_scopes: .Some(["garden/hoses"]) } }
+            data.StageRow { tag: "S2", after: ["S1"], wave: 2, unblocked: false, stage: data.Stage { id: s2, title: "Set the timer", brief: "It opens the hoses, and closes them after rain.", size: .Some(.S), deps: .Some([s1]), write_scopes: .Some(["garden/timer"]) } }
+        ]
+        mission: data.Mission { id: mission_id, title: "Water the beds by themselves", goal: "No bed is dry in the morning.", phase: .Approve, plan_revision: .Some(1), plan: .Some("First a hose for each bed, then the timer.") }
+    }
+    let missions_page = data.MissionsPage { missions: [mrow.clone()] }
     let approve_row = data.BridgeRow {
         board, board_name: "Garden", blocking: true
         what: .Approve { mission: mrow.mission.id, title: mrow.mission.title.clone(), revision: 1, amendment: .None }
     }
     let r = rig([approve_row], 1000.0)
     assert r.a.s.reads().contains(.Missions(board))
-    r.takes(.Missions(f.missions.clone()))
+    r.takes(.Missions(missions_page.clone()))
     assert r.says().contains("Plan graph")
     let pages = r.a.s.pages.web()
     assert pages.len() == 1 && r.a.s.pages.web_html(pages[0].slot).contains("clawban.diagram") && r.a.s.pages.web_html(pages[0].slot).contains("Lay the hoses")
@@ -375,8 +385,8 @@ test "a mission plan approval in Bridge shows the shared synthesized plan graph 
 
     // When a published canvas is attached and arrives, Bridge displays it and falls back on error.
     let cid = base.TextId<base.of.Canvas> { text: "beds-bridge" }
-    f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
-    r.takes(.Missions(f.missions.clone()))
+    missions_page.missions[0].mission.canvas_id = .Some(cid.clone())
+    r.takes(.Missions(missions_page.clone()))
     assert r.a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 }) && r.a.s.reads().contains(.Board(board))
     r.takes(.Canvas(data.CanvasPage { canvas: data.Canvas { id: cid.clone(), title: "Bridge blueprint", updated_at: base.Moment { ms: NOW }, version: 1 }, html: "<p>Bridge Canvas</p>" }))
     let pub = r.a.s.pages.web()

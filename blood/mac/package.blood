@@ -4,6 +4,7 @@ Package {
     entry: "mac.main"
     deps: [
         Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "build_id", source: .Path { path: "../build_id" }, caps: [] }
         Dep { name: "capsules", source: .Path { path: "../capsules" }, caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
         Dep { name: "chat", source: .Path { path: "../chat" }, allow_ffi: true }
         Dep { name: "engine", source: .Path { path: "../engine" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
@@ -60,4 +61,8 @@ Package {
     ]
     // What AppKit calls back, through Blood: one function an app, because it has to name the app's own types.
     ffi: Ffi { symbols: ["clawban_live_frame", "CC_SHA256"] }
+    batches: [
+        Batch { name: "lib", include: ["mac/*.blood"], exclude: ["mac/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["mac/*_tests.blood"] }
+    ]
 }

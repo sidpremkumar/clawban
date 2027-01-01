@@ -4,11 +4,11 @@
 /// one, so Escape closes that one and Tab stays in it.
 namespace kit
 
-priv const EDGE: f32 = 8.0
-priv const BELOW: f32 = 6.0
-priv const TIP_NS: u64 = 500_000_000
+pub const EDGE: f32 = 8.0
+pub const BELOW: f32 = 6.0
+pub const TIP_NS: u64 = 500_000_000
 /// So long after a tooltip was there, the next control shows its own at once.
-priv const TIP_WARM_NS: u64 = 300_000_000
+pub const TIP_WARM_NS: u64 = 300_000_000
 priv const TIP_WIDE: f32 = 280.0
 
 @derive(Copy, Eq, Show)
@@ -133,9 +133,9 @@ priv fn tip_of<Msg>(w: ui.Scene<Msg>, over: ui.Id, now: bool) -> Option<Tip> {
 /// Where something `wide` goes to be beside `at`: its left, and the insets that hold it under that, or over it where there
 /// is more room.
 @derive(Copy)
-priv struct Place { left: f32, top: f32, bottom: f32, under: bool }
+pub struct Place { pub left: f32, pub top: f32, pub bottom: f32, pub under: bool }
 
-priv fn place(at: ui.Rect, wide: f32, need: f32, window: ui.Size) -> Place {
+pub fn place(at: ui.Rect, wide: f32, need: f32, window: ui.Size) -> Place {
     let left = std.num.max(std.num.min(at.x, window.w - wide - EDGE), EDGE)
     let below = window.h - (at.y + at.h)
     let under = below >= need + BELOW + EDGE || below >= at.y

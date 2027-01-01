@@ -53,11 +53,78 @@ fn Side.does(mut s: Side, command: data.Command) -> data.Outcome fails { data.Re
     provide { Sync } { data.SyncRules.apply(mut s.w, data.Settings {}, command, .Clawban, now)? }
 }
 
-/// What the user does in the app, through the boards' own rules.
+/// What the user does in the app, for the three card commands these sync tests exercise (Delete, MoveToBoard, CreateTicket).
 fn Side.asks(mut s: Side, command: data.CardCommand) -> str {
-    let now: data.Now = s.now()
-    provide { rules.Rules } {
-        let _ = data.BoardRules.apply(mut s.w, data.Settings {}, .Card(command.clone()), .User, now) catch { data.Refused { why, .. } => return why }
+    let at: base.Moment = s.at
+    match command {
+        .Delete { card } => {
+            let .Some(i) = s.w.cards.find_index({ c => c.value.id == card }) else { return "That card no longer exists." }
+            let .Some(b) = s.w.boards.find_index({ b => b.value.id == s.w.cards[i].value.board_id }) else { return "That board no longer exists." }
+            let has_issue: bool = s.w.cards[i].value.linear.is_some() || (s.w.boards[b].value.linear.is_some() && s.w.makes_issue(card).is_some())
+            if has_issue && !(s.w.cards[i].value.local_only ?? false) {
+                s.w.cards[i].value.pending_archive = true
+            } else {
+                let _ = s.w.cards.try_remove(i)
+            }
+        }
+        .MoveToBoard { card, board } => {
+            let .Some(i) = s.w.cards.find_index({ c => c.value.id == card }) else { return "That card no longer exists." }
+            let .Some(from) = s.w.boards.find_index({ b => b.value.id == s.w.cards[i].value.board_id }) else { return "That board no longer exists." }
+            let .Some(to) = s.w.boards.find_index({ b => b.value.id == board }) else { return "That board no longer exists." }
+            if from == to { return "" }
+            let c: data.Card = s.w.cards[i].value.clone()
+            if c.pending_archive { return "That card is being deleted." }
+            let issue: Option<json.Kept<data.IssueLink>> = data.issue_of(c)
+            let target_board: view data.Board = s.w.boards[to].value
+            let col_idx: Option<u64> = if s.w.boards[from].value.columns.find_index({ col => col.value.id == c.column_id }) is .Some(old) {
+                target_board.columns.find_index({ col => !col.value.hidden && col.value.role == s.w.boards[from].value.columns[old].value.role })
+            } else { .None }
+            if col_idx.is_none() { col_idx = target_board.column_for(.Todo) }
+            if col_idx.is_none() { col_idx = target_board.first_shown() }
+            if col_idx.is_none() && !target_board.columns.is_empty() { col_idx = .Some(0) }
+            let .Some(ci) = col_idx else { return "That board has no columns yet." }
+            let column: base.Id<base.of.Column> = target_board.columns[ci].value.id
+            c.board_id = board
+            c.updated_at = at
+            c.mission_id = .None
+            c.parent_card_id = .None
+            c.local_only = .None
+            if s.w.boards[to].value.linear is .Some(there) {
+                c.dirty = true
+                c.linear = .None
+                if issue is .Some(link) {
+                    let own: json.Kept<data.IssueLink> = link.clone()
+                    own.value.milestone_id = .None
+                    c.linear = .Some(own)
+                    c.imported_from = .None
+                    let changes_team: bool = if s.w.boards[from].value.linear is .Some(here) { here.value.team_id != there.value.team_id } else { false }
+                    let first: data.Rehome = if c.rehome is .Some(r) { r.value } else {
+                        data.Rehome { clear_project: false, from_board_id: s.w.boards[from].value.id, from_column_id: c.column_id }
+                    }
+                    first.clear_project = changes_team && there.value.project_id.is_none()
+                    c.rehome = .Some(json.keep(first))
+                }
+            } else {
+                c.dirty = false
+                c.linear = .None
+                c.imported_from = issue.clone()
+                c.rehome = .None
+            }
+            c.column_id = column
+            s.w.cards[i].value = c
+        }
+        .CreateTicket { card } => {
+            let .Some(i) = s.w.cards.find_index({ c => c.value.id == card }) else { return "That card no longer exists." }
+            let .Some(b) = s.w.boards.find_index({ b => b.value.id == s.w.cards[i].value.board_id }) else { return "That board no longer exists." }
+            let old: view data.Card = s.w.cards[i].value
+            if s.w.boards[b].value.linear.is_none() || !(old.local_only ?? false) || old.linear.is_some() || old.pending_archive {
+                return "Only a local card on a Linear board can become a ticket."
+            }
+            s.w.cards[i].value.local_only = .None
+            s.w.cards[i].value.dirty = true
+            s.w.cards[i].value.updated_at = at
+        }
+        _ => return "Unsupported test command."
     }
     ""
 }

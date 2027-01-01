@@ -3,6 +3,7 @@ Package {
     name: "engine.main", entry: "engine.main.main", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
         Dep { name: "base", source: .Path { path: "../../base" }, caps: [] }
+        Dep { name: "build_id", source: .Path { path: "../../build_id" }, caps: [] }
         Dep { name: "blood_cluster_core", source: .Path { path: "../../third_party/blood_cluster_core" }, caps: [], allow_ffi: true }
         Dep { name: "json", source: .Path { path: "../../json" }, caps: [] }
         Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
@@ -35,4 +36,8 @@ Package {
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
     ffi: Ffi { symbols: ["engine_*", "CC_SHA256"] }
+    batches: [
+        Batch { name: "lib", include: ["engine/main/*.blood"], exclude: ["engine/main/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["engine/main/*_tests.blood"] }
+    ]
 }

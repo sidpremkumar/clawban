@@ -175,7 +175,6 @@ jobs:
           kept="$HOME/Library/Caches/clawban-blood-kept/now"
           if [ -s "$FOLDER/keep-gave-way" ]; then echo "Keeping gave way: the cones wait for the next run"; exit 0; fi
           if [ "$(cat "$kept/whole" 2>/dev/null)" != "$GITHUB_SHA" ] || [ -e "$kept/cones.json" ]; then echo "Nothing to list: what is kept isn't of ${GITHUB_SHA:0:7}, or has its cones"; exit 0; fi
-          blood/scripts/pack/clear.sh blood/build || true
           scripts/ci-gives-way.sh $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &
           exec scripts/ci-bundle.sh --cones
 
@@ -188,9 +187,9 @@ jobs:
           FOLDER: ${{ steps.folder.outputs.folder }}
         run: if [ -s "$FOLDER/keep-gave-way" ] || [ -s "$FOLDER/cones-gave-way" ]; then echo "gave=yes" >> "$GITHUB_OUTPUT"; fi
 
-      # The slow steps begin from nothing, whatever came of keeping.
+      # The slow steps begin from nothing when keeping actually built into blood/build (adopt never touches blood/build).
       - name: Clear what keeping built
-        if: "!cancelled() && needs.whether.outputs.keep != '' && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
+        if: "!cancelled() && needs.whether.outputs.keep == 'yes' && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 

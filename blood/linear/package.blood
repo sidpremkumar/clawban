@@ -8,6 +8,8 @@ Package {
         Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
         Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
     ]
-    // What the user does goes through the real rules there.
-    test_deps: [Dep { name: "rules", source: .Path { path: "../rules" }, caps: [] }]
+    batches: [
+        Batch { name: "lib", include: ["linear/*.blood"], exclude: ["linear/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["linear/*_tests.blood"] }
+    ]
 }

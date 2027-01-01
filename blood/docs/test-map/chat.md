@@ -71,7 +71,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/goldens.rs` `a_mistake_with_a_way_out` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `chat/chat_tests.blood`, `chat/sync_tests.blood` and `mac/panel_tests.blood` |
 | `mac/src/screens/captain/goldens.rs` `a_question` | `scripts/drive/cases/chat/looks.txt` |
 | `mac/src/screens/captain/goldens.rs` `an_approval` | `kit/forms/form_tests.blood` "an approval goes out by the user's own press or number, and by nothing else that happens over it" |
-| `mac/src/screens/captain/goldens.rs` `a_secret` | `chat/sync_tests.blood` "the answer to a secret is never shown, said or put back", `kit/parts/parts_tests.blood` "a secret is typed in full and never drawn or said" |
+| `mac/src/screens/captain/goldens.rs` `a_secret` | `chat/sync_tests.blood` "the answer to a secret is never shown, said or put back", `scripts/parts/parts_tests.blood` "a secret is typed in full and never drawn or said" |
 | `mac/src/screens/captain/goldens.rs` `a_question_set_aside` | `chat/chat_tests.blood` "a question is answered with a choice, with words of one's own, or set aside" |
 | `mac/src/screens/captain/goldens.rs` `a_nearly_full_conversation` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/captain/seat_tests.blood` |
 | `mac/src/screens/captain/goldens.rs` `a_nearly_full_conversation_with_its_digest` | not covered: it only compares a picture, and no test here does. What the screen says and does is in `screens/captain/seat_tests.blood` |

@@ -282,7 +282,7 @@ end
 case_of("a change of the app gives a beta", BETA) do |w|
   one = w.envs.find { |one| one[0] == "signed" }
   ok("  before the upload the engine's rule is looked at with the certificate and team of project.yml, in the folder of the run",
-     w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.start_with?("BLOOD=#{w.temp}/blood."), w.calls, w.signs)
+     w.calls[-2] == "signed #{SHA1} #{TEAM}" && w.notes.include?("certificate find #{NAME} #{TEAM}") && w.signs.match?(%r{\ABLOOD=.*/clawban-blood-toolchains/blood-[0-9a-f]{16}/bin/blood\b}), w.calls, w.signs)
   ok("  the check is the one for a release", w.calls[1] == "check --release", w.calls)
   ok("  it sees no token, and its log says neither the certificate nor the team", one && one[5] == "" && one[6] == "0" && w.log.include?("signed for team (the team), by (the certificate)") && !w.log.include?(TEAM), one, w.log)
   ok("  what an earlier run packed is gone before", !w.log.include?("old build"), w.log)
@@ -499,7 +499,7 @@ end
 [["a pull request: an archive", ARCHIVE, ["build"], { event: "pull_request", ref: "refs/pull/5/merge", from: "o/r" }], ["a push to main: an upload", UPLOAD, ["testflight"], {}]].each do |what, wants, jobs, how|
   iphone(what, wants, jobs: jobs, **how) do |w|
     ok("  room is looked for before Blood is fetched", room_of(w) == ROOM, w.notes)
-    ok("  Blood and its packages are the run's own", w.signs.match?(%r{\A#{w.temp}/blood\.\w{6}/blood/home/\.cache/blood/v1/pkgs wait=#{jobs == ["testflight"] ? 1 : ""}\z}), w.signs)
+    ok("  Blood and its packages are in the stable toolchain folder", w.signs.match?(%r{\A.*/clawban-blood-kept/bloods/blood-[0-9a-f]{16}/home/\.cache/blood/v1/pkgs wait=#{jobs == ["testflight"] ? 1 : ""}\z}), w.signs)
     ok("  no step is given a token", w.envs.all? { |one| one[5] == "" && one[6] == "0" }, w.envs)
     ok("  the archive has no version of an upload", w.calls.last == "iphone archive 0.0.1 1", w.calls) if jobs == ["build"]
   end
@@ -514,7 +514,7 @@ iphone("one from a fork runs nothing", [], jobs: [], event: "pull_request", ref:
 end
 by_hand = { event: "workflow_dispatch", jobs: %w[build testflight] }
 iphone("by hand on main: an archive, and an upload only when it is due", ARCHIVE, sent: "HEAD^", **by_hand)
-iphone("by hand on main with `force`: an upload at any time", ARCHIVE + UPLOAD, sent: "HEAD", force: "true", **by_hand)
+iphone("by hand on main with `force`: an upload at any time", ARCHIVE + %w[upload], sent: "HEAD", force: "true", **by_hand)
 iphone("by hand on a branch: an archive alone, also with `force`", ARCHIVE, event: "workflow_dispatch", ref: "refs/heads/some/branch", force: "true", jobs: ["build"])
 at_once do
   build, sends = IOS["jobs"].values_at("build", "testflight")

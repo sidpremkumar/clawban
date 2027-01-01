@@ -1,2 +1,7 @@
 /// Small private files that are replaced whole or not at all. Bytes under a name: it knows nothing of what is in them.
-Package { name: "files", caps: [.Fs, .Random], test_caps: [.Env] }
+Package { name: "files", caps: [.Fs, .Random], test_caps: [.Env]
+    batches: [
+        Batch { name: "lib", include: ["files/*.blood"], exclude: ["files/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["files/*_tests.blood"] }
+    ]
+}

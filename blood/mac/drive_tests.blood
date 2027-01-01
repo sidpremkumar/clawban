@@ -12,7 +12,7 @@ test "the made-up pull requests of the window cases are ones that the app reads"
         defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
         let starts = Shared.new_mutex<Starts>(Starts {})
         defer Shared.release_mutex<Starts>(move starts)
-        provide { files.NoNotes, engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+        provide { files.NoNotes, engine.Beside(socket, build_id.BUILD, engine.Patience {}), Beside(socket, build_id.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
             data.EngineHost.start()?
             let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
             let mine = page.boards[2].id
@@ -58,7 +58,7 @@ test "the engine that the window cases play with speaks the app's words" {
         defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
         let starts = Shared.new_mutex<Starts>(Starts {})
         defer Shared.release_mutex<Starts>(move starts)
-        provide { files.NoNotes, engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+        provide { files.NoNotes, engine.Beside(socket, build_id.BUILD, engine.Patience {}), Beside(socket, build_id.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
             data.EngineHost.start()?
             let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
             let .Board(first) = data.Engine.read(.Board(page.boards[0].id))? else { assert false; return }
@@ -102,7 +102,7 @@ test "the engine that the window cases play with speaks the app's words" {
             let .Chat(after) = data.Engine.read(read)? else { assert false; return }
             assert [i.text.clone() for i in after.items[8..]] == ["Light the lamp", "I read 3 words."]
             data.EngineHost.end()?
-            assert data.EngineHost.hello(data.BUILD) is .None
+            assert data.EngineHost.hello(build_id.BUILD) is .None
         }
     }
 }
@@ -219,7 +219,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, std.os.Libc, engine
             let starts = Shared.new_mutex<Starts>(Starts {})
             defer Shared.release_mutex<Starts>(move starts)
             let is_sized = script.contains("\nsize 1280 800\n")
-            provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+            provide { engine.Beside(socket, build_id.BUILD, engine.Patience {}), Beside(socket, build_id.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
                 data.EngineHost.start()?
                 let (r, n) = (home_rig(), 0u64)
                 r.a.window.restore(std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?)
