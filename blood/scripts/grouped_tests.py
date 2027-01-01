@@ -84,7 +84,7 @@ class Grouped(unittest.TestCase):
                 return mock.Mock(returncode=said.get("code", code), stdout=said.get("instead", json.dumps(said)))
             have = {"a": ("a",), "b": ("b",), "c": ("c",)}
             with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(texts), packages=lambda: have, not_on_27=lambda: [("test", one) for one in left], is_27=lambda: True), \
-                    mock.patch.object(facts, "whole_why", lambda base, have: whole), mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": "base"}), \
+                    mock.patch.object(facts, "whole_why", lambda base, have, scope=None: whole), mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": "base"}), \
                     mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()) as self.times:
                 bad = grouped.main(*names)
                 self.ran = json.loads((root / "build/db/cones.ran.json").read_text()) if (root / "build/db/cones.ran.json").exists() else None
@@ -421,7 +421,7 @@ class Grouped(unittest.TestCase):
         units = sorted(name if name not in grouped.PARTS else f"{name}#{part}" for name in have for part in range(1, grouped.PARTS.get(name, 1) + 1))
         self.assertEqual(sorted(unit for group in groups for unit in group), units)
         self.assertEqual(groups, grouped.grouped(dict(sorted(have.items(), reverse=True)), placed={}, times={}))
-        self.assertEqual(len({number for number, group in enumerate(groups) for unit in group if unit in ("mac#1", "mac#2", "work")}), 3)
+        self.assertEqual(len({number for number, group in enumerate(groups) for unit in group if unit in ("mac", "work", "engine")}), 3)
         self.assertEqual(sorted(set(grouped.TAKES) - set(have)), [])
         self.assertEqual(sorted(set(grouped.PARTS) - set(have)), [])
 
@@ -492,7 +492,7 @@ class PlanOnlyList(unittest.TestCase):
 
             have = {"a": ("a",), "b": ("b",), "c": ("c",)}
             with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(self.TEXTS), packages=lambda: have, not_on_27=lambda: [], is_27=lambda: True), \
-                    mock.patch.object(facts, "whole_why", lambda ref, h=None: whole_by_ref.get(ref, "")), \
+                    mock.patch.object(facts, "whole_why", lambda ref, h=None, scope=None: whole_by_ref.get(ref, "")), \
                     mock.patch.object(facts, "changed", lambda ref, head=None: changed_by_ref.get(ref, [])), \
                     mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": "origin/main"}), \
                     mock.patch.object(subprocess, "run", blood), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
@@ -560,14 +560,14 @@ class PlanOnlyList(unittest.TestCase):
 class RealCones(unittest.TestCase):
     """With the real Blood, in a made-up workspace: b's test reaches a only through c. A line of a that breaks it changes its cone, so a PR's check
     runs it, and a test that reaches nothing changed is left out."""
-    FILES = {"workspace.blood": 'Workspace {\n    members: ["a", "b", "c"]\n    toolchain: "0.0.28"\n}\n', "a/package.blood": 'Package { name: "a", caps: [] }\n',
+    FILES = {"workspace.blood": 'Workspace {\n    members: ["a", "b", "c"]\n    toolchain: "0.0.30"\n}\n', "a/package.blood": 'Package { name: "a", caps: [] }\n',
              "a/a.blood": "namespace a\n\npub fn value() -> u64 { 1u64 }\n", "c/package.blood": 'Package { name: "c", caps: [], deps: [Dep { name: "a", source: .Path { path: "../a" } }] }\n',
              "c/c.blood": "namespace c\n\npub fn twice() -> u64 { a.value() * 2u64 }\n", "b/package.blood": 'Package { name: "b", caps: [], deps: [Dep { name: "c", source: .Path { path: "../c" } }] }\n',
              "b/b.blood": "namespace b\n\npub fn more() -> u64 { c.twice() + 1u64 }\n",
              "b/b_tests.blood": 'namespace b\n\ntest "more is three" { assert more() == 3u64 }\ntest "alone" { assert 1u64 + 1u64 == 2u64 }\n'}
 
     def checked(self, root, by, base="base"):
-        with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(self.FILES), not_on_27=lambda: [], is_27=lambda: True), mock.patch.object(facts, "whole_why", lambda ref, have: ""), \
+        with mock.patch.multiple(facts, ROOT=root, files=lambda: sorted(self.FILES), not_on_27=lambda: [], is_27=lambda: True), mock.patch.object(facts, "whole_why", lambda ref, have, scope=None: ""), \
                 mock.patch.dict(os.environ, {"CLAWBAN_TESTS_BY": by, "CLAWBAN_TESTS_BASE": base}), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
             code = grouped.only_cones() if by == "--cones" else grouped.main()
         return code, said.getvalue().splitlines()
@@ -588,7 +588,7 @@ class RealCones(unittest.TestCase):
             self.assertEqual((code, said[-1]), (0, "2 tests in 1 groups, each in exactly one: 2 ran and 0 were reused, failed=0 refused=0"), said)
             cones = json.loads((root / "build/db/cones.ran.json").read_text())["cones"]
             self.assertEqual(sorted(cones), ["b.alone", "b.more is three"])
-            # --cones works on Blood 0.0.28's plan-only --list too.
+            # --cones works on Blood 0.0.30's plan-only --list too.
             (root / "build/db/cones.ran.json").unlink()
             code, said = self.checked(root, "--cones")
             self.assertEqual((code, said), (0, ["cones: 2 tests listed"]), said)

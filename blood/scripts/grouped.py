@@ -35,8 +35,8 @@ ANY = 5
 # Blood makes one program of at most COHORT tests and makes one after the other, each for all that its tests reach: making one of mac's takes
 # about as long as running all of its tests. A package with more tests is in PARTS parts, by its test files, each in a group of its own, so that its
 # programs are made side by side. grouped_tests.py fails when a package has more than COHORT tests in one part.
-COHORT = 512
-PARTS = {"mac": 2, "engine": 2}
+COHORT = 1024
+PARTS = {}
 # More than these aren't late because the Mac is busy: something hangs.
 MOST_LATE = 10
 # --slowest of main's fill: more than there are tests, so that Blood names how long each took.
@@ -354,7 +354,7 @@ def main(*names):
     base_ref = os.environ.get("CLAWBAN_TESTS_BASE") or "origin/main"
     if by == "cone":
         kept, head, why = kept_cones()
-        why = why or facts.whole_why(base_ref, have)
+        why = why or facts.whole_why(base_ref, have, scope=names or None)
         if not why:
             cones, group_names = list_all(groups)
             if cones is None:
@@ -363,7 +363,7 @@ def main(*names):
                     why = "a cone can't be listed"
                 elif not is_ancestor(head):
                     why = f"main's kept head {head[:9]} is not behind HEAD"
-                elif head_why := facts.whole_why(head, have):
+                elif head_why := facts.whole_why(head, have, scope=names or None):
                     why = head_why
                 elif (reaching := reaching_of(head, groups[0][0])) is None:
                     why = "a cone can't be listed"

@@ -37,7 +37,9 @@ if [ "${1:-}" != --placed ]; then
     # A release that has only small steps left, or none, needs no place, so it neither waits for a PR's check nor holds one up. Under `nice` as well.
     if [ "${CLAWBAN_PROOFS:-}" = 1 ] && [ "${1:-}" = --release ] && scripts/proofs.py light "$@"; then
         echo "      no place needed: what a green check proved isn't run again, and little is left"
-        exec nice -n 10 "$PWD/scripts/check.sh" --placed "$@"
+        cur_nice="$(ps -o nice= -p $$ | tr -d ' ')"
+        if [ "${cur_nice:-0}" -lt 5 ]; then exec nice -n $((5 - cur_nice)) "$PWD/scripts/check.sh" --placed "$@"; fi
+        exec "$PWD/scripts/check.sh" --placed "$@"
     fi
     exec scripts/facts.py placed "$PWD/scripts/check.sh" --placed "$@"
 fi
@@ -162,10 +164,17 @@ guards() {
     return "$worst"
 }
 guard() { guards; }
-always guard guard
 # Guard without the tests that read only scripts (APART in facts.py), in a PR's check that changes none of those.
 tree() { CLAWBAN_GUARD=tree guards; }
-some tree tree
+# Sequence guard/tree after the peak Blood compile/test wave (and behind `beside`) so its subprocess timeouts aren't starved.
+run_guard() {
+    if runs test; then until [ -s "$logs/test.code" ]; do sleep 0.2; done
+    elif runs check; then until [ -s "$logs/check.code" ]; do sleep 0.2; done; fi
+    export -f "$1" guards
+    scripts/facts.py beside bash -c "$1"
+}
+always guard run_guard guard
+some tree run_guard tree
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/update/gate_tests.sh; }
 some hands beside hands
 publishing() {
@@ -184,7 +193,7 @@ some frame scripts/frame_test.sh
 some drop scripts/drop_test.sh
 # What `check` refuses has no tests to run. The three groups begin beside it all the same: `blood test` checks what it runs by itself, and the wait was
 # a third of the check. The sanitizers, which come after them, wait for its word.
-check() { local code=0; scripts/facts.py beside blood --db build/db/check check || code=$?; echo $code >"$logs/check.code"; return $code; }
+check() { local code=0; scripts/facts.py beside blood --db build/db/check check --all-errors || code=$?; echo $code >"$logs/check.code"; return $code; }
 some check check
 some lint lint
 # shellcheck disable=SC2046 # the packages are a list
