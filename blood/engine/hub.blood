@@ -112,12 +112,12 @@ pub fn Hub.add(mut h: Hub, move fd: std.os.Fd, most: u64) -> Option<u64> needs {
 }
 
 /// Whether something came already, or the other side is gone.
-pub fn Hub.has_spoken(mut h: Hub, id: u64) -> bool needs { std.sys.Net, std.sys.Clock } {
+pub fn Hub.has_spoken(mut h: Hub, id: u64) -> bool needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
     let .Some(i) = h.at(id) else { return true }
     h.conns[i].receive().is_some()
 }
 
-pub fn Hub.is_still(h: Hub, id: u64, peer: Peer) -> bool needs { Who } {
+pub fn Hub.is_still(h: Hub, id: u64, peer: Peer) -> bool needs { Who, std.os.Libc } {
     let .Some(i) = h.at(id) else { return false }
     let fd: std.os.Fd = std.os.from_raw(h.conns[i].fd)
     let is_it: bool = Who.is_still(fd.borrow(), peer)
@@ -126,7 +126,7 @@ pub fn Hub.is_still(h: Hub, id: u64, peer: Peer) -> bool needs { Who } {
 }
 
 /// Hangs up, and there is no `Gone` for it. Nothing happens when it is closed already.
-pub fn Hub.drop(mut h: Hub, id: u64) needs { std.sys.Net, std.sys.Poll } {
+pub fn Hub.drop(mut h: Hub, id: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
     let .Some(i) = h.at(id) else { return }
     let c: Conn = h.conns.remove(i) catch { NotFound { .. } => return }
     // It is closed next, and then macOS forgets it in any case.
@@ -160,7 +160,7 @@ pub fn Hub.keep(mut h: Hub, id: u64, until: u64) {
 
 /// Sends `text`, now or as soon as there is room, which ends a `keep`. With `is_last` it closes after that. When it can't, or
 /// too much waits already, `Gone` follows.
-pub fn Hub.say(mut h: Hub, id: u64, text: str, is_last: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+pub fn Hub.say(mut h: Hub, id: u64, text: str, is_last: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
     let .Some(i) = h.at(id) else { return }
     h.conns[i].out.push_str(text)
     h.conns[i].is_last = is_last
@@ -172,7 +172,7 @@ pub fn Hub.say(mut h: Hub, id: u64, text: str, is_last: bool) needs { std.sys.Ne
 
 /// Whether the connection is still good.
 priv fn Conn.flush(mut c: Conn, mut poll: std.sys.Poller) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
     if c.sent == c.out.len() { return true }
     let before: u64 = c.sent
     let fd: std.os.Fd = std.os.from_raw(c.fd)
@@ -201,7 +201,7 @@ priv fn is_early(e: std.sys.IoError) -> bool { (e.kind is .WouldBlock) || e.is_i
 
 /// Waits until something happens or the clock says `wake`, and tells what did.
 pub fn Hub.next(mut h: Hub, wake: u64) -> Vec<Happened>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
     let first: u64 = std.num.min<u64>(wake, h.rests_until ?? FOREVER)
     for c in h.conns { first = std.num.min<u64>(first, if c.is_lost { 0 } else { c.until }) }
     let left: Option<u64> = if first == FOREVER { .None } else { .Some(first.saturating_sub(std.sys.Clock.now())) }
@@ -236,13 +236,13 @@ pub fn Hub.next(mut h: Hub, wake: u64) -> Vec<Happened>
 }
 
 /// Closes it, which its owner always hears.
-priv fn Hub.end(mut h: Hub, id: u64) -> Happened needs { std.sys.Net, std.sys.Poll } {
+priv fn Hub.end(mut h: Hub, id: u64) -> Happened needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
     h.drop(id)
     .Gone { id: id }
 }
 
 /// Reads what came and sends what waits.
-priv fn Hub.go_on(mut h: Hub, id: u64) -> Option<Happened> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn Hub.go_on(mut h: Hub, id: u64) -> Option<Happened> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
     let i: u64 = h.at(id)?
     let is_open: bool = h.conns[i].flush(mut h.poll)
     let count: Option<u64> = h.conns[i].receive()
@@ -252,7 +252,7 @@ priv fn Hub.go_on(mut h: Hub, id: u64) -> Option<Happened> needs { std.sys.Net, 
 }
 
 /// How many bytes came: 0 at the end, `.None` when there was nothing yet.
-priv fn Conn.receive(mut c: Conn) -> Option<u64> needs { std.sys.Net, std.sys.Clock } {
+priv fn Conn.receive(mut c: Conn) -> Option<u64> needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
     let fd: std.os.Fd = std.os.from_raw(c.fd)
     let count: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut c.input, READ_AT_ONCE)?) } catch {
         e => if is_early(e) { .None } else { .Some(0) },

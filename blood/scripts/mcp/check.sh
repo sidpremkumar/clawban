@@ -30,6 +30,7 @@ servers() { ps -axo pid=,command= | awk -v path="$TMP/$1/clawban-mcp-server" '$2
 until_so() { for _ in $(seq 200); do if "$@"; then return 0; fi; sleep .1; done; return 1; }
 has_file() { [ -s "$TMP/$1.home/mcp.json" ]; }
 is_another() { local now; now="$(servers app)"; [ -n "$now" ] && [ "$now" != "$first" ] && [ "$(cat "$TMP/app.home/mcp.json")" != "$told" ]; }
+is_one_other() { local now; now="$(servers app)"; [ -n "$now" ] && [ "$(echo "$now" | grep -c .)" = 1 ] && [ "$now" != "$first" ] && grep -q "\"pid\":${now}[,}]" "$TMP/app.home/mcp.json" 2>/dev/null; }
 is_there() { [ -n "$(servers "$1")" ]; }
 none_left() { [ -z "$(servers app)" ]; }
 
@@ -64,7 +65,8 @@ stranger() {
     if until_so test -S "$TMP/open.home/engine.sock"; then
         HOME="$TMP/none" CLAWBAN_HOME="$TMP/open.home" perl -e 'alarm 20; exec @ARGV' "$TMP/open/clawban-mcp-server" </dev/null >/dev/null 2>"$TMP/open.why"
         is "the server that is signed without the hardened runtime ends by itself" "$? $(tail -1 "$TMP/open.why")" "0 "
-        sleep 8
+        # Negative wait: covers keep_server's initial attempt and its 1s FIRST_PAUSE retry, failing fast if mcp.json appears.
+        for _ in $(seq 15); do if has_file open; then break; fi; sleep .1; done
     else no "the engine beside the server without the hardened runtime didn't start"; fi
     if has_file open; then no "a server without the hardened runtime got in"; else ok "a server without the hardened runtime is no server of the engine's"; fi
     exec 6>&-
@@ -107,8 +109,7 @@ is "it has the server's tools" "$(tools 2)" 1
 
 echo next >&7
 until_so is_another || no "no other server came"
-until_so test "$(servers app | grep -c .)" = 1
-sleep 2
+until_so is_one_other
 is "after another engine there is one server again" "$(servers app | grep -c .)" 1
 is "and the same bridge goes on" "$(tools 3)" 1
 kill -9 "$(servers app)"

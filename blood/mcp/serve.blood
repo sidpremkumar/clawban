@@ -30,7 +30,7 @@ pub shareable service Notes { fn denied(what: data.Denial); }
 /// What the bridge finds the server by. It lies in the data folder, for the user alone.
 @derive(std.Json, Eq) pub struct Address { pub pid: u32, pub port: u16, pub token: str }
 
-bundle Sockets = { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, Same, outside.Hashes }
+bundle Sockets = { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.os.Libc, Same, outside.Hashes }
 bundle Working = { data.Engine, Runs, Notes, std.sys.Random, std.Log }
 
 enum Asks {
@@ -262,7 +262,7 @@ priv fn Server.end(mut s: Server, mut hub: engine.Hub) needs { Sockets } {
     s.until = .Some(std.sys.Clock.now() + s.limits.grace_ms * 1_000_000)
 }
 
-fn Server.shut(mut s: Server, mut hub: engine.Hub) needs { std.sys.Net, std.sys.Poll } {
+fn Server.shut(mut s: Server, mut hub: engine.Hub) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
     if s.door is .Some(raw) {
         hub.shut()
         std.sys.Net.close_quiet(std.os.from_raw(raw))

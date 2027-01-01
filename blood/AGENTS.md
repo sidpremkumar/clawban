@@ -24,7 +24,7 @@ blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window 
 blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
 ```
 
-Blood is exactly 0.0.28, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
+Blood is exactly 0.0.30, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
 
 **At every Blood update**, also play `drive/play.sh windows dialog`, `windows boxes`, `mac menus`, `mac write` and `mac recover`.
 Run `scripts/store/check.sh` too: it opens `samples/blood-0.0.20.bdb`, a file that an older Blood wrote.

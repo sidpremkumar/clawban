@@ -83,8 +83,8 @@ impl ui.App<In> for Seat {
     }
     fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
 }
-/// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
-priv fn plain(words: str) -> str { words.replace("·", "??").replace("“", "???").replace("”", "???").replace("’", "???").replace("⌥", "???").replace("⌘", "???").replace("⌃", "???") }
+/// Words as Blood's `speak` gives them back (UTF-8 since Blood 0.0.30).
+priv fn plain(words: str) -> str { words.clone() }
 /// All that a screen reader finds.
 priv fn Seat.says(mut a: Seat) -> str {
     let (scene, sh) = (ui.Scene.open<In>(4096, 1280.0, 800.0), ui.Window.headless(.Dark))
@@ -330,7 +330,7 @@ test "voice, from the key to the draft: it shows what it hears, proposes, and on
         let a = seated()
         for (voice, line) in [(Voice.Listening, "Listening…"), (.Hearing(words.clone()), words.clone()), (.Transcribing, "Transcribing…"), (.Recorded, "Transcribing…")] {
             let did = a.does(.Voice(voice.clone()))
-            assert did.sent.is_empty() && !a.s.is_open() && voice.line() == line && a.says().contains(plain(line).replace("…", "???"))
+            assert did.sent.is_empty() && !a.s.is_open() && voice.line() == line && a.says().contains(plain(line))
         }
         let did = a.does(.Voice(.Heard(words.clone())))
         assert did.sent.len() == 1 && did.sent[0].2 == .VoiceProposed && a.s.is_heard() && a.says().contains(button)

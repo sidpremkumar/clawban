@@ -103,9 +103,9 @@ static NSString *wrong_archive(NSURL *downloads, NSURL *at, NSString *wanted, NS
     for (NSURL *url in [files enumeratorAtURL:downloads includingPropertiesForKeys:nil options:0 errorHandler:nil]) if (!url.hasDirectoryPath) [found addObject:url];
     // Only a zip, which is what ours is. Sparkle goes by the name's end, too.
     NSFileHandle *archive = found.count == 1 && [found[0].pathExtension isEqual:@"zip"] ? [NSFileHandle fileHandleForReadingAtPath:found[0].path] : nil;
-    char real[PATH_MAX];
+    char given[PATH_MAX], real[PATH_MAX];
     [files removeItemAtURL:at error:nil];
-    if (!archive || ![files createDirectoryAtURL:at withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions: @0700 } error:nil] || !realpath(at.fileSystemRepresentation, real)) return @"the download isn't where it can be looked at";
+    if (!archive || ![files createDirectoryAtURL:at withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions: @0700 } error:nil] || ![at getFileSystemRepresentation:given maxLength:sizeof given] || !realpath(given, real)) return @"the download isn't where it can be looked at";
     NSTask *unpack = [NSTask new];
     dispatch_semaphore_t over = dispatch_semaphore_create(0);
     unpack.executableURL = [NSURL fileURLWithPath:g_box];

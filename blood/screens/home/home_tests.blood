@@ -130,11 +130,11 @@ test "trial DurableDeferred gate shows Confirming state on click and explicit st
     let outs = a.does(.Do { key: key.clone(), act: .Approve })
     assert sent(outs) == [.Workflow(.ResolveGate { gate: gate.clone(), approved: true, note: .None })]
     // In-flight click immediately disables button into "Confirming…" and rejects double-click.
-    assert a.says().contains(screens.sent.CONFIRMING.replace("…", "???")) && a.does(.Do { key: key.clone(), act: .Approve }).is_empty()
+    assert a.says().contains(screens.sent.CONFIRMING) && a.does(.Do { key: key.clone(), act: .Approve }).is_empty()
     let .Some(n) = ordered(outs) else { assert false; return }
     let handled = a.s.went(n, .Refused(data.Refused { why: "stale", kind: .Stale }))
     assert handled && a.s.outs.any({ o => o is .Refresh })
-    assert a.says().contains(screens.sent.STALE_COPY.replace("…", "???"))
+    assert a.says().contains(screens.sent.STALE_COPY)
 }
 
 test "NeedsWork SendBack renders Keep planning copy without Approve" {

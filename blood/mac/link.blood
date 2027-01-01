@@ -101,7 +101,7 @@ pub shareable service ForApp {
     /// Tells the engine which chat threads are currently open and visible, so it watches them live and rests when none are open.
     fn watch_chats(threads: Vec<base.TextId<base.of.Thread>>) -> bool;
     /// Forwards OS sleep/wake and system clock-change wakes to `clawban-engine` (`Call.Wake` -> `Hub.bell`).
-    fn wake(woke: bool, clock_changed: bool);
+    fn wake(wake: data.SystemWake);
 }
 
 pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker, std.sys.Clock }
@@ -684,7 +684,7 @@ priv fn run_order(move order: Order, came: std.sync.Channel<Came>) needs { Copie
             return
         }
         .Wake { woke, clock_changed } => {
-            ForApp.wake(woke, clock_changed)
+            ForApp.wake(data.SystemWake { woke, clock_changed })
             return
         }
         .Memory { n, call } => {

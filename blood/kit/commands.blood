@@ -8,7 +8,7 @@ pub fn hand_on<In, Msg>(mut cmds: ui.Cmds<Msg>, wrap: |move In| -> Msg from {}, 
 }
 
 /// The same for a part that is given `what`, which isn't copied for it.
-pub fn give<What, In, Msg>(move what: What, mut cmds: ui.Cmds<Msg>, wrap: |move In| -> Msg from {}, act: |move What, mut ui.Cmds<In>|) {
+pub fn give<What, In: std.Storable, Msg>(move what: What, mut cmds: ui.Cmds<Msg>, wrap: |move In| -> Msg from {}, act: |move What, mut ui.Cmds<In>|) {
     let asked = ui.Cmds.new<In>()
     act(move what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map(wrap)) })

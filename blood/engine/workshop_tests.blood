@@ -51,7 +51,7 @@ test "WorkshopState reconciles crash/restart, preserves approved repos across re
 }
 
 test "engine server lets Program.Workshop send Heartbeat/PollOrders and Read.Workshop, while refusing board mutations" {
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -173,7 +173,7 @@ test "caller.c caches verified CDHash per live (pid, start_time, audit_token) an
 }
 
 test "Server.workshop_called allows GraphOwner-populated check_digest on FreezeCapsule ops and blocks tampered heartbeats from overwriting w.ops" {
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
