@@ -181,16 +181,17 @@ class Chosen(unittest.TestCase):
 
     def test_test_deps_do_not_propagate_transitively_to_product_dependents(self):
         have = facts.packages()
-        # `parts` is in `kit`'s test_deps (and `windows` product deps); changing it must not pull in `kit`'s product dependents (`mac`, `shell`, `screens.*`).
+        # `parts` is no longer in `kit`'s test_deps (cycle broken); changing it only tests `parts` and `windows`.
         parts_tested = set(facts.tested(["scripts/parts/x.blood"], have))
         direct_parts = {"parts"} | {name for name, (_, _, pd, td) in have.items() if "parts" in pd or "parts" in td}
         self.assertEqual(parts_tested, direct_parts)
-        self.assertIn("kit", parts_tested)
+        self.assertNotIn("kit", parts_tested)
         self.assertNotIn("mac", parts_tested)
         self.assertNotIn("shell", parts_tested)
-        # `hands` is only in test_deps of UI/screen packages; changing it never pulls in packages that don't directly depend on `hands`.
+        # `hands` is in `kit`'s test_deps (and other UI packages); changing it triggers `kit` (1 hop) without propagating to `kit`'s product dependent `shell`.
         hands_tested = set(facts.tested(["scripts/hands/x.blood"], have))
         self.assertEqual(hands_tested, {"hands"} | {name for name, (_, _, pd, td) in have.items() if "hands" in pd or "hands" in td})
+        self.assertIn("kit", hands_tested)
         self.assertNotIn("shell", hands_tested)
 
     def test_code_that_nobody_has_is_named(self):
