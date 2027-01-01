@@ -45,10 +45,109 @@ pub fn touches_wf_prefix(under: str) -> bool {
     !under.is_empty() && (is_wf_key(under) || WF_PREFIX.starts_with(under))
 }
 
-/// A value to be, or `.None` to take it away.
-@derive(Eq) pub struct Change { pub key: str, pub value: Option<Vec<u8>> = .None }
+/// Typed non-workflow keys in `clawban.bdb` (and `clawban-ui.bdb`).
+/// Every variant maps to a fixed non-`wf:` key prefix so generic callers cannot construct a raw `"wf:"`
+/// key at compile time.
+@derive(Eq)
+pub enum AppKey {
+    Settings
+    Seen
+    RustOutbox
+    Restarts
+    Spent
+    PaperCuts
+    UiState
+    Board(base.Id<base.of.Board>)
+    Canvas(base.TextId<base.of.Canvas>)
+    CanvasFile(str)
+    Journal { board: base.Id<base.of.Board>, seq: u64 }
+}
 
-pub fn put_text(key: str, text: str) -> Change { Change { key: key.clone(), value: .Some(std.bytes.of_str(text)) } }
+pub fn AppKey.as_str(k: AppKey) -> str {
+    match k {
+        .Settings => SETTINGS.clone()
+        .Seen => SEEN.clone()
+        .RustOutbox => RUST_OUTBOX.clone()
+        .Restarts => RESTARTS.clone()
+        .Spent => SPENT.clone()
+        .PaperCuts => PAPERCUTS.clone()
+        .UiState => UI_STATE.clone()
+        .Board(id) => "boards/${id.text()}"
+        .Canvas(id) => "canvases/${std.text.lower(id.text)}.html"
+        .CanvasFile(file) => "canvases/${std.text.lower(file)}"
+        .Journal { board, seq } => "${journal_prefix(board)}${redact.pad20(seq)}"
+    }
+}
+
+/// Parses a legacy/CLI non-workflow key string into a typed `AppKey`.
+/// Rejects `wf:` keys, `about`, and unknown keys with `.None`.
+pub fn AppKey.parse(raw: str) -> Option<AppKey> {
+    if is_wf_key(raw) { return .None }
+    match raw {
+        "settings" => .Some(.Settings)
+        "seen" => .Some(.Seen)
+        "rust-outbox" => .Some(.RustOutbox)
+        "restarts/threads" => .Some(.Restarts)
+        "spent/threads" => .Some(.Spent)
+        "papercuts" => .Some(.PaperCuts)
+        "ui-state" => .Some(.UiState)
+        _ => {
+            if raw.starts_with("canvases/") {
+                let file = raw["canvases/".len()..].clone()
+                if !file.is_empty() { return .Some(.CanvasFile(file)) }
+            }
+            if raw.starts_with("boards/") {
+                let id_str = raw["boards/".len()..].clone()
+                if base.Id.parse<base.of.Board>(id_str) is .Some(id) {
+                    return .Some(.Board(id))
+                }
+            }
+            if raw.starts_with("journal/") {
+                let rest = raw["journal/".len()..].clone()
+                let parts: Vec<str> = rest.split("/")
+                if parts.len() == 2 {
+                    if base.Id.parse<base.of.Board>(parts[0]) is .Some(board) {
+                        let seq_opt: Option<u64> = try std.num.parse_u64(parts[1])
+                        if seq_opt is .Some(seq) {
+                            return .Some(.Journal { board, seq })
+                        }
+                    }
+                }
+            }
+            .None
+        }
+    }
+}
+
+/// Typed prefix scope for `Held.keep` prefix replacements (cannot overlap `wf:` at compile time).
+@derive(Copy, Eq)
+pub enum AppPrefix {
+    Journal(base.Id<base.of.Board>)
+}
+
+pub fn AppPrefix.as_str(p: AppPrefix) -> str {
+    match p {
+        .Journal(board) => journal_prefix(board)
+    }
+}
+
+/// A value to be, or `.None` to take it away.
+/// `@sealed` + private fields ensure external packages can only construct changes through typed `AppKey`
+/// constructors, making raw `"wf:"` writes impossible at compile time while keeping runtime `NoDb.Reserved`
+/// defense-in-depth inside `AppDb`.
+@sealed
+@derive(Eq)
+pub struct Change { priv key: str, priv value: Option<Vec<u8>> = .None }
+
+pub fn Change.put(key: AppKey, value: Vec<u8>) -> Change { Change { key: key.as_str(), value: .Some(value.clone()) } }
+pub fn Change.put_text(key: AppKey, text: str) -> Change { Change { key: key.as_str(), value: .Some(std.bytes.of_str(text)) } }
+pub fn Change.put_opt(key: AppKey, value: Option<Vec<u8>>) -> Change { Change { key: key.as_str(), value: value.clone() } }
+pub fn Change.remove(key: AppKey) -> Change { Change { key: key.as_str(), value: .None } }
+pub fn Change.key_str(c: Change) -> str { c.key.clone() }
+pub fn Change.value(c: Change) -> Option<Vec<u8>> { c.value.clone() }
+
+/// Package-internal raw string constructor for `ABOUT`, split board keys, and internal `AppDb` defense-in-depth tests.
+priv fn put_text(key: str, text: str) -> Change { Change { key: key.clone(), value: .Some(std.bytes.of_str(text)) } }
 
 pub enum NoDb {
     Disk(files.Failed)

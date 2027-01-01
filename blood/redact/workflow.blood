@@ -10,7 +10,8 @@ priv const MAX_JSON_DEPTH: u64 = 16u64
 priv const MAX_WF_TEXT_LEN: u64 = 32_768u64
 
 /// Opaque redacted workflow record for a single `wf:` key (put or delete).
-/// Private fields + no `std.Json` derive prevent external construction or raw JSON deserialization.
+/// `@sealed` + private fields + no `std.Json` derive prevent external construction, destructuring, or raw JSON deserialization.
+@sealed
 @derive(Eq)
 pub struct CleanWorkflowRecord {
     priv key: str
@@ -35,7 +36,8 @@ pub fn CleanWorkflowRecord.physical_bytes(r: CleanWorkflowRecord) -> u64 {
 }
 
 /// Ordered batch of opaque `CleanWorkflowRecord`s to commit atomically inside `clawban.bdb`.
-/// No `std.Json` derive; every element must come from `redact.clean_wf_*`.
+/// `@sealed` + no `std.Json` derive; every element must come from `redact.clean_wf_*`.
+@sealed
 @derive(Eq)
 pub struct CleanWorkflowBatch {
     priv records: Vec<CleanWorkflowRecord>
@@ -292,6 +294,7 @@ pub struct RawWorkflowProof {
     pub reserved: bool = false
 }
 
+@sealed
 @derive(std.Json, Eq) pub struct CleanRunDoc {
     pub run_id: str
     pub board_id: str
@@ -304,53 +307,58 @@ pub struct RawWorkflowProof {
     @std.Json(omit_empty: true) pub terminal_at_ms: Option<i64> = .None
 }
 
-@derive(std.Json, Eq) priv struct CleanMsgDoc {
-    id: i64
-    request_id: i64
-    shard_group: str
-    shard_id: i32
-    entity_type: str
-    entity_id: str
-    kind: i32
-    tag: str
-    payload_json: str
-    headers_json: str
-    @std.Json(omit_empty: true) trace_id: Option<str> = .None
-    @std.Json(omit_empty: true) span_id: Option<str> = .None
-    @std.Json(omit_empty: true) sampled: Option<bool> = .None
-    @std.Json(omit_empty: true) reply_id: Option<i64> = .None
-    processed: bool
-    @std.Json(omit_empty: true) last_read_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) deliver_at_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) due_key: Option<str> = .None
-    @std.Json(omit_empty: true) last_reply_id: Option<i64> = .None
-    epoch: u64
-    @std.Json(omit_empty: true) terminal_at_ms: Option<i64> = .None
+@sealed
+@derive(std.Json, Eq) pub struct CleanMsgDoc {
+    pub id: i64
+    pub request_id: i64
+    pub shard_group: str
+    pub shard_id: i32
+    pub entity_type: str
+    pub entity_id: str
+    pub kind: i32
+    pub tag: str
+    pub payload_json: str
+    pub headers_json: str
+    @std.Json(omit_empty: true) pub trace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub span_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub sampled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub reply_id: Option<i64> = .None
+    pub processed: bool = false
+    @std.Json(omit_empty: true) pub last_read_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub deliver_at_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub due_key: Option<str> = .None
+    @std.Json(omit_empty: true) pub last_reply_id: Option<i64> = .None
+    pub epoch: u64 = 1u64
+    @std.Json(omit_empty: true) pub terminal_at_ms: Option<i64> = .None
 }
 
-@derive(std.Json, Eq) priv struct CleanKeyIndexDoc {
-    key_hash: str
-    msg_id: i64
-    epoch: u64
+@sealed
+@derive(std.Json, Eq) pub struct CleanKeyIndexDoc {
+    pub key_hash: str
+    pub msg_id: i64
+    pub epoch: u64
 }
 
-@derive(std.Json, Eq) priv struct CleanExitDoc {
-    id: i64
-    request_id: i64
-    exit_json: str
-    recorded_at_ms: i64
-    epoch: u64
+@sealed
+@derive(std.Json, Eq) pub struct CleanExitDoc {
+    pub id: i64
+    pub request_id: i64
+    pub exit_json: str
+    pub recorded_at_ms: i64
+    pub epoch: u64
 }
 
-@derive(std.Json, Eq) priv struct CleanDueDoc {
-    when_ms: i64
-    seq: u64
-    msg_id: i64
-    run_id: str
-    epoch: u64
-    @std.Json(omit_empty: true) shard_key: Option<str> = .None
+@sealed
+@derive(std.Json, Eq) pub struct CleanDueDoc {
+    pub when_ms: i64
+    pub seq: u64
+    pub msg_id: i64
+    pub run_id: str
+    pub epoch: u64
+    @std.Json(omit_empty: true) pub shard_key: Option<str> = .None
 }
 
+@sealed
 @derive(std.Json, Eq) pub struct CleanGateDoc {
     pub gate_id: str
     pub run_id: str
@@ -369,6 +377,7 @@ pub struct RawWorkflowProof {
     @std.Json(omit_empty: true) pub resolved_change_id: Option<str> = .None
 }
 
+@sealed
 @derive(std.Json, Eq) pub struct CleanOpDoc {
     pub op_id: str
     pub run_id: str
@@ -381,6 +390,7 @@ pub struct RawWorkflowProof {
     @std.Json(omit_empty: true) pub payload_json: Option<str> = .None
 }
 
+@sealed
 @derive(std.Json, Eq) pub struct CleanProofDoc {
     pub proof_id: str
     pub run_id: str
@@ -390,12 +400,13 @@ pub struct RawWorkflowProof {
     pub recorded_at_ms: i64
 }
 
-@derive(std.Json, Copy, Eq) priv struct CleanMetaDoc {
-    version: u32
-    epoch: u64
-    next_seq: u64
-    restored_from_backup: bool
-    @std.Json(omit_empty: true) restored_at_ms: Option<i64> = .None
+@sealed
+@derive(std.Json, Copy, Eq) pub struct CleanMetaDoc {
+    pub version: u32 = 1u32
+    pub epoch: u64 = 1u64
+    pub next_seq: u64 = 1u64
+    pub restored_from_backup: bool = false
+    @std.Json(omit_empty: true) pub restored_at_ms: Option<i64> = .None
 }
 
 priv fn build_wf_run_record(key: str, raw: RawWorkflowRun, redactor: keys.Redactor) -> CleanWorkflowRecord {

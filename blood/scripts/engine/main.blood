@@ -200,10 +200,10 @@ priv fn wf_trial(place: store.Place) needs { Needs } fails { Stop } {
             let held_val = store.Held.take(place, .Engine) catch { _ => fail Stop { why: "take failed" } }
             let _ = held_val.open()
             held_val.save(json.keep(durable_ws)) catch { e => { held_val.release(); fail Stop { why: e.text() } } }
-            // Raw wf: write & read must be rejected.
-            if (try held_val.doc("wf:meta")).is_ok() { held_val.release(); fail Stop { why: "raw wf: doc allowed" } }
-            if (try held_val.keep([store.put_text("wf:run:bad", "{}")])).is_ok() { held_val.release(); fail Stop { why: "raw wf: keep allowed" } }
-            if (try held_val.keep([], "wf:")).is_ok() { held_val.release(); fail Stop { why: "raw wf: prefix replace allowed" } }
+            // Raw wf: keys cannot be constructed as store.AppKey / store.Change (compile-time guarantee); AppKey.parse rejects them.
+            if store.AppKey.parse("wf:meta").is_some() { held_val.release(); fail Stop { why: "raw wf: doc allowed" } }
+            if store.AppKey.parse("wf:run:bad").is_some() { held_val.release(); fail Stop { why: "raw wf: keep allowed" } }
+            if !store.touches_wf_prefix("wf:") { held_val.release(); fail Stop { why: "raw wf: prefix replace allowed" } }
 
             let held = Shared.new_mutex<store.Held>(move held_val)
             defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }

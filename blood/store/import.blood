@@ -24,7 +24,7 @@ const MOST_ODD: u64 = 4 * 1024 * 1024
 pub fn canvas_key(file: str) -> str { "canvases/${std.text.lower(file)}" }
 priv fn journal_prefix(board: base.Id<base.of.Board>) -> str { "journal/${board.text()}/" }
 /// The keys of a board's rows stand in the order of their numbers.
-fn row_of(row: data.JournalEntry) -> Change { put_text("${journal_prefix(row.board)}${"0".repeat(20 - "${row.seq}".len())}${row.seq}", std.json.encode<data.JournalEntry>(row)) }
+fn row_of(row: data.JournalEntry) -> Change { Change.put_text(.Journal { board: row.board, seq: row.seq }, std.json.encode<data.JournalEntry>(row)) }
 
 /// What the file `name` has, at any depth, or `.None` when it isn't there. Of one that only iCloud has it fails.
 priv fn Held.former(h: Held, name: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.Notes } fails { files.Failed } {
@@ -168,8 +168,13 @@ fn Held.set_aside(h: Held, stem: str) -> str needs { std.sys.Fs, std.sys.Random,
 priv fn gone() -> NotSaved { .Disk(files.Failed { doing: .Load, name: APP_DB, why: .Gone }) }
 
 /// The value of `key`, or `.None` when nobody saved one. Where a quiet engine changes nothing, the former files still have them.
-/// Keys under `wf:` are strictly reserved and refused here.
-pub fn Held.doc(h: Held, key: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.Notes } fails { NotSaved } {
+/// Typed `AppKey` makes `wf:` lookups impossible at compile time; runtime `is_wf_key` check stays as defense-in-depth.
+pub fn Held.doc(h: Held, key: AppKey) -> Option<Vec<u8>> needs { std.sys.Fs, files.Notes } fails { NotSaved } {
+    doc_raw(h, key.as_str())?
+}
+
+/// Package-internal raw key read with runtime `wf:` defense-in-depth.
+priv fn doc_raw(h: Held, key: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.Notes } fails { NotSaved } {
     if is_wf_key(key) { fail .Reserved { key: key.clone() } }
     if !h.folder.is_same() { fail gone() }
     if h.db.is_frozen || h.db.is_doubtful {
@@ -183,9 +188,16 @@ pub fn Held.doc(h: Held, key: str) -> Option<Vec<u8>> needs { std.sys.Fs, files.
     h.former(name) catch { e => fail unsaved(e) }
 }
 
-/// Saves values under these keys, all or none. With `under` it is all there is from now on that begins so, and what was there isn't in the
-/// file any more, not even where nobody looks. Rejects any raw `wf:` keys or prefix replacements overlapping `wf:`.
-pub fn Held.keep(mut h: Held, changes: [Change], under: str = "") needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+/// Saves values under these typed `Change`s, all or none. With `under` it is all there is from now on that begins so,
+/// and what was there isn't in the file any more, not even where nobody looks.
+/// Typed `Change` + `AppPrefix` make raw `wf:` writes or overlapping prefix wipes impossible at compile time.
+pub fn Held.keep(mut h: Held, changes: [Change], under: Option<AppPrefix> = .None) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    let prefix: str = if under is .Some(p) { p.as_str() } else { "" }
+    keep_under(mut h, changes, prefix)?
+}
+
+/// Package-internal keep with raw prefix string and runtime `wf:` defense-in-depth.
+priv fn keep_under(mut h: Held, changes: [Change], under: str = "") needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     for one in changes { if is_wf_key(one.key) { fail .Reserved { key: one.key.clone() } } }
     if touches_wf_prefix(under) { fail .Reserved { key: under.clone() } }
     if !(h.boards is .Open) || !h.db.is_open() { fail .NotOpened }
@@ -227,7 +239,7 @@ pub fn Held.journal(h: Held, boards: Vec<base.Id<base.of.Board>>, last: Option<u
             } else { found.push(JournalFiles { board, older: h.former("journal/${journal_file(board)}.1")?, newer: h.former("journal/${journal_file(board)}")? }) }
         } catch { files.Failed { .. } | NoDb.Disk(_) | NoDb.Broken { .. } | NoDb.Held { .. } | NoDb.Newer { .. } | NoDb.Reserved { .. } | NoDb.Frozen { .. } => unread.push(board) }
     }
-    let (journal, torn) = Journal.open(found, (try h.doc(SEEN)).ok() ?? .None, last)
+    let (journal, torn) = Journal.open(found, (try h.doc(.Seen)).ok() ?? .None, last)
     for board in long { if !torn.contains(board) { torn.push(board) } }
     (journal, torn, unread)
 }
@@ -240,7 +252,7 @@ pub fn Held.add_rows(mut h: Held, rows: Vec<data.JournalEntry>) needs { std.sys.
 /// All rows a board's journal has from now on. Of a very long one the oldest are left out.
 pub fn Held.set_rows(mut h: Held, journal: Journal, board: base.Id<base.of.Board>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     let all: Vec<Change> = [row_of(row) for row in journal.kept(board)]
-    h.keep(all, journal_prefix(board))?
+    h.keep(all, .Some(.Journal(board)))?
 }
 
 /// All that the boards say, as one text. Empty when none were saved.

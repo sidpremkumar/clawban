@@ -17,7 +17,7 @@ const DISMISSED_REOPEN_THREADS: u32 = 3
 
 /// Loads saved paper cuts from `clawban.bdb` on engine startup.
 fn Owner.reads_papercuts(mut o: Owner) needs { Keeper } {
-    let bytes: Option<Vec<u8>> = Keeper.doc(o.home, store.PAPERCUTS) catch { data.Refused { .. } => .None }
+    let bytes: Option<Vec<u8>> = Keeper.doc(o.home, .PaperCuts) catch { data.Refused { .. } => .None }
     if bytes is .Some(there) {
         if (try std.json.decode<data.PaperCutBook>(std.text.from_utf8_lossy(there))) is .Ok(book) {
             o.papercuts = book
@@ -28,7 +28,7 @@ fn Owner.reads_papercuts(mut o: Owner) needs { Keeper } {
 /// Persists `o.papercuts` atomically into `clawban.bdb`.
 priv fn Owner.saves_papercuts(o: Owner) needs { Keeper } fails { data.Refused } {
     if o.hushed() is .Some(why) { fail why }
-    Keeper.keep(o.home, [store.put_text(store.PAPERCUTS, std.json.encode<data.PaperCutBook>(o.papercuts))])?
+    Keeper.keep(o.home, [store.Change.put_text(.PaperCuts, std.json.encode<data.PaperCutBook>(o.papercuts))])?
 }
 
 /// Redacts secrets & PII first, then trims and truncates to `max_chars` so secrets are never partially truncated.

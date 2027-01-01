@@ -23,14 +23,14 @@ pub layer KeptRestarts(home: str, noted: Shared<std.sync.Mutex<Map<str, data.Res
                 kept.value = one.clone()
                 file.value.threads.insert(key.clone(), kept)
             }
-            engine.Keeper.keep(home, [store.put_text(store.RESTARTS, std.json.encode<json.Kept<data.SessionRestarts>>(file))]) catch { data.Refused { why, .. } => fail outside.failed(.Unreadable, why) }
+            engine.Keeper.keep(home, [store.Change.put_text(.Restarts, std.json.encode<json.Kept<data.SessionRestarts>>(file))]) catch { data.Refused { why, .. } => fail outside.failed(.Unreadable, why) }
         }
     }
 }
 
 
 priv fn read(home: str) -> json.Kept<data.SessionRestarts> needs { engine.Keeper } fails { outside.Failed } {
-    let loaded = engine.Keeper.doc(home, store.RESTARTS) catch { data.Refused { why, .. } => fail outside.failed(.Unreadable, why) }
+    let loaded = engine.Keeper.doc(home, .Restarts) catch { data.Refused { why, .. } => fail outside.failed(.Unreadable, why) }
     let .Some(bytes) = loaded else { return json.keep(data.SessionRestarts { version: VERSION }) }
     let file = std.json.decode_bytes<json.Kept<data.SessionRestarts>>(bytes) catch { std.json.Bad { .. } => fail outside.failed(.Unreadable, "What Clawban noted of the sessions it restarted can't be read.") }
     if file.value.version != VERSION { fail outside.failed(.Unreadable, "What Clawban noted of the sessions it restarted is from another version of it.") }

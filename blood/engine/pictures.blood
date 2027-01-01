@@ -99,7 +99,7 @@ fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper
 const OLD_ID: str = "This canvas is an old one whose id can't be the name of a file, so its page can't be saved and nothing was changed. Publish it without an id to make a new canvas."
 
 /// A page as it was.
-struct OldPage { key: str, page: Option<Vec<u8>> }
+struct OldPage { key: store.AppKey, page: Option<Vec<u8>> }
 
 /// The pages, also before the save. It gives those pages as they were, for [[put_back]]. A canvas that something later in the batch took
 /// away gets none, and of two pages for one canvas the last counts.
@@ -115,9 +115,9 @@ fn Moves.save_pages(m: Moves, home: str, next: data.Workspace) -> Vec<OldPage> n
             fail data.Refused { why: OLD_ID }
         }
         try {
-            let key: str = store.canvas_key(name)
+            let key: store.AppKey = .Canvas(base.TextId<base.of.Canvas> { text: id.clone() })
             let page: Option<Vec<u8>> = Keeper.doc(home, key)?
-            Keeper.keep(home, [store.put_text(key, html)])?
+            Keeper.keep(home, [store.Change.put_text(key, html)])?
             was.push(OldPage { key, page })
         } catch { data.Refused { .. } => {
             let _ = put_back(home, was)
@@ -131,7 +131,7 @@ fn Moves.save_pages(m: Moves, home: str, next: data.Workspace) -> Vec<OldPage> n
 fn put_back(home: str, was: Vec<OldPage>) -> bool needs { Keeper } {
     for i in 0..was.len() {
         let old: OldPage = was[was.len() - 1 - i].clone()
-        if (try Keeper.keep(home, [store.Change { key: old.key, value: old.page }])).is_err() { return false }
+        if (try Keeper.keep(home, [store.Change.put_opt(old.key, old.page)])).is_err() { return false }
     }
     true
 }

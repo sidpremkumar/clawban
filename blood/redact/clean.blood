@@ -41,6 +41,7 @@ priv fn allow_prefix(raw: str) -> str {
 
 /// Opaque canonical JSON payload guaranteed to contain ONLY allowlisted, redacted fields.
 /// Private field prevents any other package from constructing `Clean` from raw strings at compile time.
+@sealed
 @derive(Eq)
 pub struct Clean { priv json: str }
 
@@ -48,18 +49,21 @@ pub fn Clean.as_str(c: Clean) -> str { c.json.clone() }
 pub fn Clean.as_bytes(c: Clean) -> Vec<u8> { std.bytes.of_str(c.json) }
 
 /// Opaque short hashed node ID (`f:<16hex>`, `s:<16hex>`, `v:<16hex>`, etc.). Guaranteed <= 32 bytes.
+@sealed
 @derive(Eq, Ord, Hash)
 pub struct CleanId { priv text: str }
 
 pub fn CleanId.as_str(id: CleanId) -> str { id.text.clone() }
 
 /// Opaque allowlisted identifier for relations, branches, or snapshot names (`[a-zA-Z0-9_.:/-]`, 1..=64 bytes).
+@sealed
 @derive(Eq, Ord, Hash)
 pub struct CleanName { priv text: str }
 
 pub fn CleanName.as_str(n: CleanName) -> str { n.text.clone() }
 
 /// Compile-time redacted fact ready for plain JSON originals and BloodDB persistence.
+@sealed
 @derive(Eq)
 pub struct CleanFact {
     priv id: CleanId
@@ -71,6 +75,7 @@ pub fn CleanFact.payload(f: CleanFact) -> Clean { f.payload.clone() }
 pub fn CleanFact.json_str(f: CleanFact) -> str { f.payload.json.clone() }
 
 /// Compile-time redacted edge ready for plain JSON originals and BloodDB persistence.
+@sealed
 @derive(Eq)
 pub struct CleanEdge {
     priv from: CleanId
@@ -85,6 +90,7 @@ pub fn CleanEdge.to(e: CleanEdge) -> CleanId { e.to.clone() }
 pub fn CleanEdge.props(e: CleanEdge) -> Clean { e.props.clone() }
 
 /// Compile-time redacted vector provenance record (zero bundled embedding model, zero raw source text).
+@sealed
 @derive(Eq)
 pub struct CleanVectorProv {
     priv id: CleanId

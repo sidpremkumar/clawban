@@ -6,7 +6,7 @@ namespace store
 const PREFS_SCHEMA: u64 = 1
 
 /// What was saved. Only `prefs` makes one, so none is saved over what wasn't read.
-pub struct Prefs<T> { pub file: json.Kept<T>, priv name: str }
+pub struct Prefs<T> { pub file: json.Kept<T>, priv key: AppKey }
 
 pub enum NoPrefs { Newer { name: str }, Disk(files.Failed), Unread { why: str } }
 
@@ -22,7 +22,8 @@ pub fn NoPrefs.text(e: NoPrefs) -> str {
 ///
 /// What only iCloud has fails, and isn't as if there were none. Of a list with something unreadable in it nothing is left. Without `keeps_copy` no file is written, and the next one that reads it makes the copy.
 pub fn Held.prefs<T: std.Json>(h: Held, name: str, now: base.Moment, keeps_copy: bool = true) -> Prefs<T> needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NoPrefs } {
-    let read = (if h.who is .App { h.left_there()? } else { h.doc(name)? }) catch { NotSaved.Disk(why) => fail .Disk(why), e => fail .Unread { why: e.text() } }
+    let key = AppKey.parse(name) ?? fail .Unread { why: NotSaved.Reserved { key: name.clone() }.text() }
+    let read = (if h.who is .App { h.left_there()? } else { h.doc(key)? }) catch { NotSaved.Disk(why) => fail .Disk(why), e => fail .Unread { why: e.text() } }
     let bytes = read ?? std.bytes.of_str("{}")
     let text: Option<str> = try {
         let doc = strict(bytes)?
@@ -32,13 +33,13 @@ pub fn Held.prefs<T: std.Json>(h: Held, name: str, now: base.Moment, keeps_copy:
     // Without a member it reads as nothing.
     let text = text ?? "[]"
     let file: Option<json.Kept<T>> = try { .Some(std.json.decode<json.Kept<T>>(text)?) } catch { std.json.Bad { .. } => .None }
-    if move file is .Some(file) { return Prefs<T> { file, name: name.clone() } }
+    if move file is .Some(file) { return Prefs<T> { file, key } }
     if keeps_copy { let _ = h.keep_copy("$name.unreadable-", bytes, now) catch { e => fail .Disk(e) } }
     let left = std.json.decode<json.Kept<T>>(readable<T>(text, "", "")) catch {
         // `T` doesn't read `{}`, a mistake of ours.
         std.json.Bad { .. } => fail .Disk(files.Failed { doing: .Load, name: name.clone(), why: .Other { code: 0 } })
     }
-    Prefs<T> { file: left, name: name.clone() }
+    Prefs<T> { file: left, key }
 }
 
 /// The members of the object `raw` that `T` reads, each tried beside those before it, with `head` and `tail` around them. Of
@@ -70,13 +71,13 @@ priv fn reads<T: std.Json>(text: str) -> bool {
 }
 
 /// Replaces the settings. The engine has to have boards by then: settings in a folder without any say that they were lost.
-pub fn Held.save_prefs<T: std.Json + std.Clone>(mut h: Held, prefs: Prefs<T>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } { h.keep([put_text(prefs.name, marked<T>(prefs)?)])? }
+pub fn Held.save_prefs<T: std.Json + std.Clone>(mut h: Held, prefs: Prefs<T>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } { h.keep([Change.put_text(prefs.key, marked<T>(prefs)?)])? }
 
 /// Replaces how the window was left. The engine makes its copy of an older Clawban's before it saves anything, but the app may be faster.
 pub fn Held.save_left<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     if !(h.who is .App) { fail .NotOpened }
     if !h.folder.is_same() { fail .Moved }
-    let change = put_text(prefs.name, marked<T>(prefs)?)
+    let change = Change.put_text(prefs.key, marked<T>(prefs)?)
     let db = AppDb.closed(h.folder, WINDOW_DB)
     defer db.close()
     let is_kept = h.is_kept(LEFT)

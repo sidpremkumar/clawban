@@ -150,7 +150,7 @@ priv fn is_removed(home: str, file: str) -> bool needs { std.sys.Fs, Keeper } {
     try {
         // Not for a data folder that is gone: there it stays noted, for an engine that has it.
         if !Keeper.folder(home, .Data)?.is_same() { return false }
-        if parts[0] == "canvases" { Keeper.keep(home, [store.Change { key: store.canvas_key(parts[1]) }])?; return true }
+        if parts[0] == "canvases" { Keeper.keep(home, [store.Change.remove(.CanvasFile(parts[1].clone()))])?; return true }
         // A link in its place would lead out of the data folder.
         let path: str = std.path.join(home, parts[0])
         if !std.sys.Fs.exists(path)? || !(std.sys.Fs.lstat(path)?.kind is .Dir) { return true }

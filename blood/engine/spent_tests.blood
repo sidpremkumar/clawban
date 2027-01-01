@@ -22,7 +22,7 @@ test "what was used is on the page of its board, and still is after the captain 
         let next: json.Kept<data.Workspace> = o.boards.clone()
         next.value.boards[0].value.captain = .None
         assert o.commit(next, AT).is_none() && rows(o)? == want
-        let saved: str = std.text.from_utf8_lossy(Keeper.doc(FOLDER, store.SPENT)? ?? [])
+        let saved: str = std.text.from_utf8_lossy(Keeper.doc(FOLDER, .Spent)? ?? [])
         assert saved.contains("captain") && !saved.contains(name) && !saved.contains("Grow")
         let again: Owner = opened("two")?
         again.reads_spent()
@@ -36,7 +36,7 @@ test "what was used is on the page of its board, and still is after the captain 
 test "a file of it that can't be read is begun anew" {
     provide { Real } {
         let o: Owner = opened("one")?
-        Keeper.keep(FOLDER, [store.put_text(store.SPENT, "{\"threads\":")])?
+        Keeper.keep(FOLDER, [store.Change.put_text(.Spent, "{\"threads\":")])?
         o.reads_spent()
         assert o.spent == data.SpentBook {}
     }

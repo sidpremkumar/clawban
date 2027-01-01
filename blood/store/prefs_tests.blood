@@ -17,7 +17,7 @@ priv fn round(text: Option<str>) -> (data.Settings, u64, str)
     defer held.release()
     let _ = held.open()
     held.save(json.keep(data.Workspace {}))?
-    if text is .Some(old) { held.keep([put_text("settings", old)])? }
+    if text is .Some(old) { held.keep([Change.put_text(.Settings, old)])? }
     let prefs = held.prefs<data.Settings>("settings", now())?
     // Opened again on the same file, it makes no second copy.
     let _ = held.prefs<data.Settings>("settings", now().plus(base.Span.minutes(5)))?
@@ -27,7 +27,7 @@ priv fn round(text: Option<str>) -> (data.Settings, u64, str)
         // One that isn't the same counts as many.
         if name.starts_with("settings.unreadable-") { copies += if std.sys.Fs.read_text("/home/data/$name")? == (text ?? "") { 1 } else { 100 } }
     }
-    (prefs.file.value.clone(), copies, std.text.from_utf8_lossy(held.doc("settings")? ?? []))
+    (prefs.file.value.clone(), copies, std.text.from_utf8_lossy(held.doc(.Settings)? ?? []))
 }
 
 test "settings come back as they were, with a newer build's fields and number" {
@@ -50,7 +50,7 @@ test "a change is saved beside a newer build's keys, and a map that is cleared i
         defer held.release()
         let _ = held.open()
         held.save(json.keep(data.Workspace {}))?
-        held.keep([put_text("settings", r#"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1}}"#)])?
+        held.keep([Change.put_text(.Settings, r#"{"schema":1,"minor":4,"app":{"betaUpdates":true,"later":1}}"#)])?
         let prefs = held.prefs<data.Settings>("settings", now())?
         prefs.file.value.app.value.beta_updates = false
         prefs.file.value.missions.value.max_parallel_stages = 40
@@ -60,7 +60,7 @@ test "a change is saved beside a newer build's keys, and a map that is cleared i
         assert again.file.value == prefs.file.value
         again.file.value.appearance.value.role_colors.clear()
         held.save_prefs<data.Settings>(again)?
-        let text = std.text.from_utf8_lossy(held.doc("settings")? ?? [])
+        let text = std.text.from_utf8_lossy(held.doc(.Settings)? ?? [])
         for part in ["\"roleColors\":{}", "\"betaUpdates\":false", "\"later\":1", "\"minor\":4", "\"maxParallelStages\":40"] { assert text.contains(part) }
     }
 }
@@ -72,14 +72,14 @@ test "bytes that aren't UTF-8 stay in a copy before anything else is saved, and 
         let _ = held.open()
         held.save(json.keep(data.Workspace {}))?
         let bytes: Vec<u8> = b"{\"schema\":1,\"app\":{\"tourSeen\":true,\"later\":\"\xff\"}}"
-        held.keep([Change { key: "settings", value: .Some(bytes.clone()) }])?
+        held.keep([Change.put(.Settings, bytes.clone())])?
         let prefs = held.prefs<data.Settings>("settings", now())?
         let copies = [name.clone() for name in left_in("/home/data")? if name.contains("unreadable")]
         assert copies.len() == 1 && std.bytes.eq(std.sys.Fs.read("/home/data/${copies[0]}")?, bytes)
-        assert held.doc("settings")? == .Some(bytes.clone())
+        assert held.doc(.Settings)? == .Some(bytes.clone())
         held.save_prefs<data.Settings>(prefs)?
-        assert std.bytes.eq(std.sys.Fs.read("/home/data/${copies[0]}")?, bytes) && !std.text.from_utf8_lossy(held.doc("settings")? ?? []).contains("\u{fffd}")
-        held.keep([put_text("settings", "not json")])?
+        assert std.bytes.eq(std.sys.Fs.read("/home/data/${copies[0]}")?, bytes) && !std.text.from_utf8_lossy(held.doc(.Settings)? ?? []).contains("\u{fffd}")
+        held.keep([Change.put_text(.Settings, "not json")])?
         let _ = held.prefs<data.Settings>("settings", now())?
         assert [name.clone() for name in left_in("/home/data")? if name.contains("unreadable")].len() == 2
     }

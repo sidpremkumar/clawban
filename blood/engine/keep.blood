@@ -41,7 +41,7 @@ pub shareable service Keeper {
     /// A file in one of them.
     fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused };
     /// [[store.Held.doc]] and [[store.Held.keep]].
-    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused };
+    fn doc(home: str, key: store.AppKey) -> Option<Vec<u8>> fails { data.Refused };
     fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused };
     /// [[store.Held.journal]], [[store.Held.add_rows]] and [[store.Held.set_rows]].
     fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries;
@@ -128,7 +128,7 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
         let _ = folder.load_here(name, MOST_BYTES) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
         folder.save(name, bytes) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
-    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } {
+    fn doc(home: str, key: store.AppKey) -> Option<Vec<u8>> fails { data.Refused } {
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These boards are from another folder." } }
         from_store(Shared.with_mutex(held) { mut h => try { h.doc(key)? } })?
     }

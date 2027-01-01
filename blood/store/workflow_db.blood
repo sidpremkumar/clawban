@@ -49,62 +49,7 @@ impl std.Ord for DueEntry {
     fn unordered(_a: Self) -> bool { false }
 }
 
-/// Decoded JSON schemas matching `redact/workflow.blood` for reading back persisted `wf:` records.
-@derive(std.Json, Eq) priv struct StoredMsgRow {
-    id: i64
-    request_id: i64
-    shard_group: str
-    shard_id: i32
-    entity_type: str
-    entity_id: str
-    kind: i32
-    tag: str
-    payload_json: str
-    headers_json: str
-    @std.Json(omit_empty: true) trace_id: Option<str> = .None
-    @std.Json(omit_empty: true) span_id: Option<str> = .None
-    @std.Json(omit_empty: true) sampled: Option<bool> = .None
-    @std.Json(omit_empty: true) reply_id: Option<i64> = .None
-    processed: bool = false
-    @std.Json(omit_empty: true) last_read_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) deliver_at_ms: Option<i64> = .None
-    @std.Json(omit_empty: true) due_key: Option<str> = .None
-    @std.Json(omit_empty: true) last_reply_id: Option<i64> = .None
-    epoch: u64 = 1u64
-    @std.Json(omit_empty: true) terminal_at_ms: Option<i64> = .None
-}
-
-@derive(std.Json, Eq) priv struct StoredKeyRow {
-    key_hash: str
-    msg_id: i64
-    epoch: u64
-}
-
-@derive(std.Json, Eq) priv struct StoredExitRow {
-    id: i64
-    request_id: i64
-    exit_json: str
-    recorded_at_ms: i64
-    epoch: u64
-}
-
-@derive(std.Json, Eq) priv struct StoredDueRow {
-    when_ms: i64
-    seq: u64
-    msg_id: i64
-    run_id: str
-    epoch: u64
-    @std.Json(omit_empty: true) shard_key: Option<str> = .None
-}
-
-@derive(std.Json, Copy, Eq) priv struct StoredMetaRow {
-    version: u32 = 1u32
-    epoch: u64 = 1u64
-    next_seq: u64 = 1u64
-    restored_from_backup: bool = false
-    @std.Json(omit_empty: true) restored_at_ms: Option<i64> = .None
-}
-
+/// Minimal probe for extracting terminal timestamps from any `wf:` row shape.
 @derive(std.Json, Eq) priv struct StoredTerminalProbe {
     @std.Json(omit_empty: true) status: Option<str> = .None
     @std.Json(omit_empty: true) processed: Option<bool> = .None
@@ -272,7 +217,7 @@ priv fn parse_wf_id_suffix(key: str, prefix: str) -> Option<i64> {
 
 priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: str) -> Option<i64> {
     if key == redact.WF_META_KEY {
-        if (try std.json.decode<StoredMetaRow>(json_text)) is .Ok(m) {
+        if (try std.json.decode<redact.CleanMetaDoc>(json_text)) is .Ok(m) {
             idx.meta = data.WorkflowMetaDto {
                 epoch: m.epoch
                 next_seq: m.next_seq
@@ -284,7 +229,7 @@ priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: s
         return .None
     }
     if key.starts_with("wf:due:") {
-        if (try std.json.decode<StoredDueRow>(json_text)) is .Ok(due) {
+        if (try std.json.decode<redact.CleanDueDoc>(json_text)) is .Ok(due) {
             let sk: str = match due.shard_key {
                 .Some(s) => s
                 .None => idx.msg_shards.lookup(due.msg_id) ?? ""
@@ -303,21 +248,21 @@ priv fn WorkflowIndex.index_value(mut idx: WorkflowIndex, key: str, json_text: s
         return .None
     }
     if key.starts_with("wf:key:") {
-        if (try std.json.decode<StoredKeyRow>(json_text)) is .Ok(krow) {
+        if (try std.json.decode<redact.CleanKeyIndexDoc>(json_text)) is .Ok(krow) {
             idx.link_key_msg(key, krow.msg_id)
             return .Some(krow.msg_id)
         }
         return .None
     }
     if key.starts_with("wf:exit:") {
-        if (try std.json.decode<StoredExitRow>(json_text)) is .Ok(ex) {
+        if (try std.json.decode<redact.CleanExitDoc>(json_text)) is .Ok(ex) {
             idx.terminal_rows.insert(key.clone(), ex.recorded_at_ms)
             return .Some(ex.request_id)
         }
         return .None
     }
     if key.starts_with("wf:msg:") {
-        if (try std.json.decode<StoredMsgRow>(json_text)) is .Ok(row) {
+        if (try std.json.decode<redact.CleanMsgDoc>(json_text)) is .Ok(row) {
             let sk = blood_cluster_core.ShardId { group: row.shard_group.clone(), id: row.shard_id }.to_key()
             idx.msg_shards.insert(row.id, sk)
             if row.processed {
@@ -633,7 +578,7 @@ priv fn Held.collect_board_rollback_records(
     let due_keys = h.wf_keys("wf:due:")?
     for key in due_keys {
         let .Some(text) = h.wf_inspect(key)? else { continue }
-        let .Ok(due) = try std.json.decode<StoredDueRow>(text) else { continue }
+        let .Ok(due) = try std.json.decode<redact.CleanDueDoc>(text) else { continue }
         if board_runs.contains_str(due.run_id) || due.run_id.contains(bid) {
             if redact.clean_wf_delete(key) is .Some(del) { ordered.push(del) }
         }
@@ -774,7 +719,7 @@ priv fn to_storage_err(e: NotSaved) -> blood_cluster_core.StorageError {
     }
 }
 
-priv fn stored_to_persisted(row: StoredMsgRow) -> blood_cluster_core.PersistedMessage {
+priv fn stored_to_persisted(row: redact.CleanMsgDoc) -> blood_cluster_core.PersistedMessage {
     blood_cluster_core.PersistedMessage {
         id: row.id
         request_id: row.request_id
@@ -792,16 +737,16 @@ priv fn stored_to_persisted(row: StoredMsgRow) -> blood_cluster_core.PersistedMe
     }
 }
 
-priv fn decode_msg_row(text: str) -> StoredMsgRow fails { blood_cluster_core.StorageError } {
-    std.json.decode<StoredMsgRow>(text) catch { _ => fail .Decode { message: "invalid wf:msg JSON" } }
+priv fn decode_msg_row(text: str) -> redact.CleanMsgDoc fails { blood_cluster_core.StorageError } {
+    std.json.decode<redact.CleanMsgDoc>(text) catch { _ => fail .Decode { message: "invalid wf:msg JSON" } }
 }
 
-priv fn decode_exit_row(text: str) -> StoredExitRow fails { blood_cluster_core.StorageError } {
-    std.json.decode<StoredExitRow>(text) catch { _ => fail .Decode { message: "invalid wf:exit JSON" } }
+priv fn decode_exit_row(text: str) -> redact.CleanExitDoc fails { blood_cluster_core.StorageError } {
+    std.json.decode<redact.CleanExitDoc>(text) catch { _ => fail .Decode { message: "invalid wf:exit JSON" } }
 }
 
-priv fn decode_key_row(text: str) -> StoredKeyRow fails { blood_cluster_core.StorageError } {
-    std.json.decode<StoredKeyRow>(text) catch { _ => fail .Decode { message: "invalid wf:key JSON" } }
+priv fn decode_key_row(text: str) -> redact.CleanKeyIndexDoc fails { blood_cluster_core.StorageError } {
+    std.json.decode<redact.CleanKeyIndexDoc>(text) catch { _ => fail .Decode { message: "invalid wf:key JSON" } }
 }
 
 /// Live `blood_cluster_core.MessageStorage` layer persisted inside `clawban.bdb` under `wf:` keys

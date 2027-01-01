@@ -37,7 +37,7 @@ test "a restart is known after the engine began again, and no other key of what 
                     assert outside.Restarts.of(session("mate-1"))? == restarted("0.2.0")
                     let old: data.Restarted = data.Restarted { recovered: [base.Moment { ms: 1_797_336_000_000 }], ..restarted("0.1.0") }
                     assert outside.Restarts.of(session("t-2"))? == (if text.is_empty() { data.Restarted {} } else { old })
-                    let saved = std.text.from_utf8_lossy(engine.Keeper.doc(HOME, store.RESTARTS)? ?? [])
+                    let saved = std.text.from_utf8_lossy(engine.Keeper.doc(HOME, .Restarts)? ?? [])
                     // What isn't known is left out, never written as `null`.
                     assert !saved.contains("null") && saved.contains("\"version\":1") && saved.contains("\"later\":7") != text.is_empty() && saved.contains("\"why\":\"tools\"") != text.is_empty()
                 } }
@@ -56,18 +56,18 @@ test "from what can't be read nothing is known, and it stays as it is until some
                 (r#"{"threads":{}}"#, "can't be read"), (r#"{"version":1,"threads":{"mate-1":7}}"#, "can't be read"), (r#"{"version":1,"threads":[]}"#, "can't be read")
                 ("", "can't be read"), (r#"{"version":2,"threads":{}}"#, "is from another version")
             ] {
-                engine.Keeper.keep(HOME, [store.put_text(store.RESTARTS, text)])?
+                engine.Keeper.keep(HOME, [store.Change.put_text(.Restarts, text)])?
                 let noted = nothing_noted()
                 defer Shared.release_mutex<Map<str, data.Restarted>>(move noted)
                 provide { KeptRestarts(HOME, noted) } {
                     assert (try outside.Restarts.of(session("captain-1"))) is .Err(e) && e.why.contains(why)
                     assert (try outside.Restarts.note(session("mate-1"), restarted("0.2.0"))).is_err()
-                    assert engine.Keeper.doc(HOME, store.RESTARTS)? == .Some(std.bytes.of_str(text))
+                    assert engine.Keeper.doc(HOME, .Restarts)? == .Some(std.bytes.of_str(text))
                     // This one was restarted, whatever was saved. Of others still nothing is known.
                     assert outside.Restarts.of(session("mate-1"))? == restarted("0.2.0") && (try outside.Restarts.of(session("captain-1"))).is_err()
 
                     // Once it can be read again, the next save has both.
-                    engine.Keeper.keep(HOME, [store.put_text(store.RESTARTS, r#"{"version":1,"threads":{"captain-1":{"build":"0.1.0"}}}"#)])?
+                    engine.Keeper.keep(HOME, [store.Change.put_text(.Restarts, r#"{"version":1,"threads":{"captain-1":{"build":"0.1.0"}}}"#)])?
                     assert outside.Restarts.of(session("captain-1"))?.build == .Some("0.1.0")
                     outside.Restarts.note(session("t-2"), restarted("0.3.0"))?
                 }

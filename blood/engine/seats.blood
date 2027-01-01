@@ -284,6 +284,6 @@ priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFil
 priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { Keeper } {
     let .Some(canvas) = crew.noted_canvas(o.boards.value, board, seat) else { return .None }
     // Without it the file counts, or the one there is asked for a handoff.
-    let page: Option<Vec<u8>> = Keeper.doc(o.home, store.canvas_key("${canvas.text}.html")) catch { data.Refused { .. } => .None }
+    let page: Option<Vec<u8>> = Keeper.doc(o.home, .Canvas(canvas)) catch { data.Refused { .. } => .None }
     page.map({ move html => std.text.from_utf8_lossy(html) })
 }

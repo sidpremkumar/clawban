@@ -202,7 +202,7 @@ layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bo
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {}
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "logs")) catch { e => fail data.Refused { why: e.text() } } }
     fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } { fail data.Refused { why: "Gone." } }
-    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn doc(home: str, key: store.AppKey) -> Option<Vec<u8>> fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } { fail data.Refused { why: "Gone." } }
     fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries { Diaries {} }
     fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } {  }

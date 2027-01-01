@@ -132,7 +132,7 @@ test "a canvas's page is with the boards, is as it was when they can't be saved,
                     std.sys.Fs.remove_tree(boards)?
                     std.sys.Fs.rename(aside, boards)?
                 }
-                assert Keeper.doc(place.path(), store.canvas_key("plan.html"))? == .Some(std.bytes.of_str(page))
+                assert Keeper.doc(place.path(), .CanvasFile("plan.html"))? == .Some(std.bytes.of_str(page))
             }
             // iCloud left another name in the place of a log and of an icon.
             for (which, name) in [(Which.Logs, "moves.log"), (.Icons, "leaf.png")] {
@@ -235,14 +235,14 @@ test "the settings are read with the boards, changed on the disk with all a newe
             let o: Owner = Owner.start("one", place, held, seen())?
             assert o.settings.value.captain.value.instructions == "Be brief."
             let _ = o.act(setting("rex.enabled", "true"), AT)?
-            let file: json.Node = json.located(std.text.from_utf8_lossy(Keeper.doc(place.path(), store.SETTINGS)? ?? []))?
+            let file: json.Node = json.located(std.text.from_utf8_lossy(Keeper.doc(place.path(), .Settings)? ?? []))?
             assert file.get("minor").is_some() && file.get("zoo").is_some()
             assert file.get("captain") is .Some(captain) && captain.get("later").is_some() && captain.get("instructions") is .Some(text) && text.text() == "Be brief."
             assert Owner.start("two", place, held, seen())?.settings.value.rex.value.enabled
             // Another build saved some in between.
-            Keeper.keep(place.path(), [store.put_text(store.SETTINGS, "{\"schema\":2}")])?
+            Keeper.keep(place.path(), [store.Change.put_text(.Settings, "{\"schema\":2}")])?
             assert why(try o.act(setting("rex.enabled", "false"), AT)).contains("is from a newer Clawban")
-            assert Keeper.doc(place.path(), store.SETTINGS)? == .Some(std.bytes.of_str("{\"schema\":2}")) && !std.sys.Fs.exists(path)? && o.settings.value.rex.value.enabled
+            assert Keeper.doc(place.path(), .Settings)? == .Some(std.bytes.of_str("{\"schema\":2}")) && !std.sys.Fs.exists(path)? && o.settings.value.rex.value.enabled
             assert (try Owner.start("three", place, held, seen())) is .Err(refused) && refused.why.contains("newer Clawban")
             assert (try Keeper.save_settings(dir.join("other")?, o.settings, AT)).is_err()
         }
