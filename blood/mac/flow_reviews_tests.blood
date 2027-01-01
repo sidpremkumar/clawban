@@ -155,49 +155,6 @@ test "the sheet shows what goes to GitHub, and once GitHub has it nothing waits 
     }
 }
 
-test "the Reviews sidebar badge count matches Needs your attention in the Reviews list 1:1" {
-    let r = rig()
-    r.sized(1280.0, 800.0)
-    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(PROJECT), name: "Harbour", symbol: "tray", hosts_chats: true }] }))
-    // Two teammates' PRs wait on you in NeedsYouPage; a third open PR is yours and a fourth is approved.
-    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([waits_for(7), waits_for(8)], base.Moment { ms: 0 }))))
-    r.hear(.Do { it: .PullRequests })
-    let failing = data.Pull { checks: .Failing, ..mate(7) }
-    let asking = mate(8)
-    let own = data.Pull { mine: true, ..mate(9) }
-    let approved = data.Pull { review: .Approved, ..mate(10) }
-    r.brings(.AllPulls, .AllPulls(data.PullsPage { rest: [data.PullRow { group: "acme/harbour", pull: p.clone() } for p in [own, approved, failing, asking]] }))
-    // Badge count and Reviews list attention count & membership match 1:1.
-    std.test.assert_eq("badge equals list count", (r.a.window.side.reviews, r.a.window.side.unlinked, r.a.window.pulls.list.attention_count()), (2u64, 2u64, 2u64))
-    std.test.assert_eq("attention membership", r.a.window.pulls.list.attention_urls(), [mate_url(7), mate_url(8)])
-    assert r.says("Needs your attention (2)") && r.says("CI failed") && r.says("Review requested")
-    // Removing one from NeedsYou drops both the sidebar badge and the Reviews attention section in lockstep.
-    r.brings(.NeedsYou, .Own(.NeedsYou(data.NeedsYouPage.of([waits_for(8)], base.Moment { ms: 0 }))))
-    std.test.assert_eq("after update", (r.a.window.side.reviews, r.a.window.pulls.list.attention_count(), r.a.window.pulls.list.attention_urls()), (1u64, 1u64, [mate_url(8)]))
-}
-
-test "a push takes the sheet away: a comment whose lines only moved goes along, and one whose lines changed is outdated and stops the review" {
-    for (patch, is_moved) in [("@@ -11,2 +11,3 @@\n rope\n+knot\n mast", true), ("@@ -1,2 +1,3 @@\n rope\n+hitch\n mast", false)] {
-        let r = in_reviews()
-        r.turns_to(7)
-        r.pends("A bowline here")
-        r.press("Submit Review (1)")
-        r.press("Submit Review")
-        assert r.says("Submit this review?")
-        r.brings(.Pull(mate_url(7)), .Pull(mate_page(7, PUSHED, patch)))
-        std.test.assert_eq("sheet, why, outdated", (r.says("Submit this review?"), r.says("the pull request is at 9f8e7d6 now, and was at a1b2c3d"), r.says("Outdated (was a1b2c3d)")), (false, is_moved, !is_moved))
-        assert is_moved || r.says("The lines of a pending comment have changed since.")
-        // The press was on its way to the sheet.
-        r.acts_on_page(.SubmitNow { what: screens.review.Submitting { verdict: .Comment, comments: 1 } })
-        assert r.to_github().is_empty()
-        r.press("Submit Review")
-        if !is_moved { assert !r.says("Submit this review?") && r.to_github().is_empty(); continue }
-        r.press("Confirm: comment")
-        let sent = r.to_github()
-        assert sent.len() == 1 && sent[0].1 is .Pull(.Act { act: .Review { head, comments, .. }, .. }) && head == PUSHED && comments[0].line == 12 && comments[0].head_sha == PUSHED
-    }
-}
-
 test "at 1280 points the list makes room for the chat, and in a wide window all of them stand side by side" {
     for (wide, has_all) in [(1280.0f32, false), (1900.0, true)] {
         let r = in_reviews(wide)

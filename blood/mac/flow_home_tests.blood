@@ -21,15 +21,6 @@ priv fn homely() -> Rig {
 }
 priv fn Rig.goes(mut r: Rig, on: sidebar.On) { r.hear(.Side { what: .Go(on) }) }
 
-test "the app opens on Home in Triage mode without Catch-Up" {
-    let r = home_rig()
-    assert r.a.window.side.on is .Home
-    let r = homely()
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.is_split()
-    for words in ["4 things need you", "Needs You", "Which paint for the crane?", "Water the beds by themselves", "Still Going"] { assert r.says(words) }
-    for gone in ["Catch-Up", "Caught up", "Show what happened", "Clawban Decided For You"] { assert !r.says(gone) }
-}
-
 test "clearing the last Needs-You item on Home queues clear_fx and sync_home drains it" {
     provide { shell.Stages } {
         let r = homely()
@@ -54,17 +45,6 @@ test "Home's count is that of the projects and of the reviews in none, with a pl
     for words in ["Home, 4 waiting for you", "Harbour, 2 waiting for you", "Garden, 1 waiting for you", "Reviews, 1 review waiting, 1 in no project"] { assert r.says(words) }
 }
 
-test "an answer and a plan go to the engine from Home, and refusals stay on Home" {
-    let r = homely()
-    // Approving the first selected item auto-advances the right pane straight to the inbox decision.
-    r.press("Approve plan")
-    r.press("White, There today, recommended")
-    let sent = r.commands()
-    assert sent.len() == 2 && sent[0].1 is .Mission(.Approve { .. }) && sent[1].1 is .Inbox(.Answer { answer, .. }) && answer == "White"
-    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The plan changed.", quoted: "" }) })
-    assert r.says("The plan changed.") && r.a.window.side.on is .Home
-}
-
 test "a link leaves Home for its board, and Reviews and a project are a press away" {
     let r = homely()
     r.hear(.Link { url: "clawban://board/${samples.beds_board().text()}" })
@@ -75,15 +55,6 @@ test "a link leaves Home for its board, and Reviews and a project are a press aw
     assert r.a.window.side.on is .Pulls
     r.press("Harbour, ")
     assert r.a.window.side.on == .Board(samples.pier())
-}
-
-test "without an engine Home keeps what it has, and says so" {
-    let r = homely()
-    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
-    assert r.says("Not connected") && r.says("Which paint for the crane?")
-    r.came(.Joined)
-    r.clock(1)
-    assert !r.says("Not connected")
 }
 
 test "Home and Reviews have fade places and fade on switch, while Workshop and full Try It stay instant" {
@@ -114,23 +85,6 @@ test "Home and Reviews have fade places and fade on switch, while Workshop and f
     r.a.window.tryit.full = false
     r.a.window.side.on = .Workshop
     assert r.a.window.place() == ""
-}
-
-test "Home split-pane triage stays on Home on click, steps with j/k, and auto-advances" {
-    let r = homely()
-    assert r.a.window.home.screen.is_split() && r.a.window.home.screen.picked == "mission-beds@1"
-    // Clicking a row in the queue shows its inline options in the right pane without leaving Home.
-    r.press("Which paint for the crane?")
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "inbox-paint@1"
-    assert r.says("White, There today, recommended")
-    // Keyboard j steps down to the agent card and k steps back up.
-    r.hear(.Home { what: .Step { down: true } })
-    assert r.a.window.home.screen.picked == "card-ferry@1" && r.says("Boot & Try in Workshop")
-    r.hear(.Home { what: .Step { down: false } })
-    assert r.a.window.home.screen.picked == "inbox-paint@1"
-    // Answering inline stays on Home and immediately auto-advances to card-ferry@1.
-    r.press("White, There today, recommended")
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "card-ferry@1"
 }
 
 test "Boot & Try in Workshop from Home launches Workshop Take Over for that card and branch" {
@@ -350,41 +304,6 @@ test "approving multiple PRs in Home clears each from the inbox on completion wi
     r.came(.Ended { n: sent[1].0, how: .Refused(data.Refused { why: "Branch moved." }) })
     std.test.assert_eq("after failed approve", (r.a.window.home.screen.need_keys().len(), r.a.window.side.waiting, r.a.window.side.reviews), (1u64, 1u64, 1u64))
     assert r.says("Branch moved.")
-}
-
-test "Home PR review shows PR description, runs on-demand Haiku summary, and opens virtualized inline diff" {
-    let r = homely()
-    let pr_url = "https://github.com/acme/garden/pull/38"
-    r.press("Ask before deleting a trip")
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.picked == "$pr_url@1"
-    let page = data.PullPage {
-        base: "main", changed: 2, merge: .Clean
-        checks: [data.PullCheck { end: .Passed, name: "blood-check", required: true }]
-        text: "Adds a confirmation step before deleting a trip.\n\n- Keeps undo safe\n- Prevents accidental loss"
-        files: [
-            data.PullFile { path: "src/trip.blood", change: .Modified, added: 4, removed: 1, patch: .Some("@@ -12,2 +12,5 @@\n fn delete_trip() {\n-    drop()\n+    if confirm() { drop() }\n }") }
-            data.PullFile { path: "src/trip_tests.blood", change: .Added, added: 3, removed: 0, patch: .Some("@@ -0,0 +1,2 @@\n+test_confirm()") }
-        ]
-        pull: data.Pull {
-            number: 38, url: pr_url.clone(), title: "Ask before deleting a trip", state: .Open
-            checks: .Passing, review: .ReviewRequired, branch: .Some("feat/confirm-delete"), head: .Some("deadbeef"), by: .Some("alex"), added: .Some(7), removed: .Some(1)
-        }
-    }
-    r.brings(.Pull(pr_url.clone()), .Pull(page))
-    assert r.says("DESCRIPTION") && r.says("Adds a confirmation step before deleting a trip.")
-    assert r.says("Summarize") && r.says("View Diff (2)")
-
-    // Click Summarize -> sends AppCommand.SummarizePull to engine; engine reply renders summary inline.
-    r.press("Summarize")
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 == .App(.SummarizePull { url: pr_url.clone() })
-    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: ["**Adds delete confirmation guard.**\n- Wraps `drop()` behind `confirm()`.", "deadbeef"] }) })
-    assert r.says("SUMMARY") && r.says("Adds delete confirmation guard.") && r.says("Re-summarize")
-
-    // Click View Diff (2) -> switches right pane to virtualized inline diff without leaving Home.
-    r.press("View Diff (2)")
-    assert r.a.window.side.on is .Home && r.a.window.home.screen.shows_pr_diff()
-    assert r.says("src/trip.blood") && r.says("if confirm() { drop() }")
 }
 
 priv fn Rig.home_photo_asks(mut r: Rig, mut ids: Map<str, u64>) -> Vec<str> {

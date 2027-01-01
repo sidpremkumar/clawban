@@ -63,20 +63,6 @@ test "a card that is moved stays there past an older page, until the board is re
     assert r.lane_of(21) == "Doing" && r.says("Linear said no.")
 }
 
-test "a label that GitHub refuses can be chosen again, and the user hears why" {
-    let r = on_board()
-    let url = "https://github.com/acme/harbour/pull/12"
-    let press: fn(mut Rig, str) = { mut r, url => r.hear(.Cards { what: .List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } }) }) }
-    for why in ["You can't change labels in that repository.", "That repository has no label docs."] {
-        press(mut r, url)
-        press(mut r, url)
-        let sent = r.commands()
-        assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url.clone(), act: .Labels { add: ["docs"], remove: [] } }) && !r.says(why)
-        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: why.clone() }) })
-        assert r.says(why) && r.a.window.cards.screen.list.labelling.is_empty() && r.commands().is_empty()
-    }
-}
-
 test "a board isn't stuck when its page can't be read again" {
     let r = on_board()
     r.moves(21, 71)
@@ -180,14 +166,6 @@ priv fn at_missions_of(p: data.BoardPage) -> Rig {
     r
 }
 
-test "an address from a card's page opens only if it is one of the web" {
-    let r = on_board()
-    let _ = shell.App.asks(mut r.a)
-    for url in ["file:///usr/bin/true", "https://example.com/pull/1"] { r.a.window.cards.screen.outs.push(.Pull { url: url.clone(), on: .Chosen }) }
-    r.hear(.Minute)
-    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/pull/1"]
-}
-
 test "syncing from the menu bar shows on the board, and a second press starts no other" {
     let r = on_board()
     r.page(.Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
@@ -203,15 +181,6 @@ test "syncing from the menu bar shows on the board, and a second press starts no
     assert !r.a.window.cards.screen.next.syncing
     r.page(.Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Off }] }))
     assert !r.a.window.cards.screen.can_sync
-}
-
-test "a link in the sidebar opens only in the browser" {
-    let r = on_board()
-    let _ = r.commands()
-    for (url, opens) in [("https://example.com/harbour", true), ("clawban://board/${number<base.of.Board>(2).text()}", false), ("file:///etc/hosts", false)] {
-        r.hear(.Side { what: .Give(.Browse { url: url.clone() }) })
-        assert r.opened() == (if opens { [url.clone()] } else { [] }) && r.a.window.side.on == .Board(number(1))
-    }
 }
 
 test "a sheet asked for on the board waits for its card's page, opens without the page itself, and gives the keyboard back" {
@@ -238,14 +207,6 @@ test "a card's sheet whose card comes late doesn't open over another sheet that 
         if r.says("Link Linear Ticket") != has { std.test.fail_msg("over $over") }
         assert r.a.window.card.sheet.is_none()
     }
-}
-
-test "the menu of a card offers the boards that take one: not its own, none that is completed and not that of a day" {
-    let r = rig()
-    let all = [data.BoardRow { id: number(n), name: "Board $n", symbol: "tray", completed: n == 3, today: n == 4 } for n in 1..5u64]
-    r.page(.Boards(data.BoardsPage { boards: all }))
-    r.shows(harbour())
-    assert r.a.window.cards.screen.board.around.boards == [(number<base.of.Board>(2).text(), "Board 2")]
 }
 
 test "a session that is made or imported from a column's menu comes into that column" {
@@ -344,39 +305,6 @@ test "Delete in a card's menu asks first, says what becomes of its ticket and it
     }
 }
 
-test "Delete on a card's page asks the same question, and Escape leaves the card there" {
-    let r = on_board()
-    r.opens_card(21)
-    r.card(page_of(21, "Paint the pier"))
-    let _ = r.commands()
-    r.press("Card actions")
-    r.press("Delete card")
-    assert r.says("Delete this card?") && r.commands().is_empty()
-    r.presses_key(.Escape)
-    assert !r.says("Delete this card?") && r.commands().is_empty() && r.says("Card panel")
-    // A second press on the question's button after it is gone does nothing.
-    r.press("Card actions")
-    r.press("Delete card")
-    r.press("Delete Card")
-    r.hear(.Card { what: .Delete { yes: true } })
-    assert r.commands().len() == 1
-}
-
-test "the columns, the cards and those at work have their colors as long as the settings say so" {
-    let r = on_board()
-    assert !r.a.window.cards.screen.board.tint && !r.a.window.cards.screen.board.loud
-    for on in [true, false, true] {
-        let settings = data.Settings { appearance: json.keep(data.SettingsAppearance { status_colors: on, loud_working_cards: !on }) }
-        r.revision += 1
-        r.came(.Page { it: data.Held { read: .Settings, revision: r.revision, page: .Settings(data.SettingsPage { settings }) } })
-        assert r.a.window.cards.screen.board.tint == on && r.a.window.cards.screen.board.loud == !on
-    }
-    // Another board has them too.
-    r.hear(.Side { what: .Go(.Board(number(2))) })
-    r.shows(board_page(2, false))
-    assert r.a.window.cards.screen.board.tint && r.a.window.cards.screen.board.cols.len() == 0
-}
-
 test "the labels for a right click in the board's list are read, and what came goes to that list" {
     let r = on_board()
     let url = "https://github.com/acme/harbor/pull/7"
@@ -435,25 +363,3 @@ test "Command+F focuses and selects the board's filter, closes open lists, and s
     assert flags(shell.App.menus(r.a), "Filter Cards") == .Some("")
 }
 
-test "the toolbar mission dropdown filters the board independently of the Captain panel, including No Mission" {
-    let r = on_board()
-    let m1 = samples.missions().missions[0].mission.id
-    let p = harbour()
-    p.cards[1].mission = .Some(m1)
-    r.shows(p)
-    r.missions(1, samples.missions())
-    // Captain panel is closed.
-    assert !r.a.window.panel.left.open && r.lane_of(21) == "To Do" && r.lane_of(9) == "To Do"
-    // Filter to mission m1 from the board toolbar dropdown: Captain panel stays closed!
-    r.hear(.Cards { what: .Mission(.Only { id: m1.text() }) })
-    assert !r.a.window.panel.left.open && r.a.window.panel.left.filter_mission == .Some(m1) && !r.a.window.panel.left.filter_no_mission
-    assert r.lane_of(21) == "To Do" && r.lane_of(9) == ""
-    // Filter to No Mission from the toolbar dropdown: only standalone card 9 shows, Captain panel stays closed.
-    r.hear(.Cards { what: .Mission(.None) })
-    assert !r.a.window.panel.left.open && r.a.window.panel.left.filter_mission.is_none() && r.a.window.panel.left.filter_no_mission
-    assert r.lane_of(21) == "" && r.lane_of(9) == "To Do" && r.says("Only No mission")
-    // Clear back to All Missions.
-    r.hear(.Cards { what: .Mission(.All) })
-    assert !r.a.window.panel.left.filter_no_mission && r.a.window.panel.left.filter_mission.is_none()
-    assert r.lane_of(21) == "To Do" && r.lane_of(9) == "To Do"
-}

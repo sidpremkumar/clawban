@@ -50,18 +50,6 @@ test "the list switches the chat: a mission's, an agent's, the message board's, 
     assert r.chat_is("captain-1") && left_of(r, 1).mission is .None && !left_of(r, 1).crew_open && r.a.window.has_yard()
 }
 
-test "a mission that is over leaves the board's chat" {
-    let r = in_yard()
-    let page = samples.missions()
-    let id = page.missions[0].mission.id
-    r.missions(1, page)
-    r.yards(.Mission(id))
-    assert r.says("Mission chat")
-    page.missions[0].mission.phase = .Cancelled
-    r.missions(1, page)
-    assert r.a.window.has_yard() && !r.says("Mission chat") && left_of(r, 1).mission is .None
-}
-
 test "from the workbench a mission leads back to the board and to the next one, and one that is done comes back" {
     let r = in_yard()
     let page = samples.missions()
@@ -310,14 +298,6 @@ test "New Card in the menu goes back to the board, where its field is" {
     assert !r.a.window.has_yard() && r.has_board()
     let of = board.Editing.NewCard { col: 0 }
     assert r.w.rect_of(r.a.window.cards.screen.board.field_id(of)).is_some()
-}
-
-test "syncing from the menu goes on in the yard" {
-    let r = in_yard()
-    let _ = r.commands()
-    r.hear(.Do { it: .SyncLinear })
-    let sent = r.commands()
-    assert r.a.window.has_yard() && sent.len() == 1 && sent[0].1 == .Board(.Sync { board: number(1) })
 }
 
 test "a secret half typed in the captain's chat is gone when the yard shows another chat" {

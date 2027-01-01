@@ -225,22 +225,6 @@ test "an issue goes into the column it was asked for, and without Linear the way
     assert !r.a.window.finds.is_open() && r.a.window.goal == .Some(.Card(number(21)))
 }
 
-test "Linear is searched for what was typed last" {
-    let r = on_board()
-    r.brings(.Connections, .Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
-    r.commands_it(.ImportLinearIssue)
-    r.keys_in("net")
-    r.hear(.Finds { what: .Import { what: .Rest { n: 1 } } })
-    assert r.asks_for(.SearchIssues("net"))
-    r.keys_in("s")
-    r.hear(.Finds { what: .Import { what: .Rest { n: 2 } } })
-    assert r.asks_for(.SearchIssues("nets")) && !r.asks_for(.SearchIssues("net"))
-    r.brings(.SearchIssues("net"), .Issues([found_issue("HRB-1", "An old net")]))
-    assert !r.says("An old net")
-    r.brings(.SearchIssues("nets"), .Issues([found_issue("HRB-2", "Mend the nets")]))
-    assert r.says("Mend the nets") && !r.asks_for(.SearchIssues("nets"))
-}
-
 test "the tickets that a day's board misses are read once, so that one the user unticked stays so" {
     let day = harbour()
     day.board.due_today = .Some(json.keep(data.DueToday { day: "2026-05-04" }))

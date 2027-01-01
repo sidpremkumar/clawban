@@ -355,9 +355,15 @@ def split_deps(text):
 
 
 def unseen_sheet(text):
-    """Whether a file covers what is under it without one of kit's sheets."""
-    return bool(re.search(r"\bdescribe_dialog\(|\bui\.kit\.(dialog|drawer)\(", text)
-                or re.search(r"\bblocks_input: (?!false)", text) and not re.search(r"\bkit\.((plain_)?sheet|question)\(", text))
+    """Whether a function covers what is under it without one of kit's sheets."""
+    cleaned = re.sub(r"(?<!:)//.*", "", text)
+    if re.search(r"\bdescribe_dialog\(|\bui\.kit\.(dialog|drawer)\(", cleaned):
+        return True
+    return any(
+        re.search(r"\bblocks_input:(?!\s*false\b)", part)
+        and not re.search(r"\bkit\.((plain_)?sheet|question)\(", part)
+        for part in re.split(r"(?m)^(?=\s*(?:@\w+\s+)*(?:pub\s+|priv\s+)?fn\b)", cleaned)
+    )
 
 
 # What writes a log, a notification or a debug text, or opens the folder of the logs. Who adds a place puts it in one of the two lists.

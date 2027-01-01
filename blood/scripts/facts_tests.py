@@ -2079,7 +2079,10 @@ class Sheets(unittest.TestCase):
     def test_what_covers_the_window_without_kit_is_found(self):
         for text, found in (("ui.Style { overlay: true, blocks_input: true }", True), ("v.describe_dialog()", True), ("ui.kit.dialog(mut v, key)", True),
                             ("blocks_input: true } kit.sheet(mut v, key)", False), ("blocks_input: true } kit.question(mut v)", False), ("blocks_input: s.open } kit.plain_sheet(mut v)", False),
-                            ("ui.Style { overlay: true, blocks_input: false }", False), ("kit.sheet(mut v, key)", False)):
+                            ("ui.Style { overlay: true, blocks_input: false }", False), ("kit.sheet(mut v, key)", False),
+                            ("pub fn a() {\n    kit.sheet(mut v, key)\n}\npriv fn b() {\n    ui.Style { overlay: true, blocks_input: true }\n}\n", True),
+                            ("pub fn a() {\n    kit.sheet(mut v, key)\n}\n@inline\npriv fn b() {\n    ui.Style { overlay: true, blocks_input: true }\n}\n", True),
+                            ("pub fn a() {\n    ui.Style { overlay: true, blocks_input: true }\n    kit.sheet(mut v, key)\n}\npriv fn b() {\n    ui.Style { overlay: true, blocks_input: false }\n}\n", False)):
             with self.subTest(text=text):
                 self.assertEqual(facts.unseen_sheet(text), found)
 

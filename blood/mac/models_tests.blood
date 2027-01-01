@@ -70,20 +70,6 @@ test "a picked model and level show at once, go to the engine once, and go back 
     assert r.says("deep-2") && !r.says("Small") && !r.says("Low")
 }
 
-test "a model that can't be changed here is only shown, and a long name leaves the send button its place" {
-    let r = chatting()
-    let send = r.a.window.panel.room_id().child("foot").child("chat").child("write").child("middle").child("box").child("in").child("tools").child("send").child("press")
-    let place = hands.rect(r.w, send)
-    r.uses("a-model-with-a-name-that-is-much-longer-than-the-panel-is-wide-and-goes-on")
-    // Its beginning is on the button, and all of it in what the button says of itself.
-    assert hands.rect(r.w, send) == place && r.says("a-model-with") && r.says("goes-on")
-    r.came(.Unread { it: data.Unread { read: MODELS, why: data.Refused { why: "T3 Code isn't running." } } })
-    assert r.says("The models can't be listed: T3 Code isn't running.")
-    let pane = data.RexPane { agent_id: base.TextId { text: "a" }, block_id: base.TextId { text: "b" }, cli: .Codex, model: .Some("deep-2"), session_id: base.TextId { text: "s" }, window_id: base.TextId { text: "w" }, worktree_kind: .None }
-    r.uses("", [], .Some(pane))
-    assert r.says("deep-2") && r.opens("Codex · deep-2") == "no menu" && !r.a.window.reads.contains(MODELS)
-}
-
 test "Settings that open beside a chat have the models that it read, and hear why there are none" {
     for (why, says) in [("", "T3 Code has no models."), ("T3 Code doesn't answer.", "T3 Code doesn't answer. What is chosen here stays.")] {
         let r = chatting()

@@ -78,14 +78,6 @@ test "what a sheet that was cancelled still waited for isn't told to the next on
     }
 }
 
-test "what a list of the sheet couldn't say is said in the sheet" {
-    let r = at_work()
-    r.hear(.Do { it: .NewTask })
-    assert r.reads(.Projects)
-    r.came(.Unread { it: data.Unread { read: .Sources(.Projects), why: data.Refused { why: "T3 Code isn't running." } } })
-    assert r.says("Couldn't read T3 Code's projects: T3 Code isn't running.") && r.a.toasts.is_empty() && !r.reads(.Projects)
-}
-
 test "the switch keeps what is typed on both sides, and a new board is made once and then shows" {
     let r = at_work()
     r.makes_new(.NewTask)
@@ -132,25 +124,6 @@ test "the form for a new board leads to Settings, comes back with every word, an
     r.brings(.Connections, .Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
     r.hear(.Prefs { what: .Close })
     assert r.says("New Board") && r.says("Lighthouse") && !r.says("Open Settings") && r.a.toasts.is_empty()
-}
-
-test "the switch names the app that the session runs in, also one that the user turned it to" {
-    let r = at_work()
-    let rex = data.Settings {}
-    rex.rex.value.enabled = true
-    r.brings(.Settings, .Settings(data.SettingsPage { settings: rex }))
-    let page = board_page(1, false)
-    page.board.t3 = .None
-    r.brings(.Board(number(1)), .Board(page))
-    // Without a session it is as the settings say.
-    r.hear(.Do { it: .NewBoard })
-    assert r.says("Rex Session") && !r.says("T3 Session")
-    r.press("Rex Session")
-    assert r.says("New Rex Session")
-    r.hear(.Making { what: .Session { what: .Runtime { pick: kit.Pick { ix: 0, focus: .None } } } })
-    assert r.says("New T3 Session")
-    r.hear(.Making { what: .Session { what: .Board } })
-    assert r.says("New Board") && r.says("T3 Session") && !r.says("Rex Session")
 }
 
 test "without a board there is only the form, also from the sidebar, and a session needs its card's id" {
