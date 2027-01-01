@@ -67,22 +67,14 @@ priv fn Rig.plan(mut r: Rig, revision: u32) {
     r.news()
 }
 
-/// `speak` gives plain letters only, with a mark for each byte of another one.
-priv fn plain(words: str) -> str {
-    let out = words.clone()
-    for one in ["·", "…", "⌘", "→", "—", "•", "✓", "›", "●"] { out = out.replace(one, "?".repeat(one.len())) }
-    out
-}
-
 /// Whether a screen reader finds these words.
 fn Rig.shows(r: Rig, words: str) -> bool {
-    let want = plain(words)
-    hands.nodes(r.w).any({ n => r.w.a11y.speak(n.id).contains(want) })
+    hands.nodes(r.w).any({ n => r.w.a11y.speak(n.id).contains(words) })
 }
 
 fn Rig.find(r: Rig, name: str) -> ui.Id {
     let at = ui.Id.none()
-    for n in hands.nodes(r.w) { if at.is_none() && r.w.a11y.speak(n.id).starts_with(plain(name)) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
+    for n in hands.nodes(r.w) { if at.is_none() && r.w.a11y.speak(n.id).starts_with(name) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
     at
 }
 
@@ -107,7 +99,7 @@ fn Rig.misses(mut r: Rig, wanted: str) -> str {
         names = "$names\n$name"
     }
     let out = ""
-    for want in wanted.split("|") { if !names.contains("\n${plain(want)}") { out = "$out $want" } }
+    for want in wanted.split("|") { if !names.contains("\n$want") { out = "$out $want" } }
     out
 }
 
