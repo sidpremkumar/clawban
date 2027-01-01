@@ -273,6 +273,7 @@ names=() pids=()
 for name in engine mcp workshop pack recover; do
     if [ $name = pack ]; then some pack scripts/facts.py beside scripts/pack/check.sh; else some $name scripts/facts.py beside "scripts/$name/check.sh" --built; fi
 done
+some landing scripts/facts.py beside bash scripts/landing/check.sh
 for i in "${!names[@]}"; do
     name="${names[$i]}"
     if wait "${pids[$i]}"; then right+=("$name"); echo "ok    $name: $(tail -1 "$logs/$name.log")"; else

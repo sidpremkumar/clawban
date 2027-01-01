@@ -116,3 +116,60 @@ test "a dry run hashes as always, since that changes nothing" {
     } }
     assert asked(state).is_empty()
 }
+
+test "in a dry run all 5 mutating landing ops are refused while read-only landed is allowed" {
+    let sha_a = "1111111111111111111111111111111111111111"
+    let sha_b = "2222222222222222222222222222222222222222"
+    let sha_c = "3333333333333333333333333333333333333333"
+    let expected = LandedSlice { commit_oid: sha_c.clone(), mission_id: "m-1", slice_id: "s-1", slice_head: sha_b.clone(), attempt: 1 }
+    let known: Shared<std.sync.Mutex<Known>> = Shared.new_mutex<Known>(Known { landed_slices: [expected.clone()] })
+    defer Shared.release_mutex<Known>(move known)
+    provide { FakeRepos(known) } { provide { DryRunRepos(.Dry) } {
+        assert is_held(try Repos.try_land(LandRequest {
+            folder: "/repo"
+            parent_oid: sha_a.clone()
+            slice_head: sha_b.clone()
+            write_scopes: ["src/"]
+            mission_id: "m-1"
+            slice_id: "s-1"
+            message: "Land s-1"
+        }))
+        assert is_held(try Repos.run_landing_check(LandingCheckRequest {
+            folder: "/repo"
+            commit_oid: sha_b.clone()
+            argv: ["python3", "-c", "print('ok')"]
+        }))
+        assert is_held(try Repos.move_branch("/repo", "mission/alpha", .Some(sha_a.clone()), sha_b, ["main"]))
+        assert is_held(try Repos.sync_branch(SyncBranchRequest {
+            folder: "/repo"
+            branch: "mission/alpha"
+            expected_old: sha_b.clone()
+            old_base_oid: sha_a.clone()
+            new_base_oid: sha_c.clone()
+            forbidden_bases: ["main"]
+        }))
+        assert is_held(try Repos.push_branch(PushBranchRequest {
+            folder: "/repo"
+            branch: "mission/alpha"
+            expected_remote_oid: .Some(sha_a.clone())
+            forbidden_bases: ["main"]
+        }))
+        // Read-only trailer scan MUST pass under DryRun.
+        assert Repos.landed("/repo", "mission/alpha", "main")? == [expected]
+    } }
+    let calls: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
+    assert calls == ["repos.landed /repo mission/alpha main"]
+
+    // At the Programs layer, mutating landing git commands and sandbox-exec (reads: false default) are held back,
+    // while read-only `git log` for trailer scanning passes.
+    let sys: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move sys)
+    provide { FakeSystem(sys) } { provide { DryRun(.Dry) } {
+        assert is_held(try Programs.run(Run { tool: "git", args: ["merge-tree", "--write-tree", sha_a.clone(), sha_b.clone()] }))
+        assert is_held(try Programs.run(Run { tool: "sandbox-exec", args: ["-p", "(version 1)", "/usr/bin/true"] }))
+        assert is_held(try Programs.run(Run { tool: "git", args: ["update-ref", "--no-deref", "refs/heads/mission/alpha", sha_b.clone(), sha_a.clone()] }))
+        assert is_held(try Programs.run(Run { tool: "git", args: ["push", "--force-with-lease=refs/heads/mission/alpha:", "origin", "refs/heads/mission/alpha"] }))
+        assert Programs.run(Run { tool: "git", args: ["log", "--reverse", "main..refs/heads/mission/alpha"], reads: true })?.status == 0
+    } }
+    assert asked(sys) == ["run git log --reverse main..refs/heads/mission/alpha"]
+}

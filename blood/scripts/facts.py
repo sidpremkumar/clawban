@@ -66,6 +66,7 @@ ABOUT = {
     "phone": ("ios/app", "scripts/ios", "../scripts/app-store.sh", "../scripts/testflight.sh"),
     "pack": ("pack", "scripts/pack", "data/engine.blood"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/check.sh"),
+    "landing": ("scripts/landing", "work/landing.blood", "work/programs.blood", "work/git.blood", "work/tools.blood", "work/hooks.blood", "work/repos.blood", "outside/services.blood"),
 }
 # What a change can be about beside blood/: what the tests of `publishing` read.
 BESIDE = (".github/workflows", "scripts")
@@ -86,7 +87,7 @@ SANITIZERS = ("asan", "ubsan")
 # they guard updating and coming back after a crash (FOR_A_RELEASE). The others, SLOW, have a run of their own on main after the release (slow.yml,
 # check.sh --slow), two at a time, which gives way to any other check, so that neither a PR's tests nor a beta waits for them. A red one names the
 # merges since the last green one.
-MOVED = ("hands", "bar", "drain", "frame", "drop", "box", "publishing", "pack", "recover", "engine", "mcp", "workshop")
+MOVED = ("hands", "bar", "drain", "frame", "drop", "box", "publishing", "pack", "recover", "engine", "mcp", "workshop", "landing")
 FOR_A_RELEASE = ("publishing", "pack", "recover")
 SLOW = tuple(step for step in MOVED if step not in FOR_A_RELEASE)
 NOT_FOR_A_PULL = (*SANITIZERS, *MOVED)
@@ -115,6 +116,7 @@ OWN = {
     # And the list of the tools that it gives agents.
     "mcp": ("scripts/mcp", "mcp/tools"),
     "workshop": ("scripts/workshop",),
+    "landing": ("scripts/landing",),
 }
 # Of guard, the classes of facts_tests.py that make up repos of their own and read only these (each was tried in a repo that has nothing else of
 # blood/). A PR's check that changes none of them runs the others, as `tree`: those read the tree, the packages and this Mac, and take seconds.

@@ -152,7 +152,7 @@ class Chosen(unittest.TestCase):
             (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
             (["link/Sources/GateCore/Gate.swift"], self.ALWAYS | {"link"}, [], None),
             (["scripts/engine/check.sh"], self.ALWAYS | native | {"engine", "mcp", "workshop"}, ["engine.rounds"], ["engine.rounds"]),
-            *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover", "workshop")),
+            *(([f"scripts/{one}/check.sh"], self.ALWAYS | {one}, [], None) for one in ("mcp", "recover", "workshop", "landing")),
             *(([one], self.ALWAYS | {"pack", "publishing"}, [], None) for one in ("pack/check.sh", "scripts/pack/signtrial/trial.sh")),
             (["scripts/facts.py"], self.ALWAYS | {"hands", "publishing"}, [], None),
             (["scripts/check.sh"], self.ALWAYS | {"publishing"}, [], None),
@@ -241,6 +241,7 @@ class Chosen(unittest.TestCase):
             (["scripts/workshop/fixtures/workshop-demo/server.py"], {"workshop"}),
             (["mcp/tools/x.blood"], {"mcp"}),
             (["scripts/workshop/check.sh"], {"workshop"}),
+            (["scripts/landing/check.sh"], {"landing"}),
             # What can't be told runs them all.
             (None, set(facts.MOVED)),
         ):

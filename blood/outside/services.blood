@@ -344,6 +344,99 @@ pub enum Going {
     pub timeout_ms: u64 = 60_000u64
 }
 
+/// Parameters for a crash-safe virtual merge of a slice commit onto `parent_oid` without moving any branch ref.
+@derive(Eq) pub struct LandRequest {
+    pub folder: str
+    pub parent_oid: str
+    pub slice_head: str
+    /// Optional explicit merge-base OID (`--merge-base=<base_oid>`) for re-landing after `sync_branch`.
+    pub base_oid: Option<str> = .None
+    /// Optional fail-closed provenance verification: when set, `git -C worktree rev-parse HEAD` must equal `slice_head`.
+    pub worktree_path: Option<str> = .None
+    /// Optional fail-closed provenance verification: when set, `refs/heads/<branch_name>` must equal `slice_head`.
+    pub branch_name: Option<str> = .None
+    /// Allowed repo-relative file/directory scopes (matched case-insensitively for macOS APFS).
+    /// Symlinks (`120000`) and gitlinks (`160000`) are unconditionally rejected regardless of `write_scopes`.
+    pub write_scopes: Vec<str> = []
+    pub mission_id: str
+    pub slice_id: str
+    pub attempt: u32 = 1
+    pub message: str
+}
+
+/// Outcome of `Repos.try_land`: either an unattached landed commit OID or a structured fail-closed refusal.
+@derive(Eq) pub enum LandResult {
+    Landed { commit_oid: str, tree_oid: str, changed_paths: Vec<str> = [] }
+    Conflict { files: Vec<str>, detail: str = "" }
+    ScopeViolation { paths: Vec<str>, detail: str = "" }
+    DisallowedMode { paths: Vec<str>, detail: str = "" }
+    ProvenanceMismatch { detail: str }
+}
+
+/// Parameters for running a verification command against a candidate commit in a hardened ephemeral checkout
+/// inside a macOS Seatbelt sandbox.
+@derive(Eq) pub struct LandingCheckRequest {
+    pub folder: str
+    pub commit_oid: str
+    pub argv: Vec<str>
+    pub timeout_ms: u64 = 60_000u64
+    pub denied_worktrees: Vec<str> = []
+}
+
+/// Result of `Repos.run_landing_check`.
+@derive(Eq) pub struct LandingCheckResult {
+    pub passed: bool
+    pub status: i32
+    pub output: str
+    pub errors: str
+    pub timed_out: bool = false
+}
+
+/// Result of a CAS branch ref update (`Repos.move_branch`).
+@derive(Eq) pub enum MoveBranchResult {
+    Moved { oid: str }
+    StaleTip { actual: Option<str>, detail: str = "" }
+}
+
+/// Parameters for virtually replaying a mission branch onto a newer base commit (`Repos.sync_branch`).
+@derive(Eq) pub struct SyncBranchRequest {
+    pub folder: str
+    pub branch: str
+    pub expected_old: str
+    pub old_base_oid: str
+    pub new_base_oid: str
+    pub forbidden_bases: Vec<str> = []
+}
+
+/// Result of `Repos.sync_branch`.
+@derive(Eq) pub enum SyncBranchResult {
+    Synced { new_oid: str, replayed: u32 }
+    Conflict { commit_oid: str, files: Vec<str>, detail: str = "" }
+    StaleTip { actual: Option<str>, detail: str = "" }
+}
+
+/// Parameters for a lease-guarded push of a mission branch (`Repos.push_branch`).
+@derive(Eq) pub struct PushBranchRequest {
+    pub folder: str
+    pub remote: str = "origin"
+    pub branch: str
+    /// Expected remote tip OID for `--force-with-lease=refs/heads/<branch>:<oid>`. `.None` requires the remote ref not to exist.
+    pub expected_remote_oid: Option<str> = .None
+    /// Optional local tip OID verified against `refs/heads/<branch>` and pushed explicitly.
+    pub local_oid: Option<str> = .None
+    pub forbidden_bases: Vec<str> = []
+    pub timeout_ms: u64 = 60_000u64
+}
+
+/// One landed slice discovered by scanning deterministic trailers on a mission branch (`Repos.landed`).
+@derive(Eq) pub struct LandedSlice {
+    pub commit_oid: str
+    pub mission_id: str
+    pub slice_id: str
+    pub slice_head: str
+    pub attempt: u32 = 1
+}
+
 /// Git and Clove on this Mac.
 pub shareable service Repos {
     /// The repositories Clove knows; a repository's branches, the newest first; the files it tracks.
@@ -369,4 +462,20 @@ pub shareable service Repos {
     fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { Failed };
     /// Verifies frozen base-commit hooks against `base_sha..head_sha` and runs `req.program` inside a macOS Seatbelt sandbox.
     fn run_isolated_hook(req: IsolatedHookRun) -> Ran fails { Failed };
+    /// Virtually merges `req.slice_head` onto `req.parent_oid` via `git merge-tree --write-tree`, validates provenance,
+    /// APFS case-insensitive `write_scopes`, and bans all newly introduced/modified symlinks (`120000`) and gitlinks (`160000`),
+    /// then creates a dangling commit with deterministic trailers without moving any ref.
+    fn try_land(req: LandRequest) -> LandResult fails { Failed };
+    /// Materializes `req.commit_oid` in a hardened ephemeral checkout (no hooks, symlinks, LFS, or submodules), validates `req.argv[0]`
+    /// via `work/tools.blood`, and executes it inside a hardened offline macOS Seatbelt sandbox.
+    fn run_landing_check(req: LandingCheckRequest) -> LandingCheckResult fails { Failed };
+    /// Atomically updates `refs/heads/<branch>` via CAS `git update-ref --no-deref`, enforcing `^mission/[a-z0-9][a-z0-9-]{0,80}$`,
+    /// case-insensitive `forbidden_bases`, symref refusal, and `HEAD != refs/heads/<branch>`.
+    fn move_branch(folder: str, branch: str, expected_old: Option<str>, new_oid: str, forbidden_bases: Vec<str>) -> MoveBranchResult fails { Failed };
+    /// Virtually replays commits `old_base_oid..expected_old` onto `new_base_oid` via `merge-tree` + `commit-tree` and CAS `update-ref --no-deref`.
+    fn sync_branch(req: SyncBranchRequest) -> SyncBranchResult fails { Failed };
+    /// Pushes a validated `mission/...` branch with `--force-with-lease` (`reads: false`, blocked under `DryRun`).
+    fn push_branch(req: PushBranchRequest) fails { Failed };
+    /// Read-only scan of deterministic landing trailers in `base_ref..refs/heads/<branch>` for crash recovery.
+    fn landed(folder: str, branch: str, base_ref: str) -> Vec<LandedSlice> fails { Failed };
 }

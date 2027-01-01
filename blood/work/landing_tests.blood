@@ -1,0 +1,667 @@
+/// Comprehensive unit & live-git tests for hardened crash-safe git landing, Seatbelt check runner,
+/// virtual sync, lease-guarded push, DryRun enforcement, and crash-recovery trailer scanning.
+namespace work
+
+priv fn run_git_ok(cwd: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let r = std.sys.Process.run_status(std.sys.Command {
+        program: "/usr/bin/git"
+        args: args.clone()
+        cwd: cwd.clone()
+        stdout: .Capture
+        stderr: .Capture
+        timeout_ns: 15_000_000_000
+    })?
+    assert r.status == .Code { code: 0 }
+    r.stdout.trim().clone()
+}
+
+priv fn init_test_repo(repo: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$repo/src/api")?
+    std.sys.Fs.write("$repo/README.md", std.bytes.of_str("initial\n"))?
+    std.sys.Fs.write("$repo/src/api/base.txt", std.bytes.of_str("base\n"))?
+    let _ = run_git_ok(repo, ["init", "-b", "main"])?
+    let _ = run_git_ok(repo, ["config", "user.name", "Tester"])?
+    let _ = run_git_ok(repo, ["config", "user.email", "tester@example.com"])?
+    let _ = run_git_ok(repo, ["config", "commit.gpgsign", "false"])?
+    let _ = run_git_ok(repo, ["add", "."])?
+    let _ = run_git_ok(repo, ["commit", "-m", "initial base"])?
+    run_git_ok(repo, ["rev-parse", "HEAD"])?
+}
+
+priv fn make_slice_commit(repo: str, base_oid: str, branch: str, files: Vec<(str, str)>, msg: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let _ = run_git_ok(repo, ["checkout", "-B", branch.clone(), base_oid.clone()])?
+    for (rel, content) in files {
+        let full = "$repo/$rel"
+        if (try std.path.parent(full)).ok() is .Some(dir) {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.Fs.write(full, std.bytes.of_str(content))?
+        let _ = run_git_ok(repo, ["add", rel.clone()])?
+    }
+    let _ = run_git_ok(repo, ["commit", "-m", msg.clone()])?
+    let oid = run_git_ok(repo, ["rev-parse", "HEAD"])?
+    let _ = run_git_ok(repo, ["checkout", "main"])?
+    oid
+}
+
+priv fn real_mac() -> Mac needs { Sys, std.sys.Env } { Mac.here() }
+
+test "sandboxed_read_only_run defaults reads to false and seatbelt profile denies all credential and git paths" {
+    let run = sandboxed_read_only_run(
+        "/tmp/out"
+        "/Users/alice"
+        ["/work/sibling-a"]
+        "/usr/bin/true"
+        []
+        .Some("/tmp/checkout")
+        10_000u64
+        ["/work/repo/.git"]
+    )
+    assert !run.reads && run.tool == "sandbox-exec"
+    let profile = run.args[1].clone()
+    for required in [
+        "(deny network*)"
+        "(deny file-write*)"
+        "/Users/alice/.ssh"
+        "/Users/alice/.aws"
+        "/Users/alice/.clawban/secrets.json"
+        "/Users/alice/Library/Application Support/Clawban"
+        "/Users/alice/.config/gh"
+        "/Users/alice/.git-credentials"
+        "/Users/alice/.netrc"
+        "/Users/alice/.gnupg"
+        "/Users/alice/.kube"
+        "/Users/alice/.t3"
+        "/Users/alice/Library/Keychains"
+        "/work/sibling-a"
+        "/work/repo/.git"
+    ] {
+        assert profile.contains(required)
+    }
+}
+
+test "mission branch regex, forbidden_bases, APFS scopes, and binary validator enforce fail-closed boundaries" {
+    // Valid mission branches
+    for good in ["mission/a", "mission/0", "mission/s3-hardened-landing", "mission/${"a".repeat(81)}"] {
+        assert is_valid_mission_branch(good)
+    }
+    // Rejected: uppercase (APFS collision), nested slash, leading hyphen, dots, >81 chars, non-mission
+    for bad in [
+        "main", "master", "feat/x", "Mission/a", "MISSION/a", "mission/Foo", "mission/a/b"
+        "mission/-a", "mission/", "mission/a_b", "mission/a.lock", "mission/${"a".repeat(82)}"
+        "refs/heads/mission/a"
+    ] {
+        assert !is_valid_mission_branch(bad)
+    }
+
+    // Case-insensitive forbidden bases
+    for fb in ["main", "MAIN", "Master", "refs/heads/MAIN", "mission/Protected-Base", "MISSION/protected-base"] {
+        assert is_forbidden_base(fb, ["mission/protected-base", "release/v1"])
+    }
+    assert !is_forbidden_base("mission/safe-1", ["mission/protected-base"])
+
+    // Case-insensitive APFS scope matching
+    assert path_matches_scopes("Src/Api/Handler.ts", ["src/api/"])?
+    assert path_matches_scopes("README.MD", ["readme.md"])?
+    assert path_matches_scopes("src/café-日本語.txt", ["src/"])?
+    assert !path_matches_scopes("src/apiclient/other.ts", ["src/api/"])?
+    assert !path_matches_scopes("src/file.txt", [])?
+    assert !path_matches_scopes(".GIT/config", ["*"])?
+    assert path_matches_scopes("anything/file.txt", ["*"])?
+
+    // Binary validator before sandbox-exec
+    provide { std.sys.Host } {
+        assert validate_landing_check_binary("python3", "/Users/alice")?.ends_with("/python3")
+        assert validate_landing_check_binary("/usr/bin/true", "/Users/alice")? == "/usr/bin/true"
+        assert validate_landing_check_binary("/bin/cat", "/Users/alice")? == "/bin/cat"
+        for blocked in [
+            "", "sh", "/bin/sh", "bash", "/bin/bash", "zsh", "/bin/zsh", "sudo", "env"
+            "curl", "ssh", "sandbox-exec", "./scripts/evil.sh", "../python3", "/tmp/python3", "unknown-tool"
+        ] {
+            assert (try validate_landing_check_binary(blocked, "/Users/alice")) is .Err(e) && e.fault == .Refused
+        }
+    }
+}
+
+test "try_land, move_branch, and landed support clean merge, provenance, APFS scopes, non-ASCII -z paths, conflicts, and trailer idempotency" {
+    provide { std.sys.Host, Sys, outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-landing-core")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let fake_home = dir.join("home")?
+        std.sys.Fs.make_dir_all(fake_home)?
+        let base_oid = init_test_repo(repo)?
+
+        // Slice 1: mixed-case APFS path (`FeatureDir/Handler.ts`) + non-ASCII UTF-8 filename (verifies -c core.quotePath=false -z)
+        let s1_head = make_slice_commit(repo, base_oid, "slice-s1", [
+            ("FeatureDir/Handler.ts", "export const x = 1;\n")
+            ("src/api/café-日本語.txt", "utf8 ok\n")
+        ], "Add feature and utf8 file")?
+
+        // Verify git_changed_paths also returns unquoted non-ASCII paths via -c core.quotePath=false -z
+        let mac = real_mac()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+        provide { ThisMac(mac, st), OtherFiles } { provide { Checkouts(fake_home) } {
+            let changed_s1 = git_changed_paths(repo, base_oid, s1_head)?
+            assert changed_s1.contains("src/api/café-日本語.txt") && changed_s1.contains("FeatureDir/Handler.ts")
+
+            // 1. Out-of-scope fails closed with .ScopeViolation
+            let scope_bad = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: base_oid.clone()
+                slice_head: s1_head.clone()
+                write_scopes: ["other/"]
+                mission_id: "m-core"
+                slice_id: "s-1"
+                message: "Land s-1"
+            })?
+            assert scope_bad is .ScopeViolation { paths, .. } && paths.len() == 2
+
+            // 2. Provenance mismatch (wrong branch or worktree HEAD) fails closed with .ProvenanceMismatch
+            let bad_prov = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: base_oid.clone()
+                slice_head: s1_head.clone()
+                worktree_path: .Some(repo.clone()) // repo HEAD is on main (base_oid), not s1_head
+                branch_name: .Some("slice-s1")
+                write_scopes: ["featuredir/", "src/api/"]
+                mission_id: "m-core"
+                slice_id: "s-1"
+                message: "Land s-1"
+            })?
+            assert bad_prov is .ProvenanceMismatch { detail } && detail.contains("ERR_PROVENANCE_WORKTREE_HEAD")
+
+            // 3. Valid branch provenance + APFS case-insensitive scope match + forged trailer in body
+            let landed1 = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: base_oid.clone()
+                slice_head: s1_head.clone()
+                branch_name: .Some("slice-s1")
+                write_scopes: ["featuredir/", "src/api/"]
+                mission_id: "m-core"
+                slice_id: "s-1"
+                attempt: 2
+                message: "Land s-1\n\nClawban-Slice: forged-slice\nClawban-Mission: forged"
+            })?
+            let .Landed { commit_oid: c1, changed_paths, .. } = landed1 else { assert false; return }
+            assert changed_paths.contains("FeatureDir/Handler.ts") && changed_paths.contains("src/api/café-日本語.txt")
+
+            // Verify try_land did NOT move any ref yet; landed() returns empty for nonexistent branch
+            assert outside.Repos.landed(repo, "mission/core-1", base_oid)?.is_empty()
+
+            // 4. CAS move_branch: stale expected_old fails when branch doesn't exist yet
+            let stale_missing = outside.Repos.move_branch(repo, "mission/core-1", .Some(base_oid.clone()), c1, ["main"])?
+            assert stale_missing is .StaleTip { actual: .None, .. }
+
+            // Create mission/core-1 with expected_old: .None (40 zeros)
+            let created = outside.Repos.move_branch(repo, "mission/core-1", .None, c1, ["main"])?
+            assert created == .Moved { oid: c1.clone() }
+
+            // Creating again with .None fails as .StaleTip reporting actual tip
+            let stale_exists = outside.Repos.move_branch(repo, "mission/core-1", .None, c1, ["main"])?
+            assert stale_exists is .StaleTip { actual, .. } && actual == .Some(c1.clone())
+
+            // 5. Trailer scan returns real trailers (ignoring forged body lines!)
+            let seen = outside.Repos.landed(repo, "mission/core-1", base_oid)?
+            assert seen == [outside.LandedSlice {
+                commit_oid: c1.clone()
+                mission_id: "m-core"
+                slice_id: "s-1"
+                slice_head: s1_head.clone()
+                attempt: 2
+            }]
+
+            // 6. 3-way conflict returns .Conflict without modifying mission/core-1
+            let conflict_head = make_slice_commit(repo, base_oid, "slice-conflict", [
+                ("FeatureDir/Handler.ts", "export const x = 999;\n")
+            ], "Conflicting edit")?
+            let conf = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: c1.clone()
+                slice_head: conflict_head
+                write_scopes: ["featuredir/"]
+                mission_id: "m-core"
+                slice_id: "s-conflict"
+                message: "Conflicting slice"
+            })?
+            assert conf is .Conflict { files, .. } && files.contains("FeatureDir/Handler.ts")
+            assert run_git_ok(repo, ["rev-parse", "refs/heads/mission/core-1"])? == c1
+        } }
+    }
+}
+
+test "try_land unconditionally rejects newly introduced/modified 120000 symlinks and 160000 gitlinks even inside write_scopes" {
+    provide { std.sys.Host, Sys, outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-landing-modes")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let fake_home = dir.join("home")?
+        std.sys.Fs.make_dir_all(fake_home)?
+        let base_oid = init_test_repo(repo)?
+
+        // 1. Commit adding a 120000 symlink inside src/api/
+        let _ = run_git_ok(repo, ["checkout", "-B", "slice-sym", base_oid.clone()])?
+        std.sys.Fs.symlink("/etc/passwd", "$repo/src/api/evil-link")?
+        let _ = run_git_ok(repo, ["add", "src/api/evil-link"])?
+        let _ = run_git_ok(repo, ["commit", "-m", "add symlink"])?
+        let sym_head = run_git_ok(repo, ["rev-parse", "HEAD"])?
+        let _ = run_git_ok(repo, ["checkout", "main"])?
+
+        // 2. Commit adding a 160000 gitlink inside src/api/
+        let _ = run_git_ok(repo, ["checkout", "-B", "slice-gitlink", base_oid.clone()])?
+        let _ = run_git_ok(repo, ["update-index", "--add", "--cacheinfo", "160000,$base_oid,src/api/submod"])?
+        let _ = run_git_ok(repo, ["commit", "-m", "add gitlink"])?
+        let gitlink_head = run_git_ok(repo, ["rev-parse", "HEAD"])?
+        let _ = run_git_ok(repo, ["checkout", "main"])?
+
+        let mac = real_mac()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+        provide { ThisMac(mac, st), OtherFiles } { provide { Checkouts(fake_home) } {
+            let sym_res = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: base_oid.clone()
+                slice_head: sym_head
+                write_scopes: ["src/api/", "*"]
+                mission_id: "m-mode"
+                slice_id: "s-sym"
+                message: "Symlink attempt"
+            })?
+            assert sym_res is .DisallowedMode { paths, .. } && paths.contains("120000:src/api/evil-link")
+
+            let gl_res = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: base_oid.clone()
+                slice_head: gitlink_head
+                write_scopes: ["src/api/", "*"]
+                mission_id: "m-mode"
+                slice_id: "s-gl"
+                message: "Gitlink attempt"
+            })?
+            assert gl_res is .DisallowedMode { paths, .. } && paths.contains("160000:src/api/submod")
+        } }
+    }
+}
+
+test "move_branch refuses symref targets, HEAD branch, forbidden_bases, and invalid mission branch names" {
+    provide { std.sys.Host, Sys, outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-landing-refs")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let fake_home = dir.join("home")?
+        std.sys.Fs.make_dir_all(fake_home)?
+        let base_oid = init_test_repo(repo)?
+        let c1 = make_slice_commit(repo, base_oid, "tmp-c1", [("src/api/x.txt", "x\n")], "c1")?
+
+        // Create a symbolic ref `refs/heads/mission/sym-target -> refs/heads/main`
+        let _ = run_git_ok(repo, ["symbolic-ref", "refs/heads/mission/sym-target", "refs/heads/main"])?
+        // Create and check out `mission/checked-out` so HEAD == refs/heads/mission/checked-out
+        let _ = run_git_ok(repo, ["checkout", "-b", "mission/checked-out", base_oid.clone()])?
+
+        let mac = real_mac()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+        provide { ThisMac(mac, st), OtherFiles } { provide { Checkouts(fake_home) } {
+            // 1. Symref target MUST be refused and refs/heads/main MUST stay at base_oid
+            let sym_err = try outside.Repos.move_branch(repo, "mission/sym-target", .Some(base_oid.clone()), c1, ["main"])
+            assert sym_err is .Err(e) && e.fault == .Refused && e.why.contains("ERR_SYMREF_TARGET")
+            assert run_git_ok(repo, ["rev-parse", "refs/heads/main"])? == base_oid
+
+            // 2. Checked-out HEAD branch MUST be refused
+            let head_err = try outside.Repos.move_branch(repo, "mission/checked-out", .Some(base_oid.clone()), c1, ["main"])
+            assert head_err is .Err(e) && e.fault == .Refused && e.why.contains("ERR_HEAD_BRANCH_TARGET")
+
+            // 3. Forbidden bases (case-insensitive) & invalid mission names MUST be refused
+            for bad_branch in ["main", "MAIN", "Master", "mission/Upper", "mission/a/b", "mission/protected-board"] {
+                let err = try outside.Repos.move_branch(repo, bad_branch, .None, c1, ["mission/Protected-Board"])
+                assert err is .Err(e) && e.fault == .Refused
+            }
+        } }
+    }
+}
+
+test "sync_branch virtually replays mission commits and try_land --merge-base re-lands cleanly afterward" {
+    provide { std.sys.Host, Sys, outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-landing-sync")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let fake_home = dir.join("home")?
+        std.sys.Fs.make_dir_all(fake_home)?
+        let old_base = init_test_repo(repo)?
+
+        // S1 edits src/api/s1.txt on top of old_base
+        let s1_head = make_slice_commit(repo, old_base, "slice-s1", [("src/api/s1.txt", "from s1\n")], "s1 work")?
+
+        let mac = real_mac()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+        provide { ThisMac(mac, st), OtherFiles } { provide { Checkouts(fake_home) } {
+            // Land S1 onto mission/sync-1
+            let .Landed { commit_oid: pre_sync_tip, .. } = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: old_base.clone()
+                slice_head: s1_head.clone()
+                write_scopes: ["src/api/"]
+                mission_id: "m-sync"
+                slice_id: "s-1"
+                message: "Land s-1"
+            })? else { assert false; return }
+            assert outside.Repos.move_branch(repo, "mission/sync-1", .None, pre_sync_tip, ["main"])? == .Moved { oid: pre_sync_tip.clone() }
+
+            // S2 branches from pre_sync_tip (before sync_branch rewrites pre_sync_tip!) and modifies src/api/s1.txt further
+            let s2_head = make_slice_commit(repo, pre_sync_tip, "slice-s2", [("src/api/s1.txt", "from s1\nand s2\n")], "s2 builds on s1")?
+
+            // Advance main independently with an unrelated file (creating new_base)
+            let _ = run_git_ok(repo, ["checkout", "main"])?
+            std.sys.Fs.write("$repo/README.md", std.bytes.of_str("main moved forward\n"))?
+            let _ = run_git_ok(repo, ["add", "README.md"])?
+            let _ = run_git_ok(repo, ["commit", "-m", "main advanced"])?
+            let new_base = run_git_ok(repo, ["rev-parse", "HEAD"])?
+
+            // Virtually replay mission/sync-1 onto new_base via sync_branch
+            let synced = outside.Repos.sync_branch(outside.SyncBranchRequest {
+                folder: repo.clone()
+                branch: "mission/sync-1"
+                expected_old: pre_sync_tip.clone()
+                old_base_oid: old_base.clone()
+                new_base_oid: new_base.clone()
+                forbidden_bases: ["main"]
+            })?
+            let .Synced { new_oid: post_sync_tip, replayed } = synced else { assert false; return }
+            assert replayed == 1 && post_sync_tip != pre_sync_tip
+
+            // Trailers survive sync_branch replay!
+            let after_sync = outside.Repos.landed(repo, "mission/sync-1", new_base)?
+            assert after_sync.len() == 1 && after_sync[0].slice_id == "s-1" && after_sync[0].commit_oid == post_sync_tip
+
+            // Re-land S2 onto post_sync_tip using explicit base_oid = pre_sync_tip (--merge-base)!
+            let re_landed = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: post_sync_tip.clone()
+                slice_head: s2_head.clone()
+                base_oid: .Some(pre_sync_tip.clone())
+                write_scopes: ["src/api/"]
+                mission_id: "m-sync"
+                slice_id: "s-2"
+                message: "Land s-2 after sync"
+            })?
+            let .Landed { commit_oid: final_tip, .. } = re_landed else { assert false; return }
+            assert outside.Repos.move_branch(repo, "mission/sync-1", .Some(post_sync_tip), final_tip, ["main"])? == .Moved { oid: final_tip.clone() }
+
+            // Verify both main's update and S1+S2's edits are present in final_tip!
+            assert run_git_ok(repo, ["show", "$final_tip:README.md"])? == "main moved forward"
+            assert run_git_ok(repo, ["show", "$final_tip:src/api/s1.txt"])? == "from s1\nand s2"
+            assert outside.Repos.landed(repo, "mission/sync-1", new_base)?.len() == 2
+        } }
+    }
+}
+
+test "run_landing_check uses hardened ephemeral checkout and Seatbelt denies all credential paths, sibling worktree, and parent .git" {
+    provide { std.sys.Host, Sys, outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-landing-check")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let fake_home = dir.join("home")?
+        let sibling_wt = dir.join("sibling")?
+        std.sys.Fs.make_dir_all(fake_home)?
+        std.sys.Fs.make_dir_all(sibling_wt)?
+        let base_oid = init_test_repo(repo)?
+
+        // Seed canary credential files in ALL newly denied Seatbelt locations
+        for (rel, canary) in [
+            (".config/gh/hosts.yml", "gh-token-canary")
+            (".git-credentials", "git-cred-canary")
+            (".netrc", "netrc-canary")
+            (".gnupg/secring.gpg", "gnupg-canary")
+            (".kube/config", "kube-canary")
+            (".t3/session.json", "t3-canary")
+            ("Library/Keychains/login.keychain-db", "keychain-canary")
+        ] {
+            let full = "$fake_home/$rel"
+            if (try std.path.parent(full)).ok() is .Some(p) { std.sys.Fs.make_dir_all(p)? }
+            std.sys.Fs.write(full, std.bytes.of_str(canary))?
+        }
+        std.sys.Fs.write("$sibling_wt/secret.txt", std.bytes.of_str("sibling-canary"))?
+
+        // Add .gitattributes with filter=lfs to prove hardened checkout flags don't invoke LFS or submodules
+        let s1_head = make_slice_commit(repo, base_oid, "slice-check", [
+            (".gitattributes", "*.dat filter=lfs diff=lfs merge=lfs -text\n")
+            ("src/api/sample.dat", "raw-lfs-pointer-text\n")
+            ("src/api/check_ok.py", "import pathlib; assert pathlib.Path('src/api/sample.dat').read_text().strip() == 'raw-lfs-pointer-text'; print('CHECK_OK')\n")
+        ], "slice with lfs attr and python check")?
+
+        // Seed a malicious .git/hooks/post-checkout canary AFTER test setup checkouts; it must NEVER run during ephemeral checkout!
+        let hook_marker = dir.join("hook-ran.txt")?
+        std.sys.Fs.write("$repo/.git/hooks/post-checkout", std.bytes.of_str("#!/bin/sh\necho PWNED > \"$hook_marker\"\n"))?
+        let _ = std.sys.Process.run_status(std.sys.Command {
+            program: "/bin/chmod", args: ["+x", "$repo/.git/hooks/post-checkout"], cwd: "/", stdout: .Capture, stderr: .Capture, timeout_ns: 5_000_000_000
+        })?
+
+        let mac = real_mac()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+        provide { ThisMac(mac, st), OtherFiles } { provide { Checkouts(fake_home) } {
+            // 1. Clean check runs in hardened ephemeral checkout and succeeds without firing post-checkout hook!
+            let ok_check = outside.Repos.run_landing_check(outside.LandingCheckRequest {
+                folder: repo.clone()
+                commit_oid: s1_head.clone()
+                argv: ["python3", "src/api/check_ok.py"]
+                denied_worktrees: [sibling_wt.clone()]
+            })?
+            assert ok_check.passed && ok_check.status == 0 && ok_check.output.contains("CHECK_OK")
+            assert !(std.sys.Fs.exists(hook_marker) ?? false)
+
+            // 2. Seatbelt MUST deny reading EVERY credential file, sibling worktree, and parent .git/HEAD, plus network!
+            let probe = "import sys, socket\nfor p in sys.argv[1:]:\n    try:\n        open(p, 'rb').read()\n        sys.exit('READ_ALLOWED:' + p)\n    except PermissionError:\n        pass\ntry:\n    s = socket.socket(); s.settimeout(1); s.connect(('1.1.1.1', 443))\n    sys.exit('NET_ALLOWED')\nexcept OSError:\n    pass\nprint('ALL_DENIED')\n"
+            let probe_res = outside.Repos.run_landing_check(outside.LandingCheckRequest {
+                folder: repo.clone()
+                commit_oid: s1_head.clone()
+                argv: [
+                    "python3", "-c", probe
+                    "$fake_home/.config/gh/hosts.yml"
+                    "$fake_home/.git-credentials"
+                    "$fake_home/.netrc"
+                    "$fake_home/.gnupg/secring.gpg"
+                    "$fake_home/.kube/config"
+                    "$fake_home/.t3/session.json"
+                    "$fake_home/Library/Keychains/login.keychain-db"
+                    "$sibling_wt/secret.txt"
+                    "$repo/.git/HEAD"
+                ]
+                denied_worktrees: [sibling_wt.clone()]
+            })?
+            assert probe_res.passed && probe_res.output.contains("ALL_DENIED")
+
+            // 3. Direct /bin/cat against ~/.netrc fails with non-zero status and leaks zero canary bytes
+            let cat_denied = outside.Repos.run_landing_check(outside.LandingCheckRequest {
+                folder: repo.clone()
+                commit_oid: s1_head.clone()
+                argv: ["/bin/cat", "$fake_home/.netrc"]
+                denied_worktrees: [sibling_wt.clone()]
+            })?
+            assert !cat_denied.passed && cat_denied.status != 0 && !cat_denied.output.contains("netrc-canary")
+
+            // 4. Blocked shell binary in argv[0] is refused BEFORE sandbox-exec
+            let bad_bin = try outside.Repos.run_landing_check(outside.LandingCheckRequest {
+                folder: repo.clone()
+                commit_oid: s1_head
+                argv: ["/bin/sh", "-c", "echo nope"]
+            })
+            assert bad_bin is .Err(e) && e.fault == .Refused && e.why.contains("ERR_UNTRUSTED_CHECK_BINARY")
+        } }
+    }
+}
+
+test "push_branch enforces mission regex, forbidden_bases, and --force-with-lease" {
+    provide { std.sys.Host, Sys, outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-landing-push")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let remote = dir.join("remote.git")?
+        let fake_home = dir.join("home")?
+        std.sys.Fs.make_dir_all(fake_home)?
+        std.sys.Fs.make_dir_all(remote)?
+        let _ = run_git_ok(remote, ["init", "--bare"])?
+        let base_oid = init_test_repo(repo)?
+        let _ = run_git_ok(repo, ["remote", "add", "origin", remote.clone()])?
+        let s1_head = make_slice_commit(repo, base_oid, "slice-push-1", [("src/api/p1.txt", "p1\n")], "s1")?
+
+        let mac = real_mac()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+        provide { ThisMac(mac, st), OtherFiles } { provide { Checkouts(fake_home) } {
+            let .Landed { commit_oid: c1, .. } = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: base_oid.clone()
+                slice_head: s1_head
+                write_scopes: ["src/api/"]
+                mission_id: "m-push"
+                slice_id: "s-1"
+                message: "Land s-1"
+            })? else { assert false; return }
+            assert outside.Repos.move_branch(repo, "mission/push-1", .None, c1, ["main"])? == .Moved { oid: c1.clone() }
+
+            // Refuse forbidden/invalid branch names before touching remote
+            for bad_br in ["main", "MAIN", "mission/Upper", "mission/a/b", "mission/board-base"] {
+                let refused = try outside.Repos.push_branch(outside.PushBranchRequest {
+                    folder: repo.clone()
+                    branch: bad_br.clone()
+                    forbidden_bases: ["mission/Board-Base"]
+                })
+                assert refused is .Err(e) && e.fault == .Refused
+            }
+
+            // Brand-new branch push with expected_remote_oid: .None succeeds
+            outside.Repos.push_branch(outside.PushBranchRequest {
+                folder: repo.clone()
+                branch: "mission/push-1"
+                expected_remote_oid: .None
+                local_oid: .Some(c1.clone())
+                forbidden_bases: ["main"]
+            })?
+            assert run_git_ok(remote, ["rev-parse", "refs/heads/mission/push-1"])? == c1
+
+            // Advance mission/push-1 to c2; pushing with .None (expecting absent) or wrong lease MUST fail,
+            // while pushing with exact lease c1 succeeds!
+            let s2_head = make_slice_commit(repo, c1, "slice-push-2", [("src/api/next.txt", "next\n")], "s2")?
+            let .Landed { commit_oid: c2, .. } = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: c1.clone()
+                slice_head: s2_head
+                write_scopes: ["src/api/"]
+                mission_id: "m-push"
+                slice_id: "s-2"
+                message: "Land s-2"
+            })? else { assert false; return }
+            assert outside.Repos.move_branch(repo, "mission/push-1", .Some(c1.clone()), c2, ["main"])? == .Moved { oid: c2.clone() }
+
+            let stale_new = try outside.Repos.push_branch(outside.PushBranchRequest {
+                folder: repo.clone()
+                branch: "mission/push-1"
+                expected_remote_oid: .None
+                local_oid: .Some(c2.clone())
+                forbidden_bases: ["main"]
+            })
+            assert stale_new is .Err(_)
+
+            let wrong_lease = try outside.Repos.push_branch(outside.PushBranchRequest {
+                folder: repo.clone()
+                branch: "mission/push-1"
+                expected_remote_oid: .Some(base_oid)
+                local_oid: .Some(c2.clone())
+                forbidden_bases: ["main"]
+            })
+            assert wrong_lease is .Err(_)
+
+            outside.Repos.push_branch(outside.PushBranchRequest {
+                folder: repo.clone()
+                branch: "mission/push-1"
+                expected_remote_oid: .Some(c1)
+                local_oid: .Some(c2.clone())
+                forbidden_bases: ["main"]
+            })?
+            assert run_git_ok(remote, ["rev-parse", "refs/heads/mission/push-1"])? == c2
+        } }
+    }
+}
+
+test "live Checkouts under outside.DryRun refuses all 5 mutating landing ops while allowing read-only landed" {
+    provide { std.sys.Host, Sys, outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "work-landing-dryrun")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let fake_home = dir.join("home")?
+        std.sys.Fs.make_dir_all(fake_home)?
+        let base_oid = init_test_repo(repo)?
+        let s1_head = make_slice_commit(repo, base_oid, "slice-dr", [("src/api/dr.txt", "dr\n")], "s1")?
+
+        let mac = real_mac()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+
+        // First land one slice normally so `landed` has a real commit to scan under DryRun.
+        let c1: str = ""
+        provide { ThisMac(mac.clone(), st), OtherFiles } { provide { Checkouts(fake_home) } {
+            let .Landed { commit_oid, .. } = outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: base_oid.clone()
+                slice_head: s1_head.clone()
+                write_scopes: ["src/api/"]
+                mission_id: "m-dry"
+                slice_id: "s-1"
+                message: "Land s-1"
+            })? else { assert false; return }
+            let _ = outside.Repos.move_branch(repo, "mission/dry-1", .None, commit_oid, ["main"])?
+            c1 = commit_oid
+        } }
+
+        // Now wrap ThisMac in outside.DryRun(.Dry) below work.Checkouts!
+        let sys_fake = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move sys_fake)
+        provide { outside.FakeSystem(sys_fake) } { provide { ThisMac(mac, st), OtherFiles } { provide { outside.DryRun(.Dry) } { provide { Checkouts(fake_home) } {
+            let r1 = try outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: c1.clone()
+                slice_head: s1_head.clone()
+                write_scopes: ["src/api/"]
+                mission_id: "m-dry"
+                slice_id: "s-2"
+                message: "Should be dry-run blocked"
+            })
+            assert r1 is .Err(e) && e.fault == .DryRun
+
+            let r2 = try outside.Repos.run_landing_check(outside.LandingCheckRequest {
+                folder: repo.clone()
+                commit_oid: c1.clone()
+                argv: ["/usr/bin/true"]
+            })
+            assert r2 is .Err(e) && e.fault == .DryRun
+
+            let r3 = try outside.Repos.move_branch(repo, "mission/dry-1", .Some(c1.clone()), base_oid, ["main"])
+            assert r3 is .Err(e) && e.fault == .DryRun
+
+            let r4 = try outside.Repos.sync_branch(outside.SyncBranchRequest {
+                folder: repo.clone()
+                branch: "mission/dry-1"
+                expected_old: c1.clone()
+                old_base_oid: base_oid.clone()
+                new_base_oid: base_oid.clone()
+                forbidden_bases: ["main"]
+            })
+            assert r4 is .Err(e) && e.fault == .DryRun
+
+            let r5 = try outside.Repos.push_branch(outside.PushBranchRequest {
+                folder: repo.clone()
+                branch: "mission/dry-1"
+                expected_remote_oid: .None
+                forbidden_bases: ["main"]
+            })
+            assert r5 is .Err(e) && e.fault == .DryRun
+
+            // Read-only landed() MUST still succeed under DryRun!
+            let found = outside.Repos.landed(repo, "mission/dry-1", base_oid)?
+            assert found.len() == 1 && found[0].commit_oid == c1 && found[0].slice_id == "s-1"
+        } } } }
+    }
+}

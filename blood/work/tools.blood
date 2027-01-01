@@ -85,3 +85,128 @@ fn ended(texts: Vec<str>) -> Vec<u8> {
     for text in texts { out.push_str("$text\0") }
     std.bytes.Bytes.into_vec(move out)
 }
+
+/// Shell wrappers, privilege-escalation helpers, and network/destructive tools unconditionally rejected as `argv[0]`
+/// for landing checks BEFORE wrapping in `sandbox-exec`.
+const BLOCKED_CHECK_BINARIES: [str; 32] = [
+    "sh", "bash", "zsh", "dash", "fish", "csh", "tcsh", "ksh"
+    "sudo", "su", "doas", "env", "xargs", "eval", "exec", "sandbox-exec", "osascript", "open", "launchctl"
+    "curl", "wget", "nc", "ncat", "ssh", "scp", "sftp", "rsync", "ftp", "telnet"
+    "rm", "dd", "mkfs"
+]
+
+/// Trusted directories for sandboxed check binaries (expanded against `home` when starting with `~`).
+const BLOOD_BIN: str = "~/.blood/bin:~/.blood/toolchains/v0.0.28"
+const SYSTEM_CHECK_BIN: str = "/bin:/usr/bin"
+const TRUSTED_SANDBOX_DIRS: str = "/bin:/usr/bin:/opt/homebrew/bin:/usr/local/bin:~/.local/bin:~/.cargo/bin:~/.blood/bin:~/.blood/toolchains/v0.0.28"
+
+/// Allowed folders for safe landing-check binaries (`argv[0]` before `sandbox-exec`). `.None` refuses the binary.
+fn landing_check_folders(tool: str) -> Option<str> {
+    match tool {
+        "git" => .Some("/usr/bin:/opt/homebrew/bin:/usr/local/bin")
+        "python3" | "pytest" | "uv" | "ruff" | "mypy" => .Some("/usr/bin:$USER_INSTALLED")
+        "blood" => .Some("$BLOOD_BIN:$USER_INSTALLED")
+        "cargo" | "rustc" | "rustfmt" | "clippy-driver" => .Some(USER_INSTALLED)
+        "node" | "npm" | "npx" | "pnpm" | "yarn" | "bun" | "deno" | "tsc" => .Some(USER_INSTALLED)
+        "go" | "gofmt" => .Some(USER_INSTALLED)
+        "swift" | "xcodebuild" => .Some("/usr/bin:$USER_INSTALLED")
+        "make" | "cmake" | "ninja" | "ctest" => .Some("/usr/bin:$USER_INSTALLED")
+        "true" | "false" | "test" | "cat" | "echo" | "grep" | "diff" | "ls" => .Some(SYSTEM_CHECK_BIN)
+        _ => .None
+    }
+}
+
+priv fn expand_dir_list(dirs: str, home: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in dirs.split(":") {
+        if raw.is_empty() { continue }
+        if raw.starts_with("~") {
+            if !home.starts_with("/") { continue }
+            out.push(raw.replace("~", home))
+        } else {
+            out.push(raw.clone())
+        }
+    }
+    out
+}
+
+priv fn has_bad_binary_chars(text: str) -> bool {
+    if text.is_empty() { return true }
+    for b in std.bytes.of_str(text) {
+        if b < 32 || b == 127 { return true }
+    }
+    false
+}
+
+/// Validates and resolves `argv[0]` for a landing check BEFORE wrapping in `sandbox-exec`.
+/// Rejects empty/control/NUL strings, relative paths (`./`, `../`), untrusted directories, blocked wrappers/shells,
+/// and any binary outside the trusted landing-check allowlist.
+pub fn validate_landing_check_binary(raw: str, home: str) -> str needs { std.sys.Fs } fails { outside.Failed } {
+    let trimmed = raw.trim()
+    if has_bad_binary_chars(trimmed) {
+        fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary cannot be empty or contain control characters.")
+    }
+    if trimmed.contains("..") || trimmed.contains("//") || trimmed.ends_with("/") {
+        fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary '$trimmed' contains an invalid path.")
+    }
+    if trimmed.starts_with("/") {
+        let .Some(parent) = (try std.path.parent(trimmed)).ok() else {
+            fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary '$trimmed' has no parent directory.")
+        }
+        let .Some(base_name) = (try std.path.file_name(trimmed)).ok() else {
+            fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary '$trimmed' has no filename.")
+        }
+        let lower_base = std.text.lower(base_name)
+        if BLOCKED_CHECK_BINARIES[..].any({ b => b == lower_base }) {
+            fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary '$base_name' is blocked before sandbox-exec.")
+        }
+        let allowed_spec = landing_check_folders(base_name) ?? fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary '$base_name' is not in the trusted landing-check allowlist.")
+        let allowed_dirs = expand_dir_list(allowed_spec, home)
+        if !allowed_dirs.any({ d => d == parent }) {
+            fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary '$trimmed' is outside trusted directories.")
+        }
+        return trimmed
+    }
+    if trimmed.contains("/") {
+        fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: relative path '$trimmed' is not allowed as a check binary.")
+    }
+    let lower_name = std.text.lower(trimmed)
+    if BLOCKED_CHECK_BINARIES[..].any({ b => b == lower_name }) {
+        fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary '$trimmed' is blocked before sandbox-exec.")
+    }
+    let allowed_spec = landing_check_folders(trimmed) ?? fail outside.refused("ERR_UNTRUSTED_CHECK_BINARY: check binary '$trimmed' is not in the trusted landing-check allowlist.")
+    let allowed_dirs = expand_dir_list(allowed_spec, home)
+    for dir in allowed_dirs {
+        let candidate = "$dir/$trimmed"
+        if std.sys.Fs.exists(candidate) ?? false {
+            return candidate
+        }
+    }
+    fail outside.Failed { fault: .NotReady, why: "Check binary '$trimmed' was not found in trusted directories." }
+}
+
+/// Validates an executable path passed to `run_isolated_base_hook` before wrapping in `sandbox-exec`:
+/// refuses empty/control/NUL strings, relative paths (`./`, `../`), and binaries outside trusted system/user bin folders.
+pub fn validate_sandbox_executable(raw: str, home: str) -> str fails { outside.Failed } {
+    let trimmed = raw.trim()
+    if has_bad_binary_chars(trimmed) || trimmed.contains("..") || trimmed.contains("//") || trimmed.ends_with("/") {
+        fail outside.refused("ERR_UNTRUSTED_SANDBOX_PROGRAM: program '$trimmed' is invalid.")
+    }
+    if trimmed.starts_with("/") {
+        let .Some(parent) = (try std.path.parent(trimmed)).ok() else {
+            fail outside.refused("ERR_UNTRUSTED_SANDBOX_PROGRAM: program '$trimmed' has no parent directory.")
+        }
+        let trusted_dirs = expand_dir_list(TRUSTED_SANDBOX_DIRS, home)
+        if !trusted_dirs.any({ d => d == parent }) {
+            fail outside.refused("ERR_UNTRUSTED_SANDBOX_PROGRAM: program '$trimmed' is outside trusted directories.")
+        }
+        return trimmed
+    }
+    if trimmed.contains("/") {
+        fail outside.refused("ERR_UNTRUSTED_SANDBOX_PROGRAM: relative path '$trimmed' is not allowed.")
+    }
+    if folders(trimmed).is_none() && landing_check_folders(trimmed).is_none() {
+        fail outside.refused("ERR_UNTRUSTED_SANDBOX_PROGRAM: program '$trimmed' is not an allowed tool.")
+    }
+    trimmed
+}
