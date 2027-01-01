@@ -128,7 +128,7 @@ test "every setting of a board can be edited" {
         .Name(" New name "), .Symbol("bolt"), .Icon(.Some(data.BoardIcon { emoji: .Some("🦞") })), .Models(.Some(models.clone()))
         .Rex(.Some(data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", models: .Some(json.keep(rex)) })), .NotifyCaptain(false)
         .CaptainInstructions(.Some(" Check CI. ")), .AutoSettleOnDone(false), .AutoPullTodo(true), .CreateTicketForSessions(false), .PrLabels(["bug", "Bug "])
-        .MissionDefaults(data.MissionDefaults { autonomy: .RunToEnd })
+        .MissionDefaults(data.MissionDefaults { autonomy: .PauseEachStage })
     ]
     for number in [GARDEN, ENG] {
         w.boards[number - 1].value.pr_label_error = .Some("no such label")
@@ -138,7 +138,7 @@ test "every setting of a board can be edited" {
         assert board.notify_captain == .Some(false) && board.auto_settle_on_done == .Some(false) && board.auto_pull_todo == .Some(true) && board.pr_labels == ["bug"]
         assert board.models == .Some(json.keep(models.clone())) && board.pr_label_error.is_none()
         let .Some(place) = board.rex.clone() else { assert false; return }
-        assert place.value.models.is_some() && board.mission_defaults == .Some(json.keep(data.MissionDefaults { autonomy: .RunToEnd }))
+        assert place.value.models.is_some() && board.mission_defaults == .Some(json.keep(data.MissionDefaults { autonomy: .PauseEachStage }))
         // Only a Linear board remembers whether sessions get tickets.
         assert board.create_ticket_for_sessions == (if number == ENG { .Some(false) } else { .None })
     }

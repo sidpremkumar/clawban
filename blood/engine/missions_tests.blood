@@ -234,3 +234,133 @@ test "a mission goes into Build together with its cards: neither an end in betwe
         }
     }
 }
+
+priv fn wave1_stage(at: u64, deps: Vec<u64>, scope: str) -> data.StageDraft {
+    data.StageDraft {
+        brief: BRIEF
+        deps: .Some(deps.map { d => base.Id<base.of.Stage> { uuid: std.Uuid { hi: 7, lo: d + 1 } } })
+        id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 7, lo: at + 1 } }
+        title: "Stage ${at + 1}"
+        write_scopes: .Some([scope.clone()])
+    }
+}
+
+test "3 Wave-1 disjoint stages self-launch directly via Agent.Start with Mate and Captain stopped, and stacked child resolves base_branch automatically" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, rules.Rules, missions.Rules, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+        let o: Owner = with_missions()?
+        in_t3(mut o)
+        // Stop both Captain and Mission Mate: engine self-launch must not depend on any LLM coordinator.
+        o.boards.value.boards[0].value.captain = .None
+        o.boards.value.missions.with_value_mut(0) { mut all =>
+            all[0].value.questions = []
+            all[0].value.autonomy = .RunToEnd
+            all[0].value.mate = .None
+        }
+        let stages: Vec<data.StageDraft> = [
+            wave1_stage(0, [], "Sources/One/*.swift")
+            wave1_stage(1, [], "Sources/Two/*.swift")
+            wave1_stage(2, [], "Sources/Three/*.swift")
+            wave1_stage(3, [0], "Sources/Four/*.swift")
+        ]
+        let sub_err: str = why(try o.act(asked_by(.User, .Submit { mission: MISSION, plan: "Three parallel Wave-1 stages, then S4 stacked on S1.", stages, edits: [] }), AT))
+        std.test.assert_eq("submit: $sub_err", sub_err, "")
+        let app_err: str = why(try o.act(asked_by(.User, .Approve { mission: MISSION, plan_revision: .Some(1), skip_review: true }), AT))
+        std.test.assert_eq("approve: $app_err", app_err, "")
+
+        // Poll with no Captain and no Mate seated: emits 3 direct .Agent(.Start) errands and 0 new outbox letters.
+        let outbox_before: u64 = o.boards.value.outbox.len()
+        let poll1: Done = o.act_all([noticing(.LookAtMissions { board: HOME })], AT)
+        let started: Vec<base.Id<base.of.Card>> = []
+        for errand in poll1.after {
+            if errand.command is .Agent(.Start { card, how }) {
+                assert how.worktree == .Some(true) && how.base_branch.is_none()
+                started.push(card)
+            }
+        }
+        let m: data.Mission = o.boards.value.missions.values_view()[0][0].value.clone()
+        let c0: base.Id<base.of.Card> = m.stages[0].value.card_id ?? FIRST
+        let c1: base.Id<base.of.Card> = m.stages[1].value.card_id ?? FIRST
+        let c2: base.Id<base.of.Card> = m.stages[2].value.card_id ?? FIRST
+        let c3: base.Id<base.of.Card> = m.stages[3].value.card_id ?? FIRST
+        assert started == [c0, c1, c2] && o.seen.starting == [c0, c1, c2] && o.boards.value.outbox.len() == outbox_before
+
+        // Polling again while S1..S3 are starting emits 0 duplicate launches.
+        let poll2: Done = o.act_all([noticing(.LookAtMissions { board: HOME })], later(1))
+        assert poll2.after.is_empty()
+
+        // S1 delivers open PR #40 on branch clawban/s1: S4 self-launches stacked on clawban/s1 via Owner.ready -> stack_base_for.
+        o.end_card(c0)
+        for c in mut o.boards.value.cards {
+            if c.value.id == c0 {
+                c.value.agent = .Some(json.keep(data.Agent {
+                    branch: .Some("clawban/s1")
+                    pull_requests: [json.keep(data.PullRequest { number: 40, state: .Some(.Open), url: "https://github.com/acme/garden/pull/40" })]
+                    started_at: AT, status: .Idle, thread_id: text_id("t-s1")
+                }))
+            }
+        }
+        let poll3: Done = o.act_all([noticing(.LookAtMissions { board: HOME })], later(2))
+        let stacked_errands: Vec<Errand> = poll3.after.filter { e => e.command is .Agent(.Start { card, .. }) && card == c3 }
+        assert stacked_errands.len() == 1
+        let .Agent(.Start { how: s4_how, .. }) = stacked_errands[0].command else { assert false; return }
+        let ready: Ready = o.ready(c3, s4_how, false, .None)?
+        assert ready.launch.base_branch == "clawban/s1" && ready.launch.worktree != .None
+    }
+}
+
+test "simulated engine crash mid-start preserves is_left and seen.left_cards across act_with with zero double-spawns" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, rules.Rules, missions.Rules, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+        let o: Owner = with_missions()?
+        in_t3(mut o)
+        o.boards.value.boards[0].value.captain = .None
+        o.boards.value.missions.with_value_mut(0) { mut all =>
+            all[0].value.questions = []
+            all[0].value.autonomy = .RunToEnd
+            all[0].value.mate = .None
+        }
+        let stages: Vec<data.StageDraft> = [
+            wave1_stage(0, [], "Sources/One/*.swift")
+            wave1_stage(1, [], "Sources/Two/*.swift")
+        ]
+        let sub_err: str = why(try o.act(asked_by(.User, .Submit { mission: MISSION, plan: "Two parallel Wave-1 stages.", stages, edits: [] }), AT))
+        std.test.assert_eq("submit: $sub_err", sub_err, "")
+        let app_err: str = why(try o.act(asked_by(.User, .Approve { mission: MISSION, plan_revision: .Some(1), skip_review: true }), AT))
+        std.test.assert_eq("approve: $app_err", app_err, "")
+
+        // Poll 1 self-launches S1 and S2; engine persists Underway(.Card) before crashing (end_card is NEVER called).
+        let poll1: Done = o.act_all([noticing(.LookAtMissions { board: HOME })], AT)
+        assert poll1.after.len() == 2
+        let m: data.Mission = o.boards.value.missions.values_view()[0][0].value.clone()
+        let c0: base.Id<base.of.Card> = m.stages[0].value.card_id ?? FIRST
+        let c1: base.Id<base.of.Card> = m.stages[1].value.card_id ?? FIRST
+        assert underway(opened("check")?.boards).len() == 2
+
+        // Restart engine after crash: say_left marks both .Card entries is_left = true and syncs seen.left_cards.
+        let restarted: Owner = opened("two")?
+        let _ = restarted.say_left(later(10))
+        assert restarted.seen.left_cards == [c0, c1]
+        assert underway(restarted.boards).len() == 2 && underway(restarted.boards).all({ u => u.is_left })
+
+        // act_with rebuilds o.seen and MUST preserve seen.left_cards.
+        let _ = restarted.act_with(noticing(.LookAtMissions { board: HOME }), data.Seen { at: later(11), zone_minutes: 0 }, later(11))
+        assert restarted.seen.left_cards == [c0, c1]
+
+        // Repeated polls after crash + act_with emit ZERO double-spawns.
+        let after_crash: Done = restarted.act_all([noticing(.LookAtMissions { board: HOME })], later(12))
+        assert after_crash.after.is_empty()
+
+        // A third restart still keeps is_left: true and seen.left_cards intact with zero double-spawns.
+        let third: Owner = opened("three")?
+        assert third.seen.left_cards == [c0, c1]
+        let _ = third.say_left(later(13))
+        assert third.seen.left_cards == [c0, c1]
+        assert third.act_all([noticing(.LookAtMissions { board: HOME })], later(14)).after.is_empty()
+
+        // Once S1's agent attaches (or user explicitly clears S2), left_cards clears cleanly.
+        let attached: data.Agent = data.Agent { started_at: later(15), status: .Running, thread_id: text_id("t-s1") }
+        let _ = third.act_all([noticing(.Started { card: c0, was: .None, agent: attached, waits_for_title: false, by_user: false, worktree: true })], later(15))
+        assert third.seen.left_cards == [c1]
+        let _ = third.act_all([data.Ask { change: "clear-s2", by: .User, command: .Agent(.Detach { card: c1 }) }], later(16))
+        assert third.seen.left_cards.is_empty() && underway(third.boards).is_empty()
+    }
+}

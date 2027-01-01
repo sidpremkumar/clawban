@@ -10,12 +10,13 @@ const FILE: str = r#"{"boards":[{"captain":{"startedAt":"2026-03-01T09:00:00Z","
 
 /// The boards, and what the last command gave back.
 struct World { boards: data.Workspace, last: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }, seed: u64 = 1
-    pulls: Vec<data.Pull> = [], starting: Vec<base.Id<base.of.Card>> = [], settings: data.Settings = data.Settings {}, files: Option<Vec<str>> = .Some([])
+    pulls: Vec<data.Pull> = [], starting: Vec<base.Id<base.of.Card>> = [], left_cards: Vec<base.Id<base.of.Card>> = [], launched: Vec<base.Id<base.of.Card>> = []
+    settings: data.Settings = data.Settings {}, files: Option<Vec<str>> = .Some([])
     at: base.Moment = LATER
 }
 
 fn World.seen(w: World) -> data.Seen {
-    data.Seen { at: w.at, zone_minutes: 0, issues: [], threads: [], pulls: w.pulls.clone(), starting: w.starting.clone(), files: w.files.clone() }
+    data.Seen { at: w.at, zone_minutes: 0, issues: [], threads: [], pulls: w.pulls.clone(), starting: w.starting.clone(), left_cards: w.left_cards.clone(), files: w.files.clone() }
 }
 
 fn World.new() -> World fails { std.json.Bad } { World { boards: std.json.decode<data.Workspace>(FILE)? } }
@@ -46,7 +47,13 @@ fn World.runs(mut w: World, by: data.Caller, what: data.Command) -> str {
     provide { Folded, Rules } {
         let got: Result<data.Outcome, data.Refused> = try data.MissionRules.apply(mut w.boards, w.settings, what, by, now)
         match move got {
-            .Ok(out) => { w.last = out; "" }
+            .Ok(out) => {
+                w.last = out
+                for next in w.last.next {
+                    if next is .Agent(.Start { card, .. }) && !w.starting.contains(card) { w.starting.push(card) }
+                }
+                ""
+            }
             .Err(refused) => if w.boards == before { "${refused.why} [${refused.quoted}]" } else { "A refusal changed the boards." }
         }
     }
@@ -135,6 +142,9 @@ fn World.card_id(w: World, at: u64) -> base.Id<base.of.Card> { w.boards.cards[at
 
 /// The stage's agent, in this state, with no pull request yet.
 fn World.agent(mut w: World, at: u64, status: data.AgentStatus) {
+    let cid: base.Id<base.of.Card> = w.card_id(at)
+    w.starting.retain({ id => id != cid })
+    w.left_cards.retain({ id => id != cid })
     w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { started_at: LATER, status, thread_id: base.TextId<base.of.Thread> { text: "t-$at" } }))
 }
 
@@ -175,9 +185,19 @@ fn World.finish(mut w: World, at: u64) {
     if w.boards.boards[0].value.columns.find_index({ c => c.value.role == .Done }) is .Some(i) { w.boards.cards[at].value.column_id = w.boards.boards[0].value.columns[i].value.id }
 }
 
+fn World.started_cards(w: World) -> Vec<base.Id<base.of.Card>> {
+    let out: Vec<base.Id<base.of.Card>> = []
+    for next in w.last.next {
+        if next is .Agent(.Start { card, .. }) { out.push(card) }
+    }
+    out
+}
+
 /// The engine lets the missions look, sends what they owe and says that it got through. Returns what was sent.
 fn World.looks(mut w: World) -> str {
+    w.launched = []
     if w.notices(.LookAtMissions { board: board_id() }) != "" { return "refused" }
+    w.launched = w.started_cards()
     let out: str = w.told()
     for next in w.last.next.clone() {
         if next is .Crew(.Tell { notes, .. }) {

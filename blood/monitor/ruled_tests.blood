@@ -1,18 +1,22 @@
 /// The watcher and the boards' real rules together: what it says goes onto the card, and its next look is compared with that card.
 namespace monitor
 
-struct Ruled { boards: data.Workspace, told: Vec<str> = [], owed: Vec<(data.MissionNote, str)> = [] }
+struct Ruled { boards: data.Workspace, told: Vec<str> = [], owed: Vec<(data.MissionNote, str)> = [], starting: Vec<base.Id<base.of.Card>> = [], left_cards: Vec<base.Id<base.of.Card>> = [], started: Vec<base.Id<base.of.Card>> = [] }
 
 /// An engine that puts what was noticed through the rules, and keeps what somebody is told of it.
 priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine, data.Boards needs { data.BoardRules, data.MissionRules, std.sys.Clock } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
-        let boards: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
-        let now: data.Now = data.Now { seen: data.Seen { at: moment(), zone_minutes: 0 }, ids: [std.Uuid { hi: 1, lo: i } for i in 0..64] }
+        let (boards, starting, left_cards): (data.Workspace, Vec<base.Id<base.of.Card>>, Vec<base.Id<base.of.Card>>) = Shared.with_mutex(there) { mut r => (r.boards.clone(), r.starting.clone(), r.left_cards.clone()) }
+        let now: data.Now = data.Now { seen: data.Seen { at: moment(), zone_minutes: 0, starting, left_cards }, ids: [std.Uuid { hi: 1, lo: i } for i in 0..64] }
         let is_mission: bool = ask.command is .Noticed(.LookAtMissions { .. } | .NoteTold { .. })
         let came: data.Outcome = if is_mission { data.MissionRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? } else { data.BoardRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? }
         Shared.with_mutex(there) { mut r =>
             r.boards = boards.clone()
             for next in came.next {
+                if next is .Agent(.Start { card, .. }) {
+                    r.started.push(card)
+                    if !r.starting.contains(card) { r.starting.push(card) }
+                }
                 if next is .Crew(.Tell { text, notes, .. }) {
                     let mission_notes: Vec<data.MissionNote> = [note for owed in notes if owed is .Mission { note, .. }]
                     if !mission_notes.is_empty() { for note in mission_notes { r.owed.push((note, text.clone())) } }
@@ -119,13 +123,26 @@ test "a merged pull request of a wave leads to the next step, also when Clawban 
     defer Shared.release_mutex<Ruled>(move there)
     provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } { provide { Rules(there) } {
         let (owed, second, first, child): (Owed, i64, base.Id<base.of.Stage>, base.Id<base.of.Stage>) = (Owed {}, 0, n<base.of.Stage>(1), n<base.of.Stage>(2))
-        // What the watcher sees, whether Clawban began anew, whether what is owed gets through, and what is.
-        for (state, is_new, arrives, wanted) in [(data.PrState.Open, false, true, Option<data.MissionNote>.Some(.Checkpoint(first))), (.Merged, false, false, .Some(.Start { stage: child, plan_revision: 0 })), (.Merged, true, true, .Some(.Start { stage: child, plan_revision: 0 })), (.Merged, false, true, .None), (.Merged, true, true, .None)] {
+        // What the watcher sees, whether Clawban began anew, whether what is owed gets through, what is owed, and how many direct starts fire.
+        for (state, is_new, arrives, wanted, starts) in [
+            (data.PrState.Open, false, false, Option<data.MissionNote>.Some(.Checkpoint(first)), 0u64)
+            (.Open, true, true, .Some(.Checkpoint(first)), 0)
+            (.Merged, false, true, .Some(.Start { stage: child, plan_revision: 0 }), 1)
+            (.Merged, false, true, .None, 0)
+            (.Merged, true, true, .None, 0)
+        ] {
             second += 1000
-            if is_new { owed = Owed {} }
+            if is_new {
+                owed = Owed {}
+                // On engine restart, any in-flight card start persists as a left card so it never double-spawns.
+                Shared.with_mutex(there) { mut r =>
+                    for card in std.mem.take(mut r.starting) { if !r.left_cards.contains(card) { r.left_cards.push(card) } }
+                }
+            }
             let _ = tell_engine("", .Agent { card: n<base.of.Card>(1), agent: .Some(with_pull(an_agent("t-1", .Completed), 7, state)), happened: [] })?
             let _ = owed.round(data.of_boards({ all => all.clone() })? ?? data.Workspace {}, at(second))?
-            let came: Vec<(data.MissionNote, str)> = Shared.with_mutex(there) { mut r => std.mem.take(mut r.owed) }
+            let (came, launched): (Vec<(data.MissionNote, str)>, Vec<base.Id<base.of.Card>>) = Shared.with_mutex(there) { mut r => (std.mem.take(mut r.owed), std.mem.take(mut r.started)) }
+            assert launched.len() == starts
             assert (wanted.is_none() && came.is_empty()) || (wanted is .Some(w) && came.any({ one => one.0 == w && one.1.contains("S2") }))
             if arrives { for (note, _) in came { let _ = tell_engine("", .NoteTold { mission: n<base.of.Mission>(1), note })? } }
         }

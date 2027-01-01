@@ -22,14 +22,6 @@ fn approve(mut m: data.Mission, board: data.Board, most: u64, skip_review: bool,
         })
         m.stages[i].value.card_id = .Some(id)
     }
-    let rev: u32 = m.plan_revision ?? 0
-    let first_waves: Vec<Vec<u64>> = waves(m.stages)
-    if !first_waves.is_empty() {
-        for i in batch(m, first_waves[0], [], most).start {
-            m.stages[i].value.start_note_at = .Some(at)
-            m.stages[i].value.start_note_revision = .Some(rev)
-        }
-    }
     m.phase = .Build
     m.original_plan_digest = .Some(digest(m, false))
     m.effective_plan_digest = .Some(digest(m, true))

@@ -46,7 +46,7 @@ test "each seat is told its own part" {
         ("Clawban also tells you when a PR is approved, gets changes requested", [true, false, true])
         // Canvases and missions
         ("Speak through the canvas", [true, true, true]), ("Tidy your canvases", [true, true, true]), ("sits beside the chat", [true, true, false])
-        ("**Missions for big jobs.**", [true, true, false]), ("**Mentioned missions.**", [true, true, false]), ("can run up to 2 in parallel", [true, true, false])
+        ("**Missions for big jobs.**", [true, true, false]), ("**Mentioned missions.**", [true, true, false]), ("can run up to 4 in parallel", [true, true, false])
     ]
     let all: Vec<str> = crew_told(world(), data.Settings {}, GARDEN)
     for (part, who) in cases { let has: Vec<bool> = all.map { text => text.contains(part) }; assert "$part $has" == "$part $who" }
@@ -62,12 +62,12 @@ test "the captain hears what the board is linked to, how many stages run at once
     w.boards[i].value.captain_instructions = .Some(" Label PRs. ")
     w.boards[i].value.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: base.TextId<base.of.Canvas> { text: "c9" }, title: "Tracker" })]
     // The user's number, and what the texts then say.
-    let stages: Vec<(u32, u64)> = [(0, 2), (1, 1), (7, 7), (12, 12), (99, 12)]
+    let stages: Vec<(u32, u64)> = [(0, 4), (1, 1), (7, 7), (12, 12), (99, 12)]
     for (chosen, most) in stages {
         settings.missions.value.max_parallel_stages = chosen
         let text: str = crew_told(w, settings, ENG)[0]
         for part in ["can run up to $most in parallel", "dispatching up to $most ready", "start up to $most ready stages", "(up to cap $most)"] { assert text.contains(part) }
-        assert most == 2 || !text.contains("up to 2 ")
+        assert most == 4 || !text.contains("up to 4 ")
     }
     for text in crew_told(w, settings, ENG) {
         assert text.contains("mirrors Linear (Eng, team ENG)") && text.contains("the GitHub labels `agent`, `ui` to every PR")

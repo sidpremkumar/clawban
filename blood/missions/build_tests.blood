@@ -20,7 +20,7 @@ test "approving freezes the plan and makes a card for each stage" {
         assert card.title == m.stages[i].value.title && card.notes == m.stages[i].value.brief && card.mission_id == .Some(m.id)
         assert card.column_id == w.boards.boards[0].value.columns[0].value.id
     }
-    assert missing(w.told(), ["captain: ", "[W2] S2 \"Stage 2\" (card ${w.card_id(1).text()}, deps: S1)", "(up to 2 non-overlapping stages", "start S1's agent", "one Continue authorizes the whole next Wave"]) == []
+    assert missing(w.told(), ["captain: ", "[W2] S2 \"Stage 2\" (card ${w.card_id(1).text()}, deps: S1)", "(up to 4 non-overlapping stages", "Clawban starts S1's agent automatically", "one Continue authorizes the whole next Wave"]) == []
     // What was approved isn't edited any more, by anybody.
     for by in [data.Caller.User, mate()] {
         assert w.does(by, .Edit { mission: m.id, edits: [.Acceptance([])] }).contains("frozen")
@@ -64,7 +64,9 @@ test "a stage stands where its card does" {
 
 test "a pull request that is up is told once, and waits for the agent and for decisions" {
     let w: World = World.building(numbered(3), .PauseEachStage, [])?
-    assert w.looks() == ""
+    let wave1: str = w.looks()
+    assert w.launched == [w.card_id(0)] && wave1.contains("Clawban started S1 \"Stage 1\"'s agent")
+    assert w.looks() == "" && w.launched.is_empty()
     w.pr(0, .Open)
     w.boards.cards[0].value.agent = w.boards.cards[0].value.agent.map { move a => json.Kept<data.Agent> { value: data.Agent { status: .Running, ..a.value }, extras: a.extras } }
     assert w.looks() == ""
@@ -116,16 +118,17 @@ test "Continue lets the next stage go, for the user or whoever they said it to" 
     assert w.does(.CardAgent { board: board_id(), card: w.card_id(0) }, go_on(.None)).starts_with("Only the mission's own coordinator")
     assert w.does(.User, go_on(.Some("S3"))).starts_with("The stage waiting on Continue is S2, not that one. [S3]")
     assert w.does(.User, go_on(.None)) == ""
-    assert missing(w.told(), ["S2 builds on S1", "(card ${w.card_id(1).text()}) only after S1 has merged"]) == []
+    assert missing(w.told(), ["S2 builds on S1", "Clawban will start S2's agent (card ${w.card_id(1).text()}) automatically once S1 merges"]) == []
     assert w.does(.User, go_on(.None)).contains("no stage waiting") && w.looks() == ""
     w.pr(0, .Merged)
-    assert missing(w.looks(), ["S1 \"Stage 1\" is merged", "Start S2 \"Stage 2\"'s agent now"]) == [] && w.looks() == ""
+    assert missing(w.looks(), ["S1 \"Stage 1\" is merged", "Clawban started S2 \"Stage 2\"'s agent"]) == [] && w.launched == [w.card_id(1)] && w.looks() == ""
 
     let merged_first: World = World.building(numbered(3), .PauseEachStage, [])?
     merged_first.pr(0, .Merged)
     // The captain says it for the user and reads the answer; nobody has to be told.
     assert merged_first.does(.Captain { board: board_id() }, go_on(.Some("s2"))) == ""
-    assert merged_first.told() == "" && merged_first.last.answer.notes[0].contains("S1 is merged: start S2's agent now")
+    assert merged_first.started_cards() == [merged_first.card_id(1)]
+    assert merged_first.told() == "" && merged_first.last.answer.notes[0].contains("S1 is merged: Clawban started S2's agent")
 }
 
 test "a Continue lets go what the user saw, and not a stage that lost its agent since" {
@@ -148,13 +151,14 @@ test "a pause holds after a merge, and a run to the end goes on once" {
     let run: World = World.building(numbered(3), .RunToEnd, [])?
     run.pr(0, .Merged)
     let sent: str = run.looks()
-    assert sent.contains("Start S2") && !sent.contains("has PR") && run.looks() == ""
+    assert run.launched == [run.card_id(1)] && sent.contains("Clawban started S2") && !sent.contains("has PR") && run.looks() == ""
     assert run.m().stages[0].value.checkpoint_at.is_some() && run.m().stages[0].value.merged_note_at.is_some()
     assert run.does(.User, go_on(.None)).contains("it runs to the end")
 }
 
 test "an agent that started is let on its stage's card only when it still may, and one that has the card stays" {
     let w: World = World.building(diamond(), .RunToEnd, [])?
+    w.settings.missions.value.max_parallel_stages = 2
     w.pr(0, .Merged)
     w.agent(1, .Running)
     // Later another one was quicker: which stage, its thread, whether it has a worktree, and why not.
@@ -168,18 +172,20 @@ test "an agent that started is let on its stage's card only when it still may, a
 
 test "one Continue lets a whole wave go, and merges make room" {
     let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.settings.missions.value.max_parallel_stages = 2
     w.pr(0, .Open)
     assert w.looks().contains("Continue to Wave 2 (S2, S3, S4)")
     assert w.does(.User, go_on(.Some("w2"))) == ""
     assert missing(w.told(), ["This authorizes the entire Wave 2", "S2, S3, S4 wait on S1 to merge first"]) == []
     assert w.m().stages.map({ s => s.value.continued_at.is_some() }) == [false, true, true, true, false]
     w.pr(0, .Merged)
-    assert missing(w.looks(), ["Start these 2 non-overlapping stages", "S2 \"Stage 2\"", "S3 \"Stage 3\"", "Remaining authorized stage (S4)", "cap 2"]) == []
+    assert missing(w.looks(), ["Clawban started these 2 non-overlapping stages", "S2 \"Stage 2\"", "S3 \"Stage 3\"", "Remaining authorized stage (S4)", "cap 2"]) == []
+    assert w.launched == [w.card_id(1), w.card_id(2)]
     w.agent(1, .Running)
     w.agent(2, .Running)
     assert w.start(3, .None).contains("parallel stage cap (2) reached (S2, S3 already active or starting)")
     w.pr(1, .Merged)
-    assert w.start(3, .Some(true)) == "" && missing(w.looks(), ["S2 \"Stage 2\" is merged", "Start S4"]) == []
+    assert w.start(3, .Some(true)) == "" && missing(w.looks(), ["S2 \"Stage 2\" is merged", "Clawban started S4"]) == [] && w.launched == [w.card_id(3)]
     w.pr(2, .Open)
     w.pr(3, .Open)
     assert w.looks().contains("Continue to S5")
@@ -208,6 +214,7 @@ test "a stage starts only after those it builds on have really merged" {
 
 test "stages run side by side only with a place, a worktree and files of their own" {
     let w: World = World.building(diamond(), .RunToEnd, [])?
+    w.settings.missions.value.max_parallel_stages = 2
     w.pr(0, .Merged)
     w.starting = [w.card_id(1), w.card_id(2)]
     assert w.start(3, .None).contains("cap (2)")
@@ -226,14 +233,14 @@ test "stages run side by side only with a place, a worktree and files of their o
 
 test "the user chooses how many stages run at once" {
     let settings: data.Settings = data.Settings {}
-    for (chosen, most) in [(0u32, 2u64), (1, 1), (5, 5), (99, 12)] {
+    for (chosen, most) in [(0u32, 4u64), (1, 1), (5, 5), (99, 12)] {
         settings.missions.value.max_parallel_stages = chosen
         assert data.stages_at_once(settings.missions.value.max_parallel_stages) == most
     }
     let w: World = World.building(diamond(), .RunToEnd, [])?
     w.settings.missions.value.max_parallel_stages = 3
     w.pr(0, .Merged)
-    assert w.looks().contains("Start these 3 non-overlapping stages")
+    assert w.looks().contains("Clawban started these 3 non-overlapping stages") && w.launched == [w.card_id(1), w.card_id(2), w.card_id(3)]
 }
 
 test "the mission moves to Checks when every stage has merged" {
@@ -289,11 +296,11 @@ test "cross-wave fan-in S1/S2 -> S3 and S2 -> S4 emits exactly one S3 start in b
     s2_first.agent(0, .Running)
     s2_first.pr(1, .Merged)
     let after_s2: str = s2_first.looks()
-    assert after_s2.contains("S4") && !after_s2.contains("Start S3") && s2_first.looks() == ""
+    assert s2_first.launched == [s2_first.card_id(3)] && after_s2.contains("S4") && !after_s2.contains("Clawban started S3") && s2_first.looks() == ""
     s2_first.agent(3, .Running)
     s2_first.pr(0, .Merged)
     let after_s1: str = s2_first.looks()
-    assert after_s1.contains("Start S3") && count_occurrences(after_s1, "S3") == 1 && !after_s1.contains("Start S4")
+    assert s2_first.launched == [s2_first.card_id(2)] && after_s1.contains("Clawban started S3") && count_occurrences(after_s1, "S3") == 1 && !after_s1.contains("Clawban started S4")
     assert s2_first.looks() == ""
     assert s2_first.m().stages[2].value.start_note_at.is_some() && s2_first.m().stages[2].value.start_note_revision == .Some(1)
     assert s2_first.m().stages[3].value.start_note_at.is_some() && s2_first.m().stages[3].value.start_note_revision == .Some(1)
@@ -302,9 +309,10 @@ test "cross-wave fan-in S1/S2 -> S3 and S2 -> S4 emits exactly one S3 start in b
     let s1_first: World = World.building(fan_in_dag(), .RunToEnd, [])?
     s1_first.agent(1, .Running)
     s1_first.pr(0, .Merged)
-    assert s1_first.looks() == ""
+    assert s1_first.looks() == "" && s1_first.launched.is_empty()
     s1_first.pr(1, .Merged)
     let both: str = s1_first.looks()
+    assert s1_first.launched == [s1_first.card_id(2), s1_first.card_id(3)]
     assert both.contains("S3") && both.contains("S4") && count_occurrences(both, "S3 \"Stage 3\"") == 1 && count_occurrences(both, "S4 \"Stage 4\"") == 1
     assert s1_first.looks() == ""
 
@@ -317,11 +325,11 @@ test "cross-wave fan-in S1/S2 -> S3 and S2 -> S4 emits exactly one S3 start in b
     assert ck.contains("Continue to Wave 2 (S3, S4)")
     assert paused.does(.User, go_on(.Some("W2"))) == ""
     let cont: str = paused.told()
-    assert cont.contains("Start S4") && cont.contains("S3 waits on S1")
-    assert paused.m().stages[3].value.start_note_at.is_some() && paused.m().stages[2].value.start_note_at.is_none()
+    assert paused.started_cards() == [paused.card_id(3)] && cont.contains("Clawban started S4") && cont.contains("S3 waits on S1")
+    assert paused.starting == [paused.card_id(3)]
     paused.pr(0, .Merged)
     let unlocked: str = paused.looks()
-    assert unlocked.contains("Start S3") && !unlocked.contains("Start S4") && paused.looks() == ""
+    assert paused.launched == [paused.card_id(2)] && unlocked.contains("Clawban started S3") && !unlocked.contains("Clawban started S4") && paused.looks() == ""
 
     // Slot refill without a new merge: cap 1 starts S3 first and queues S4; when S3 stops holding a slot, S4 starts once.
     let capped: World = World.building(fan_in_dag(), .RunToEnd, [])?
@@ -329,18 +337,19 @@ test "cross-wave fan-in S1/S2 -> S3 and S2 -> S4 emits exactly one S3 start in b
     capped.pr(0, .Merged)
     capped.pr(1, .Merged)
     let first_slot: str = capped.looks()
-    assert first_slot.contains("Start S3") && first_slot.contains("Remaining authorized stage (S4)")
+    assert capped.launched == [capped.card_id(2)] && first_slot.contains("Clawban started S3") && first_slot.contains("Remaining authorized stage (S4)")
     capped.agent(2, .Running)
     assert capped.looks() == ""
     capped.pr(2, .Open)
     let second_slot: str = capped.looks()
-    assert second_slot.contains("Start S4") && !second_slot.contains("Start S3") && capped.looks() == ""
+    assert capped.launched == [capped.card_id(3)] && second_slot.contains("Clawban started S4") && !second_slot.contains("Clawban started S3") && capped.looks() == ""
 
     // Site.is_merged is preserved: an open PR dragged to Done must NOT emit a child start.
     let fake_done: World = World.building(fan_in_dag(), .RunToEnd, [])?
+    fake_done.agent(0, .Running)
     fake_done.pr(1, .Open)
     fake_done.finish(1)
-    assert !fake_done.looks().contains("Start S4")
+    assert !fake_done.looks().contains("Clawban started S4") && fake_done.launched.is_empty()
 }
 
 test "PR stacking unblocks linear chains under RunToEnd and notifies when a parent merges underneath" {
@@ -350,7 +359,8 @@ test "PR stacking unblocks linear chains under RunToEnd and notifies when a pare
     w.pr_on(0, .Open, "clawban/s1")
     assert w.start(1, .None) == ""
     let first: str = w.looks()
-    assert missing(first, ["S1 \"Stage 1\" has PR #40 up", "on branch `clawban/s1`", "Start S2 \"Stage 2\"'s agent now", "stacked on S1's branch `clawban/s1`"]) == []
+    assert w.launched == [w.card_id(1)]
+    assert missing(first, ["S1 \"Stage 1\" has PR #40 up", "on branch `clawban/s1`", "Clawban started S2 \"Stage 2\"'s agent", "stacked on S1's branch `clawban/s1`"]) == []
     assert !first.contains("don't start") && w.looks() == ""
     assert w.m().stages[0].value.checkpoint_at.is_some() && w.m().stages[0].value.merged_note_at.is_none()
     assert w.m().stages[1].value.start_note_at.is_some()
@@ -359,7 +369,8 @@ test "PR stacking unblocks linear chains under RunToEnd and notifies when a pare
     w.pr_on(1, .Open, "clawban/s2")
     assert w.start(2, .None) == ""
     let second: str = w.looks()
-    assert missing(second, ["S2 \"Stage 2\" has PR #41 up", "Start S3 \"Stage 3\"'s agent now", "stacked on S2's branch `clawban/s2`"]) == []
+    assert w.launched == [w.card_id(2)]
+    assert missing(second, ["S2 \"Stage 2\" has PR #41 up", "Clawban started S3 \"Stage 3\"'s agent", "stacked on S2's branch `clawban/s2`"]) == []
     assert w.looks() == ""
 
     // When S1 merges while S2 is still open, Clawban tells the mate to retarget/rebase S2.
@@ -384,8 +395,9 @@ test "PauseEachStage with PR stacking starts immediately on Continue and does no
     // Pressing Continue starts S3 immediately stacked on S1 without waiting for S1 to merge or S2 to finish.
     assert w.does(.User, go_on(.Some("S3"))) == ""
     let started: str = w.told()
-    assert missing(started, ["Start S3 \"Stage 3\"", "stacked on S1 branch `clawban/s1`", "Clawban bases its worktree on `clawban/s1`"]) == []
-    assert w.m().stages[2].value.start_note_at.is_some() && w.m().stages[3].value.continued_at.is_none()
+    assert w.started_cards() == [w.card_id(2)]
+    assert missing(started, ["Clawban started S3 \"Stage 3\"", "stacked on S1 branch `clawban/s1`", "worktree based on `clawban/s1` automatically"]) == []
+    assert w.m().stages[3].value.continued_at.is_none()
     w.agent(2, .Running)
 
     // Later S2 delivers PR #41: now S4 unlocks for Continue on its own.
@@ -393,7 +405,7 @@ test "PauseEachStage with PR stacking starts immediately on Continue and does no
     let ck2: str = w.looks()
     assert ck2.contains("Continue to S4")
     assert w.does(.User, go_on(.Some("S4"))) == ""
-    assert w.told().contains("stacked on S2 branch `clawban/s2`")
+    assert w.started_cards() == [w.card_id(3)] && w.told().contains("stacked on S2 branch `clawban/s2`")
 }
 
 test "diamond joins wait until at most one prerequisite is unmerged, or accept explicit base_branch" {
@@ -410,7 +422,7 @@ test "diamond joins wait until at most one prerequisite is unmerged, or accept e
     assert w.start_from(2, .Some(false), .Some("feat/s1-s2-combined")).contains("isolated worktrees")
 
     let first: str = w.looks()
-    assert first.contains("Start S4") && !first.contains("Start S3")
+    assert w.launched == [w.card_id(3)] && first.contains("Clawban started S4") && !first.contains("Clawban started S3")
     w.pr_on(3, .Open, "clawban/s4")
     let _ = w.looks()
 
@@ -418,7 +430,7 @@ test "diamond joins wait until at most one prerequisite is unmerged, or accept e
     w.pr_on(0, .Merged, "clawban/s1")
     assert w.start(2, .None) == ""
     let after_merge: str = w.looks()
-    assert missing(after_merge, ["S1 \"Stage 1\" is merged", "Start S3", "stacked on S2's branch `clawban/s2`"]) == []
+    assert w.launched == [w.card_id(2)] && missing(after_merge, ["S1 \"Stage 1\" is merged", "Clawban started S3", "stacked on S2's branch `clawban/s2`"]) == []
 }
 
 test "PR stacking refuses draft PRs, active parents, missing worktrees, and respects SetStackPrs toggle" {
@@ -428,7 +440,7 @@ test "PR stacking refuses draft PRs, active parents, missing worktrees, and resp
     w.read_pr(0, "## Proof\nRan.", .Some("abc1234"))
     w.pulls[0].branch = .Some("clawban/s1")
     w.pulls[0].draft = true
-    assert w.start(1, .None).contains("PR #40 is draft") && !w.looks().contains("Start S2")
+    assert w.start(1, .None).contains("PR #40 is draft") && !w.looks().contains("Clawban started S2")
 
     // Non-draft PR while parent agent is still actively running does not unlock stacking.
     w.pulls[0].draft = false
@@ -444,58 +456,71 @@ test "PR stacking refuses draft PRs, active parents, missing worktrees, and resp
     assert w.does(.User, .SetStackPrs { mission: mission_id(), on: false }) == ""
     assert !w.m().stacks_prs() && w.told().contains("turned PR stacking off")
     assert w.start(1, .Some(true)).contains("Wait for the user to merge")
-    assert !w.looks().contains("Start S2")
+    assert !w.looks().contains("Clawban started S2")
 
     // Turning PR stacking back on during Build immediately dispatches S2 stacked on S1.
     assert w.does(.User, .SetStackPrs { mission: mission_id(), on: true }) == ""
-    assert w.m().stacks_prs() && missing(w.told(), ["turned PR stacking on", "Start S2", "clawban/s1"]) == []
+    assert w.started_cards() == [w.card_id(1)] && w.m().stacks_prs() && missing(w.told(), ["turned PR stacking on", "Clawban started S2", "clawban/s1"]) == []
 }
 
-test "Site.active counts already-told NotStarted stages so repeated polls never over-dispatch or strand queued stages" {
+test "Site.active counts starting and left_cards stages so repeated polls or crashes never over-dispatch or strand queued stages" {
     // 3 ready Wave 2 stages (S2, S3, S4) behind S1 with max_parallel_stages = 2.
     let w: World = World.building(diamond(), .RunToEnd, [])?
     w.settings.missions.value.max_parallel_stages = 2
     w.pr(0, .Merged)
 
-    // Poll 1 tells S2 and S3, leaving S4 queued with start_note_at still unset.
+    // Poll 1 self-launches S2 and S3, leaving S4 queued.
     let first: str = w.looks()
-    assert missing(first, ["Start these 2 non-overlapping stages", "S2 \"Stage 2\"", "S3 \"Stage 3\"", "Remaining authorized stage (S4)", "cap 2"]) == []
+    assert w.launched == [w.card_id(1), w.card_id(2)] && w.starting == [w.card_id(1), w.card_id(2)]
+    assert missing(first, ["Clawban started these 2 non-overlapping stages", "S2 \"Stage 2\"", "S3 \"Stage 3\"", "Remaining authorized stage (S4)", "cap 2"]) == []
     assert w.m().stages[1].value.start_note_at.is_some() && w.m().stages[2].value.start_note_at.is_some()
     assert w.m().stages[3].value.start_note_at.is_none()
     assert w.stands() == [.Merged, .NotStarted, .NotStarted, .NotStarted, .NotStarted]
 
-    // Poll 2 before S2/S3 transition out of .NotStarted must tell 0 additional stages and leave S4 unburned.
-    assert w.looks() == ""
+    // Poll 2 while S2/S3 are still in `starting` emits 0 launches and leaves S4 queued.
+    assert w.looks() == "" && w.launched.is_empty()
     assert w.m().stages[3].value.start_note_at.is_none()
-    // S2 and S3 themselves may still start in parallel, while S4 is blocked by cap (2).
-    assert w.start(1, .Some(true)) == "" && w.start(2, .Some(true)) == ""
     assert w.start(3, .Some(true)).contains("parallel stage cap (2) reached (S2, S3 already active or starting)")
 
-    // Once S2 and S3 attach agents, another poll still tells nothing; once S2 merges, S4 is told exactly once.
+    // Simulated engine crash mid-start: `starting` clears, `left_cards` holds S2 and S3 -> 0 double-spawns and cap (2) holds!
+    w.starting = []
+    w.left_cards = [w.card_id(1), w.card_id(2)]
+    assert w.looks() == "" && w.launched.is_empty()
+    assert w.start(3, .Some(true)).contains("parallel stage cap (2) reached (S2, S3 already active or starting)")
+
+    // Once S2 and S3 attach agents, another poll still emits nothing; once S2 merges, S4 launches once.
     w.agent(1, .Running)
     w.agent(2, .Running)
-    assert w.looks() == "" && w.m().stages[3].value.start_note_at.is_none()
+    assert w.looks() == "" && w.launched.is_empty() && w.m().stages[3].value.start_note_at.is_none()
     w.pr(1, .Merged)
     let refill: str = w.looks()
-    assert refill.contains("Start S4") && count_occurrences(refill, "Start S4") == 1
-    assert !refill.contains("Start S2") && !refill.contains("Start S3")
+    assert w.launched == [w.card_id(3)] && refill.contains("Clawban started S4") && count_occurrences(refill, "Clawban started S4") == 1
+    assert !refill.contains("Clawban started S2") && !refill.contains("Clawban started S3")
     assert w.m().stages[3].value.start_note_at.is_some() && w.m().stages[3].value.start_note_revision == .Some(1)
-    // Follow-up poll before S4 attaches its agent tells 0 additional stages.
-    assert w.looks() == ""
+    assert w.looks() == "" && w.launched.is_empty()
 
-    // Also verify Wave 1 with 3 ready root stages under cap 2: approve tells S1 and S2; polling before agents attach never strands S3.
+    // Wave 1 with 3 ready disjoint root stages under default cap 4: first poll self-launches all 3 with isolated worktrees.
     let roots: Vec<data.StageDraft> = [
         staged(0, [], ["Sources/A/*.swift"])
         staged(1, [], ["Sources/B/*.swift"])
         staged(2, [], ["Sources/C/*.swift"])
     ]
     let w1: World = World.building(roots, .RunToEnd, [])?
-    w1.settings.missions.value.max_parallel_stages = 2
-    assert w1.m().stages[0].value.start_note_at.is_some() && w1.m().stages[1].value.start_note_at.is_some()
-    assert w1.m().stages[2].value.start_note_at.is_none()
-    assert w1.looks() == "" && w1.m().stages[2].value.start_note_at.is_none()
-    w1.pr(0, .Merged)
-    let w1_refill: str = w1.looks()
-    assert w1_refill.contains("Start S3") && count_occurrences(w1_refill, "Start S3") == 1
-    assert w1.looks() == ""
+    let wave1: str = w1.looks()
+    assert w1.launched == [w1.card_id(0), w1.card_id(1), w1.card_id(2)]
+    assert wave1.contains("Clawban started these 3 non-overlapping stages")
+    assert w1.looks() == "" && w1.launched.is_empty()
+}
+
+test "new boards default to RunToEnd and 4 parallel slots while legacy Mission JSON omitting autonomy stays PauseEachStage" {
+    let defaults: data.MissionDefaults = data.MissionDefaults {}
+    assert defaults.autonomy == .RunToEnd && data.stages_at_once(0) == 4
+    let legacy: data.Mission = std.json.decode<data.Mission>(r#"{"goal":"Keep offline","id":"00000000-0000-4000-8000-0000000000D1","phase":"build","title":"Legacy"}"#)?
+    assert legacy.autonomy == .PauseEachStage
+    // A board without explicit mission_defaults creates new proposals with RunToEnd.
+    let w: World = World.new()?
+    w.boards.boards[0].value.mission_defaults = .None
+    assert w.does(.Agent, .Propose { board: board_id(), goal: "Fast default", title: .None, autonomy: .None, milestone: .None }) == ""
+    let all: Vec<json.Kept<data.Mission>> = w.boards.missions.values_view()[0].clone()
+    assert all[1].value.autonomy == .RunToEnd
 }

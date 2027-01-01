@@ -194,7 +194,7 @@ test "a plan shows all that the user approves" {
     let r = planned()
     // By default, verbose briefs, file globs and scoping lenses stay folded so the plan is scannable. A few criteria are whole.
     for words in [
-        "Reviewing plan", "rev 2", "In progress", "Minion is vetting rev 2 across 5 lenses", "STAGES · 3 WAVES · UP TO 2 IN PARALLEL", "2 parallel", "Depends on S2, S3"
+        "Reviewing plan", "rev 2", "In progress", "Minion is vetting rev 2 across 5 lenses", "STAGES · 3 WAVES · UP TO 4 IN PARALLEL", "2 parallel", "Depends on S2, S3"
         "Briefs & files", "Scoping · 1 covered · 1 empty · 1 unsearched", "ACCEPTANCE CHAIN", "0/1 passing", "AC-1, Failing: Every berth shows a lamp after dark"
         "1 thing is still assumed, not decided.", "Keep planning"
     ] { if !r.shows(words) { assert words == "is on screen" } }
@@ -262,7 +262,7 @@ test "a plan that comes on show by itself is read before it is approved, whichev
 
 test "only what the plan says is shown of its order, and no more stages at once than run" {
     let r = planned()
-    for (chosen, most) in [(0u32, 2u64), (5, 5), (99, 12)] {
+    for (chosen, most) in [(0u32, 4u64), (5, 5), (99, 12)] {
         r.a.s.at_once = chosen
         r.settle()
         assert r.shows("UP TO $most IN PARALLEL") && r.shows("Depends on S2, S3.")

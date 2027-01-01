@@ -153,9 +153,11 @@ test "a board says how its new missions run, and with a project in Linear whethe
     let r = rig(chores())
     r.go(.Missions)
     assert !r.says().contains("Sync new missions")
-    r.press("Run to the end")
+    // New boards default to Run to the end and 4 parallel stages.
+    assert r.a.s.draft.missions.autonomy == .RunToEnd
+    r.press("Pause after each stage")
     r.press("Stack PRs on new missions")
-    assert r.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { autonomy: .RunToEnd, stack_prs: .Some(false) })] }]
+    assert r.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { autonomy: .PauseEachStage, stack_prs: .Some(false) })] }]
     let page = from_linear()
     page.board.linear = .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId { text: "p" }), team_id: base.TextId { text: "t1" }, team_key: "HRB", team_name: "Harbour" }))
     page.board.mission_defaults = .Some(json.keep(data.MissionDefaults { autonomy: .RunToEnd }))
@@ -163,7 +165,11 @@ test "a board says how its new missions run, and with a project in Linear whethe
     other.go(.Missions)
     other.press("Sync new missions")
     other.press("Pause after each stage")
-    assert other.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { sync_to_linear: true })] }]
+    assert other.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { autonomy: .PauseEachStage, sync_to_linear: true })] }]
+    // Shared section displays default 4 parallel stages.
+    let shared = rig(chores())
+    shared.go(.Shared)
+    assert shared.says().contains("Mission stages at the same time") && shared.says().contains("4")
 }
 
 test "a sheet nobody touched, Cancel and Escape send nothing" {

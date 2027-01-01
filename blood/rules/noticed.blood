@@ -281,7 +281,11 @@ priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now
             if old.runs_in() == .Rex {
                 for n in 0..old.pull_requests.len() { if data.pull_key(old.pull_requests[n].value.url) == data.pull_key(pulls[p].url) { kept.value.pull_requests[n].value.state = .Some(pulls[p].state) } }
             }
-            after_checks(mut kept.value, boards.cards[i].value, mut boards.boards[b].value, pulls[p], known, now.seen.at)
+            let owned: bool = owns_pull_for_checks(boards, boards.cards[i].value, kept.value, pulls[p])
+            let other_failing: bool = owned && pulls[p].state == .Open && pulls[p].checks == .Passing && has_other_owned_failing(boards, boards.cards[i].value, kept.value, pulls[p], known)
+            if owned {
+                after_checks(mut kept.value, boards.cards[i].value, mut boards.boards[b].value, pulls[p], other_failing, now.seen.at)
+            }
             if kept.value == old { continue }
             let new: data.Agent = kept.value.clone()
             boards.cards[i].value.agent = .Some(kept)
