@@ -44,6 +44,7 @@ fn MissionsScene.on(mut on: MissionsScene, move what: screens.missions.In, mut c
             if command is .Reopen { .. } { on.page.missions[i].mission.phase = .Checks }
             if command is .SetAutonomy { autonomy, .. } { on.page.missions[i].mission.autonomy = autonomy }
             if command is .SetStackPrs { on: stacks, .. } { on.page.missions[i].mission.stack_prs = .Some(stacks) }
+            if command is .SetExecutionMode { mode, .. } { on.page.missions[i].mission.execution_mode = .Some(mode) }
             if command is .SendBack { .. } { on.reviewed(i) }
             // A build that was let go asks no more, and one whose change is decided comes to its closing checks.
             if command is .Continue { .. } { let left = on.page.missions[i].next.filter({ press => !(press is .Continue { .. }) }); on.page.missions[i].next = move left }

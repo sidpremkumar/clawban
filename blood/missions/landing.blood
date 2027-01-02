@@ -234,6 +234,21 @@ fn record_slice_bounced(mut m: data.Mission, site: Site, input: BouncedSliceInpu
     .Some(.Agent(.Send { thread: agent.value.thread_id.clone(), text: body, deliver: .Steer }))
 }
 
+/// Records transient `Noticed.SliceLandingState` (`Queued` / `Landing` / `Bisecting`) on unlanded stages during Build.
+fn record_slice_landing_state(mut m: data.Mission, stages: Vec<base.Id<base.of.Stage>>, state: data.LandingState, now: base.Moment) {
+    if m.phase != .Build { return }
+    let changed: bool = false
+    for sid in stages {
+        if m.stages.find_index({ s => s.value.id == sid }) is .Some(at) && !m.stages[at].value.is_landed() {
+            if m.stages[at].value.landing_state != .Some(state.clone()) {
+                m.stages[at].value.landing_state = .Some(state.clone())
+                changed = true
+            }
+        }
+    }
+    if changed { m.updated_at = now }
+}
+
 // =================================================================================================
 // Pure Batch-Then-Bisect Landing Planner (Phase A: direct culprit pinning, Phase B: binary bisect)
 // =================================================================================================

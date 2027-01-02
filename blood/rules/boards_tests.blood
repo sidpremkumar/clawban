@@ -460,3 +460,54 @@ test "only the user saves a board's settings at once, or makes a review board of
         }
     }
 }
+
+test "landing_check_command is strictly user-only, requires trusted repo, rejects blocked wrappers, and resets on repo change" {
+    let board: base.Id<base.of.Board> = b(GARDEN)
+    let valid_argv: Vec<str> = ["python3", "scripts/check.py", "--strict"]
+    let trust_edit: data.BoardEdit = .LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .Some(.Trusted) }))
+
+    // Non-User callers (including agents, coordinators, and Clawban) are refused fail-closed.
+    for by in [data.Caller.Agent, .Captain { board }, .MissionMate { board, mission: n<base.of.Mission>(1) }, .Minion { board }, .CardAgent { board, card: c(1) }, .Clawban] {
+        let w: data.Workspace = world()
+        w.boards[0].value.lifecycle_hooks = .Some(json.keep(data.LifecycleHooks { repo_trust: .Some(.Trusted) }))
+        let err = run(mut w, .Board(.Edit { board, edits: [.LandingCheckCommand(.Some(valid_argv.clone()))] }), by)
+        assert err.contains("Only the user")
+        assert w.boards[0].value.landing_check_command.is_none()
+    }
+
+    // Untrusted repo refuses setting landing_check_command even by .User.
+    let w: data.Workspace = world()
+    w.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden" }))
+    let untrusted_err = board_does(mut w, .Edit { board, edits: [.LandingCheckCommand(.Some(valid_argv.clone()))] })
+    assert untrusted_err.contains("trusted") && w.boards[0].value.landing_check_command.is_none()
+
+    // Extended blocked wrappers/eval flags are refused even when trusted.
+    let bad_argvs: Vec<Vec<str>> = [
+        ["env", "python3", "scripts/check.py"]
+        ["xargs", "echo"]
+        ["find", ".", "-exec", "true", ";"]
+        ["osascript", "-e", "beep"]
+        ["python3", "-m", "pytest"]
+        ["node", "-p", "1"]
+        ["node", "--print", "1"]
+        ["git", "-c", "core.fsmonitor=evil", "status"]
+    ]
+    for bad in bad_argvs {
+        let err = board_does(mut w, .Edit { board, edits: [trust_edit.clone(), .LandingCheckCommand(.Some(bad.clone()))] })
+        assert !err.is_empty() && w.boards[0].value.landing_check_command.is_none()
+    }
+
+    // User trusting repo + setting valid argv succeeds and persists cleanly.
+    assert board_does(mut w, .Edit { board, edits: [trust_edit, .LandingCheckCommand(.Some(valid_argv.clone()))] }) == ""
+    assert w.boards[0].value.landing_check_command == .Some(valid_argv.clone())
+
+    // Switching the board's repository MUST reset landing_check_command to .None fail-closed!
+    assert board_does(mut w, .Edit { board, edits: [.Rex(.Some(data.RexWorkspace { repo_path: "/work/other", repo_title: "Other" }))] }) == ""
+    assert w.boards[0].value.landing_check_command.is_none()
+
+    // Explicitly setting trust to Untrusted ALSO clears landing_check_command.
+    assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .Some(.Trusted) })), .LandingCheckCommand(.Some(valid_argv))] }) == ""
+    assert w.boards[0].value.landing_check_command.is_some()
+    assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .Some(.Untrusted) }))] }) == ""
+    assert w.boards[0].value.landing_check_command.is_none()
+}

@@ -100,3 +100,34 @@ test "mission_info omits replanning for scoped Build questions and surfaces held
     r.held_stages = []
     assert shown(r).at("replanning") == "true"
 }
+
+test "mission_info exposes CheckpointBranch execution_mode, checkpoint_branch, landing_queue, and per-stage landing status" {
+    let m: data.Mission = planned(1, "Diamond Core")
+    m.phase = .Build
+    m.execution_mode = .Some(.CheckpointBranch)
+    let s1: data.Stage = data.Stage {
+        brief: "b1", id: n<base.of.Stage>(1), title: "S1", card_id: .Some(n<base.of.Card>(11))
+        landing_state: .Some(.Landed), landed_oid: .Some("a".repeat(40)), proof: .Some("All green.")
+    }
+    let s2: data.Stage = data.Stage {
+        brief: "b2", id: n<base.of.Stage>(2), title: "S2", card_id: .Some(n<base.of.Card>(12))
+        landing_state: .Some(.Queued)
+    }
+    m.landing_queue = [json.keep(data.SliceSubmission {
+        stage_id: s2.id, card_id: n<base.of.Card>(12), head_sha: "b".repeat(40), land_key: "k2", proof: "Checked."
+    })]
+    let r: data.MissionRow = data.MissionRow {
+        stages: [
+            data.StageRow { stage: s1, stands: .Landed, tag: "S1", unblocked: true, wave: 1 }
+            data.StageRow { stage: s2, stands: .Working, tag: "S2", unblocked: true, wave: 2 }
+        ]
+        ..row(m)
+    }
+    let did: Did = shown(r)
+    assert did.at("execution_mode") == "checkpoint_branch"
+    assert did.at("checkpoint_branch") == m.checkpoint_branch()
+    assert did.at("landing_queue.0") == "S2"
+    assert did.at("stages.0.landing_state") == "landed"
+    assert did.at("stages.0.landed_oid") == "a".repeat(40)
+    assert did.at("stages.1.landing_state") == "queued"
+}

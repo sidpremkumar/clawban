@@ -116,11 +116,13 @@ pub const HOOK_MAX_COST_CENTS: u64 = 100_000
 pub const HOOK_MAX_RECIPE_LEN: u64 = 80
 pub const HOOK_MAX_TARGET_LEN: u64 = 256
 pub const HOOK_MAX_COMMAND_LEN: u64 = 256
+pub const LANDING_CHECK_MAX_ARGS: u64 = 32
+pub const LANDING_CHECK_MAX_ARG_LEN: u64 = 256
 
 /// Shell wrappers, privilege escalation, and network/destructive tools refused in declarative hooks and sandboxed checks.
-pub const BLOCKED_COMMANDS: [str; 34] = [
+pub const BLOCKED_COMMANDS: [str; 35] = [
     "sh", "bash", "zsh", "dash", "fish", "csh", "tcsh", "ksh"
-    "sudo", "su", "doas", "env", "xargs", "eval", "exec", "sandbox-exec", "osascript", "open", "launchctl"
+    "sudo", "su", "doas", "env", "xargs", "find", "eval", "exec", "sandbox-exec", "osascript", "open", "launchctl"
     "curl", "wget", "nc", "ncat", "ssh", "scp", "sftp", "rsync", "ftp", "telnet"
     "rm", "dd", "mkfs", "chmod", "chown"
 ]
@@ -129,6 +131,49 @@ pub const BLOCKED_COMMANDS: [str; 34] = [
 pub fn is_blocked_command(name: str) -> bool {
     let lo = std.text.lower(name.trim())
     BLOCKED_COMMANDS[..].any({ blocked => blocked == lo })
+}
+
+priv fn command_basename(raw: str) -> str {
+    let first = strip_balanced_quotes(raw)
+    if first.is_empty() { return "" }
+    let parts: Vec<str> = first.split("/")
+    std.text.lower(parts[parts.len() - 1])
+}
+
+/// Refuses blocked wrapper binaries and inline-eval/config flags (`-c`, `-e`, `--eval`, `python3 -m`, `node -p`/`--print`, `git -c`).
+priv fn check_blocked_argv(prog: str, args: [str], field_name: str) fails { Refused } {
+    if is_blocked_command(prog) {
+        fail hook_refused("$field_name cannot invoke '$prog'; use a direct verification command instead.")
+    }
+    let is_python = prog == "python" || prog == "python3" || prog.starts_with("python3.")
+    let is_node = prog == "node" || prog == "bun" || prog == "deno"
+    let is_git = prog == "git"
+    for raw_arg in args {
+        let a = strip_balanced_quotes(raw_arg)
+        let lo = std.text.lower(a)
+        if lo == "-c" || lo == "-e" || lo == "--eval" || lo == "--command"
+            || lo.starts_with("-c=") || lo.starts_with("-e=") || lo.starts_with("--eval=") || lo.starts_with("--command=") {
+            fail hook_refused("$field_name cannot use inline eval flag '$a'.")
+        }
+        if is_python {
+            if lo == "-m" || lo.starts_with("-m=") || (lo.starts_with("-") && !lo.starts_with("--") && (lo.contains("c") || lo.contains("m"))) {
+                fail hook_refused("$field_name cannot use Python inline/module flag '$a'.")
+            }
+        }
+        if is_node {
+            if lo == "-p" || lo == "--print" || lo.starts_with("-p=") || lo.starts_with("--print=")
+                || (lo.starts_with("-") && !lo.starts_with("--") && (lo.contains("e") || lo.contains("p"))) {
+                fail hook_refused("$field_name cannot use Node inline/print flag '$a'.")
+            }
+        }
+        if is_git {
+            if lo.starts_with("-c") || lo == "--config" || lo.starts_with("--config=")
+                || lo == "--config-env" || lo.starts_with("--config-env=")
+                || lo == "--exec-path" || lo.starts_with("--exec-path=") {
+                fail hook_refused("$field_name cannot use git config/exec override flag '$a'.")
+            }
+        }
+    }
 }
 
 priv fn hook_refused(why: str) -> Refused { Refused { why: why.clone() } }
@@ -196,12 +241,56 @@ pub fn validate_ui_verify_command(raw: str, trust: RepoTrust) -> str fails { Ref
     if tokens.is_empty() { fail hook_refused("ui_verify.command cannot be empty.") }
     let first = strip_balanced_quotes(tokens[0])
     if first.is_empty() { fail hook_refused("ui_verify.command cannot be empty.") }
-    let parts: Vec<str> = first.split("/")
-    let prog = std.text.lower(parts[parts.len() - 1])
-    if is_blocked_command(prog) {
-        fail hook_refused("ui_verify.command cannot invoke '$prog'; use a direct verification command instead.")
-    }
+    let prog = command_basename(first)
+    check_blocked_argv(prog, tokens[1..], "ui_verify.command")?
     text
+}
+
+/// Validates a per-board `landing_check_command` argv array fail-closed:
+/// requires `RepoTrust.Trusted`, non-empty argv, no control/NUL/invisible chars, no `..` in executable,
+/// and blocks shell wrappers (`BLOCKED_COMMANDS` including `env`/`xargs`/`find`/`osascript`) plus
+/// inline-eval/config flags (`-c`, `-e`, `--eval`, `python3 -m`, `node -p`/`--print`, `git -c`).
+pub fn validate_landing_check_command(argv: Vec<str>, trust: RepoTrust) -> Vec<str> fails { Refused } {
+    if trust != .Trusted {
+        fail hook_refused("landing_check_command is only allowed in explicitly trusted repositories.")
+    }
+    if argv.is_empty() {
+        fail hook_refused("landing_check_command cannot be empty.")
+    }
+    if argv.len() > LANDING_CHECK_MAX_ARGS {
+        fail hook_refused("landing_check_command can have at most $LANDING_CHECK_MAX_ARGS arguments.")
+    }
+    let clean: Vec<str> = []
+    for i in 0..argv.len() {
+        let raw = argv[i].clone()
+        let tok = if i == 0 { raw.trim().clone() } else { raw.clone() }
+        if tok.is_empty() || tok.trim().is_empty() {
+            fail hook_refused("landing_check_command arguments cannot be empty.")
+        }
+        if tok.len() > LANDING_CHECK_MAX_ARG_LEN {
+            fail hook_refused("landing_check_command argument is longer than $LANDING_CHECK_MAX_ARG_LEN characters.")
+        }
+        if has_control_char(tok) {
+            fail hook_refused("landing_check_command cannot contain control characters or line breaks.")
+        }
+        if i == 0 {
+            if tok.starts_with("-") || tok.contains("..") || tok.contains(" ") || tok.contains("\t") {
+                fail hook_refused("landing_check_command executable '$tok' is invalid.")
+            }
+            for b in std.bytes.of_str(tok) {
+                if b == ';' || b == '|' || b == '&' || b == '`' || b == '$' || b == '(' || b == ')' || b == '<' || b == '>' || b == '\\' || b == '{' || b == '}' || b == '*' || b == '?' || b == '~' {
+                    fail hook_refused("landing_check_command executable cannot contain shell metacharacters.")
+                }
+            }
+        }
+        clean.push(tok)
+    }
+    let prog = command_basename(clean[0])
+    if prog.is_empty() {
+        fail hook_refused("landing_check_command executable cannot be empty.")
+    }
+    check_blocked_argv(prog, clean[1..], "landing_check_command")?
+    clean
 }
 
 /// Validates `TokenBudgetHook` bounds.
@@ -614,9 +703,21 @@ pub fn extract_hook_script_paths(command: str) -> Vec<str> {
     out
 }
 
-/// Fails closed when a PR diff edits `.clawban/hooks.json` or any checker script called by a frozen base hook.
+/// Extracts all repo-relative checker script paths referenced by a structured argv array (e.g. `Board.landing_check_command`).
+pub fn extract_argv_script_paths(argv: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in argv {
+        if clean_script_token(raw) is .Some(rel) && !out.any({ existing => std.text.eq_ignore_ascii_case(existing, rel) }) {
+            out.push(rel)
+        }
+    }
+    out
+}
+
+/// Fails closed when a PR or slice diff edits `.clawban/hooks.json` or any checker script called by a frozen base hook
+/// or `Board.landing_check_command` (even when `.clawban/hooks.json` is absent).
 /// Normalizes repeated `./`, collapses `//`, rejects `..` / leading `/`, and compares case-insensitively (macOS APFS).
-pub fn verify_frozen_base_hooks(frozen: FrozenBaseHooks, changed_paths: [str]) fails { Refused } {
+pub fn verify_frozen_base_hooks(frozen: FrozenBaseHooks, changed_paths: [str], extra_check_argv: [str] = []) fails { Refused } {
     if !is_hex_40(frozen.base_sha) {
         fail hook_refused("ERR_BASE_HOOKS_UNFROZEN: base_sha must be a full 40-hex commit SHA.")
     }
@@ -641,15 +742,22 @@ pub fn verify_frozen_base_hooks(frozen: FrozenBaseHooks, changed_paths: [str]) f
         }
         norm_pins.push((rel_lo, pin.sha256.clone()))
     }
+    let required_scripts: Vec<str> = []
     if frozen.hooks is .Some(h) && h.ui_verify is .Some(u) && u.value.command is .Some(cmd) {
-        for rel in extract_hook_script_paths(cmd) {
-            let rel_lo = std.text.lower(rel)
-            if norm_changed_lower.contains(rel_lo) {
-                fail hook_refused("ERR_BRANCH_EDITED_CHECKER: candidate branch edits hook checker script '$rel'; unchanged hooks cannot run branch-modified scripts.")
-            }
-            if !norm_pins.any({ entry => entry.0 == rel_lo && is_hex_64(entry.1) }) {
-                fail hook_refused("ERR_UNPINNED_CHECKER_SCRIPT: hook checker script '$rel' is not pinned at base commit ${frozen.base_sha}.")
-            }
+        for rel in extract_hook_script_paths(cmd) { required_scripts.push(rel.clone()) }
+    }
+    for rel in extract_argv_script_paths(extra_check_argv) {
+        if !required_scripts.any({ existing => std.text.eq_ignore_ascii_case(existing, rel) }) {
+            required_scripts.push(rel.clone())
+        }
+    }
+    for rel in required_scripts {
+        let rel_lo = std.text.lower(rel)
+        if norm_changed_lower.contains(rel_lo) {
+            fail hook_refused("ERR_BRANCH_EDITED_CHECKER: candidate branch edits hook checker script '$rel'; unchanged hooks cannot run branch-modified scripts.")
+        }
+        if !norm_pins.any({ entry => entry.0 == rel_lo && is_hex_64(entry.1) }) {
+            fail hook_refused("ERR_UNPINNED_CHECKER_SCRIPT: hook checker script '$rel' is not pinned at base commit ${frozen.base_sha}.")
         }
     }
 }

@@ -119,6 +119,11 @@ fn Rig.outs(mut r: Rig) -> str {
             .Do(.Mission(.MarkDone { mission })) => "done ${name_of(mission)}"
             .Do(.Mission(.Reopen { mission })) => "reopen ${name_of(mission)}"
             .Do(.Mission(.SetAutonomy { autonomy, .. })) => if autonomy == .RunToEnd { "run to the end" } else { "run with pauses" }
+            .Do(.Mission(.SetExecutionMode { mode, .. })) => match mode {
+                .CheckpointBranch => "mode checkpoint_branch"
+                .StackedPrs => "mode stacked_prs"
+                .MergeGated => "mode merge_gated"
+            }
             .Do(.Mission(.SetStackPrs { on, .. })) => "stack $on"
             .Do(.Mission(.SyncToLinear { on, .. })) => "sync $on"
             .Do(.Mission(.Answer { mission, question, answer })) => "answer ${name_of(mission)}${if question == samples.id(72) { " second" } else { "" }} $answer"
@@ -160,7 +165,7 @@ priv fn name_of(id: base.Id<base.of.Mission>) -> str { for n in 1..4u64 { if id 
 
 test "a proposal runs as picked or is declined, and nothing begins by itself" {
     let r = rig()
-    for words in ["Start planning a mission?", "The crane can be seen from the harbour's mouth.", "Plan › Approve › Build › Checks · merging stays your call"] { assert r.shows(words) }
+    for words in ["Start planning a mission?", "The crane can be seen from the harbour's mouth.", "Plan › Approve › Build › Checks · Stacked PRs · merging stays your call"] { assert r.shows(words) }
     assert r.outs() == ""
     r.press("Run to the end")
     // A page that comes in changes nothing of what was picked.
@@ -199,7 +204,7 @@ test "a plan shows all that the user approves" {
     // While the minion is reviewing, Approve is hidden instead of tempting an override.
     assert !r.shows("Approve the plan?") && !r.shows("Approve and make 4 cards") && r.find("Approve anyway").is_none()
     r.press("Details · 1 decision · 1 assumed")
-    for words in ["Pause after each stage · Harbour 2 · merging stays your call", "The north pier", "ASSUMED, NOT DECIDED", "Sync is off"] { assert r.shows(words) }
+    for words in ["Pause after each stage · Stacked PRs · Harbour 2 · merging stays your call", "The north pier", "ASSUMED, NOT DECIDED", "Sync is off"] { assert r.shows(words) }
     r.press("Sync to Linear")
     assert r.outs() == "sync true"
     // Once the review lands, the approval card and primary button appear.
@@ -809,7 +814,9 @@ test "what is asked fits between a phone's clock and its keyboard, and the keys 
 
 test "the sentences count what they speak of" {
     let m = data.Mission { id: samples.id(1), title: "", goal: "" }
-    assert details_words(m) == "Details" && how_it_runs(m) == "Pause after each stage · merging stays your call" && m.phase_label() == "Proposed"
+    assert details_words(m) == "Details" && how_it_runs(m) == "Pause after each stage · Stacked PRs · merging stays your call" && m.phase_label() == "Proposed"
+    m.execution_mode = .Some(.CheckpointBranch)
+    assert how_it_runs(m) == "Pause after each stage · Checkpoint branch · merging stays your call"
     for (scope, short) in [("Sources/A.swift", "Sources/A.swift"), ("Sources/Share/Links/ShareLinkStoreAndMore.swift", "Sources/Share/Li…reAndMore.swift")] { assert short_scope(scope) == short }
     let on = "on its cards. Cancelling leaves"
     for (agents, open_prs, want) in [(0u64, 0u32, ""), (1, 0, "1 agent is running $on it alone; stop it yourself."), (0, 2, "2 PRs are open $on them alone; close them yourself."), (2, 1, "2 agents are running and 1 PR is open $on them alone; stop or close them yourself.")] {
@@ -824,6 +831,37 @@ test "the sentences count what they speak of" {
     }
     row.stages = [row.stages[0].clone()]
     assert stages_title(waves(row), 2) == "STAGES · ONE CARD AND ONE PR EACH"
+    assert stages_title(waves(row), 2, .CheckpointBranch) == "STAGES · ONE CARD EACH · LANDS ON CHECKPOINT BRANCH"
+}
+
+test "CheckpointBranch build renders Landing, Bisecting, Bounced, and Landed pills with proof section" {
+    let r = rig(3600.0)
+    r.page.missions[1].mission.execution_mode = .Some(.CheckpointBranch)
+    // S1: Landed with 40-hex OID and proof
+    r.page.missions[1].stages[0].stands = .Landed
+    r.page.missions[1].stages[0].stage.landing_state = .Some(.Landed)
+    r.page.missions[1].stages[0].stage.landed_oid = .Some("abcdef1234567890abcdef1234567890abcdef12")
+    r.page.missions[1].stages[0].stage.proof = .Some("Verified S1 checkpoint build.")
+    // S2: Landing…
+    r.page.missions[1].stages[1].stands = .Working
+    r.page.missions[1].stages[1].stage.landing_state = .Some(.Landing)
+    // S3: Bisecting…
+    r.page.missions[1].stages[2].stands = .Working
+    r.page.missions[1].stages[2].stage.landing_state = .Some(.Bisecting)
+    // S4: Bounced with inline reason
+    let s4 = data.Stage {
+        id: samples.id(64), title: "Tie off", brief: "Final tie"
+        landing_state: .Some(.Bounced("Landing check failed on test_rope."))
+    }
+    r.page.missions[1].stages.push(data.StageRow { tag: "S4", stands: .Working, wave: 2, unblocked: true, stage: s4 })
+    r.news()
+    let _ = r.play("Sort the ropes")
+    for words in ["Landed (abcdef1)", "Landing…", "Bisecting…", "Bounced", "Landing check failed on test_rope.", "Verified S1 checkpoint build."] {
+        if !r.shows(words) { std.test.assert_eq("CheckpointBranch UI", "missing", words.clone()) }
+    }
+    // Opening the Landed stage proof button surfaces the checkpoint proof header & full proof.
+    r.press("S1 proof")
+    assert r.shows("landed on checkpoint branch") && r.shows("abcdef1") && r.shows("Verified S1 checkpoint build.")
 }
 
 test "the wheel over the field for an answer moves the missions" {

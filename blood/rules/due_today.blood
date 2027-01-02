@@ -78,7 +78,7 @@ priv fn day_board(
     board.symbol = data.DAY_SYMBOL
     board.icon = .Some(json.keep(data.BoardIcon { emoji: .Some(data.DAY_ICON) }))
     board.due_today = .Some(json.keep(data.DueToday { day: day.clone(), include_overdue }))
-    edit_board(mut board, .CaptainInstructions(.Some(settings.due_today.value.instructions.clone())))?
+    edit_board(mut board, .CaptainInstructions(.Some(settings.due_today.value.instructions.clone())), .Untrusted)?
 
     let from: Option<u64> = .None
     let latest: str = ""
@@ -115,14 +115,15 @@ priv fn day_board(
             _ => {}
         }
     }
+    let trust = edits_repo_trust(board, edits, settings)
     for edit in edits {
         match edit {
             .T3(_) | .Rex(_) => {}
             .Linear(_) => fail no("A board of the day has the issues of all teams, so it can't follow one.")
             .Name(text) => { if typed(text) is .Some(own) { board.name = own } }
-            .CaptainInstructions(text) => { if !(text ?? "").trim().is_empty() { edit_board(mut board, edit)? } }
+            .CaptainInstructions(text) => { if !(text ?? "").trim().is_empty() { edit_board(mut board, edit, trust)? } }
             .Models(models) => { board.models = merged(models, board.models) }
-            _ => edit_board(mut board, edit)?
+            _ => edit_board(mut board, edit, trust)?
         }
     }
     board

@@ -156,8 +156,14 @@ test "a board says how its new missions run, and with a project in Linear whethe
     // New boards default to Run to the end and 4 parallel stages.
     assert r.a.s.draft.missions.autonomy == .RunToEnd
     r.press("Pause after each stage")
-    r.press("Stack PRs on new missions")
-    assert r.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { autonomy: .PauseEachStage, stack_prs: .Some(false) })] }]
+    r.press("Merge-gated")
+    assert r.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { autonomy: .PauseEachStage, stack_prs: .Some(false), execution_mode: .Some(.MergeGated) })] }]
+    let cp = rig(chores())
+    cp.go(.Missions)
+    assert cp.says().contains("Checkpoint branch") && cp.says().contains("Stacked PRs") && cp.says().contains("Merge-gated")
+    assert !cp.says().contains("Stack PRs on new missions")
+    cp.press("Checkpoint branch")
+    assert cp.saves() == [.Edit { board: id(1), edits: [.MissionDefaults(data.MissionDefaults { execution_mode: .Some(.CheckpointBranch) })] }]
     let page = from_linear()
     page.board.linear = .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId { text: "p" }), team_id: base.TextId { text: "t1" }, team_key: "HRB", team_name: "Harbour" }))
     page.board.mission_defaults = .Some(json.keep(data.MissionDefaults { autonomy: .RunToEnd }))
@@ -655,4 +661,50 @@ test "cancelling the Schema-2 rollback confirmation leaves the board settings op
     assert r.outs().is_empty() && r.a.s.has_menu() && r.says().contains("clawban.bdb stays at Schema 2")
     r.press("Cancel")
     assert !r.a.s.has_menu() && r.outs().is_empty()
+}
+
+test "landing_check_command argv token editor adds, reorders, removes, clears, validates trust/blocked wrappers, and saves" {
+    let r = rig(chores())
+    r.go(.Missions)
+    assert r.says().contains("Landing check command (argv)")
+    assert r.says().contains("offline macOS Seatbelt sandbox")
+
+    // Add tokens on untrusted repo -> inline validation error blocks save.
+    r.tell(.LandingCmd { what: .Input { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "scripts/check.py" } } } })
+    r.tell(.LandingCmd { what: .Add })
+    r.tell(.LandingCmd { what: .Input { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "python3" } } } })
+    r.tell(.LandingCmd { what: .Add })
+    assert r.a.s.draft.landing_tokens == ["scripts/check.py", "python3"]
+    // Reorder: move token 1 ("python3") up to index 0.
+    r.tell(.LandingCmd { what: .Move { ix: 1, up: true } })
+    assert r.a.s.draft.landing_tokens == ["python3", "scripts/check.py"]
+    // Add extra token, then remove it.
+    r.tell(.LandingCmd { what: .Input { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "--extra" } } } })
+    r.tell(.LandingCmd { what: .Add })
+    r.tell(.LandingCmd { what: .Remove { ix: 2 } })
+    assert r.a.s.draft.landing_tokens == ["python3", "scripts/check.py"]
+    // Untrusted repo blocks Save fail-closed!
+    assert r.a.s.wrong().contains("trusted")
+    r.tell(.Save)
+    assert r.outs().is_empty()
+
+    // Trust repo -> valid argv passes validation and saves `.LandingCheckCommand(.Some(...))`.
+    r.tell(.Hooks { what: .Trust })
+    assert r.a.s.wrong() == ""
+    let saved = r.saves()
+    assert saved.len() == 1
+    let .Edit { edits, .. } = saved[0].clone() else { assert false; return }
+    assert edits.contains(.LandingCheckCommand(.Some(["python3", "scripts/check.py"])))
+
+    // Blocked wrapper (`env`, `git -c`) shows inline validation error even on trusted repo!
+    let r2 = rig(chores())
+    r2.tell(.Hooks { what: .Trust })
+    r2.tell(.LandingCmd { what: .Input { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "env" } } } })
+    r2.tell(.LandingCmd { what: .Add })
+    r2.tell(.LandingCmd { what: .Input { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "true" } } } })
+    r2.tell(.LandingCmd { what: .Add })
+    assert !r2.a.s.wrong().is_empty()
+    // Clear removes all tokens and clears validation error.
+    r2.tell(.LandingCmd { what: .Clear })
+    assert r2.a.s.draft.landing_tokens.is_empty() && r2.a.s.wrong() == ""
 }

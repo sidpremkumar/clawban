@@ -355,3 +355,39 @@ test "run_isolated_base_hook enforces frozen base hooks first and executes clean
         }
     }
 }
+
+test "hookless repo without .clawban/hooks.json still pins Board.landing_check_command scripts and catches tampering" {
+    let base_sha = "1111111111111111111111111111111111111111"
+    let head_sha = "2222222222222222222222222222222222222222"
+    let check_argv: Vec<str> = ["python3", "scripts/landing_check.py", "--fast"]
+    let req = BaseHookCheckReq {
+        repo_folder: "/work/hookless"
+        home: "/Users/dev"
+        base_sha
+        head_sha
+        trust: .Trusted
+        extra_check_argv: check_argv
+    }
+    let missing_hooks = outside.Ran { status: 128, output: "", errors: "fatal: path '.clawban/hooks.json' exists on disk, but not in base" }
+    let script_blob = outside.Ran { status: 0, output: "import sys; sys.exit(0)\n", errors: "" }
+
+    // Clean slice touching only app code passes with pinned landing_check.py even though hooks.json is absent.
+    let ok_sys = Shared.new_mutex<outside.System>(outside.System {
+        ran: [missing_hooks.clone(), script_blob.clone(), outside.Ran { status: 0, output: "M\tsrc/feature.ts\n", errors: "" }]
+    })
+    defer Shared.release_mutex<outside.System>(move ok_sys)
+    provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(ok_sys) } {
+        let frozen = verify_candidate_against_base_hooks(req)?
+        assert frozen.hooks.is_none() && frozen.pinned_scripts.len() == 1 && frozen.pinned_scripts[0].path == "scripts/landing_check.py"
+    }
+
+    // Tampered landing_check.py in a hookless repo MUST fail closed with ERR_BRANCH_EDITED_CHECKER!
+    let evil_sys = Shared.new_mutex<outside.System>(outside.System {
+        ran: [missing_hooks, script_blob, outside.Ran { status: 0, output: "M\tscripts/landing_check.py\n", errors: "" }]
+    })
+    defer Shared.release_mutex<outside.System>(move evil_sys)
+    provide { outside.CommonCrypto, outside.AppleHashes, outside.FakeSystem(evil_sys) } {
+        let res = try verify_candidate_against_base_hooks(req)
+        assert res is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
+    }
+}

@@ -381,6 +381,10 @@ pub enum Going {
     pub argv: Vec<str>
     pub timeout_ms: u64 = 60_000u64
     pub denied_worktrees: Vec<str> = []
+    /// Optional trusted base commit SHA for fail-closed frozen base-hook and check-script pinning (`base_sha..commit_oid`).
+    pub base_sha: Option<str> = .None
+    /// Effective repository trust level required when `base_sha` is set.
+    pub trust: data.RepoTrust = .Untrusted
 }
 
 /// Result of `Repos.run_landing_check`.
@@ -478,4 +482,6 @@ pub shareable service Repos {
     fn push_branch(req: PushBranchRequest) fails { Failed };
     /// Read-only scan of deterministic landing trailers in `base_ref..refs/heads/<branch>` for crash recovery.
     fn landed(folder: str, branch: str, base_ref: str) -> Vec<LandedSlice> fails { Failed };
+    /// Read-only resolution of a ref or branch to its full 40-hex commit OID, or `.None` when missing.
+    fn rev_parse(folder: str, rev: str) -> Option<str> fails { Failed };
 }

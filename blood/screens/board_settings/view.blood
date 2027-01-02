@@ -108,8 +108,16 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
             let own = s.draft.missions
             v.text("runs-are", "How a new mission runs", t.words(mut v, .Body, .TextDim))
             kit.segmented(mut v, "runs", "How a new mission runs", [data.Autonomy.PauseEachStage.label(), data.Autonomy.RunToEnd.label()], if own.autonomy == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { pick } })
-            kit.toggle(mut v, "stacks", "Stack PRs on new missions", kit.ToggleLook { on: own.stacks_prs() }, t, .StacksMissions)
-            draw_note(mut v, "stacks-note", "Dependent stages branch from an open prerequisite PR instead of waiting for it to merge.", t)
+            v.text("mode-is", "Execution mode for new missions", t.words(mut v, .Body, .TextDim))
+            let mode_ix: u64 = match own.mode() { .CheckpointBranch => 0, .StackedPrs => 1, .MergeGated => 2 }
+            kit.segmented(mut v, "exec-mode", "Execution mode for new missions", [data.ExecutionMode.CheckpointBranch.label(), data.ExecutionMode.StackedPrs.label(), data.ExecutionMode.MergeGated.label()], mode_ix, t, { pick => In.ExecutionMode { pick } })
+            draw_note(mut v, "mode-note", match own.mode() {
+                .CheckpointBranch => "Slices land onto a mission checkpoint branch via offline checks instead of per-slice GitHub PRs."
+                .StackedPrs => "Dependent stages branch from an open prerequisite PR instead of waiting for it to merge."
+                .MergeGated => "Dependent stages wait for their prerequisites to merge before starting."
+            }, t)
+            kit.rule(mut v, "landing-rule", t)
+            draw_landing_check_editor(mut v, s, t)
             // A milestone is part of a project.
             if s.draft.was.linear is .Some(link) && link.value.project_id.is_some() { kit.toggle(mut v, "syncs", "Sync new missions to Linear", kit.ToggleLook { on: own.sync_to_linear }, t, .SyncsMissions) }
         }
@@ -128,6 +136,43 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
             }
         }
         .Delete => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "delete", "Delete Board…", kit.ButtonLook { kind: .Danger, icon: "trash" }, t, .Delete) }
+    }
+}
+
+priv fn draw_landing_check_editor(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let trust = s.draft.hooks.active_trust(s.hooks, s.settings, s.draft.was)
+    let is_trusted = trust == .Trusted
+    let tokens = s.draft.landing_tokens
+    let err = s.draft.landing_wrong(trust)
+    v.col("landing-check", ui.Box { gap: 6.0 }) { mut v =>
+        v.text("heading", "Landing check command (argv)", t.words(mut v, .Body, .TextDim))
+        draw_note(mut v, "hint", if is_trusted {
+            "Runs inside an offline macOS Seatbelt sandbox against an ephemeral checkout. Repo-relative check scripts are pinned to the base commit."
+        } else {
+            "Trust this repository in Lifecycle hooks to save a landing check command. Runs in an offline macOS Seatbelt sandbox with base-pinned scripts."
+        }, t)
+        for i in 0..tokens.len() {
+            let tok = tokens[i].clone()
+            v.row("tok-$i", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                kit.badge(mut v, "ix", "[$i]", kit.BadgeLook { as_: .Mono }, t)
+                v.col("val", ui.Box { w: .Fill }) { mut v => v.text("text", tok, t.words(mut v, .Mono, .Text)) }
+                v.row("acts", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    kit.icon_button(mut v, "up", "Move token $i up", "chevron.up", kit.ButtonLook { disabled: i == 0 }, t, .LandingCmd { what: .Move { ix: i, up: true } })
+                    kit.icon_button(mut v, "down", "Move token $i down", "chevron.down", kit.ButtonLook { disabled: i + 1 == tokens.len() }, t, .LandingCmd { what: .Move { ix: i, up: false } })
+                    kit.icon_button(mut v, "remove", "Remove token $i", "minus", kit.ButtonLook { kind: .Danger }, t, .LandingCmd { what: .Remove { ix: i } })
+                }
+            }
+        }
+        v.row("add-row", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.col("input", ui.Box { w: .Fill }) { mut v =>
+                kit.field(mut v, "field", "Add command token", s.draft.landing_input, kit.FieldLook { hint: if tokens.is_empty() { "python3" } else { "scripts/check.py" }, role: .Mono }, t, { move what => In.LandingCmd { what: .Input { what: move what } } })
+            }
+            kit.button(mut v, "add", "Add token", kit.ButtonLook { icon: "plus", disabled: s.draft.landing_input.value.trim().is_empty() }, t, .LandingCmd { what: .Add })
+            if !tokens.is_empty() {
+                kit.button(mut v, "clear", "Clear", kit.ButtonLook { kind: .Bare }, t, .LandingCmd { what: .Clear })
+            }
+        }
+        if !err.is_empty() { draw_note(mut v, "wrong", err, t, .RedText) }
     }
 }
 

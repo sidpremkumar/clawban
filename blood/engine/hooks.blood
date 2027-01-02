@@ -94,9 +94,16 @@ pub fn resolve_hooks_for(input: HookInput, home: str) -> data.EffectiveHooks nee
     }
 }
 
-/// Validates a frozen base-commit hook policy against a candidate PR's complete changed path list (including renames).
-pub fn check_frozen_base_hooks(frozen: data.FrozenBaseHooks, changed_paths: [str]) fails { data.Refused } {
-    data.verify_frozen_base_hooks(frozen, changed_paths)?
+/// Validates a frozen base-commit hook policy against a candidate PR's or slice's complete changed path list (including renames),
+/// enforcing script pinning for both `.clawban/hooks.json` AND `Board.landing_check_command` even when `.clawban/hooks.json` is absent.
+pub fn check_frozen_base_hooks(frozen: data.FrozenBaseHooks, changed_paths: [str], extra_check_argv: [str] = []) fails { data.Refused } {
+    data.verify_frozen_base_hooks(frozen, changed_paths, extra_check_argv)?
+}
+
+/// Validates a board's `landing_check_command` against the board's effective repository trust (`trust_for`) fail-closed.
+pub fn validate_board_landing_check(input: HookInput, home: str, argv: Vec<str>) -> Vec<str> fails { data.Refused } {
+    let trust = trust_for(input, home)
+    data.validate_landing_check_command(argv, trust)?
 }
 
 /// Request to verify base-commit hooks and run a read-only/verification checker strictly under Seatbelt.

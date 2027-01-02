@@ -31,7 +31,7 @@ fn proposed(all: Vec<json.Kept<data.Mission>>, goal: str, title: Option<str>, au
     }
     if open >= OPEN_MOST { fail no("This board already has $OPEN_MOST open missions; finish or cancel one first.", "") }
     .Ok(data.Mission {
-        autonomy: autonomy ?? usual.autonomy, created_at: now.seen.at, goal: aim, id: base.Id<base.of.Mission> { uuid: new_id(now, 0)? }
+        autonomy: autonomy ?? usual.autonomy, created_at: now.seen.at, execution_mode: if stack_prs.is_some() { .None } else { usual.execution_mode }, goal: aim, id: base.Id<base.of.Mission> { uuid: new_id(now, 0)? }
         milestone: filled(milestone), stack_prs: if stack_prs.is_some() { stack_prs } else { usual.stack_prs }, sync_to_linear: usual.sync_to_linear, title: filled(title) ?? title_from(aim), updated_at: now.seen.at
     })
 }

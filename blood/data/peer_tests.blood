@@ -310,3 +310,19 @@ test "a debug text is for the app alone, and what says of a worktree that its fo
     let old: str = std.json.encode<Command>(.Agent(.Settle { card: card(), settled: true, remove_worktree: true, keep_forks: true })).replace(",\"keep_forks\":true", "")
     assert !old.contains("keep_forks") && std.json.decode<Command>(old)? == .Agent(.Settle { card: card(), settled: true, remove_worktree: true })
 }
+
+test "landing_check_command and SetExecutionMode are strictly user-only with has_tool false" {
+    let set_cmd: Command = board_edit(.LandingCheckCommand(.Some(["python3", "scripts/check.py"])))
+    let clear_cmd: Command = board_edit(.LandingCheckCommand(.None))
+    let set_mode: Command = .Mission(.SetExecutionMode { mission: mission(), mode: .CheckpointBranch })
+    let others: Vec<Caller> = [.Agent, .Captain { board: board() }, .MissionMate { board: board(), mission: mission() }, .Minion { board: board() }, .CardAgent { board: board(), card: card() }, .Clawban]
+    for command in [set_cmd, clear_cmd, set_mode] {
+        assert !command.has_tool()
+        assert asks(.User, command).may_come_from(.Some(.App))
+        assert !asks(.User, command).may_come_from(.Some(.Server))
+        assert !asks(.User, command).may_come_from(.None)
+        for by in others {
+            for peer in [Program.App, .Server] { assert !asks(by, command).may_come_from(.Some(peer)) }
+        }
+    }
+}

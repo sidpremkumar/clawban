@@ -9,7 +9,12 @@ const WORKERS: u64 = 12
 /// The lane of all that the app shows of the boards, so that nothing is taken back before it was shown.
 const NOTICES: str = "notifications"
 
-pub enum Work { Errands(Vec<Errand>), Letter(Message), Show(data.Wish), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses }, Read { what: data.Read, wants: Needed } }
+/// Dedicated landing worker lane prefix: serialized per mission and capped separately from reads,
+/// workflow letters, and the 4 parallel slice-agent slots.
+pub const LANDING_LANES: str = "landing "
+pub const MOST_LANDING_JOBS: u64 = 2
+
+pub enum Work { Errands(Vec<Errand>), Letter(Message), Show(data.Wish), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses }, Read { what: data.Read, wants: Needed }, Land { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> } }
 /// Of one lane there is never more than one job at work. Only the threads that are settled together have more than one.
 pub struct Job { lanes: Vec<str>, work: Work }
 pub struct Todo { jobs: Vec<Job> = [], busy: Vec<str> = [] }
@@ -119,20 +124,22 @@ priv fn lane_of(command: data.Command) -> str {
             .Voice { .. } => "voice"
             .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } | .Phones { .. } => "window"
         }
+        .Mission(.SliceDone { mission, .. }) => "$LANDING_LANES${mission.text()}"
         .Mission(_) | .Inbox(_) | .Journal(_) | .PaperCut(_) | .Workflow(_) | .Noticed(_) => "boards"
     }
 }
 
-/// The first that nothing before it holds up. Pull-list reads have their own cap so slow GitHub searches cannot starve other reads.
+/// The first that nothing before it holds up. Pull-list reads and landing jobs have their own caps so slow operations cannot starve other lanes.
 fn Todo.begin(mut t: Todo) -> Option<Job> {
     let reads_full: bool = t.busy.filter({ lane => lane.starts_with(READS) }).len() >= MOST_READS
     let pulls_full: bool = t.busy.filter({ lane => lane.starts_with(PULL_READS) }).len() >= MOST_PULL_READS
     let wf_full: bool = t.busy.filter({ lane => lane.starts_with(WF_LANES) }).len() >= MOST_WF_JOBS
+    let landing_full: bool = t.busy.filter({ lane => lane.starts_with(LANDING_LANES) }).len() >= MOST_LANDING_JOBS
     let held: Vec<str> = t.busy.clone()
     for i in 0..t.jobs.len() {
         let is_free: bool = !t.jobs[i].lanes.any({ lane => held.contains(lane) })
         for lane in t.jobs[i].lanes { held.push(lane.clone()) }
-        if !is_free || (reads_full && t.jobs[i].lanes.any({ lane => lane.starts_with(READS) })) || (pulls_full && t.jobs[i].lanes.any({ lane => lane.starts_with(PULL_READS) })) || (wf_full && t.jobs[i].lanes.any({ lane => lane.starts_with(WF_LANES) })) { continue }
+        if !is_free || (reads_full && t.jobs[i].lanes.any({ lane => lane.starts_with(READS) })) || (pulls_full && t.jobs[i].lanes.any({ lane => lane.starts_with(PULL_READS) })) || (wf_full && t.jobs[i].lanes.any({ lane => lane.starts_with(WF_LANES) })) || (landing_full && t.jobs[i].lanes.any({ lane => lane.starts_with(LANDING_LANES) })) { continue }
         let job: Job = t.jobs.try_remove(i)?
         for lane in job.lanes { t.busy.push(lane.clone()) }
         return .Some(job)
@@ -200,6 +207,9 @@ priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside
                 .Err(why) => (.Err(refusal(why)), [])
             }
             Lates.read(what, wants, came, cursors)
+        }
+        .Land { board, mission } => {
+            let _ = (try land_mission_once(board, mission, homes)).is_ok()
         }
     }
 }

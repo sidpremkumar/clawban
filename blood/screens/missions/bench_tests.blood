@@ -197,13 +197,21 @@ test "a mission's settings are in one place, and change it at once" {
     r.page.missions[1].mission.autonomy = .RunToEnd
     r.news()
     assert r.shows("Each stage starts once what it builds on has an open PR to stack on or is merged.")
-    assert r.play("Stack PRs") == "stack false"
+    assert !r.shows("Stack PRs")
+    assert r.play("Merge-gated") == "mode merge_gated"
     r.a.s.answered(samples.id(2), "")
+    r.page.missions[1].mission.execution_mode = .Some(.MergeGated)
     r.page.missions[1].mission.stack_prs = .Some(false)
     r.news()
     assert r.shows("Each stage starts once what it builds on is merged.")
-    assert r.play("Stack PRs") == "stack true"
+    assert r.play("Checkpoint branch") == "mode checkpoint_branch"
     r.a.s.answered(samples.id(2), "")
+    r.page.missions[1].mission.execution_mode = .Some(.CheckpointBranch)
+    r.news()
+    assert r.shows("Slices land onto ") && r.shows("via offline checks instead of per-slice GitHub PRs.")
+    assert r.play("Stacked PRs") == "mode stacked_prs"
+    r.a.s.answered(samples.id(2), "")
+    r.page.missions[1].mission.execution_mode = .Some(.StackedPrs)
     r.page.missions[1].mission.stack_prs = .Some(true)
     r.news()
     assert r.play("Save") == ""

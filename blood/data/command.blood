@@ -165,6 +165,8 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     Review(bool)
     /// Per-board lifecycle hook overrides (review flavor, token budget, UI verify recipe, repo trust). The user's alone.
     LifecycleHooks(Option<LifecycleHooks>)
+    /// Per-board sandboxed landing check command argv (`CheckpointBranch` mode). Strictly `.User`-only (`has_tool == false`).
+    LandingCheckCommand(Option<Vec<str>>)
     /// Per-board workflow execution mode (`.Legacy | .Shadow | .Durable`). The user's alone.
     WorkflowMode(WorkflowMode)
     /// Per-board D2 opt-in auto-merge policy (strictly default OFF). The user's alone.
@@ -507,6 +509,8 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     SetAutonomy { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
     /// Whether dependent stages may stack on an open prerequisite PR before it merges.
     SetStackPrs { mission: base.Id<base.of.Mission>, on: bool }
+    /// Selects the 3-way execution mode (`CheckpointBranch` / `StackedPrs` / `MergeGated`). User-only.
+    SetExecutionMode { mission: base.Id<base.of.Mission>, mode: ExecutionMode }
     SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
     Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
     Ask { mission: base.Id<base.of.Mission>, question: QuestionDraft }
@@ -534,7 +538,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     match what {
         .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
         .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
-        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } | .MarkDone { mission } | .Reopen { mission } | .SetAutonomy { mission, .. } | .SetStackPrs { mission, .. } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } | .MarkDone { mission } | .Reopen { mission } | .SetAutonomy { mission, .. } | .SetStackPrs { mission, .. } | .SetExecutionMode { mission, .. } => .Some(mission)
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)
@@ -897,6 +901,12 @@ pub struct BarReply {
         land_key: str
         reason: str
         @std.Json(omit_empty: true) detail: str = ""
+    }
+    /// The landing worker updates transient stage landing state (`Landing` / `Bisecting`) for live Mac & iOS pills.
+    SliceLandingState {
+        mission: base.Id<base.of.Mission>
+        stages: Vec<base.Id<base.of.Stage>>
+        state: LandingState
     }
 }
 

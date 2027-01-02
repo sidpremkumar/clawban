@@ -120,6 +120,27 @@ fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused
         let one: view ToldOfPull = told[told.len() - 1 - i]
         out.push("- ${o.short(one.pull, 140)} ${one.what} → ${one.seat.name()} · ${ago(now, .Some(one.at))} · ${if one.by_card { "card" } else { "watch" }} · ${o.went(one)}")
     }
+
+    let cp_missions: Vec<data.Mission> = [kept.value.clone() for kept in (o.boards.value.missions.lookup(id.text()) ?? []) if kept.value.phase.is_open() && kept.value.mode() == .CheckpointBranch]
+    if !cp_missions.is_empty() {
+        out.push("\ncheckpoint landing (${cp_missions.len()} mission(s)):")
+        for m in cp_missions {
+            let landed_count: u64 = m.stages.filter({ s => s.value.is_landed() }).len()
+            out.push("- \"${o.short(m.title, 60)}\" · branch ${m.checkpoint_branch()} · $landed_count/${m.stages.len()} landed · ${m.landing_queue.len()} queued")
+            for i in 0..m.stages.len() {
+                let st: view data.Stage = m.stages[i].value
+                let ls: str = match st.landing_state {
+                    .Some(.Queued) => "queued"
+                    .Some(.Landing) => "landing"
+                    .Some(.Bisecting) => "bisecting"
+                    .Some(.Bounced(why)) => "bounced (${o.short(why, 80)})"
+                    .Some(.Landed) => "landed ${base.first_chars(st.landed_oid ?? "", 7)}"
+                    .None => if st.is_landed() { "landed ${base.first_chars(st.landed_oid ?? "", 7)}" } else { "idle" }
+                }
+                out.push("    ${data.stage_tag_at(i)}: $ls")
+            }
+        }
+    }
     // Once more as a whole, for what stands beside each other only here.
     base.seen(o.redactor.clean(std.text.join(out, "\n")))
 }

@@ -1,0 +1,517 @@
+/// Dedicated CheckpointBranch engine landing worker.
+///
+/// Runs outside `Owner` on its own lane / background thread (never consuming any of the 4 parallel slice-agent slots),
+/// with zero `engine -> missions` imports, logging strictly via `engine/traces.blood` (`Chairs.noted` -> `Moves.log`),
+/// and scrubbing all bounced compiler/test output via `Passes.clean` (`keys.Redactor`).
+namespace engine
+
+const LANDING_CHECK_TIMEOUT_MS: u64 = 120_000u64
+const LANDING_POLL_WAIT_MS: u64 = 30_000u64
+const MAX_CAS_RETRIES: u32 = 3u32
+
+/// Resets stale transient `.Landing` / `.Bisecting` stage states left by an interrupted engine process
+/// during startup (before serving connections) so no stage remains stuck in a spinner after a crash.
+pub fn reconcile_landing_on_start(mut owner: Owner) {
+    let keys: Vec<str> = owner.boards.value.missions.keys()
+    for key in keys {
+        let .Some(list) = owner.boards.value.missions.index_of_str_opt(key) else { continue }
+        owner.boards.value.missions.with_value_mut(list) { mut all =>
+            for i in 0..all.len() {
+                let m: view data.Mission = all[i].value
+                if m.phase != .Build || m.mode() != .CheckpointBranch { continue }
+                let queued_ids: Vec<base.Id<base.of.Stage>> = [q.value.stage_id for q in m.landing_queue]
+                for s in 0..all[i].value.stages.len() {
+                    let st: view data.Stage = all[i].value.stages[s].value
+                    if st.is_landed() { continue }
+                    if st.landing_state is .Some(.Landing | .Bisecting) {
+                        all[i].value.stages[s].value.landing_state = if queued_ids.contains(st.id) { .Some(.Queued) } else { .None }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Ensures `mission/<slug>-<short>-cp<n>` exists at `target_base` before cutting a slice worktree from it.
+pub fn ensure_checkpoint_branch(repo_folder: str, cp_branch: str, target_base: str) needs { outside.Repos } fails { outside.Failed } {
+    if outside.Repos.rev_parse(repo_folder, "refs/heads/$cp_branch")?.is_some() { return }
+    let base_ref: str = if target_base.trim().is_empty() { "main" } else { target_base.trim().clone() }
+    let .Some(base_oid) = outside.Repos.rev_parse(repo_folder, "refs/heads/$base_ref")? else {
+        fail outside.refused("ERR_CHECKPOINT_BASE_MISSING: base branch '$base_ref' was not found in '$repo_folder'.")
+    }
+    let forbidden: Vec<str> = ["main", "master"]
+    if !forbidden.any({ b => std.text.eq_ignore_ascii_case(b, base_ref) }) { forbidden.push(base_ref) }
+    // Both `.Moved` and `.StaleTip` mean the checkpoint branch now exists (another parallel start created it first).
+    let _ = outside.Repos.move_branch(repo_folder, cp_branch, .None, base_oid, forbidden)?
+}
+
+/// Snapshot of everything needed to run one landing pass for `(board_id, mission_id)` without holding `Owner`.
+priv struct LandingSnap {
+    board: data.Board
+    mission: data.Mission
+    cards: Vec<data.Card>
+    repo_folder: Option<str>
+    target_base: str
+    cp_branch: str
+    trust: data.RepoTrust
+    other_worktrees: Vec<str>
+}
+
+priv fn mission_target_base(m: data.Mission, b: data.Board) -> str {
+    if m.base_branch is .Some(raw) && !raw.trim().is_empty() { return raw.trim().clone() }
+    if b.t3 is .Some(t3) && !t3.value.base_branch.trim().is_empty() { return t3.value.base_branch.trim().clone() }
+    if b.rex is .Some(rex) && !rex.value.base_branch.trim().is_empty() { return rex.value.base_branch.trim().clone() }
+    "main"
+}
+
+priv fn snapshot_for_landing(
+    boards: data.Workspace
+    settings: data.Settings
+    board_id: base.Id<base.of.Board>
+    mission_id: base.Id<base.of.Mission>
+    home: str
+) -> Option<LandingSnap> {
+    let board: data.Board = boards.board(board_id)?
+    let mission: data.Mission = boards.mission(board_id, mission_id)?
+    if mission.phase != .Build || mission.mode() != .CheckpointBranch { return .None }
+    let cards: Vec<data.Card> = [c.value.clone() for c in boards.cards if c.value.board_id == board_id && !c.value.pending_archive]
+    let repo_folder: Option<str> = if board_repo_path(board) is .Some(raw) { .Some(expand_home(raw, home)) } else { .None }
+    let input: HookInput = hook_input_for(boards, settings, board_id, .None) ?? HookInput {}
+    let trust: data.RepoTrust = trust_for(input, home)
+    let other_worktrees: Vec<str> = []
+    for c in boards.cards {
+        if c.value.board_id == board_id { continue }
+        if c.value.agent is .Some(agent) && agent.value.worktree_path is .Some(wt) && !wt.trim().is_empty() {
+            let expanded: str = expand_home(wt, home)
+            if !other_worktrees.contains(expanded) { other_worktrees.push(expanded) }
+        }
+    }
+    .Some(LandingSnap {
+        board
+        mission: mission.clone()
+        cards
+        repo_folder
+        target_base: mission_target_base(mission, board)
+        cp_branch: mission.checkpoint_branch()
+        trust
+        other_worktrees
+    })
+}
+
+priv fn current_settings() -> data.Settings needs { data.Engine } fails { data.Gone } {
+    let page: Option<data.Page> = try { .Some(data.Engine.read(.Settings)?) } catch {
+        data.Refused { .. } => .None
+        data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+    }
+    if page is .Some(.Settings(all)) { all.settings } else { data.Settings {} }
+}
+
+/// Ordered queued submissions for a mission, skipping stages already landed.
+priv fn queued_batch_for(m: data.Mission) -> Vec<data.SliceSubmission> {
+    let out: Vec<data.SliceSubmission> = []
+    for kept in m.stages {
+        if kept.value.is_landed() { continue }
+        if m.landing_queue.find({ q => q.value.stage_id == kept.value.id }) is .Some(sub) {
+            out.push(sub.value.clone())
+        }
+    }
+    out
+}
+
+priv fn stage_index_of(m: data.Mission, stage_id: base.Id<base.of.Stage>) -> Option<u64> {
+    m.stages.find_index({ s => s.value.id == stage_id })
+}
+
+priv fn card_of(cards: [data.Card], card_id: base.Id<base.of.Card>) -> Option<data.Card> {
+    for c in cards { if c.id == card_id { return .Some(c.clone()) } }
+    .None
+}
+
+/// Scans `base_oid..refs/heads/<cp_branch>` via `outside.Repos.landed` and emits `Noticed.SliceLanded`
+/// for any slice commit already on the checkpoint branch that is not yet marked `.Landed` in `clawban.bdb`.
+priv fn reconcile_snap_landed(snap: LandingSnap, base_oid: str) -> u64 needs { Reach } fails { data.Gone } {
+    let .Some(repo) = snap.repo_folder else { return 0 }
+    let landed: Vec<outside.LandedSlice> = (try outside.Repos.landed(repo, snap.cp_branch, base_oid)).ok() ?? []
+    let recovered: u64 = 0
+    for slice in landed {
+        if slice.mission_id != snap.mission.id.text() { continue }
+        let .Some(at) = snap.mission.stages.find_index({ s => s.value.id.text() == slice.slice_id }) else { continue }
+        let stage: view data.Stage = snap.mission.stages[at].value
+        if stage.is_landed() { continue }
+        let .Some(card_id) = stage.card_id else { continue }
+        let queued: Option<data.SliceSubmission> = if snap.mission.landing_queue.find({ q => q.value.stage_id == stage.id }) is .Some(found) { .Some(found.value.clone()) } else { .None }
+        let (land_key, proof, meets): (str, str, Vec<data.PassingDraft>) = if queued is .Some(q) {
+            (q.land_key.clone(), q.proof.clone(), q.meets.clone())
+        } else {
+            let fallback_proof: str = if stage.proof is .Some(p) { p.clone() } else { "Recovered landed commit ${base.first_chars(slice.commit_oid, 7)} on ${snap.cp_branch}." }
+            ("${snap.mission.id.text()}:${stage.id.text()}:${slice.slice_head}", fallback_proof, [])
+        }
+        Chairs.noted(Passes.clean("Recovered landed slice ${data.stage_tag_at(at)} on ${snap.cp_branch} at ${base.first_chars(slice.commit_oid, 7)}"))
+        tell(.SliceLanded {
+            mission: snap.mission.id
+            stage: stage.id
+            card: card_id
+            landed_oid: slice.commit_oid.clone()
+            head_sha: slice.slice_head.clone()
+            land_key
+            proof
+            meets
+        })?
+        recovered += 1
+    }
+    recovered
+}
+
+/// Startup reconciliation across all active `CheckpointBranch` Build missions: recovers any commits already
+/// landed on `mission/<slug>-<short>-cp<n>` before a crash via `outside.Repos.landed`.
+pub fn reconcile_landed_missions(homes: Homes) -> u64 needs { Reach } fails { data.Gone } {
+    let settings: data.Settings = current_settings()?
+    let pairs: Vec<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = data.of_boards({ boards =>
+        let out: Vec<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = []
+        for b in boards.boards {
+            for m in boards.missions.lookup(b.value.id.text()) ?? [] {
+                if m.value.phase == .Build && m.value.mode() == .CheckpointBranch {
+                    out.push((b.value.id, m.value.id))
+                }
+            }
+        }
+        out
+    })? ?? []
+    let total: u64 = 0
+    for (board_id, mission_id) in pairs {
+        let snap: Option<LandingSnap> = data.of_boards({ boards => snapshot_for_landing(boards, settings, board_id, mission_id, homes.home) })? ?? .None
+        let .Some(s) = snap else { continue }
+        let .Some(repo) = s.repo_folder else { continue }
+        let .Ok(.Some(base_oid)) = try outside.Repos.rev_parse(repo, "refs/heads/${s.target_base}") else { continue }
+        total += reconcile_snap_landed(s, base_oid)?
+    }
+    total
+}
+
+priv struct ChainedWork {
+    sub: data.SliceSubmission
+    commit_oid: str
+}
+
+priv struct BouncedWork {
+    sub: data.SliceSubmission
+    reason: str
+    detail: str
+}
+
+priv fn format_check_failure(res: outside.LandingCheckResult) -> str needs { Passes } {
+    let parts: Vec<str> = []
+    if res.timed_out { parts.push("Landing check timed out.") }
+    if !res.errors.trim().is_empty() { parts.push(res.errors.trim().clone()) }
+    if !res.output.trim().is_empty() { parts.push(res.output.trim().clone()) }
+    let raw: str = if parts.is_empty() { "Landing check failed with status ${res.status}." } else { std.text.join(parts, "\n") }
+    Passes.clean(raw)
+}
+
+priv fn run_check_at(snap: LandingSnap, repo: str, base_oid: str, commit_oid: str, argv: Vec<str>) -> (bool, str) needs { outside.Repos, Passes } {
+    let req = outside.LandingCheckRequest {
+        folder: repo.clone()
+        commit_oid: commit_oid.clone()
+        argv: argv.clone()
+        timeout_ms: LANDING_CHECK_TIMEOUT_MS
+        denied_worktrees: snap.other_worktrees.clone()
+        base_sha: .Some(base_oid.clone())
+        trust: snap.trust
+    }
+    match (try outside.Repos.run_landing_check(req)) {
+        .Ok(res) => if res.passed { (true, "") } else { (false, format_check_failure(res)) }
+        .Err(why) => {
+            let msg: str = if why.quoted.trim().is_empty() { why.why.clone() } else { "${why.why} ${why.quoted}" }
+            (false, Passes.clean(msg))
+        }
+    }
+}
+
+priv fn emit_bounces(mission_id: base.Id<base.of.Mission>, cp_branch: str, bounced: Vec<BouncedWork>) needs { Reach } fails { data.Gone } {
+    for b in bounced {
+        let clean_reason: str = Passes.clean(b.reason)
+        let clean_detail: str = Passes.clean(b.detail)
+        Chairs.noted(Passes.clean("Bounced slice ${b.sub.stage_id.text()} on $cp_branch ($clean_reason): ${base.first_chars(clean_detail, 160)}"))
+        tell(.SliceBounced {
+            mission: mission_id
+            stage: b.sub.stage_id
+            card: b.sub.card_id
+            land_key: b.sub.land_key.clone()
+            reason: clean_reason
+            detail: clean_detail
+        })?
+    }
+}
+
+/// Runs one complete batch-then-bisect landing pass for `(board_id, mission_id)` on its checkpoint branch:
+/// 1. Recovers any already-landed trailer commits via `outside.Repos.landed`.
+/// 2. Phase A: chains `outside.Repos.try_land` across waiting slices with strict fail-closed provenance
+///    (refusing missing/empty `card.worktree_path` or `card.branch`, never skipping provenance).
+/// 3. Phase B: runs `Board.landing_check_command` inside offline Seatbelt (`outside.Repos.run_landing_check` with
+///    `base_sha` for hookless-safe script pinning), binary-bisecting on failure to pin the exact culprit while
+///    landing the verified-green prefix and re-chaining the unblamed suffix.
+/// 4. Advances `mission/<kebab-slug>-<short>-cp<n>` via CAS `outside.Repos.move_branch` and emits `Noticed.SliceLanded`
+///    / `Noticed.SliceBounced` (which automatically self-launches newly unblocked stages like S4 with 0 clicks).
+pub fn land_mission_once(board_id: base.Id<base.of.Board>, mission_id: base.Id<base.of.Mission>, homes: Homes) -> bool needs { Reach } fails { data.Gone } {
+    let settings: data.Settings = current_settings()?
+    let snap_opt: Option<LandingSnap> = data.of_boards({ boards => snapshot_for_landing(boards, settings, board_id, mission_id, homes.home) })? ?? .None
+    let .Some(snap) = snap_opt else { return false }
+    let .Some(repo) = snap.repo_folder.clone() else {
+        let missing_batch: Vec<data.SliceSubmission> = queued_batch_for(snap.mission)
+        if missing_batch.is_empty() { return false }
+        let bounced: Vec<BouncedWork> = [BouncedWork { sub: s.clone(), reason: "missing_repo", detail: "Board has no linked repository for CheckpointBranch landing." } for s in missing_batch]
+        emit_bounces(mission_id, snap.cp_branch, bounced)?
+        return true
+    }
+
+    let base_oid: str = match (try outside.Repos.rev_parse(repo, "refs/heads/${snap.target_base}")) {
+        .Ok(.Some(oid)) => oid
+        .Ok(.None) => {
+            let batch: Vec<data.SliceSubmission> = queued_batch_for(snap.mission)
+            if batch.is_empty() { return false }
+            let bounced: Vec<BouncedWork> = [BouncedWork { sub: s.clone(), reason: "missing_base_branch", detail: "Base branch '${snap.target_base}' was not found in repository." } for s in batch]
+            emit_bounces(mission_id, snap.cp_branch, bounced)?
+            return true
+        }
+        .Err(why) => {
+            Chairs.noted(Passes.clean("Landing skipped on ${snap.cp_branch}: ${why.why}"))
+            return false
+        }
+    }
+
+    // Recover any slices that already landed on `cp_branch` prior to a crash before attempting new merges.
+    if reconcile_snap_landed(snap, base_oid)? > 0 {
+        let refreshed: Option<LandingSnap> = data.of_boards({ boards => snapshot_for_landing(boards, settings, board_id, mission_id, homes.home) })? ?? .None
+        let .Some(next_snap) = refreshed else { return true }
+        snap = next_snap
+    }
+
+    let pending: Vec<data.SliceSubmission> = queued_batch_for(snap.mission)
+    if pending.is_empty() { return false }
+
+    let forbidden: Vec<str> = ["main", "master"]
+    if !forbidden.any({ b => std.text.eq_ignore_ascii_case(b, snap.target_base) }) { forbidden.push(snap.target_base.clone()) }
+
+    let cas_retries: u32 = 0
+    while !pending.is_empty() {
+        let tip_opt: Option<str> = match (try outside.Repos.rev_parse(repo, "refs/heads/${snap.cp_branch}")) {
+            .Ok(found) => found
+            .Err(why) => {
+                Chairs.noted(Passes.clean("Landing failed resolving ${snap.cp_branch}: ${why.why}"))
+                return true
+            }
+        }
+        let parent_oid: str = if tip_opt is .Some(t) { t.clone() } else { "$base_oid" }
+        let expected_old: Option<str> = tip_opt.clone()
+
+        tell(.SliceLandingState {
+            mission: mission_id
+            stages: [s.stage_id for s in pending]
+            state: .Landing
+        })?
+
+        // Phase A: fail-closed provenance + speculative chaining via `outside.Repos.try_land`.
+        let cur_parent: str = parent_oid.clone()
+        let chained: Vec<ChainedWork> = []
+        let bounced: Vec<BouncedWork> = []
+        for sub in pending {
+            let .Some(stage_ix) = stage_index_of(snap.mission, sub.stage_id) else {
+                bounced.push(BouncedWork { sub: sub.clone(), reason: "stage_missing", detail: "Stage no longer exists in mission." })
+                continue
+            }
+            let stage: view data.Stage = snap.mission.stages[stage_ix].value
+            let .Some(card) = card_of(snap.cards, sub.card_id) else {
+                bounced.push(BouncedWork { sub: sub.clone(), reason: "provenance_mismatch", detail: "ERR_PROVENANCE_MISSING: stage card was not found; refusing to land without git provenance." })
+                continue
+            }
+            let .Some(agent) = card.agent else {
+                bounced.push(BouncedWork { sub: sub.clone(), reason: "provenance_mismatch", detail: "ERR_PROVENANCE_MISSING: card has no attached agent; refusing to land without git provenance." })
+                continue
+            }
+            let wt_raw: str = (agent.value.worktree_path ?? "").trim().clone()
+            let br_raw: str = (agent.value.branch ?? "").trim().clone()
+            if wt_raw.is_empty() || br_raw.is_empty() {
+                bounced.push(BouncedWork {
+                    sub: sub.clone()
+                    reason: "provenance_mismatch"
+                    detail: "ERR_PROVENANCE_MISSING: card is missing required worktree_path or branch; refusing to land without fail-closed git provenance."
+                })
+                continue
+            }
+            let wt_path: str = expand_home(wt_raw, homes.home)
+            let req = outside.LandRequest {
+                folder: repo.clone()
+                parent_oid: cur_parent.clone()
+                slice_head: sub.head_sha.clone()
+                worktree_path: .Some(wt_path)
+                branch_name: .Some(br_raw)
+                write_scopes: if stage.write_scopes is .Some(ws) { ws.clone() } else { [] }
+                mission_id: mission_id.text()
+                slice_id: sub.stage_id.text()
+                attempt: 1u32
+                message: "Land ${data.stage_tag_at(stage_ix)}: ${stage.title}"
+            }
+            match (try outside.Repos.try_land(req)) {
+                .Ok(.Landed { commit_oid, .. }) => {
+                    cur_parent = commit_oid.clone()
+                    chained.push(ChainedWork { sub: sub.clone(), commit_oid })
+                }
+                .Ok(.Conflict { files, detail }) => {
+                    let list: str = if files.is_empty() { "" } else { "Conflicting files: ${std.text.join(files, ", ")}" }
+                    let msg: str = if list.is_empty() { detail } else if detail.is_empty() { list } else { "$list. $detail" }
+                    bounced.push(BouncedWork { sub: sub.clone(), reason: "conflict", detail: Passes.clean(msg) })
+                }
+                .Ok(.ScopeViolation { paths, detail }) => {
+                    let list: str = if paths.is_empty() { "" } else { "Out-of-scope paths: ${std.text.join(paths, ", ")}" }
+                    let msg: str = if list.is_empty() { detail } else if detail.is_empty() { list } else { "$list. $detail" }
+                    bounced.push(BouncedWork { sub: sub.clone(), reason: "scope_violation", detail: Passes.clean(msg) })
+                }
+                .Ok(.DisallowedMode { paths, detail }) => {
+                    let list: str = if paths.is_empty() { "" } else { "Disallowed git modes: ${std.text.join(paths, ", ")}" }
+                    let msg: str = if list.is_empty() { detail } else if detail.is_empty() { list } else { "$list. $detail" }
+                    bounced.push(BouncedWork { sub: sub.clone(), reason: "disallowed_mode", detail: Passes.clean(msg) })
+                }
+                .Ok(.ProvenanceMismatch { detail }) => {
+                    bounced.push(BouncedWork { sub: sub.clone(), reason: "provenance_mismatch", detail: Passes.clean(detail) })
+                }
+                .Err(why) => {
+                    if why.fault == .DryRun {
+                        Chairs.noted("Landing dry-run held back on ${snap.cp_branch}")
+                        return false
+                    }
+                    bounced.push(BouncedWork { sub: sub.clone(), reason: "landing_error", detail: Passes.clean(why.why) })
+                }
+            }
+        }
+
+        // Phase B: offline Seatbelt landing check + binary bisection if `board.landing_check_command` is configured.
+        let landed_prefix: Vec<ChainedWork> = []
+        let remaining: Vec<data.SliceSubmission> = []
+        if !chained.is_empty() {
+            if snap.board.landing_check_command is .Some(raw_argv) && !raw_argv.is_empty() {
+                let checked_argv: Result<Vec<str>, data.Refused> = try data.validate_landing_check_command(raw_argv, snap.trust)
+                match checked_argv {
+                    .Err(why) => {
+                        let clean_err: str = Passes.clean(why.why)
+                        for cw in chained {
+                            bounced.push(BouncedWork { sub: cw.sub.clone(), reason: "check_policy_refused", detail: clean_err.clone() })
+                        }
+                    }
+                    .Ok(argv) => {
+                        let tip_idx: u64 = chained.len() - 1
+                        let (tip_ok, tip_err) = run_check_at(snap, repo, base_oid, chained[tip_idx].commit_oid, argv)
+                        if tip_ok {
+                            landed_prefix = chained.clone()
+                        } else if chained.len() == 1 {
+                            bounced.push(BouncedWork { sub: chained[0].sub.clone(), reason: "check_failed", detail: tip_err })
+                        } else {
+                            // Binary bisect to isolate the first failing slice, land green prefix, and re-queue unblamed suffix.
+                            tell(.SliceLandingState {
+                                mission: mission_id
+                                stages: [cw.sub.stage_id for cw in chained]
+                                state: .Bisecting
+                            })?
+                            let (lo, hi): (u64, u64) = (0, chained.len() - 1)
+                            let last_err: str = tip_err.clone()
+                            while lo < hi {
+                                let mid: u64 = lo + (hi - lo) / 2
+                                let (mid_ok, mid_err) = run_check_at(snap, repo, base_oid, chained[mid].commit_oid, argv)
+                                if mid_ok {
+                                    lo = mid + 1
+                                } else {
+                                    hi = mid
+                                    last_err = mid_err
+                                }
+                            }
+                            for i in 0..lo { landed_prefix.push(chained[i].clone()) }
+                            bounced.push(BouncedWork { sub: chained[lo].sub.clone(), reason: "check_failed", detail: last_err })
+                            for i in lo + 1..chained.len() { remaining.push(chained[i].sub.clone()) }
+                        }
+                    }
+                }
+            } else {
+                landed_prefix = chained.clone()
+            }
+        }
+
+        // Commit step: CAS move_branch for verified-green prefix, then emit SliceLanded / SliceBounced.
+        if !landed_prefix.is_empty() {
+            let new_tip: str = landed_prefix[landed_prefix.len() - 1].commit_oid.clone()
+            match (try outside.Repos.move_branch(repo, snap.cp_branch, expected_old, new_tip, forbidden)) {
+                .Ok(.Moved { oid }) => {
+                    Chairs.noted(Passes.clean("Landed ${landed_prefix.len()} slice(s) onto ${snap.cp_branch} at ${base.first_chars(oid, 7)}"))
+                    for cw in landed_prefix {
+                        tell(.SliceLanded {
+                            mission: mission_id
+                            stage: cw.sub.stage_id
+                            card: cw.sub.card_id
+                            landed_oid: cw.commit_oid.clone()
+                            head_sha: cw.sub.head_sha.clone()
+                            land_key: cw.sub.land_key.clone()
+                            proof: cw.sub.proof.clone()
+                            meets: cw.sub.meets.clone()
+                        })?
+                    }
+                }
+                .Ok(.StaleTip { actual, detail }) => {
+                    Chairs.noted(Passes.clean("CAS stale tip on ${snap.cp_branch} (actual ${actual ?? "none"}): $detail"))
+                    cas_retries += 1
+                    if cas_retries < MAX_CAS_RETRIES { continue }
+                    let retry_bounced: Vec<BouncedWork> = [BouncedWork { sub: cw.sub.clone(), reason: "stale_tip", detail: Passes.clean("Checkpoint branch moved concurrently: $detail") } for cw in landed_prefix]
+                    emit_bounces(mission_id, snap.cp_branch, retry_bounced)?
+                    emit_bounces(mission_id, snap.cp_branch, bounced)?
+                    return true
+                }
+                .Err(why) => {
+                    if why.fault == .DryRun {
+                        Chairs.noted("Landing move_branch dry-run held back on ${snap.cp_branch}")
+                        return false
+                    }
+                    let err_msg: str = Passes.clean(why.why)
+                    let move_bounced: Vec<BouncedWork> = [BouncedWork { sub: cw.sub.clone(), reason: "branch_move_failed", detail: err_msg.clone() } for cw in landed_prefix]
+                    emit_bounces(mission_id, snap.cp_branch, move_bounced)?
+                    emit_bounces(mission_id, snap.cp_branch, bounced)?
+                    return true
+                }
+            }
+        }
+
+        emit_bounces(mission_id, snap.cp_branch, bounced)?
+        pending = remaining
+    }
+    true
+}
+
+priv fn pending_landing_missions() -> Vec<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> needs { data.Boards } fails { data.Gone } {
+    data.of_boards({ boards =>
+        let out: Vec<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = []
+        for b in boards.boards {
+            for m in boards.missions.lookup(b.value.id.text()) ?? [] {
+                if m.value.phase == .Build && m.value.mode() == .CheckpointBranch && !m.value.landing_queue.is_empty() {
+                    out.push((b.value.id, m.value.id))
+                }
+            }
+        }
+        out
+    })? ?? []
+}
+
+/// Dedicated background landing worker loop wired into `engine.order.run`:
+/// reconciles already-landed commits on startup, then reactively wakes on `data.Engine.news` whenever
+/// a `CheckpointBranch` mission queues slices for landing. Ends cleanly when the engine shuts down.
+pub fn keep_landing(homes: Homes) needs { Reach } {
+    if (try reconcile_landed_missions(homes)).is_err() { return }
+    let (engine_name, after): (str, u64) = ("", 0)
+    loop {
+        let .Ok(todo) = try pending_landing_missions() else { break }
+        let did_work: bool = false
+        for (board_id, mission_id) in todo {
+            let .Ok(did) = try land_mission_once(board_id, mission_id, homes) else { return }
+            if did { did_work = true }
+        }
+        if did_work { continue }
+        let .Ok(news) = try data.Engine.news(engine_name, after, LANDING_POLL_WAIT_MS) else { break }
+        engine_name = news.engine.clone()
+        after = news.last
+    }
+}

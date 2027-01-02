@@ -73,10 +73,10 @@ fn decision_tag(m: data.Mission, q: data.Question) -> str {
     "DECISION${if m.questions.len() == 1 { " D${m.next_decision_number()}" } else { "" }}${if blocks != "" { " · blocks $blocks" } else { "" }}"
 }
 
-/// "Pause after each stage · Beta 2 · merging stays your call".
+/// "Pause after each stage · Stacked PRs · Beta 2 · merging stays your call".
 fn how_it_runs(m: data.Mission) -> str {
     let named = if m.milestone is .Some(milestone) { " · $milestone" } else { "" }
-    "${m.autonomy.label()}$named · merging stays your call"
+    "${m.autonomy.label()} · ${m.mode().label()}$named · merging stays your call"
 }
 
 /// Whether the plan says something of order, files or size, and whether some stages run side by side.
@@ -91,8 +91,10 @@ fn waves(row: data.MissionRow) -> Vec<Vec<u64>> {
     out
 }
 
-fn stages_title(waves: Vec<Vec<u64>>, most: u64) -> str {
-    if waves.any({ w => w.len() > 1 }) { "STAGES · ${waves.len()} WAVES · UP TO $most IN PARALLEL" } else { "STAGES · ONE CARD AND ONE PR EACH" }
+fn stages_title(waves: Vec<Vec<u64>>, most: u64, mode: data.ExecutionMode = .StackedPrs) -> str {
+    if waves.any({ w => w.len() > 1 }) { "STAGES · ${waves.len()} WAVES · UP TO $most IN PARALLEL" }
+    else if mode == .CheckpointBranch { "STAGES · ONE CARD EACH · LANDS ON CHECKPOINT BRANCH" }
+    else { "STAGES · ONE CARD AND ONE PR EACH" }
 }
 
 /// The stages that it names as those it builds on, merged or not. A plan without an order names none.
@@ -203,6 +205,30 @@ fn Screen.pull_of(s: Screen, one: data.StageRow) -> Option<data.Pull> {
 }
 
 fn stand_words(stand: data.Stand) -> (str, kit.Tone) { match stand { .NotStarted => ("Not started", .TextFaint), .Working => ("Agent working", .Amber), .PrOpen => ("PR open", .Accent), .Landed => ("Landed", .Green), .Merged => ("Merged", .Green) } }
+
+/// Inline pill text, tone, and busy spinner flag for a stage row in Build (Mac & iOS).
+/// Renders `Landing…`, `Bisecting…`, `Bounced`, and `Landed (<sha>)` for CheckpointBranch stages.
+fn stage_pill_words(one: data.StageRow) -> (str, kit.Tone, bool) {
+    if one.stands == .Merged { return ("Merged", .Green, false) }
+    if one.stands == .Landed {
+        let sha: str = base.first_chars(one.stage.landed_oid ?? "", 7)
+        return (if sha.is_empty() { "Landed" } else { "Landed ($sha)" }, .Green, false)
+    }
+    if one.stage.landing_state is .Some(state) {
+        match state {
+            .Queued => return ("Queued", .Accent, false)
+            .Landing => return ("Landing…", .Accent, true)
+            .Bisecting => return ("Bisecting…", .Amber, true)
+            .Bounced(_) => return ("Bounced", .Red, false)
+            .Landed => {
+                let sha: str = base.first_chars(one.stage.landed_oid ?? "", 7)
+                return (if sha.is_empty() { "Landed" } else { "Landed ($sha)" }, .Green, false)
+            }
+        }
+    }
+    let (label, tone) = stand_words(one.stands)
+    (label, tone, false)
+}
 fn check_words(state: data.CheckState) -> (str, kit.Tone) { match state { .Pending => ("Starting…", .TextFaint), .Running => ("Running…", .Amber), .Passed => ("PASS", .Green), .Failed => ("FAIL", .Red) } }
 fn check_words_of(check: data.Check) -> (str, kit.Tone) { if check.state == .Failed && check.timed_out == .Some(true) { ("TIMED OUT", .Amber) } else { check_words(check.state) } }
 

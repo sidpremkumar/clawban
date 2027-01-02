@@ -26,6 +26,15 @@ fn stacking_so(m: data.Mission) -> str {
     "[Clawban] The user turned PR stacking ${if m.stacks_prs() { "on" } else { "off" }} for mission \"${base.noted(m.title)}\". $how"
 }
 
+fn execution_mode_so(m: data.Mission) -> str {
+    let how: str = match m.mode() {
+        .CheckpointBranch => "Stage slices now land onto checkpoint branch `${m.checkpoint_branch()}` via `clawban_slice_done` instead of per-slice GitHub PRs."
+        .StackedPrs => "Dependent stages may now stack on a single unmerged open prerequisite PR (Clawban cuts their worktree from that PR's branch automatically) instead of waiting for merges."
+        .MergeGated => "Dependent stages now wait for their prerequisites to merge before starting. Stages already running keep going."
+    }
+    "[Clawban] The user changed execution mode for mission \"${base.noted(m.title)}\" to ${m.mode().label()}. $how"
+}
+
 fn declined(m: data.Mission) -> str {
     "[Clawban] The user said not now to mission \"${base.noted(m.title)}\". Drop it; don't propose it again unless they ask."
 }

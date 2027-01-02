@@ -291,13 +291,21 @@ pub fn Board.open_start(board: Board, card: base.Id<base.of.Card>) -> Option<u64
 /// How a new mission of a board starts out when whoever proposes it doesn't say.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct MissionDefaults {
     pub autonomy: Autonomy = .RunToEnd
-    /// `.None` is true.
+    @std.Json(omit_empty: true) pub execution_mode: Option<ExecutionMode> = .None
+    /// `.None` is true (legacy fallback when `execution_mode` is unset).
     @std.Json(omit_empty: true) pub stack_prs: Option<bool> = .None
     pub sync_to_linear: bool = false
 }
 
-/// Whether new missions on this board stack PRs by default. `.None` is true.
-pub fn MissionDefaults.stacks_prs(d: MissionDefaults) -> bool { d.stack_prs ?? true }
+/// Effective execution mode for new missions on this board: explicit `execution_mode`,
+/// else backward-compatible fallback from `stack_prs` (`Some(false)` -> `.MergeGated`, else `.StackedPrs`).
+pub fn MissionDefaults.mode(d: MissionDefaults) -> ExecutionMode {
+    if d.execution_mode is .Some(m) { return m }
+    if d.stack_prs == .Some(false) { .MergeGated } else { .StackedPrs }
+}
+
+/// Whether new missions on this board stack PRs by default.
+pub fn MissionDefaults.stacks_prs(d: MissionDefaults) -> bool { d.mode() == .StackedPrs }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Board {
     /// `.None` is false.
@@ -320,6 +328,8 @@ pub fn MissionDefaults.stacks_prs(d: MissionDefaults) -> bool { d.stack_prs ?? t
     @std.Json(omit_empty: true) pub icon: Option<json.Kept<BoardIcon>> = .None
     pub id: base.Id<base.of.Board>
     @std.Json(omit_empty: true) pub inbox: Vec<json.Kept<InboxItem>> = []
+    /// User-only argv check command run inside the offline Seatbelt sandbox during CheckpointBranch landing.
+    @std.Json(omit_empty: true) pub landing_check_command: Option<Vec<str>> = .None
     @std.Json(omit_empty: true, rename: "lastTaskProjectID") pub last_task_project_id: Option<base.TextId<base.of.Project>> = .None
     @std.Json(omit_empty: true) pub lifecycle_hooks: Option<json.Kept<LifecycleHooks>> = .None
     @std.Json(omit_empty: true) pub linear: Option<json.Kept<LinearLink>> = .None

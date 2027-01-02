@@ -200,11 +200,20 @@ fn draw_settings(mut v: ui.View<In>, s: Screen, m: data.Mission, room: f32, t: k
     label(mut v, "runs", "HOW IT RUNS", t)
     kit.segmented(mut v, "autonomy", "How it runs", [data.Autonomy.PauseEachStage.label(), data.Autonomy.RunToEnd.label()], if m.autonomy == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { mission: id, pick } }, room)
     small(mut v, "always", if m.autonomy == .RunToEnd {
-        if m.stacks_prs() { "Each stage starts once what it builds on has an open PR to stack on or is merged. Merging stays your call." }
-        else { "Each stage starts once what it builds on is merged. Merging stays your call." }
+        match m.mode() {
+            .CheckpointBranch => "Each stage starts once its prerequisites land on the checkpoint branch. Merging stays your call."
+            .StackedPrs => "Each stage starts once what it builds on has an open PR to stack on or is merged. Merging stays your call."
+            .MergeGated => "Each stage starts once what it builds on is merged. Merging stays your call."
+        }
     } else { "It waits for your Continue after each stage. Merging stays your call." }, .TextFaint, t)
-    kit.toggle(mut v, "stack-prs", "Stack PRs", kit.ToggleLook { on: m.stacks_prs(), disabled: !s.may(id, .StackPrs) }, t, .Act { mission: id, act: .StackPrs })
-    small(mut v, "stack-about", if m.stacks_prs() { "Dependent stages branch from an open prerequisite PR instead of waiting for it to merge." } else { "Dependent stages wait for their prerequisites to merge before starting." }, .TextFaint, t)
+    label(mut v, "mode-label", "EXECUTION MODE", t)
+    let mode_ix: u64 = match m.mode() { .CheckpointBranch => 0, .StackedPrs => 1, .MergeGated => 2 }
+    kit.segmented(mut v, "exec-mode", "Execution mode", [data.ExecutionMode.CheckpointBranch.label(), data.ExecutionMode.StackedPrs.label(), data.ExecutionMode.MergeGated.label()], mode_ix, t, { pick => In.Mode { mission: id, pick } }, room)
+    small(mut v, "mode-about", match m.mode() {
+        .CheckpointBranch => "Slices land onto ${m.checkpoint_branch()} via offline checks instead of per-slice GitHub PRs."
+        .StackedPrs => "Dependent stages branch from an open prerequisite PR instead of waiting for it to merge."
+        .MergeGated => "Dependent stages wait for their prerequisites to merge before starting."
+    }, .TextFaint, t)
     label(mut v, "branch-label", "BRANCH ITS AGENTS START FROM", t)
     if s.own_at(id) is .Some(i) {
         let usual = if s.board is .Some(page) { if page.board.t3 is .Some(w) { w.value.base_branch.clone() } else if page.board.rex is .Some(w) { w.value.base_branch.clone() } else { "" } } else { "" }
