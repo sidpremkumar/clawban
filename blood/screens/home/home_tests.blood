@@ -104,6 +104,27 @@ test "an overdue closing sweep shows passed sibling green and reruns the mission
     assert sent(a.does(.Do { key: "mission-beds@1", act: .Rerun })) == [.Mission(.Rerun { mission: id })]
 }
 
+test "a budget-paused mission surfaces on Home with Raise budget and Clear budget actions" {
+    let (a, f) = (triage(), samples.flow())
+    let id: base.Id<base.of.Mission> = samples.id(0xE3)
+    let item = f.needs.items.find({ one => one.id.subject == "mission-beds" })
+    let .Some(it) = item else { assert false; return }
+    it.verb = .Unblock
+    it.what = .BudgetPaused {
+        mission: id, title: "Raise the beds", reason: "ERR_BUDGET_TOKENS: estimated 50000 exceeds cap 30000."
+        budget: .Some(data.TokenBudgetHook { max_tokens: .Some(30_000u64) })
+    }
+    f.needs = data.NeedsYouPage.of([it], base.Moment { ms: NOW.ms })
+    a.gets(f)
+    for words in ["Budget paused", "ERR_BUDGET_TOKENS", "Raise budget", "Clear budget"] {
+        std.test.assert_eq(words, a.says().contains(words), true)
+    }
+    assert sent(a.does(.Do { key: "mission-beds@1", act: .RaiseBudget })) == [.Mission(.SetBudget { mission: id, budget: .Some(data.TokenBudgetHook { max_tokens: .Some(60_000u64) }) })]
+    let b = triage()
+    b.gets(f)
+    assert sent(b.does(.Do { key: "mission-beds@1", act: .ClearBudget })) == [.Mission(.SetBudget { mission: id, budget: .None })]
+}
+
 test "a decision and an agent's question are answered in their cards" {
     let a = triage()
     let picked = sent(a.does(.Form { key: "inbox-paint@1", ask: "paint", what: .Pick { ix: 0 } }))

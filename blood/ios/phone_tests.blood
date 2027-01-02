@@ -1439,3 +1439,46 @@ test "iOS renders CheckpointBranch Landing, Bisecting, Bounced, and Landed pills
     r.tap("S1 proof")
     assert r.says("landed on checkpoint branch") && r.says("1234567") && r.says("iOS proof verified cleanly.")
 }
+
+test "iOS renders Review R1/R2/0 findings/N open badges and surfaces budget-paused missions in iPhone Inbox with Raise/Clear" {
+    let r = rig(.Captain, 0, 393.0, 2400.0)
+    r.made.missions[0].1.mission.execution_mode = .Some(.CheckpointBranch)
+    r.made.missions[0].1.mission.budget = .Some(data.TokenBudgetHook { max_tokens: .Some(50_000u64) })
+    r.made.missions[0].1.mission.budget_paused_reason = .Some("ERR_BUDGET_TOKENS: cap reached")
+    r.made.missions[0].1.stages[0].stands = .Landed
+    r.made.missions[0].1.stages[0].stage.landed_oid = .Some("1111111111111111111111111111111111111111")
+    r.made.missions[0].1.stages[0].stage.review_state = .Some(.Round1)
+    r.made.missions[0].1.stages[1].stands = .Landed
+    r.made.missions[0].1.stages[1].stage.landed_oid = .Some("2222222222222222222222222222222222222222")
+    r.made.missions[0].1.stages[1].stage.review_state = .Some(.Round2)
+    r.made.missions[0].1.stages[2].stands = .Landed
+    r.made.missions[0].1.stages[2].stage.landed_oid = .Some("3333333333333333333333333333333333333333")
+    r.made.missions[0].1.stages[2].stage.review_state = .Some(.Passed)
+    r.made.missions[0].1.stages[3].stands = .Landed
+    r.made.missions[0].1.stages[3].stage.landed_oid = .Some("4444444444444444444444444444444444444444")
+    r.made.missions[0].1.stages[3].stage.review_state = .Some(.CappedWithFindings)
+    r.made.missions[0].1.stages[3].stage.slice_review = .Some(json.keep(data.SliceReviewRecord { round: 2, findings_open: ["null check"] }))
+    r.made.changed(.Missions(ios.made_up.board_id(0)))
+    r.settle()
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(0) })
+    r.settle()
+    r.tap("4 stages")
+    for words in ["Review R1", "Review R2", "0 findings", "1 open", "Budget paused"] {
+        if !r.says(words) { std.test.assert_eq("iOS review/budget", "missing", words.clone()) }
+    }
+
+    // Surface budget-paused mission in iPhone Inbox (`Bridge`) and verify Raise budget & Clear budget work end-to-end!
+    let r2 = rig(.Inbox, 0, 393.0, 2400.0)
+    r2.made.missions[0].1.mission.budget = .Some(data.TokenBudgetHook { max_tokens: .Some(50_000u64) })
+    r2.made.missions[0].1.mission.budget_paused_reason = .Some("ERR_BUDGET_TOKENS: cap reached")
+    r2.made.changed(.Missions(ios.made_up.board_id(0)))
+    r2.made.changed(.Boards)
+    r2.settle()
+    for words in ["Budget paused", "ERR_BUDGET_TOKENS", "Raise budget", "Clear budget"] {
+        if !r2.says(words) { std.test.assert_eq("iPhone Inbox budget", "missing", words.clone()) }
+    }
+    r2.tap("Raise budget")
+    r2.settle()
+    assert r2.made.missions[0].1.mission.budget == .Some(data.TokenBudgetHook { max_tokens: .Some(100_000u64) })
+    assert !r2.made.missions[0].1.mission.is_budget_paused()
+}

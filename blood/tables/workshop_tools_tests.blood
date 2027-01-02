@@ -7,7 +7,7 @@ test "workshop_tools exposes 6 Family.Workshop tools without mutating tables.too
     let combined = all_tools()
     assert port.len() == 55
     assert ws.len() == 6
-    assert combined.len() == 71 && usage_tools().len() == 1 && ui_checkpoint_tools().len() == 1 && hooks_tools().len() == 1 && navigate_tools().len() == 1 && persona_tools().len() == 1 && papercut_tools().len() == 3 && harbour_tools().len() == 1 && mission_tools().len() == 1
+    assert combined.len() == 72 && usage_tools().len() == 1 && ui_checkpoint_tools().len() == 1 && hooks_tools().len() == 1 && navigate_tools().len() == 1 && persona_tools().len() == 1 && papercut_tools().len() == 3 && harbour_tools().len() == 1 && mission_tools().len() == 2
     let names = [t.name.clone() for t in ws]
     std.test.assert_eq("workshop names", names, ["workshop_map", "workshop_evidence", "workshop_capsule", "workshop_compare", "workshop_run", "workshop_result"])
     let seen: Set<str> = Set.new()
@@ -71,9 +71,9 @@ test "papercut_tools exposes 3 Family.PaperCuts tools with expected roles and re
     assert req_resolve == ["id"]
 }
 
-test "mission_tools exposes card-scoped slice_done without touching the 55-tool table" {
+test "mission_tools exposes slice_done and slice_review without touching the 55-tool table" {
     let mtools = mission_tools()
-    assert mtools.len() == 1 && tools().len() == 55 && all_tools().len() == 71
+    assert mtools.len() == 2 && tools().len() == 55 && all_tools().len() == 72
     let t = mtools[0].clone()
     assert t.name == "slice_done" && t.family == .Missions
     assert t.who == Who { card: true, mate: true, captain: true }
@@ -82,4 +82,13 @@ test "mission_tools exposes card-scoped slice_done without touching the 55-tool 
     assert t.args.filter({ a => a.needed }).map({ a => a.name.clone() }) == ["head", "proof"]
     let parsed = std.json.Value.parse(t.definition())?
     assert parsed.is_object() && parsed.get_view("name").is_some() && parsed.get_view("inputSchema").is_some()
+
+    let r = mtools[1].clone()
+    assert r.name == "slice_review" && r.family == .Missions
+    assert r.who == Who { minion: true, mate: true, captain: true }
+    assert !r.who.card && !r.who.harbour && !r.who.interactive_only
+    assert [a.name.clone() for a in r.args] == ["board", "findings", "mission", "passed", "request_token", "reviewed_head_oid", "round", "stage", "summary"]
+    assert r.args.filter({ a => a.needed }).map({ a => a.name.clone() }) == ["mission", "passed", "request_token", "reviewed_head_oid", "round", "stage", "summary"]
+    let r_parsed = std.json.Value.parse(r.definition())?
+    assert r_parsed.is_object() && r_parsed.get_view("name").is_some() && r_parsed.get_view("inputSchema").is_some()
 }

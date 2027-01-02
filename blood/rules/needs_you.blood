@@ -151,6 +151,10 @@ priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Works
         ranked.push((1, action(board, .Approve, "amendment", id, "${a.value.seq}", true, .Some(a.value.proposed_at), .Approve { mission: m.id, title: title.clone(), revision, amendment: .Some(a.value.seq) })))
         return
     }
+    if m.phase == .Build && m.is_budget_paused() {
+        let reason: str = (m.budget_paused_reason ?? "Per-mission budget exhausted.").trim().clone()
+        ranked.push((1, action(board, .Unblock, "budget", id, "${data.plain_hash(reason)}", true, .Some(m.updated_at), .BudgetPaused { mission: m.id, title: title.clone(), reason, budget: m.budget })))
+    }
     if m.phase == .Checks && m.check_requested_at.is_some() {
         let overdue: Vec<data.CheckKind> = [c.value.kind for c in m.checks if c.value.state == .Failed && c.value.timed_out == .Some(true)]
         if !overdue.is_empty() {

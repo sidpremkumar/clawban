@@ -18,7 +18,7 @@ pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
         .Quit | .Granted { .. } | .WatchChats { .. } | .Wake { .. } => program == .App
         .Workshop(what) => what.may_come_from(program), .Memory(what) => program == .App && !(what is .Answer { .. } | .Failed { .. })
         .Act(ask) => match program {
-            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. } | .Deckhand { .. } | .Deckhanded { .. }))
+            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. } | .Deckhand { .. } | .Deckhanded { .. })) && !(ask.command is .Mission(.ReviewSlice { .. }))
             .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
             .Workshop | .Gate => false
         }
@@ -134,7 +134,7 @@ fn MissionCommand.has_tool(what: MissionCommand) -> bool {
         // The user's word, passed on by the board's captain or the mission's own mate. Which of them may, `missions` alone decides.
         .Answer { .. } | .Continue { .. } => true
         // Their drafts have no room for the user's word.
-        .Submit { .. } | .Amend { .. } | .Reslice { .. } | .SliceDone { .. } => true
+        .Submit { .. } | .Amend { .. } | .Reslice { .. } | .SliceDone { .. } | .RecordSliceReview { .. } => true
         // Nothing comes in this way that couldn't by itself.
         .Together(all) => !all.any({ one => one is .Together(_) || !one.has_tool() })
         _ => false

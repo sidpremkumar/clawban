@@ -53,6 +53,11 @@ fn Screen.pills(s: Screen, row: data.MissionRow) -> Vec<Pill> {
     let waves = waves(row)
     if waves.any({ w => w.len() > 1 }) { out.push(Pill { key: "waves", words: "${kit.counted(waves.len(), "wave")} · parallel", tip: "Up to ${s.most()} stages that don't overlap run at once" }) }
     if m.agent_defaults.len() > 0 { out.push(Pill { key: "assumed", words: "${m.agent_defaults.len()} assumed", tip: "Assumed by the mate, not yet decided", leads: .To(.Assumed) }) }
+    if m.is_budget_paused() {
+        out.push(Pill { key: "budget", words: "Budget paused", tip: (m.budget_paused_reason ?? "Per-mission budget exhausted.").clone(), tone: .Some(.Red), leads: .To(.Settings), asks: true })
+    } else if m.budget is .Some(b) {
+        out.push(Pill { key: "budget", words: "Budget · ${b.summary()}", tip: "Per-mission User-only budget: ${b.summary()}", leads: .To(.Settings) })
+    }
     out
 }
 
@@ -221,6 +226,29 @@ fn draw_settings(mut v: ui.View<In>, s: Screen, m: data.Mission, room: f32, t: k
             kit.field(mut v, "name", "Branch", s.own[i].branch, kit.FieldLook { hint: if usual == "" { "The board's own" } else { "$usual, as the board says" } }, t, { move what => In.Branch { mission: id, what: move what } })
             act_button(mut v, "save", "Save", kit.ButtonLook {}, s, id, .Branch, t)
         }
+        label(mut v, "budget-label", "MISSION BUDGET (USER-ONLY)", t)
+        if m.is_budget_paused() {
+            small(mut v, "budget-paused", "Paused: ${m.budget_paused_reason ?? "Per-mission budget exhausted."}", .RedText, t)
+        } else if m.budget is .Some(b) {
+            small(mut v, "budget-cur", "Active cap: ${b.summary()}", .TextDim, t)
+        } else {
+            small(mut v, "budget-cur", "No per-mission cap set.", .TextFaint, t)
+        }
+        v.row("budget-fields", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            kit.field(mut v, "tokens", "Max tokens", s.own[i].budget_tokens, kit.FieldLook { hint: "200000", role: .Mono }, t, { move what => In.BudgetTokens { mission: id, what: move what } })
+            kit.field(mut v, "cost", "Max cost USD", s.own[i].budget_cost, kit.FieldLook { hint: "5.00", role: .Mono }, t, { move what => In.BudgetCost { mission: id, what: move what } })
+        }
+        let b_btns: Vec<(str, str, Act)> = [("save-budget", "Save budget", .SetBudget)]
+        if m.budget.is_some() || m.is_budget_paused() {
+            b_btns.push(("raise-budget", "Raise budget", .RaiseBudget))
+            b_btns.push(("clear-budget", "Clear budget", .ClearBudget))
+        }
+        let b_widths: Vec<f32> = [kit.button_width(mut v, one.1, t) for one in b_btns]
+        kit.flow(mut v, "budget-acts", room, 6.0, b_widths) { mut v, bi =>
+            let (bkey, blbl, bact) = b_btns[bi].clone()
+            act_button(mut v, bkey, blbl, kit.ButtonLook { kind: if bact == .RaiseBudget && m.is_budget_paused() { .Primary } else { .Plain } }, s, id, bact, t)
+        }
+        if s.own[i].budget_error != "" { small(mut v, "budget-err", s.own[i].budget_error, .RedText, t) }
     }
     draw_linear(mut v, s, m, room, t)
     if s.canvas_of(m).is_some() || s.offers_canvas(m) { v.row("acts", ui.Box {}) { mut v => draw_canvas_button(mut v, s, m, if s.canvas_of(m) is .Some(_) { "Refresh blueprint" } else { "Draw blueprint canvas" }, t) } }

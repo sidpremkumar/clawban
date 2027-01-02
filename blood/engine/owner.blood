@@ -268,8 +268,8 @@ priv fn needs_a_hand(command: data.Command) -> Option<str> {
             .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } | .Continue { .. } | .FinishAnyway { .. } => .Some("Only your own press approves a plan.")
             .SyncToLinear { .. } => .Some("Only your own press writes to Linear or GitHub.")
             .Together(all) => first_hand([data.Command.Mission(one.clone()) for one in all])
-            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .SetStackPrs { .. } | .SetExecutionMode { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
-            .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } | .Reslice { .. } | .SliceDone { .. } => .Some(A_HAND)
+            .Propose { .. } | .Plan { .. } | .ShowLive { .. } | .Answer { .. } | .ReviseDefault { .. } | .Rerun { .. } | .Cancel { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .SetStackPrs { .. } | .SetExecutionMode { .. } | .SetBudget { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } => .Some(A_HAND)
+            .RequestReview { .. } | .Review { .. } | .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } | .Reslice { .. } | .SliceDone { .. } | .ReviewSlice { .. } | .RecordSliceReview { .. } => .Some(A_HAND)
         }
         .Inbox(what) => match what {
             .Add { .. } | .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } | .ReviseDecision { .. } | .Discuss { .. } => .Some(A_HAND)
@@ -424,6 +424,8 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
         if is_spoilt { continue }
         o.leave_out(mut next.value)
         o.claim_deckhands(mut next, mut after, at)
+        o.gate_mission_budget_starts(mut next.value, mut after, at)
+        o.settle_mission_budgets_from_asks(next.value, asks)
         o.note_starts(mut next, after, asks, answers, at)
         let boards_changed: bool = next != o.boards
         if !boards_changed && workflows.is_empty() {
@@ -807,6 +809,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         // Whatever the rules say to it, and whoever asks, also Clawban itself.
         if i == 0 && (command is .Card(.PushIssue(_)) || command is .Card(.MoveIssue { .. })) { fail data.Refused { why: "Only what a rule planned goes to Linear." } }
         if i == 0 && command is .Crew(.Settle { .. }) { fail data.Refused { why: "Only what a rule planned settles a board's coordinators." } }
+        if i == 0 && command is .Mission(.ReviewSlice { .. }) { fail data.Refused { why: "Only what a rule planned runs a slice review." } }
         if command is .Workflow(_) { fail data.Refused { why: "A decision gate must be resolved by itself, never inside a batch." } }
         if command is .Noticed(.Fleeting(_)) {
             if i > 0 || ask.by != .Clawban { fail data.Refused { why: "Only what looks outside for Clawban says that." } }
@@ -948,10 +951,10 @@ priv fn is_the_users(what: data.MissionCommand, follows: bool) -> bool {
     match what {
         .Answer { .. } | .Continue { .. } => follows
         .Plan { .. } | .Approve { .. } | .SendBack { .. } | .ResolveAmendment { .. } => true
-        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .SetStackPrs { .. } | .SetExecutionMode { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
+        .Rerun { .. } | .FinishAnyway { .. } | .Cancel { .. } | .MarkDone { .. } | .Reopen { .. } | .SetAutonomy { .. } | .SetStackPrs { .. } | .SetExecutionMode { .. } | .SetBudget { .. } | .SyncToLinear { .. } | .ReviseDefault { .. } => true
         .Together(all) => all.any({ one => is_the_users(one, follows) })
         .Propose { .. } | .ShowLive { .. } | .Edit { .. } | .Ask { .. } | .Submit { .. } | .RequestReview { .. } | .Review { .. } => false
-        .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } | .Reslice { .. } | .SliceDone { .. } => false
+        .Prove { .. } | .Amend { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } | .RecordCapsuleVerdict { .. } | .Reslice { .. } | .SliceDone { .. } | .ReviewSlice { .. } | .RecordSliceReview { .. } => false
     }
 }
 
@@ -1022,6 +1025,7 @@ pub fn is_outside(command: data.Command) -> bool {
         .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what is .Sweep { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }
         .Noticed(what) => what is .PullsLabelled { .. }
+        .Mission(.ReviewSlice { .. }) => true
         .Mission(_) | .Inbox(_) | .Workflow(_) => false
     }
 }

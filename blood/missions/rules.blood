@@ -80,7 +80,18 @@ priv fn may_speak(boards: data.Workspace, found: Found, id: base.Id<base.of.Miss
 
 /// Who does a mission's work: the user, an agent of theirs that no board knows, its own mate and its board's captain. The
 /// board's minion only judges it. A CardAgent may only call `SliceDone` for its own board and card.
+/// `RecordSliceReview` is strictly restricted to the bound reviewer seat for that stage's active review.
 priv fn may_do(boards: data.Workspace, found: Found, id: base.Id<base.of.Mission>, what: data.MissionCommand, by: data.Caller) -> bool {
+    if what is .RecordSliceReview { stage, .. } {
+        let board_id: base.Id<base.of.Board> = boards.boards[found.board].value.id
+        let m: view data.Mission = boards.missions.values_view()[found.list][found.at].value
+        let bound_seat: Option<str> = if m.stages.find({ s => s.value.id == stage }) is .Some(st) && st.value.slice_review is .Some(rec) {
+            rec.value.reviewer_seat.clone()
+        } else {
+            .Some(bound_reviewer_seat(boards.boards[found.board].value, m))
+        }
+        return caller_matches_reviewer_seat(by, board_id, id, bound_seat)
+    }
     if by is .CardAgent { board, card: own_card } {
         return what is .SliceDone { card, .. } && board == boards.boards[found.board].value.id && own_card == card
     }
@@ -192,8 +203,11 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
                     .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, step.board, linear) { out.log.push(line.clone()) } }
                     .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)
-                    .SliceLanded { stage, card, landed_oid, head_sha, land_key, proof, meets, .. } => {
+                    .SliceLanded { stage, card, landed_oid, head_sha, land_key, parent_oid, proof, meets, .. } => {
                         record_slice_landed(mut kept.value, LandedSliceInput { stage, card, landed_oid: landed_oid.clone(), head_sha: head_sha.clone(), land_key: land_key.clone(), proof: proof.clone(), meets: meets.clone() }, now.seen.at)?
+                        if begin_slice_review(mut kept.value, step.board, step.site, step.settings, stage, card, landed_oid, parent_oid, proof, step.now) is .Some(rev_cmd) {
+                            step.next.push(rev_cmd)
+                        }
                         step.poll(mut kept.value)
                     }
                     .SliceBounced { stage, card, land_key, reason, detail, .. } => {
@@ -628,6 +642,25 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
         .SliceDone { card, head, proof, meets, .. } => {
             let note: str = queue_slice_done(mut m, card, head, proof, meets, step.now.seen.at)?
             step.answer.notes.push(note)
+        }
+        .SetBudget { budget, .. } => {
+            if !m.phase.is_open() { fail no("This mission is over.", m.title) }
+            let next_budget: Option<data.TokenBudgetHook> = if budget is .Some(b) {
+                let checked: data.TokenBudgetHook = data.validate_token_budget(b)?
+                if checked.is_empty() { .None } else { .Some(checked) }
+            } else { .None }
+            m.budget = next_budget
+            m.budget_paused_reason = .None
+            m.updated_at = step.now.seen.at
+            if m.phase == .Build { step.poll(mut m) }
+        }
+        .RecordSliceReview { stage, card, round, reviewed_head_oid, request_token, passed, summary, findings, .. } => {
+            let (note, next_cmds) = record_slice_review(mut m, step.site, SliceReviewInput { stage, card, round, reviewed_head_oid: reviewed_head_oid.clone(), request_token: request_token.clone(), passed, summary: summary.clone(), findings: findings.clone() }, step.by, step.now)?
+            step.answer.notes.push(note)
+            for one in next_cmds { step.next.push(one.clone()) }
+        }
+        .ReviewSlice { .. } => {
+            fail no("Only Clawban's internal review dispatcher runs ReviewSlice.", m.title)
         }
         .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) | .RecordCapsuleVerdict { .. } => {}
     }

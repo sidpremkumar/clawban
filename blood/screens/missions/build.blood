@@ -24,6 +24,21 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
             }, .Apart)
         }
         // What a press starts goes before what is there to read.
+        if m.is_budget_paused() {
+            let reason: str = (m.budget_paused_reason ?? "Per-mission budget exhausted.").trim().clone()
+            v.col("budget-paused", ui.Box { gap: 5.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.10)), border_w: 1.0, border: .Some(t.laid(t.shade(.Red), 0.35)), radius: kit.RADIUS_MD }) }) { mut v =>
+                v.row("head", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                    kit.symbol(mut v, "icon", "gauge.with.needle.fill", t.icon(.Meta), t.color(.RedText))
+                    v.text("words", "Budget paused", t.strong(mut v, .Meta, .RedText))
+                }
+                small(mut v, "why", "$reason Active slices keep running; raise or clear budget to resume self-launches.", .TextDim, t)
+                let widths: Vec<f32> = [kit.button_width(mut v, "Raise budget", t), kit.button_width(mut v, "Clear budget", t)]
+                kit.flow(mut v, "acts", std.num.max(s.inside() - 16.0, 0.0), 6.0, widths) { mut v, bi =>
+                    if bi == 0 { act_button(mut v, "raise-budget", "Raise budget", kit.ButtonLook { kind: .Primary }, s, m.id, .RaiseBudget, t) }
+                    else { act_button(mut v, "clear-budget", "Clear budget", kit.ButtonLook {}, s, m.id, .ClearBudget, t) }
+                }
+            }
+        }
         if m.questions.len() > 0 {
             let hold = row.hold_badge()
             v.col("asks", ui.Box { gap: 4.0 }) { mut v =>
@@ -79,13 +94,17 @@ priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
         (data.queue_label(one.queue_place), kit.Tone.Amber, false)
     } else { stage_pill_words(one) }
     v.col(one.tag, ui.Box { gap: 3.0 }) { mut v =>
-        v.describe(0, "${one.tag}, $is: ${one.stage.title}")
+        let (rev_label, rev_tone, rev_busy) = review_badge_words(one.stage)
+        v.describe(0, "${one.tag}, $is${if rev_label != "" { ", $rev_label" } else { "" }}: ${one.stage.title}")
         v.row("line", ui.Box { gap: 6.0 }) { mut v =>
             if wave > 0 { code(mut v, "wave", "W$wave", "", t) }
             v.text("tag", one.tag, t.strong(mut v, .Mono, .TextDim))
             if !s.is_tight(t) { v.text_box("title", one.stage.title, .Fill, .Hug, t.words(mut v, .Body, .Text)) }
             draw_size(mut v, one, t)
             kit.badge(mut v, "is", is, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(tone)), busy: if busy { .Some(tone) } else { .None } }, t)
+            if rev_label != "" {
+                kit.badge(mut v, "review", rev_label, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(rev_tone)), busy: if rev_busy { .Some(rev_tone) } else { .None } }, t)
+            }
         }
         if s.is_tight(t) { v.text_box("title", one.stage.title, .Fill, .Hug, t.words(mut v, .Body, .Text)) }
         if !(one.stands is .Landed | .Merged) && one.stage.landing_state is .Some(.Bounced(why)) && !why.trim().is_empty() {

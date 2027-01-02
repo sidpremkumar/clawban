@@ -412,6 +412,10 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
             let names: str = std.text.join([c.label() for c in checks], " and ")
             "$names timed out after 20 minutes (round $round). Press Run checks again to start a fresh sweep round."
         }
+        .BudgetPaused { reason, budget, .. } => {
+            let cap: str = if budget is .Some(b) { " Current cap: ${b.summary()}." } else { "" }
+            "$reason$cap Raise or clear the mission budget to resume self-launches (active slices keep running)."
+        }
         .Review { url, .. } => if !s.is_split() && s.pull_of(url) is .Some(pp) { clean_pr_markdown(pp.text) } else { "" }
         .Linear { notification, .. } => if !notification.comment_body.is_empty() { notification.comment_body.clone() } else { notification.issue_description.clone() }
         _ => ""

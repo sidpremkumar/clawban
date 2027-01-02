@@ -121,3 +121,108 @@ pub fn Owner.settle_workflow_budget(
     }
     .Some(next)
 }
+
+/// Default prepaid reservation estimate per self-launched mission stage when enforcing `Mission.budget`.
+pub const MISSION_STAGE_EST_TOKENS: u64 = 25_000u64
+pub const MISSION_STAGE_EST_COST_CENTS: u64 = 50u64
+
+/// Sums cumulative reserved/settled tokens and USD cents across all cards belonging to `mission_id`.
+pub fn Owner.mission_budget_spent(o: Owner, boards: data.Workspace, mission_id: base.Id<base.of.Mission>) -> (u64, u64) {
+    let cards: Vec<base.Id<base.of.Card>> = [c.value.id for c in boards.cards if c.value.mission_id == .Some(mission_id)]
+    let (toks, cents): (u64, u64) = (0u64, 0u64)
+    for res in o.budget_reservations.values_view() {
+        if cards.contains(res.card_id) {
+            toks += res.final_tokens ?? res.reserved_tokens
+            cents += res.final_cost_cents ?? res.reserved_cost_cents
+        }
+    }
+    (toks, cents)
+}
+
+/// Evaluates `Mission.budget` and `ProviderQuota` before dispatching non-user mission self-launch starts.
+/// On exhaustion (`.Denied` or `.PausedUntilReset`), suppresses the self-launch start and sets `m.budget_paused_reason`
+/// without aborting any already-active slices.
+fn Owner.gate_mission_budget_starts(mut o: Owner, mut boards: data.Workspace, mut after: Vec<Errand>, at: base.Moment) {
+    if after.is_empty() { return }
+    let kept: Vec<Errand> = []
+    for errand in after {
+        if errand.by_user || !(errand.command is .Agent(.Start { .. })) {
+            kept.push(errand.clone())
+            continue
+        }
+        let .Agent(.Start { card, .. }) = errand.command else { kept.push(errand.clone()); continue }
+        let .Some(ci) = boards.cards.find_index({ c => c.value.id == card }) else { kept.push(errand.clone()); continue }
+        let board_id: base.Id<base.of.Board> = boards.cards[ci].value.board_id
+        let .Some(mid) = boards.cards[ci].value.mission_id else { kept.push(errand.clone()); continue }
+        let .Some(m) = boards.mission(board_id, mid) else { kept.push(errand.clone()); continue }
+        if m.budget.is_none() || m.phase != .Build {
+            kept.push(errand.clone())
+            continue
+        }
+        let (prior_tokens, prior_cents) = o.mission_budget_spent(boards, mid)
+        let provider: str = if boards.board(board_id) is .Some(b) && o.settings.value.card_model(b) is .Some(model) {
+            model.provider.clone()
+        } else { "anthropic" }
+        let res_id: str = "mission-${mid.text()}-${card.text()}-${at.ms}"
+        let decision = workflows.reserve_task_budget(
+            res_id
+            board_id
+            card
+            provider
+            prior_tokens + MISSION_STAGE_EST_TOKENS
+            prior_cents + MISSION_STAGE_EST_COST_CENTS
+            m.budget
+            o.usage.quotas
+            at
+        )
+        match decision {
+            .Reserved { reservation } => {
+                // Store only this stage's incremental prepaid reservation so cumulative sums stay exact!
+                let stage_res = data.BudgetReservation {
+                    reserved_tokens: MISSION_STAGE_EST_TOKENS
+                    reserved_cost_cents: MISSION_STAGE_EST_COST_CENTS
+                    ..reservation
+                }
+                o.budget_reservations.insert(res_id, stage_res)
+                kept.push(errand.clone())
+            }
+            .Denied { reason } | .PausedUntilReset { reason, .. } => {
+                let clean: str = o.redactor.clean(reason)
+                set_mission_budget_paused(mut boards, board_id, mid, clean, at)
+            }
+        }
+    }
+    after = kept
+}
+
+/// Settles open prepaid mission stage budget reservations when a card finishes or lands
+/// (keeping the full prepaid reservation when final telemetry is missing).
+fn Owner.settle_mission_budgets_from_asks(mut o: Owner, boards: data.Workspace, asks: Vec<data.Ask>) {
+    for ask in asks {
+        let card_opt: Option<base.Id<base.of.Card>> = match ask.command {
+            .Noticed(.SliceLanded { card, .. }) => .Some(card)
+            .Noticed(.Agent { card, agent: .Some(a), .. }) if a.status is .Completed | .Failed | .Interrupted | .Cancelled => .Some(card)
+            _ => .None
+        }
+        let .Some(card_id) = card_opt else { continue }
+        let keys: Vec<str> = [k.clone() for k in o.budget_reservations.keys()]
+        for key in keys {
+            if o.budget_reservations.lookup(key) is .Some(cur) && cur.card_id == card_id && !cur.settled && cur.final_tokens.is_none() {
+                let settled = workflows.settle_budget_reservation(cur, .None, .None)
+                o.budget_reservations.insert(key.clone(), settled)
+            }
+        }
+    }
+}
+
+priv fn set_mission_budget_paused(mut boards: data.Workspace, board_id: base.Id<base.of.Board>, mission_id: base.Id<base.of.Mission>, reason: str, at: base.Moment) {
+    let .Some(list) = boards.missions.index_of_str_opt(board_id.text()) else { return }
+    boards.missions.with_value_mut(list) { mut all =>
+        for i in 0..all.len() {
+            if all[i].value.id == mission_id {
+                all[i].value.budget_paused_reason = .Some(reason.clone())
+                all[i].value.updated_at = at
+            }
+        }
+    }
+}

@@ -3,6 +3,8 @@
 namespace rules
 
 const FAILURES: u32 = 3
+/// Overall distinct-failure safety ceiling so an agent failing in 8 different ways still stops eventually.
+const DISTINCT_CEILING: u32 = 8
 const SEEN_ATTEMPTS: u64 = 24
 const PAUSED: str = "Loop paused: "
 
@@ -99,12 +101,19 @@ priv fn count(mut agent: data.Agent, card: data.Card, mut board: data.Board, fai
     guard.seen_attempt_keys.push(key)
     while guard.seen_attempt_keys.len() > SEEN_ATTEMPTS { let _ = guard.seen_attempt_keys.try_remove(0) }
     guard.bounce_count += 1
+    let same_count: u32 = if guard.last_failure_signature == .Some(mark.clone()) {
+        let prev: u32 = guard.same_signature_count ?? 0
+        if prev == 0 { 2 } else { prev + 1 }
+    } else {
+        1
+    }
+    guard.same_signature_count = .Some(same_count)
     guard.last_failure_signature = .Some(mark)
     // Once it is known that something on the Mac has to change, only another such thing says more.
     if kind.is_of_the_mac() || !guard.kind.is_of_the_mac() { guard.kind = kind }
     let summary: str = base.one_line(failure.summary)
     if !summary.is_empty() { guard.summary = .Some(base.cut(summary, 180, true)) }
-    if guard.paused_at.is_none() && guard.bounce_count >= FAILURES { guard.paused_at = .Some(at) }
+    if guard.paused_at.is_none() && (same_count >= FAILURES || guard.bounce_count >= DISTINCT_CEILING) { guard.paused_at = .Some(at) }
     put(mut agent.loop_guard, .Some(guard.clone()))
     if guard.paused_at.is_none() { return }
     guard.inbox_item_id = .Some(tell_of_loop(agent, guard, card, mut board, at))

@@ -102,7 +102,7 @@ fn queue_slice_done(
     let _ = validate_slice_meets(m, at, head, proof, meets)?
     let norm_head: str = std.text.lower(trimmed(head))
     let stage_id: base.Id<base.of.Stage> = m.stages[at].value.id
-    if m.stages[at].value.is_landed() {
+    if m.stages[at].value.is_landed() && m.stages[at].value.review_state != .Some(.Fixing) {
         let oid: str = m.stages[at].value.landed_oid ?? ""
         if m.stages[at].value.proof_head_sha == .Some(norm_head.clone()) {
             return "${tag(at)} (${first(norm_head, 7)}) already landed at ${first(oid, 7)}."
@@ -227,12 +227,12 @@ fn record_slice_bounced(mut m: data.Mission, site: Site, input: BouncedSliceInpu
     .Some(.Agent(.Send { thread: agent.value.thread_id.clone(), text: body, deliver: .Steer }))
 }
 
-/// Records transient `Noticed.SliceLandingState` (`Queued` / `Landing` / `Bisecting`) on unlanded stages during Build.
+/// Records transient `Noticed.SliceLandingState` (`Queued` / `Landing` / `Bisecting`) on unlanded or fixing stages during Build.
 fn record_slice_landing_state(mut m: data.Mission, stages: Vec<base.Id<base.of.Stage>>, state: data.LandingState, now: base.Moment) {
     if m.phase != .Build { return }
     let changed: bool = false
     for sid in stages {
-        if m.stages.find_index({ s => s.value.id == sid }) is .Some(at) && !m.stages[at].value.is_landed() {
+        if m.stages.find_index({ s => s.value.id == sid }) is .Some(at) && (!m.stages[at].value.is_landed() || m.stages[at].value.review_state == .Some(.Fixing)) {
             if m.stages[at].value.landing_state != .Some(state.clone()) {
                 m.stages[at].value.landing_state = .Some(state.clone())
                 changed = true

@@ -26,9 +26,10 @@ pub fn redact_bounce_detail(raw: str) -> str {
     LandingError { reason: str, detail: str }
 }
 
-/// One slice that cleanly merged in Phase A, carrying its chained commit OID.
+/// One slice that cleanly merged in Phase A, carrying its parent and chained commit OIDs.
 @derive(Eq) pub struct ChainedSlice {
     pub submission: SliceSubmission
+    pub parent_oid: str = ""
     pub commit_oid: str
 }
 
@@ -82,11 +83,12 @@ pub struct LandingPlanner {
     commit_remaining: Vec<SliceSubmission> = []
 }
 
-/// Selects queued submissions from `m.landing_queue` in deterministic mission stage order, skipping already-landed stages.
+/// Selects queued submissions from `m.landing_queue` in deterministic mission stage order, skipping already-landed stages
+/// unless the stage is awaiting a Round 1 fixer re-land.
 pub fn select_landing_batch(m: Mission) -> Vec<SliceSubmission> {
     let out: Vec<SliceSubmission> = []
     for kept_stage in m.stages {
-        if kept_stage.value.is_landed() { continue }
+        if kept_stage.value.is_landed() && kept_stage.value.review_state != .Some(.Fixing) { continue }
         if m.landing_queue.find({ q => q.value.stage_id == kept_stage.value.id }) is .Some(sub) {
             out.push(sub.value.clone())
         }
@@ -167,8 +169,9 @@ pub fn LandingPlanner.on_try_land(mut p: LandingPlanner, outcome: TryLandOutcome
     p.cursor += 1
     match outcome {
         .Merged { commit_oid } => {
+            let prev_parent: str = p.parent_oid.clone()
             p.parent_oid = commit_oid.clone()
-            p.chained.push(ChainedSlice { submission: sub, commit_oid: commit_oid.clone() })
+            p.chained.push(ChainedSlice { submission: sub, parent_oid: prev_parent, commit_oid: commit_oid.clone() })
         }
         _ => {
             p.bounced.push(bounce_from_try_land(sub, outcome))

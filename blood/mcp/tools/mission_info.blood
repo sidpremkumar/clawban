@@ -5,6 +5,8 @@ namespace mcp.tools
     id: str, title: str, goal: str, phase: data.Phase, autonomy: data.Autonomy, execution_mode: data.ExecutionMode, stack_prs: bool, link: str
     @std.Json(omit_empty: true) checkpoint_branch: Option<str> = .None
     @std.Json(omit_empty: true) landing_queue: Vec<str> = []
+    @std.Json(omit_empty: true) budget: Option<data.TokenBudgetHook> = .None
+    @std.Json(omit_empty: true) budget_paused_reason: Option<str> = .None
     @std.Json(omit_empty: true) milestone: Option<str>
     @std.Json(omit_empty: true) base_branch: Option<str>
     @std.Json(omit_empty: true) notes: Option<str>
@@ -61,6 +63,10 @@ namespace mcp.tools
     @std.Json(omit_empty: true) status: Option<str>
     @std.Json(omit_empty: true) landing_state: Option<data.LandingState> = .None
     @std.Json(omit_empty: true) landed_oid: Option<str> = .None
+    @std.Json(omit_empty: true) review_state: Option<data.SliceReviewState> = .None
+    @std.Json(omit_empty: true) review_round: Option<u32> = .None
+    @std.Json(omit_empty: true) review_findings_fixed: Vec<str> = []
+    @std.Json(omit_empty: true) review_findings_open: Vec<str> = []
     @std.Json(omit_empty: true) stacks_on: Option<str> = .None
     @std.Json(omit_empty: true) pr: Option<u64> = .None
     @std.Json(omit_empty: true) pr_url: Option<str> = .None
@@ -158,6 +164,8 @@ fn mission_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
         id: m.id.text(), title: m.title.clone(), goal: m.goal.clone(), phase: m.phase, autonomy: m.autonomy, execution_mode: m.mode(), stack_prs: m.stacks_prs(), link: mission_link(m.id)
         checkpoint_branch: if m.mode() == .CheckpointBranch { .Some(m.checkpoint_branch()) } else { .None }
         landing_queue
+        budget: m.budget
+        budget_paused_reason: m.budget_paused_reason.clone()
         milestone: m.milestone.clone(), base_branch: m.base_branch.clone(), notes: m.notes.clone(), canvas: text_of(m.canvas_id)
         decisions: [DecisionInfo { id: "D${d.value.number}", question: d.value.question.clone(), answer: d.value.answer.clone() } for d in m.decisions]
         agent_defaults: m.agent_defaults.clone(), waiting_on_user: [q.value.question.clone() for q in m.questions]
@@ -215,9 +223,13 @@ fn build_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
 priv fn stage_info(row: data.MissionRow, at: u64, cards: Vec<data.Card>) -> StageInfo {
     let (on, stage): (data.StageRow, data.Stage) = (row.stages[at].clone(), row.stages[at].stage.clone())
     let deps: Option<Vec<str>> = if stage.deps is .Some(ids) { .Some([other.tag.clone() for other in row.stages if ids.contains(other.stage.id)]) } else { .None }
+    let (review_round, review_findings_fixed, review_findings_open): (Option<u32>, Vec<str>, Vec<str>) =
+        if stage.slice_review is .Some(rec) {
+            (.Some(rec.value.round), rec.value.findings_fixed.clone(), rec.value.findings_open.clone())
+        } else { (.None, [], []) }
     let info: StageInfo = StageInfo {
         id: on.tag.clone(), title: stage.title.clone(), wave: on.wave, deps, write_scopes: stage.write_scopes ?? [], size: stage.size
-        card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: .Some(stand_name(on.stands)), landing_state: stage.landing_state.clone(), landed_oid: stage.landed_oid.clone(), stacks_on: on.stacks_on.clone()
+        card: if stage.card_id is .Some(id) { .Some(id.text()) } else { .None }, status: .Some(stand_name(on.stands)), landing_state: stage.landing_state.clone(), landed_oid: stage.landed_oid.clone(), review_state: stage.review_state, review_round, review_findings_fixed, review_findings_open, stacks_on: on.stacks_on.clone()
         capsule_id: stage.capsule_id.clone(), capsule_check_digest: stage.capsule_check_digest.clone(), capsule_verdict: stage.capsule_verdict.clone()
     }
     if cards.find({ card => stage.card_id == .Some(card.id) }) is .Some(card) && card.agent is .Some(agent) && agent.value.shown_pull() is .Some(pull) {

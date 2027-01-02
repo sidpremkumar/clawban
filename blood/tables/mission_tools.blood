@@ -1,17 +1,34 @@
-/// Mission slice-landing MCP tool kept beside `tables.tools()` so the 55-tool Blood port invariant
-/// and `tables/samples/roles.json` remain untouched.
+/// Mission slice-landing and bounded cross-model review MCP tools kept beside `tables.tools()` so the
+/// 55-tool Blood port invariant and `tables/samples/roles.json` remain untouched.
 namespace tables
 
 pub fn mission_tools() -> Vec<Tool> {
-    [Tool {
-        name: "slice_done", family: .Missions, who: Who { card: true, mate: true, captain: true }
-        about: "Submit a finished mission stage slice for landing on a CheckpointBranch mission. Card agents bind directly to their own board and card (ignoring any `board`/`card` args) and pass `head` (40-hex SHA), `proof`, and optional `meets` (AC-* ids owned by this stage; Capsule-backed ACs are refused). Coordinators (captain, mission mate, interactive) pass `card` (and optional `board`) to submit for a stage card."
-        args: [
-            Arg { name: "board", kind: .Text, about: "Optional board id, link, or name (coordinators only; ignored for card agents)." }
-            Arg { name: "card", kind: .Text, about: "Stage card id, Linear identifier, or title (coordinators only; ignored for card agents)." }
-            Arg { name: "head", kind: .Text, about: "Exact 40-hex commit SHA of the finished slice head.", needed: true }
-            Arg { name: "meets", kind: .ListOf(Box.new(Kind.Text)), about: "Optional AC-* ids (e.g. \"AC-1\") owned by this stage demonstrated by `proof` (Capsule-backed ACs are refused)." }
-            Arg { name: "proof", kind: .Text, about: "Concrete verification steps, observed output, and evidence proving the slice works.", needed: true }
-        ]
-    }]
+    [
+        Tool {
+            name: "slice_done", family: .Missions, who: Who { card: true, mate: true, captain: true }
+            about: "Submit a finished mission stage slice for landing on a CheckpointBranch mission. Card agents bind directly to their own board and card (ignoring any `board`/`card` args) and pass `head` (40-hex SHA), `proof`, and optional `meets` (AC-* ids owned by this stage; Capsule-backed ACs are refused). Coordinators (captain, mission mate, interactive) pass `card` (and optional `board`) to submit for a stage card."
+            args: [
+                Arg { name: "board", kind: .Text, about: "Optional board id, link, or name (coordinators only; ignored for card agents)." }
+                Arg { name: "card", kind: .Text, about: "Stage card id, Linear identifier, or title (coordinators only; ignored for card agents)." }
+                Arg { name: "head", kind: .Text, about: "Exact 40-hex commit SHA of the finished slice head.", needed: true }
+                Arg { name: "meets", kind: .ListOf(Box.new(Kind.Text)), about: "Optional AC-* ids (e.g. \"AC-1\") owned by this stage demonstrated by `proof` (Capsule-backed ACs are refused)." }
+                Arg { name: "proof", kind: .Text, about: "Concrete verification steps, observed output, and evidence proving the slice works.", needed: true }
+            ]
+        }
+        Tool {
+            name: "slice_review", family: .Missions, who: Who { minion: true, mate: true, captain: true }
+            about: "Submit a bounded post-land cross-model review verdict (Round 1 or Round 2 only) for a landed CheckpointBranch stage slice. Restricted to the bound reviewer seat with a valid single-use `request_token` matching the stored SHA-256 hash and exact 40-hex `reviewed_head_oid`."
+            args: [
+                Arg { name: "board", kind: .Text, about: "Optional board id, link, or name." }
+                Arg { name: "findings", kind: .ListOf(Box.new(Kind.Text)), about: "Blocking findings discovered during review (required when `passed` is false)." }
+                Arg { name: "mission", kind: .Text, about: "Mission id or title.", needed: true }
+                Arg { name: "passed", kind: .Flag, about: "True if no blocking issues remain; false to request a fixer turn (Round 1) or record open findings (Round 2).", needed: true }
+                Arg { name: "request_token", kind: .Text, about: "One-time review token issued for this review round.", needed: true }
+                Arg { name: "reviewed_head_oid", kind: .Text, about: "Exact 40-hex commit OID that was reviewed.", needed: true }
+                Arg { name: "round", kind: .Count { min: .Some(1), max: .Some(2) }, about: "Review round number (1 or 2; round 3 is structurally refused).", needed: true }
+                Arg { name: "stage", kind: .Text, about: "Stage tag (e.g. \"S1\") or stage UUID.", needed: true }
+                Arg { name: "summary", kind: .Text, about: "Concise one-line review summary.", needed: true }
+            ]
+        }
+    ]
 }

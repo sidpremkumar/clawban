@@ -167,6 +167,7 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
         }
         .Linear(what) => try linear_done(what)
         .App(what) => try app_done(what)
+        .Mission(.ReviewSlice { .. }) => run_slice_review(errand.command)?
         .Card(.MoveIssue { issue, role, column }) => follow(issue, role, column)?
         // By name, so that a new one doesn't end here unseen. These are the boards' alone, or done before anything comes here.
         .Card(.PushIssue(_) | .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } | .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .RecordCheckpoint { .. } | .CaptureNativeProof { .. } | .RecordHostCheckpoint { .. } | .Together(_)) => nothing_for()

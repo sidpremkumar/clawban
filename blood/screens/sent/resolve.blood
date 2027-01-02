@@ -7,7 +7,24 @@ pub const CONFIRMING: str = "Confirming…"
 pub const STALE_COPY: str = data.STALE_GATE_COPY
 
 /// What a button of a waiting item does.
-@derive(Copy, Eq) pub enum Act { Approve, Reject, KeepPlanning, Continue, Rerun, Dismiss, ResetLoop }
+@derive(Copy, Eq) pub enum Act { Approve, Reject, KeepPlanning, Continue, Rerun, Dismiss, ResetLoop, RaiseBudget, ClearBudget }
+
+/// Computes a raised per-mission budget (2x existing limits, clamped to valid bounds).
+pub fn raised_budget(budget: Option<data.TokenBudgetHook>) -> data.TokenBudgetHook {
+    let Some(cur) = budget else { return data.TokenBudgetHook { max_tokens: .Some(500_000u64) } }
+    let next_tokens: Option<u64> = if cur.max_tokens is .Some(t) {
+        let doubled: u64 = if t >= data.HOOK_MAX_TOKENS / 2 { data.HOOK_MAX_TOKENS } else { t * 2 }
+        .Some(std.num.max(doubled, data.HOOK_MIN_TOKENS))
+    } else { .None }
+    let next_cost: Option<u64> = if cur.max_cost_cents is .Some(c) {
+        let doubled: u64 = if c >= data.HOOK_MAX_COST_CENTS / 2 { data.HOOK_MAX_COST_CENTS } else { c * 2 }
+        .Some(std.num.max(doubled, data.HOOK_MIN_COST_CENTS))
+    } else { .None }
+    if next_tokens.is_none() && next_cost.is_none() {
+        return data.TokenBudgetHook { max_tokens: .Some(500_000u64), warn_at_pct: cur.warn_at_pct }
+    }
+    data.TokenBudgetHook { max_tokens: next_tokens, max_cost_cents: next_cost, warn_at_pct: cur.warn_at_pct }
+}
 
 /// "Wave 2 (S2, S3)", or the one stage that is left of it.
 pub fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }
@@ -29,6 +46,8 @@ pub fn command_of(act: Act, what: data.Waits) -> Option<data.Command> {
         (.KeepPlanning, .SendBack { mission, revision, .. }) => .Some(.Mission(.SendBack { mission, plan_revision: .Some(revision), note: .None }))
         (.Continue, .Continue { mission, wave, stages, .. }) => .Some(.Mission(.Continue { mission, stage: .Some(wave_name(wave, stages)) }))
         (.Rerun, .Rerun { mission, .. }) => .Some(.Mission(.Rerun { mission }))
+        (.RaiseBudget, .BudgetPaused { mission, budget, .. }) => .Some(.Mission(.SetBudget { mission, budget: .Some(raised_budget(budget)) }))
+        (.ClearBudget, .BudgetPaused { mission, .. }) => .Some(.Mission(.SetBudget { mission, budget: .None }))
         (.Approve, .Gate { gate, .. }) => .Some(.Workflow(.ResolveGate { gate: gate.clone(), approved: true, note: .None }))
         (.Reject, .Gate { gate, .. }) => .Some(.Workflow(.ResolveGate { gate: gate.clone(), approved: false, note: .None }))
         // What an agent finished, to try or to review.
@@ -46,6 +65,7 @@ pub fn acts_of(what: data.Waits) -> Vec<Act> {
         .SendBack { .. } => [.KeepPlanning]
         .Continue { .. } => [.Continue]
         .Rerun { .. } => [.Rerun]
+        .BudgetPaused { .. } => [.RaiseBudget, .ClearBudget]
         .Gate { .. } => [.Approve, .Reject]
         .Card { row, .. } => {
             let out: Vec<Act> = []
@@ -66,6 +86,8 @@ pub fn act_words(act: Act, what: data.Waits) -> str {
         (.KeepPlanning, .SendBack { blocked, .. }) => if blocked { data.SEND_BACK } else { data.KEEP_PLANNING }
         (.Continue, .Continue { wave, stages, .. }) => "Continue to ${wave_name(wave, stages)}"
         (.Rerun, .Rerun { .. }) => "Run checks again"
+        (.RaiseBudget, .BudgetPaused { .. }) => "Raise budget"
+        (.ClearBudget, .BudgetPaused { .. }) => "Clear budget"
         (.Approve, .Gate { .. }) => "Approve"
         (.Reject, .Gate { .. }) => "Reject"
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look) { "Tried it" } else { "Reviewed" }
@@ -106,7 +128,7 @@ pub fn title_of(what: data.Waits) -> str {
         .Inbox { item, .. } => data.without_tag(item.summary)
         .Question { question, .. } => question.question.clone()
         .Seat { title, .. } => title.clone()
-        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
+        .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .BudgetPaused { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
         .Linear { notification, .. } => if !notification.issue_identifier.is_empty() { "${notification.issue_identifier} ${notification.issue_title}" } else { notification.issue_title.clone() }
     }
 }
@@ -129,6 +151,7 @@ pub fn sort_of(what: data.Waits) -> str {
         .Approve { revision, amendment, .. } => if amendment is .Some(seq) { "Amendment #$seq to approve" } else { "Plan to approve, rev $revision" }
         .SendBack { blocked, .. } => if blocked { data.PLAN_BLOCKED } else { data.PLAN_NEEDS_WORK }
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
+        .BudgetPaused { .. } => "Budget paused"
         .Review { .. } => "Pull request to review"
         .Gate { .. } => "Decision gate"
         .Linear { notification, .. } => notification.subtitle()
@@ -140,7 +163,7 @@ pub fn place_of(what: data.Waits, board: base.Id<base.of.Board>) -> Place {
     match what {
         .Card { row, .. } => .Card(row.id)
         .Inbox { item, .. } => .Inbox { board, item: item.id.clone(), card: item.card_id }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } => .Mission { board, mission }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } => .Mission { board, mission }
         .Seat { seat, .. } => .Seat { board, seat }
         .Review { url, .. } => .Pull { url: url.clone() }
         .Gate { gate, .. } => .Gate { board: gate.board }

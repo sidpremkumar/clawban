@@ -128,7 +128,12 @@ fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused
         out.push("\ncheckpoint landing (${cp_missions.len()} mission(s)):")
         for m in cp_missions {
             let landed_count: u64 = m.stages.filter({ s => s.value.is_landed() }).len()
-            out.push("- \"${o.short(m.title, 60)}\" · branch ${m.checkpoint_branch()} · $landed_count/${m.stages.len()} landed · ${m.landing_queue.len()} queued")
+            let budget_note: str = if m.budget_paused_reason is .Some(why) && !why.trim().is_empty() {
+                " · budget paused (${o.short(why, 80)})"
+            } else if m.budget is .Some(b) {
+                " · budget ${b.summary()}"
+            } else { "" }
+            out.push("- \"${o.short(m.title, 60)}\" · branch ${m.checkpoint_branch()} · $landed_count/${m.stages.len()} landed · ${m.landing_queue.len()} queued$budget_note")
             for i in 0..m.stages.len() {
                 let st: view data.Stage = m.stages[i].value
                 let ls: str = match st.landing_state {
@@ -139,7 +144,9 @@ fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused
                     .Some(.Landed) => "landed ${base.first_chars(st.landed_oid ?? "", 7)}"
                     .None => if st.is_landed() { "landed ${base.first_chars(st.landed_oid ?? "", 7)}" } else { "idle" }
                 }
-                out.push("    ${data.stage_tag_at(i)}: $ls")
+                let rv: str = st.review_badge()
+                let rv_tail: str = if rv.is_empty() { "" } else { " · review $rv" }
+                out.push("    ${data.stage_tag_at(i)}: $ls$rv_tail")
             }
         }
     }
