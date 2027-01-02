@@ -325,7 +325,10 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                             kit.board_icon(mut v, "icon", s.icons[i].1, t.scaled(11.0), t.color(.TextDim))
                         }
                         kit.one_line(mut v, "under", under, t.words(mut v, .Meta, .TextDim))
-                        if stuck is .Some(guard) {
+                        let q_hold = screens.sent.hold_badge(item.what, s.mission_of_item(item))
+                        if q_hold != "" {
+                            kit.badge(mut v, "hold", q_hold, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()) }, t)
+                        } else if stuck is .Some(guard) {
                             let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
                             kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(st_tone)) }, t)
                         } else if item.what is .Linear { notification, .. } {
@@ -427,6 +430,8 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
     let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || (stuck is .Some(g) && g.paused_at.is_some())
     draw_card(mut v, s, title, t) { mut v =>
         draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else if item.what is .Linear { .. } { "Linear" } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.what is .Linear { .. } { .Purple } else if item.blocking { t.asking_tone() } else { .Blue }, t)
+        let q_hold = screens.sent.hold_badge(item.what, s.mission_of_item(item))
+        if q_hold != "" { v.row("hold-row", ui.Box { align: .Center }) { mut v => kit.badge(mut v, "hold", q_hold, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()) }, t) } }
         if stuck is .Some(guard) {
             let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
             v.row("loop-info", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
@@ -573,6 +578,7 @@ priv fn draw_mission(mut v: ui.View<In>, s: Home, m: HomeMission, t: kit.Theme) 
                     v.row("first", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                         kit.one_line(mut v, "title", m.title, t.strong(mut v, .Body, .Text))
                         kit.badge(mut v, "phase", m.phase_label, kit.BadgeLook { as_: .Pill, tint: mission_phase_tint(m, t) }, t)
+                        if m.hold_badge != "" { kit.badge(mut v, "hold", m.hold_badge, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()) }, t) }
                         if m.progress != "" && !split { v.text("progress", m.progress, t.words(mut v, .Mono, .TextFaint)) }
                     }
                     v.row("second", ui.Box { w: .Fill, align: .Center, gap: 5.0 }) { mut v =>

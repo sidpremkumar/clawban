@@ -15,8 +15,10 @@ namespace mcp.tools
     @std.Json(omit_empty: true) stages: Vec<StageInfo>
     /// Attached non-stage fix cards and their PRs, populated for closing checks.
     @std.Json(omit_empty: true) fix_cards: Vec<FixCardInfo> = []
-    /// A question came up in the build, so it is being planned again.
+    /// A mission-wide question came up in the build, so it is being planned again.
     @std.Json(omit_empty: true) replanning: Option<bool>
+    /// Stage tags currently held by scoped open questions (including transitive descendants).
+    @std.Json(omit_empty: true) held_stages: Vec<str> = []
     @std.Json(omit_empty: true) check_round: Option<u32> = .None
     @std.Json(omit_empty: true) checks: Option<Vec<CheckInfo>>
     /// Only for whoever runs the closing checks: what each looks for.
@@ -148,7 +150,7 @@ fn mission_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
         decisions: [DecisionInfo { id: "D${d.value.number}", question: d.value.question.clone(), answer: d.value.answer.clone() } for d in m.decisions]
         agent_defaults: m.agent_defaults.clone(), waiting_on_user: [q.value.question.clone() for q in m.questions]
         plan: m.plan.clone(), plan_revision: m.plan_revision, stages: [stage_info(row, i, cards) for i in 0..row.stages.len()]
-        replanning: yes(m.phase == .Build && !m.questions.is_empty()), check_round: if has_checks { m.check_round } else { .None }, checks: if has_checks { .Some([check_info(c.value) for c in m.checks]) } else { .None }, review
+        replanning: yes(m.phase == .Build && m.has_mission_wide_question()), held_stages: row.held_stages.clone(), check_round: if has_checks { m.check_round } else { .None }, checks: if has_checks { .Some([check_info(c.value) for c in m.checks]) } else { .None }, review
         scoping: unless_empty([ScopingInfo { lens: s.value.lens, status: s.value.status, citations: s.value.citations.clone(), limit_reason: s.value.limit_reason.clone() } for s in m.scoping])
         acceptance: unless_empty([criterion_info(row, c.value) for c in m.acceptance])
         original_plan_digest: m.original_plan_digest.clone(), effective_plan_digest: m.effective_plan_digest.clone(), frozen_at: time_of(m.frozen_at)

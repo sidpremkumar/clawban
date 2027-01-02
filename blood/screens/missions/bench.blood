@@ -139,6 +139,8 @@ fn draw_now(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
                 v.text_box("title", now.title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
             }
             small(mut v, "about", now.about, .TextDim, t)
+            let hold = row.hold_badge()
+            if hold != "" { v.row("hold-row", ui.Box { align: .Center }) { mut v => tag(mut v, "hold", hold, t.asking_tone(), t) } }
             let look = kit.ButtonLook { kind: .Primary, room: inner }
             match now.next {
                 .Some(.TakeChange { .. }) => draw_waiting_changes(mut v, s, row, t)

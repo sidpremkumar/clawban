@@ -132,9 +132,11 @@ fn pipeline_steps(row: data.MissionRow, has_minion: bool) -> Vec<PipelineStep> {
 }
 
 /// Which step of the pipeline the mission is currently in. `.None` once Done, Cancelled, or still Proposed.
+/// Only mission-wide questions rewind Build to Plan; scoped questions keep the mission in Build.
 fn active_step(row: data.MissionRow) -> Option<PipelineStep> {
     let m: view data.Mission = row.mission
-    if (m.phase == .Build || m.phase == .Approve) && !m.questions.is_empty() { return .Some(.Plan) }
+    if m.phase == .Approve && !m.questions.is_empty() { return .Some(.Plan) }
+    if m.phase == .Build && m.has_mission_wide_question() { return .Some(.Plan) }
     match m.phase {
         .Planning => .Some(.Plan)
         .Approve => if row.in_review() { .Some(.Review) } else { .Some(.Approve) }

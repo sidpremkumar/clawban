@@ -22,6 +22,7 @@ fn update_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused
     // The rules say of each of these two what came of it.
     let told: u64 = 0
     if call.record("pending_amendment")? is .Some(given) { all.push(.Amend { mission: id, amendment: given.amendment()? }); told += 1 }
+    if call.reslice(row)? is .Some(stages) { all.push(.Reslice { mission: id, stages }); told += 1 }
     let escapes: Vec<data.EscapeDraft> = call.escapes()?
     if !escapes.is_empty() { all.push(.Escaped { mission: id, escapes }); told += 1 }
     for (question, answer) in call.decided(row.mission)? { all.push(.Answer { mission: id, question, answer: answer.clone() }) }
@@ -98,6 +99,55 @@ fn Call.escapes(call: Call) -> Vec<data.EscapeDraft> fails { data.Refused } {
         out.push(data.EscapeDraft { kind: one.chosen("kind", [data.EscapeKind.Scope, .Design, .Plan])?, stage_tag: one.or_blank("stage")?, description: one.or_blank("description")? })
     }
     out
+}
+
+/// Scope-bounded replacement stages for unstarted stages of `row`.
+fn Call.reslice(call: Call, row: data.MissionRow) -> Option<Vec<data.StageDraft>> fails { data.Refused } {
+    let .Some(given) = call.records("reslice")? else { return .None }
+    let (started_ix, unstarted_ix): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..row.stages.len() {
+        if row.stages[i].stands == .NotStarted { unstarted_ix.push(i) } else { started_ix.push(i) }
+    }
+    let claimed_ids: Vec<base.Id<base.of.Stage>> = []
+    let ids: Vec<base.Id<base.of.Stage>> = []
+    for k in 0..given.len() {
+        let one: view Call = given[k]
+        let chosen: Option<base.Id<base.of.Stage>> = .None
+        if one.words("stage")? is .Some(raw_tag) {
+            if row.stages.find({ st => is_same(st.tag, raw_tag) }) is .Some(st) && !claimed_ids.contains(st.stage.id) {
+                chosen = .Some(st.stage.id)
+                claimed_ids.push(st.stage.id)
+            }
+        }
+        ids.push(chosen ?? base.Id<base.of.Stage> { uuid: call.made_id("reslice-$k") })
+    }
+    let tag_map: Vec<(str, base.Id<base.of.Stage>)> = []
+    for i in started_ix { tag_map.push((stage_tag(i), row.stages[i].stage.id)) }
+    for k in 0..given.len() {
+        let final_idx: u64 = if k < unstarted_ix.len() { unstarted_ix[k] } else { row.stages.len() + (k - unstarted_ix.len()) }
+        tag_map.push((stage_tag(final_idx), ids[k]))
+    }
+    let stages: Vec<data.StageDraft> = []
+    for k in 0..given.len() {
+        let one: view Call = given[k]
+        let deps: Option<Vec<base.Id<base.of.Stage>>> = .None
+        if one.texts("deps")? is .Some(tags) {
+            let before: Vec<base.Id<base.of.Stage>> = []
+            for tag in tags {
+                let .Some(found) = tag_map.find({ pair => is_same(pair.0, tag.trim()) }) else {
+                    fail refused("PKT-GRAPH-001: Resliced stage ${k + 1} depends on unknown stage \"$tag\".")
+                }
+                before.push(found.1)
+            }
+            deps = .Some(before)
+        }
+        stages.push(data.StageDraft {
+            id: ids[k], title: one.or_blank("title")?, brief: one.or_blank("brief")?, deps
+            write_scopes: one.texts("write_scopes")?, size: one.choice("size", [data.StageSize.Xs, .S, .M, .L, .Xl])?
+            capsule_id: one.words("capsule_id")?, capsule_check_digest: one.words("capsule_check_digest")?
+        })
+    }
+    .Some(stages)
 }
 
 /// The questions the user answered in the chat. Each names one that waits: by its place, "Q2" or 2, its id or its text. Of two

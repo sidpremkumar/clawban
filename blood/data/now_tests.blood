@@ -209,3 +209,18 @@ test "hard-failed closing checks enter Fixing state across mate, fix agents, fix
     let pr_unready = row.now(page, .Rests)
     assert pr_unready.title == "A fix pull request isn't ready yet" && pr_unready.who == .Agents && pr_unready.is_busy && pr_unready.next.is_none()
 }
+
+test "a scoped Build question does not shadow a pending Amendment in MissionRow.now" {
+    let row = row_in(.Build, [.ResolveAmendment], [.Working, .NotStarted])
+    row.mission.questions = [json.keep(Question { id: one_of<base.of.Question>(71), question: "Scope S2?", stages: .Some(["S2"]) })]
+    row.mission.amendments = [json.keep(Amendment { affected_stages: ["S2"], reason: "API changed", seq: 3, summary: "Adjust S2" })]
+    row.held_stages = ["S2"]
+    row.unheld_stages = 1
+    let now = row.now(board_with(true), .Works)
+    assert now.title == "The plan is to change" && now.who == .You && now.next == .Some(.TakeChange { seq: 3 })
+
+    // A mission-wide Build question still takes precedence as a replanning halt.
+    row.mission.questions.push(json.keep(Question { id: one_of<base.of.Question>(72), question: "Whole pivot?" }))
+    let wide = row.now(board_with(true), .Works)
+    assert wide.next == .Some(.Answer)
+}

@@ -557,3 +557,66 @@ test "left_cards blocks stacking/Continue on interrupted prerequisites and inher
     let mission_after: data.Mission = w.m()
     assert !site_of(w.boards, 0, w.settings, seen_after).is_merged(.Some(child_card), .Some(mission_after))
 }
+
+test "scoped questions hold only the union of named stages and transitive descendants while unheld stages keep self-launching in Build" {
+    // DAG: S1 (merged) -> S2, S3, S4 (parallel wave 2); S5 depends on S4; S6 depends on S1.
+    let stages: Vec<data.StageDraft> = [
+        staged(0, [], ["Sources/S1/*.swift"])
+        staged(1, [0], ["Sources/S2/*.swift"])
+        staged(2, [0], ["Sources/S3/*.swift"])
+        staged(3, [0], ["Sources/S4/*.swift"])
+        staged(4, [3], ["Sources/S5/*.swift"])
+        staged(5, [0], ["Sources/S6/*.swift"])
+    ]
+    let w: World = World.building(stages, .RunToEnd, [])?
+    w.pr(0, .Merged)
+    // Invalid stages fail closed.
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Bad empty?", stages: .Some([]) } }).contains("name at least one stage tag")
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Bad tag?", stages: .Some(["S99"]) } }).contains("does not exist")
+
+    // Q1 scoped to S4 holds S4 + transitive descendant S5; S2, S3, S6 remain unheld.
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Hold S4?", stages: .Some(["s4"]) } }) == ""
+    assert w.m().phase_label() == "Build" && !w.m().has_mission_wide_question()
+    assert w.m().held_stage_indices() == .Some([3, 4])
+    let row1: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert row1.held_stages == ["S4", "S5"] && row1.unheld_stages == 3
+    assert row1.hold_badge() == "Holds S4, S5 · 3 others keep going"
+
+    // Q2 scoped to S6 adds S6 to the multi-question union -> holds S4, S5, S6; S2 and S3 still unheld!
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Hold S6?", stages: .Some(["S6"]) } }) == ""
+    assert w.m().phase_label() == "Build"
+    let row2: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert row2.held_stages == ["S4", "S5", "S6"] && row2.unheld_stages == 2
+    assert row2.hold_badge() == "Holds S4, S5, S6 · 2 others keep going"
+
+    // check_start refuses S4, S5, S6 but allows unheld S2 and S3.
+    assert w.start(3, .Some(true)).contains("held by an unanswered mission decision")
+    assert w.start(4, .Some(true)).contains("held by an unanswered mission decision")
+    assert w.start(5, .Some(true)).contains("held by an unanswered mission decision")
+    assert w.start(1, .Some(true)) == "" && w.start(2, .Some(true)) == ""
+
+    // Poll self-launches unheld S2 and S3 while S4, S5, S6 stay waiting!
+    let launched_msg: str = w.looks()
+    assert w.launched == [w.card_id(1), w.card_id(2)]
+    assert launched_msg.contains("S2") && launched_msg.contains("S3") && !launched_msg.contains("S4") && !launched_msg.contains("S6")
+
+    // Adding a mission-wide question (stages == .None) overrides the union: holds all stages (0 others left) and rewinds phase_label to Plan.
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Global pivot?", stages: .None } }) == ""
+    assert w.m().has_mission_wide_question() && w.m().phase_label() == "Plan"
+    let row3: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert row3.unheld_stages == 0 && row3.hold_badge() == "Holds all stages · 0 others left"
+    assert w.start(1, .Some(true)).contains("replanning")
+
+    // Answering the mission-wide question restores Build phase and scoped union; answering Q1 and Q2 unblocks S4 and S6.
+    let q_wide: base.Id<base.of.Question> = w.m().questions[2].value.id
+    let q1: base.Id<base.of.Question> = w.m().questions[0].value.id
+    let q2: base.Id<base.of.Question> = w.m().questions[1].value.id
+    assert w.does(.User, .Answer { mission: mission_id(), question: q_wide, answer: "Keep going" }) == ""
+    assert w.m().phase_label() == "Build"
+    assert w.does(.User, .Answer { mission: mission_id(), question: q1, answer: "Option A" }) == ""
+    assert w.m().held_stage_indices() == .Some([5])
+    assert w.does(.User, .Answer { mission: mission_id(), question: q2, answer: "Option B" }) == ""
+    assert w.m().held_stage_indices() == .Some([])
+    let after_answers: str = w.looks()
+    assert w.launched == [w.card_id(3), w.card_id(5)] && after_answers.contains("S4") && after_answers.contains("S6")
+}

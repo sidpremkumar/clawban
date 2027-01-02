@@ -116,3 +116,79 @@ fn conflict(a: Vec<str>, a_tag: str, b: Vec<str>, b_tag: str) -> Option<str> {
     }
     overlap(sides[0], a_tag, sides[1], b_tag, [])
 }
+
+/// Protected sensitive paths that re-slicing must never reach, checked case-insensitively.
+const SENSITIVE_PATHS: [str; 7] = [
+    ".github/workflows/**", ".git/**", "blood/mcp/guard.blood"
+    "blood/pack/publish.sh", "blood/pack/promote.sh", ".env", ".env.*"
+]
+
+/// Returns a refusal reason if `scope` is an overly broad wildcard (`*`, `**`) or intersects any sensitive path
+/// (case-insensitively, for both globs and `new:` paths). Fails closed.
+fn sensitive_scope_reason(scope: Scope) -> Option<str> {
+    let low: str = std.text.lower(scope.path)
+    let low_parts: Vec<str> = low.split("/")
+    if !scope.is_new && (low == "*" || low == "**" || low_parts.all({ p => p == "*" || p == "**" }) || (!low_parts.is_empty() && low_parts[0] == "**")) {
+        return .Some("write_scope \"${scope.text()}\" is an overly broad wildcard pattern and is blocked during re-slicing.")
+    }
+    let low_scope: Scope = Scope { is_new: scope.is_new, path: low, parts: low_parts.clone() }
+    for target in SENSITIVE_PATHS {
+        let t_parts: Vec<str> = target.split("/")
+        let hits: bool = if low_scope.is_new {
+            reaches(Scope { is_new: false, path: target.clone(), parts: t_parts }, low_scope)
+        } else {
+            meet(patterns(low_parts), patterns(t_parts))
+        }
+        if hits {
+            return .Some("write_scope \"${scope.text()}\" touches protected sensitive path \"$target\" and is blocked during re-slicing.")
+        }
+    }
+    .None
+}
+
+priv fn has_glob_meta(part: str) -> bool {
+    std.text.find_byte_from(part, 0, { b => b == '*' || b == '?' || b == '[' || b == ']' }).is_some()
+}
+
+/// Sound check that every file reachable by `c` is also reachable by `f`. Fails closed.
+priv fn scope_contained_in(c: Scope, f: Scope) -> bool {
+    if c.is_new && f.is_new {
+        if f.parts.len() > c.parts.len() { return false }
+        for i in 0..f.parts.len() { if c.parts[i] != f.parts[i] { return false } }
+        return true
+    }
+    if !c.is_new && f.is_new {
+        if c.parts.len() < f.parts.len() { return false }
+        for i in 0..f.parts.len() { if has_glob_meta(c.parts[i]) || c.parts[i] != f.parts[i] { return false } }
+        return true
+    }
+    if c.is_new && !f.is_new {
+        return matches(patterns(f.parts), c.parts)
+    }
+    glob_subset(patterns(c.parts), patterns(f.parts))
+}
+
+/// Verifies that `candidate` is non-empty, contains no sensitive paths or catch-all wildcards,
+/// and every entry is strictly contained within `frozen_union`. Fails closed on any parse error or widening.
+fn scopes_subset_of(candidate: Vec<str>, frozen_union: Vec<str>) -> Result<(), str> {
+    if frozen_union.is_empty() { return .Err("Replaced unstarted stages have no frozen write_scopes union; cannot verify subset.") }
+    if candidate.is_empty() { return .Err("Resliced stage must declare explicit non-empty write_scopes.") }
+    let frozen: Vec<Scope> = []
+    for raw in frozen_union {
+        match move Scope.parse(raw) {
+            .Ok(scope) => frozen.push(scope)
+            .Err(why) => return .Err("Frozen union $why")
+        }
+    }
+    for raw in candidate {
+        let c: Scope = match move Scope.parse(raw) {
+            .Ok(scope) => scope
+            .Err(why) => return .Err(why)
+        }
+        if sensitive_scope_reason(c) is .Some(why) { return .Err(why) }
+        if !frozen.any({ f => scope_contained_in(c, f) }) {
+            return .Err("write_scope \"${c.text()}\" widens beyond the replaced unstarted stages' frozen write_scopes union.")
+        }
+    }
+    .Ok(())
+}

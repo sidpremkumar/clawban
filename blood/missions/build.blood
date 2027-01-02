@@ -35,7 +35,7 @@ fn shown_pull(card: Option<data.Card>) -> Option<data.PullRequest> {
 }
 
 /// Merged when the card is in a Done column, or when an owned pull request merged and none is open or unknown.
-priv fn Site.stand(s: Site, m: data.Mission, card: Option<data.Card>) -> data.Stand {
+fn Site.stand(s: Site, m: data.Mission, card: Option<data.Card>) -> data.Stand {
     let .Some(there) = card else { return .NotStarted }
     let pulls: Vec<data.PullRequest> = data.card_owned_pulls(s.cards, .Some(m.clone()), s.pulls, card)
     let over: bool = pulls.all { p => p.state == .Some(.Merged) || p.state == .Some(.Closed) }
@@ -107,7 +107,7 @@ priv fn ready(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Vec<u64> 
     for w in 0..all.len() {
         for i in all[w] {
             let may: bool = w == 0 || m.autonomy == .RunToEnd || m.stages[i].value.continued_at.is_some()
-            if !may || stands[i] != .NotStarted || !site.can_auto_launch(m, i) { continue }
+            if !may || stands[i] != .NotStarted || m.is_stage_held(i) || !site.can_auto_launch(m, i) { continue }
             if site.can_start_prereqs(m, i) { out.push(i) }
         }
     }
@@ -148,16 +148,18 @@ priv fn direct_before(m: data.Mission, stages: Vec<u64>) -> Vec<u64> {
 /// With PR stacking on, a stage unlocks for Continue as soon as its own prerequisites have delivered (non-draft open PR
 /// with agent finished, or merged) instead of blocking on unrelated slow siblings in the same wave.
 fn next_wave(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Option<Next> {
-    if m.phase != .Build || m.autonomy != .PauseEachStage || !m.questions.is_empty() { return .None }
+    if m.phase != .Build || m.autonomy != .PauseEachStage || m.has_mission_wide_question() { return .None }
     let all: Vec<Vec<u64>> = waves(m.stages)
     if !m.stacks_prs() {
         for w in 0..all.len() {
-            let stages: Vec<u64> = all[w].filter { i => stands[i] == .NotStarted }
-            if stages.is_empty() {
+            let unstarted: Vec<u64> = all[w].filter { i => stands[i] == .NotStarted }
+            if unstarted.is_empty() {
                 if all[w].all({ i => has_delivered(stands[i]) }) { continue }
                 return .None
             }
             if w == 0 { return .None }
+            let stages: Vec<u64> = unstarted.filter { i => !m.is_stage_held(i) }
+            if stages.is_empty() { return .None }
             return .Some(Next { number: w + 1, pressed: stages.all({ i => m.stages[i].value.continued_at.is_some() }), stages: stages.clone(), size: all[w].len(), before: direct_before(m, stages) })
         }
         return .None
@@ -165,7 +167,7 @@ fn next_wave(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Option<Nex
     let let_go: Option<Next> = .None
     for w in 1..all.len() {
         let ready_for_continue: Vec<u64> = all[w].filter { i =>
-            stands[i] == .NotStarted && prerequisites(m.stages, i).all({ p =>
+            stands[i] == .NotStarted && !m.is_stage_held(i) && prerequisites(m.stages, i).all({ p =>
                 data.card_is_delivered_idle(site.board, site.cards, .Some(m.clone()), site.pulls, site.starting, site.left_cards, site.card(m.stages[p].value.card_id))
             })
         }
@@ -270,10 +272,10 @@ priv fn stacked_parents_for(m: data.Mission, site: Site, starts: Vec<u64>) -> Ve
 /// checkpoint; in a paused mission the one that completes a wave (or unblocks dependent stages with stacking on) asks for
 /// the Continue. A start or a Continue is only ever in one of them.
 fn due(m: data.Mission, site: Site) -> Vec<Due> {
-    if m.phase != .Build || m.stages.is_empty() || !m.questions.is_empty() || m.stages.any({ s => s.value.card_id.is_none() }) { return [] }
+    if m.phase != .Build || m.stages.is_empty() || m.has_mission_wide_question() || m.stages.any({ s => s.value.card_id.is_none() }) { return [] }
     let stands: Vec<data.Stand> = site.stands(m)
     let mission: Option<data.Mission> = .Some(m.clone())
-    if m.stages.all({ s => site.is_merged(site.card(s.value.card_id), mission) }) { return [Due { notes: [.AllMerged], text: all_merged(m, site.board.minion.is_some()) }] }
+    if m.questions.is_empty() && m.stages.all({ s => site.is_merged(site.card(s.value.card_id), mission) }) { return [Due { notes: [.AllMerged], text: all_merged(m, site.board.minion.is_some()) }] }
     let rev: u32 = m.plan_revision ?? 0
     let numbers: Vec<u64> = wave_numbers(m.stages)
     let active: Vec<u64> = site.active(m)

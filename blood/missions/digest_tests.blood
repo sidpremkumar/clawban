@@ -54,3 +54,16 @@ test "what the build changes isn't in the digest" {
     m.stages[0].value.brief.push(" And zip it.")
     assert folded(m, false) != plan
 }
+
+test "stage_id-anchored acceptance resolves to the stage's current tag in canonical digests across re-slices" {
+    let m: data.Mission = read(TRAIL)?
+    let e2: base.Id<base.of.Stage> = m.stages[1].value.id
+    m.acceptance[1].value.stage_id = .Some(e2)
+    let before: str = canonical(m, true)
+    // Simulate S2 moving to index 2 (S3) while preserving stage_id `e2`: canonical resolves AC-2's stageTag to S3.
+    let extra: json.Kept<data.Stage> = json.keep(data.Stage { id: stage_id(9), title: "Middle", brief: "Mid." })
+    m.stages = [m.stages[0].clone(), extra, m.stages[1].clone()]
+    let after: str = canonical(m, true)
+    assert before.contains("\"id\":\"AC-2\",\"proofSignal\":\"Validate XML\"" ) || before.contains("\"id\":\"AC-2\",\"proofSignal\":\"Click Export\",\"stageTag\":\"S2\"")
+    assert after.contains("\"id\":\"AC-2\",\"proofSignal\":\"Click Export\",\"stageTag\":\"S3\"")
+}

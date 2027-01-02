@@ -64,6 +64,8 @@ const LONG_AGO: base.Moment = base.Moment { ms: 0 }
     pub id: base.Id<base.of.Question>
     pub options: Vec<str> = []
     pub question: str
+    /// Optional stage tags (`["S4", "S5"]`) held by this question during Build; `.None` holds the whole mission.
+    @std.Json(omit_empty: true) pub stages: Option<Vec<str>> = .None
 }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
@@ -105,6 +107,8 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     pub id: str
     @std.Json(omit_empty: true, rename: "proofHeadSHA") pub proof_head_sha: Option<str> = .None
     pub proof_signal: str
+    /// Anchors this AC to a specific stage id across unstarted re-slices.
+    @std.Json(omit_empty: true) pub stage_id: Option<base.Id<base.of.Stage>> = .None
     /// `S2`: a stage by its place in the plan.
     pub stage_tag: str
     pub status: AcceptanceStatus = .Failing
@@ -118,10 +122,15 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     pub proof_signal: str
     @std.Json(rename: "replacementID") pub replacement_id: str
     pub replacement_text: str
+    @std.Json(omit_empty: true) pub stage_id: Option<base.Id<base.of.Stage>> = .None
     pub stage_tag: str, @std.Json(omit_empty: true) pub capsule_id: Option<str> = .None, @std.Json(omit_empty: true) pub capsule_check_digest: Option<str> = .None
 }
 
-@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct StageBrief { pub brief: str, pub stage_tag: str }
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct StageBrief {
+    pub brief: str
+    @std.Json(omit_empty: true) pub stage_id: Option<base.Id<base.of.Stage>> = .None
+    pub stage_tag: str
+}
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Amendment {
     pub affected_stages: Vec<str> = []
@@ -228,9 +237,82 @@ pub fn Phase.is_open(phase: Phase) -> bool { !(phase is .Done | .Cancelled) }
 /// It is open, and more than a proposal.
 pub fn Phase.is_started(phase: Phase) -> bool { !(phase is .Proposed | .Done | .Cancelled) }
 
-/// The phase as the user sees it: a build whose mate asks something is planned again, and closing checks with failed findings are Fixing.
+/// Whether this question is scoped to specific stage tags rather than holding the whole mission.
+pub fn Question.is_scoped(q: Question) -> bool { q.stages is .Some(tags) && !tags.is_empty() }
+
+/// Whether any open question is mission-wide (`stages == .None` or empty), holding every stage.
+pub fn Mission.has_mission_wide_question(m: Mission) -> bool { m.questions.any({ q => !q.value.is_scoped() }) }
+
+/// Stage indices held by open questions: `.None` when any open question is mission-wide, `.Some([])` when no
+/// questions are open, or `.Some(sorted_unique_indices)` covering the union of named stages + transitive descendants.
+pub fn Mission.held_stage_indices(m: Mission) -> Option<Vec<u64>> {
+    if m.questions.is_empty() { return .Some([]) }
+    let held: Vec<u64> = []
+    for kept in m.questions {
+        let .Some(tags) = kept.value.stages else { return .None }
+        if tags.is_empty() { return .None }
+        for raw in tags {
+            let upper: str = std.text.upper(base.trimmed(raw))
+            for i in 0..m.stages.len() {
+                if stage_tag_at(i) == upper {
+                    if !held.contains(i) { held.push(i) }
+                    for k in 0..m.stages.len() {
+                        if stage_builds_on(m.stages, k, i) && !held.contains(k) { held.push(k) }
+                    }
+                }
+            }
+        }
+    }
+    held.sort_by { a, b => a.cmp(b) }
+    .Some(held)
+}
+
+/// Whether stage `at` is held by any open question (directly, transitively via `stage_builds_on`, or via a mission-wide question).
+pub fn Mission.is_stage_held(m: Mission, at: u64) -> bool {
+    match m.held_stage_indices() {
+        .None => true
+        .Some(held) => held.contains(at)
+    }
+}
+
+/// Active/unstarted stages outside the held union (`0` when any open question is mission-wide).
+pub fn Mission.unheld_stage_count(m: Mission, stands: Vec<Stand>) -> u32 {
+    if m.questions.is_empty() || m.has_mission_wide_question() { return 0 }
+    let .Some(held) = m.held_stage_indices() else { return 0 }
+    let count: u32 = 0
+    for i in 0..m.stages.len() {
+        if held.contains(i) { continue }
+        if i >= stands.len() || stands[i] != .Merged { count += 1 }
+    }
+    count
+}
+
+/// Formats the canonical scoped hold badge:
+/// - Mission-wide: `"Holds all stages · 0 others left"`
+/// - <=3 tags: `"Holds S4, S5 · 3 others keep going"` / `"Holds S4 · 0 others left"`
+/// - >3 tags: `"Holds S4, S5 +2 · 3 others keep going"`
+pub fn format_hold_badge(held_all: bool, held_tags: Vec<str>, unheld_count: u32) -> str {
+    if held_all { return "Holds all stages · 0 others left" }
+    if held_tags.is_empty() { return "" }
+    let tags_part: str = if held_tags.len() > 3 {
+        "${held_tags[0]}, ${held_tags[1]} +${held_tags.len() - 2}"
+    } else {
+        std.text.join(held_tags, ", ")
+    }
+    let others_part: str = if unheld_count == 0 {
+        "0 others left"
+    } else if unheld_count == 1 {
+        "1 other keeps going"
+    } else {
+        "$unheld_count others keep going"
+    }
+    "Holds $tags_part · $others_part"
+}
+
+/// The phase as the user sees it: a build with a mission-wide question is planned again (scoped questions stay in Build),
+/// and closing checks with failed findings are Fixing.
 pub fn Mission.phase_label(m: Mission) -> str {
-    if m.phase == .Build && !m.questions.is_empty() { return Phase.Planning.label() }
+    if m.phase == .Build && m.has_mission_wide_question() { return Phase.Planning.label() }
     if m.has_hard_failed_check() { return "Fixing" }
     m.phase.label()
 }

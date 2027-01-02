@@ -72,10 +72,16 @@ fn mission_ask(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
     let page: data.BoardPage = call.runs_missions_on()?
     let row: data.MissionRow = call.picked(page.board)?
     let question: str = call.or_blank("question")?.trim()
-    let draft: data.QuestionDraft = data.QuestionDraft { question: question.clone(), context: call.words("context")?, blocks: call.words("blocks")?, options: call.texts("options")? ?? [] }
+    let stages: Option<Vec<str>> = call.texts("stages")?
+    let draft: data.QuestionDraft = data.QuestionDraft { question: question.clone(), context: call.words("context")?, blocks: call.words("blocks")?, options: call.texts("options")? ?? [], stages: stages.clone() }
     let answer: data.Answer = call.act("ask", .Mission(.Ask { mission: row.mission.id, question: draft }))?
     if !answer.notes.is_empty() { return with_mission("The user already has that question to answer.", page.board.id, row)? }
-    said("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D${row.mission.next_decision_number()}\" message. Don't continue past it on a guess.", QuestionCard { mission: row.mission.title.clone(), question })?
+    let tail: str = if stages is .Some(tags) && !tags.is_empty() {
+        " Held stages (${listed(tags)}) wait for their answer; unheld stages keep going."
+    } else {
+        " Don't continue past it on a guess."
+    }
+    said("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D${row.mission.next_decision_number()}\" message.$tail", QuestionCard { mission: row.mission.title.clone(), question })?
 }
 
 /// What the planning looked at, as an agent sends it.

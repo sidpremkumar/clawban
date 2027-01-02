@@ -74,6 +74,7 @@ pub struct Inbox {
     /// what agents finished, failed agents and pull requests to review. `needs` are this board's, in the order to take them.
     all_needs: Vec<data.ActionItem> = []
     needs: Vec<data.ActionItem> = []
+    missions: Vec<data.MissionRow> = []
     has_needs: bool = false
     /// What they ask, once their pages are here.
     asks: Vec<(base.Id<base.of.Card>, Vec<data.Request>)> = []
@@ -135,6 +136,7 @@ pub fn Inbox.show(mut s: Inbox, board: Option<base.Id<base.of.Board>>) {
     s.cards = []
     s.agents = []
     s.asks = []
+    s.missions = []
     s.has_items = false
     s.has_cards = false
     s.tab.scroll.to(0.0)
@@ -213,7 +215,16 @@ pub fn Inbox.take(mut s: Inbox, page: data.Page) {
 }
 
 /// Takes the page of the message board. It doesn't say whose it is: `of` is the board it was read for.
-pub fn Inbox.take_missions(mut s: Inbox, of: base.Id<base.of.Board>, page: data.MissionsPage) { if s.board == .Some(of) { s.crew_takes(page) } }
+pub fn Inbox.take_missions(mut s: Inbox, of: base.Id<base.of.Board>, page: data.MissionsPage) {
+    if s.board == .Some(of) {
+        s.missions = page.missions.clone()
+        s.crew_takes(page)
+    }
+}
+
+fn Inbox.mission_of_need(s: Inbox, item: data.ActionItem) -> Option<data.MissionRow> {
+    if item.what is .Question { mission, .. } { s.missions.find({ r => r.mission.id == mission }) } else { .None }
+}
 
 /// The time now, for how long ago something came, and what a coordinator has given over to the user since.
 pub fn Inbox.look(mut s: Inbox, now: base.Moment) {

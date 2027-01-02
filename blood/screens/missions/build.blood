@@ -24,13 +24,22 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
             }, .Apart)
         }
         // What a press starts goes before what is there to read.
-        if m.questions.len() > 0 { v.row("asks", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-            kit.symbol(mut v, "icon", "questionmark.bubble.fill", t.icon(.Meta), t.color(t.asking_tone(.AmberText)))
-            v.text("words", "Waiting on your decision", t.strong(mut v, .Meta, t.asking_tone(.AmberText)))
-        } } else if continue_of(row) is .Some(go) {
-            // A change to the plan is settled first.
-            draw_go(mut v, s, row, go, s.kind(row, .Continue), t)
-        } else if row.let_go is .Some(press) && go_of(press) is .Some(go) { small(mut v, "goes-on", go.goes_on(row, s.most()), .TextDim, t) }
+        if m.questions.len() > 0 {
+            let hold = row.hold_badge()
+            v.col("asks", ui.Box { gap: 4.0 }) { mut v =>
+                v.row("line", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                    kit.symbol(mut v, "icon", "questionmark.bubble.fill", t.icon(.Meta), t.color(t.asking_tone(.AmberText)))
+                    v.text("words", "Waiting on your decision", t.strong(mut v, .Meta, t.asking_tone(.AmberText)))
+                }
+                if hold != "" { v.row("hold-row", ui.Box { align: .Center }) { mut v => tag(mut v, "hold", hold, t.asking_tone(), t) } }
+            }
+        }
+        if !m.has_mission_wide_question() {
+            if continue_of(row) is .Some(go) {
+                // A change to the plan is settled first.
+                draw_go(mut v, s, row, go, s.kind(row, .Continue), t)
+            } else if row.let_go is .Some(press) && go_of(press) is .Some(go) { small(mut v, "goes-on", go.goes_on(row, s.most()), .TextDim, t) }
+        }
         v.col("stages", ui.Box { gap: 8.0 }) { mut v =>
             let (waves, ordered) = (waves(row), is_ordered(row))
             label(mut v, "label", stages_title(waves, s.most()), t)
@@ -99,6 +108,9 @@ priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
             }
         }
         draw_stage_capsule(mut v, row, one, t)
+        if row.mission.phase == .Build && !row.mission.questions.is_empty() && !row.mission.has_mission_wide_question() && row.held_stages.contains(one.tag) {
+            small(mut v, "held", "Held by open decision", t.asking_tone(.AmberText), t)
+        }
         if one.stands is .NotStarted | .Working && one.stacks_on is .Some(parent) { small(mut v, "stacks", "Stacks on $parent's open PR", .TextDim, t) }
         if one.stands == .NotStarted { draw_needs(mut v, row, one, s.inside(), t, false) }
     }
@@ -127,7 +139,7 @@ fn draw_digests(mut v: ui.View<In>, m: data.Mission, zone_minutes: i64, t: kit.T
 }
 
 /// Whether the card with the mission's next step has the changes that wait.
-priv fn Screen.decides_above(s: Screen, row: data.MissionRow) -> bool { s.now(row).next is .Some(.TakeChange { .. }) }
+priv fn Screen.decides_above(s: Screen, row: data.MissionRow) -> bool { (s.is_at_bench || row.mission.questions.is_empty()) && s.now(row).next is .Some(.TakeChange { .. }) }
 
 /// The changes to the plan that wait for the user, in the card with the next step: what each is in a sentence, and its buttons.
 fn draw_waiting_changes(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {

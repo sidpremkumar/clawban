@@ -595,6 +595,11 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             else { step.next.push(.Crew(.Start { board: step.board.id, seat: .MissionMate(m.id), how: data.Start { prompt: .Some(mate_prompt(m, step.site, step.settings.captain.value.instructions, true)) } })) }
         }
         .SyncToLinear { on, .. } => { m.sync_to_linear = on; if on { m.linear_note = .None } }
+        .Reslice { stages, .. } => {
+            let commands: Vec<data.Command> = reslice_unstarted(mut m, step.site, stages, step.now)?
+            for one in commands { step.next.push(one.clone()) }
+            step.answer.notes.push("Re-sliced unstarted stages (${m.stages.len()} total stages; originalPlanDigest preserved).")
+        }
         .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) | .RecordCapsuleVerdict { .. } => {}
     }
 }

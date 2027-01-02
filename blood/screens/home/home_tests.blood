@@ -1122,3 +1122,44 @@ test "draw_desk reuses memoized what_to_test across frames and invalidates clean
     let after_pr_v2 = a.says()
     assert after_pr_v2.contains("Confirm updated undo toast") && !after_pr_v2.contains("Confirm trip delete modal")
 }
+
+test "Home renders scoped hold badges across queue, desk, and active missions without rewinding Build to Plan" {
+    let a = triage()
+    let mid: base.Id<base.of.Mission> = samples.id(0xE8)
+    let bid: base.Id<base.of.Board> = samples.pier()
+    let q1: data.Question = data.Question { id: samples.id(0xE9), question: "Which retry backoff for S4?", options: ["Linear", "Exponential"], stages: .Some(["S4"]) }
+    let q2: data.Question = data.Question { id: samples.id(0xEA), question: "Keep S5 telemetry?", options: ["Yes", "No"], stages: .Some(["S5"]) }
+    let item1 = data.ActionItem {
+        id: data.ActionId { subject: "question:${mid.text()}", generation: q1.id.text() }, verb: .Decide
+        board_id: .Some(bid), board_name: "Harbour", subject_id: mid.text(), blocking: true, waiting_since: .Some(NOW)
+        what: .Question { mission: mid, title: "Fast build", question: q1.clone(), waiting: 2, held_all: false, held_stages: ["S4", "S5"], unheld_stages: .Some(3) }
+    }
+    let mrow = data.MissionRow {
+        done: 0, cards: 5, held_stages: ["S4", "S5"], unheld_stages: 3
+        mission: data.Mission { id: mid, title: "Fast build", goal: "Ship fast", phase: .Build, questions: [json.keep(q1), json.keep(q2)] }
+    }
+    a.s.take(.Own(.NeedsYou(data.NeedsYouPage.of([item1], NOW))))
+    a.s.take_missions(bid, data.MissionsPage { missions: [mrow.clone()] })
+    assert a.says().contains(hands.spoken("Holds S4, S5 · 3 others keep going"))
+    let missions = a.s.active_missions()
+    assert missions.any({ hm => hm.id == mid && hm.phase_label == "Build" && hm.hold_badge == "Holds S4, S5 · 3 others keep going" })
+
+    // >3-tag union truncation
+    let trunc_row = data.MissionRow { held_stages: ["S4", "S5", "S6", "S7"], unheld_stages: 3, ..mrow.clone() }
+    a.s.take_missions(bid, data.MissionsPage { missions: [trunc_row] })
+    assert a.says().contains(hands.spoken("Holds S4, S5 +2 · 3 others keep going"))
+
+    // 0 others left
+    let zero_row = data.MissionRow { held_stages: ["S4"], unheld_stages: 0, ..mrow.clone() }
+    a.s.take_missions(bid, data.MissionsPage { missions: [zero_row] })
+    assert a.says().contains(hands.spoken("Holds S4 · 0 others left"))
+
+    // Mission-wide Build question shows "Holds all stages · 0 others left" and rewinds phase_label to Plan
+    let wide_row = mrow.clone()
+    wide_row.mission.questions.push(json.keep(data.Question { id: samples.id(0xEB), question: "Pivot all?" }))
+    wide_row.held_stages = []
+    wide_row.unheld_stages = 0
+    a.s.take_missions(bid, data.MissionsPage { missions: [wide_row] })
+    assert a.says().contains(hands.spoken("Holds all stages · 0 others left"))
+    assert a.s.active_missions().any({ hm => hm.id == mid && hm.phase_label == "Plan" })
+}

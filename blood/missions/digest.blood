@@ -46,11 +46,20 @@ namespace missions
 
 priv fn capital(text: str) -> str { std.text.upper(normalized(text)) }
 
+/// Resolves an acceptance criterion's stage tag via its immutable `stage_id` anchor when present,
+/// falling back to `fallback_tag` for older missions saved before `stage_id` existed.
+fn resolve_stage_tag(m: data.Mission, stage_id: Option<base.Id<base.of.Stage>>, fallback_tag: str) -> str {
+    if stage_id is .Some(sid) && m.stages.find_index({ s => s.value.id == sid }) is .Some(idx) {
+        return tag(idx)
+    }
+    capital(fallback_tag)
+}
+
 /// Applies an amendment to the plan as it stands after those before it.
-priv fn Plain.replay(mut plain: Plain, a: data.Amendment) {
+priv fn Plain.replay(mut plain: Plain, m: data.Mission, a: data.Amendment) {
     let supersedes: Vec<data.Supersession> = a.supersedes.map { s => data.Supersession {
         id: normalized(s.value.id), proof_signal: normalized(s.value.proof_signal), replacement_id: normalized(s.value.replacement_id)
-        replacement_text: normalized(s.value.replacement_text), stage_tag: capital(s.value.stage_tag)
+        replacement_text: normalized(s.value.replacement_text), stage_tag: resolve_stage_tag(m, s.value.stage_id, s.value.stage_tag)
         capsule_id: if s.value.capsule_id is .Some(v) { .Some(normalized(v)) } else { .None }
         capsule_check_digest: if s.value.capsule_check_digest is .Some(v) { .Some(std.text.lower(normalized(v))) } else { .None }
     } }
@@ -62,7 +71,9 @@ priv fn Plain.replay(mut plain: Plain, a: data.Amendment) {
             id: s.replacement_id.clone(), proof_signal: s.proof_signal.clone(), stage_tag: s.stage_tag.clone(), superseded_by: .None, text: s.replacement_text.clone()
         })
     }
-    let updated_briefs: Vec<data.StageBrief> = a.updated_briefs.map { b => data.StageBrief { brief: normalized(b.value.brief), stage_tag: capital(b.value.stage_tag) } }
+    let updated_briefs: Vec<data.StageBrief> = a.updated_briefs.map { b => data.StageBrief {
+        brief: normalized(b.value.brief), stage_tag: resolve_stage_tag(m, b.value.stage_id, b.value.stage_tag)
+    } }
     for b in updated_briefs {
         if plain.stages.find_index({ s => s.tag == b.stage_tag }) is .Some(i) { plain.stages[i].brief = b.brief.clone() }
     }
@@ -104,11 +115,11 @@ fn canonical(m: data.Mission, amended: bool) -> str {
         plain.acceptance.push(PlainCriterion {
             capsule_check_digest: if c.capsule_check_digest is .Some(v) { .Some(std.text.lower(normalized(v))) } else { .None }
             capsule_id: if c.capsule_id is .Some(v) { .Some(normalized(v)) } else { .None }
-            id: normalized(c.id), proof_signal: normalized(c.proof_signal), stage_tag: capital(c.stage_tag)
+            id: normalized(c.id), proof_signal: normalized(c.proof_signal), stage_tag: resolve_stage_tag(m, c.stage_id, c.stage_tag)
             superseded_by: if c.superseded_by is .Some(by) { .Some(normalized(by)) } else { .None }, text: normalized(c.text)
         })
     }
-    for a in applied { plain.replay(a) }
+    for a in applied { plain.replay(m, a) }
     std.json.encode<Plain>(plain)
 }
 

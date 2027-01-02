@@ -22,6 +22,16 @@ fn approve(mut m: data.Mission, board: data.Board, most: u64, skip_review: bool,
         })
         m.stages[i].value.card_id = .Some(id)
     }
+    for i in 0..m.acceptance.len() {
+        if m.acceptance[i].value.stage_id.is_none() {
+            for s in 0..m.stages.len() {
+                if same(m.acceptance[i].value.stage_tag, tag(s)) {
+                    m.acceptance[i].value.stage_id = .Some(m.stages[s].value.id)
+                    break
+                }
+            }
+        }
+    }
     m.phase = .Build
     m.original_plan_digest = .Some(digest(m, false))
     m.effective_plan_digest = .Some(digest(m, true))
@@ -70,12 +80,15 @@ priv fn unmerged_label(m: data.Mission, site: Site, k: u64) -> str {
 /// and `base_branch` are what the caller asked for.
 fn check_start(m: data.Mission, site: Site, card: base.Id<base.of.Card>, worktree: Option<bool>, base_branch: Option<str> = .None) fails { data.Refused } {
     let waiting: u64 = m.questions.len()
-    if m.phase == .Build && waiting > 0 {
+    if m.phase == .Build && m.has_mission_wide_question() {
         fail no("The mission is replanning ($waiting unanswered decision${plural(waiting)} waiting on the user). Don't start new stage agents until the user answers.", m.title)
     }
     let .Some(i) = m.stages.find_index({ s => s.value.card_id == .Some(card) }) else { return }
     let me: str = tag(i)
     let names: str = "${m.title}: $me ${m.stages[i].value.title}"
+    if m.phase == .Build && m.is_stage_held(i) {
+        fail no("Cannot start $me: held by an unanswered mission decision waiting on the user. Answer it before starting $me.", names)
+    }
     let own: Option<data.Card> = site.card(.Some(card))
     if m.original_plan_digest.is_some() && own is .Some(there) && normalized(there.notes) != normalized(m.stages[i].value.brief) {
         fail no("Cannot start $me: card notes drifted from the approved frozen brief. Restore the card's notes to match the frozen stage brief, or propose a plan amendment (`clawban_update_mission` with `pending_amendment` + `updated_briefs`) for the user to approve in the Clawban UI.", names)

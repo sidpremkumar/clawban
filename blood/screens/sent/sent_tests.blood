@@ -209,3 +209,27 @@ test "shared place_of keeps card_id on Inbox, Seat on MissionMate, and Gate on G
     let gate = data.AttentionGate { board: bid, execution: "wf-1", kind: .TrialDecision, generation: "g1", target: "s1" }
     assert place_of(.Gate { gate, title: "Gate", summary: "Go?" }, bid) == .Gate { board: bid }
 }
+
+test "shared hold_badge formats multi-question union, 0-others, >3-tag truncation, and mission-wide states" {
+    let mid = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0x4000, lo: 99 } }
+    let qid = base.Id<base.of.Question> { uuid: std.Uuid { hi: 0x4000, lo: 70 } }
+    let q_scoped = data.Question { id: qid, question: "Journal mode?", options: ["WAL"], stages: .Some(["S4", "S5"]) }
+    let w_union = data.Waits.Question { mission: mid, title: "M", question: q_scoped.clone(), waiting: 1, held_stages: ["S4", "S5"], unheld_stages: .Some(3) }
+    assert hold_badge(w_union, .None) == "Holds S4, S5 · 3 others keep going"
+
+    let w_zero = data.Waits.Question { mission: mid, title: "M", question: q_scoped.clone(), waiting: 1, held_stages: ["S4"], unheld_stages: .Some(0) }
+    assert hold_badge(w_zero, .None) == "Holds S4 · 0 others left"
+
+    let w_many = data.Waits.Question { mission: mid, title: "M", question: q_scoped.clone(), waiting: 1, held_stages: ["S4", "S5", "S6", "S7"], unheld_stages: .Some(3) }
+    assert hold_badge(w_many, .None) == "Holds S4, S5 +2 · 3 others keep going"
+
+    let w_all = data.Waits.Question { mission: mid, title: "M", question: data.Question { id: qid, question: "All?", options: ["Yes"] }, waiting: 1, held_all: true, unheld_stages: .Some(0) }
+    assert hold_badge(w_all, .None) == "Holds all stages · 0 others left"
+
+    // Falls back to MissionRow when Waits.Question has no populated counts.
+    let raw_mission = std.json.encode(data.Mission { id: mid, title: "M", goal: "Ship", phase: .Build }).replace("\"questions\":[]", "\"questions\":[${std.json.encode(q_scoped)}]")
+    let .Ok(mission) = (try std.json.decode<data.Mission>(raw_mission)) else { assert false; return }
+    let row = data.MissionRow { done: 0, cards: 5, held_stages: ["S4", "S5"], unheld_stages: 2, mission }
+    let w_plain = data.Waits.Question { mission: mid, title: "M", question: q_scoped, waiting: 1 }
+    assert hold_badge(w_plain, .Some(row)) == "Holds S4, S5 · 2 others keep going"
+}

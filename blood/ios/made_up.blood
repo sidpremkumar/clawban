@@ -383,7 +383,13 @@ priv fn MadeUp.waits(m: MadeUp) -> Vec<data.BridgeRow> {
     let out: Vec<data.BridgeRow> = []
     for (board, row) in m.missions {
         let open = row.mission.questions
-        if open.len() > 0 && row.mission.phase.is_open() { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: open[0].value.clone(), waiting: open.len().to_u32() } }) }
+        if open.len() > 0 && row.mission.phase.is_open() {
+            let others: u32 = if row.held_stages.len() > 0 { row.unheld_stages } else { row.mission.unheld_stage_count([s.stands for s in row.stages]) }
+            let (held_all, held_stages, unheld_stages, emit) = data.question_waits_for(row.mission, row.held_stages, others)
+            for question in emit {
+                out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: question.clone(), waiting: open.len().to_u32(), held_all, held_stages: held_stages.clone(), unheld_stages } })
+            }
+        }
         else if row.mission.phase == .Approve { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Approve { mission: row.mission.id, title: row.mission.title.clone(), revision: row.mission.plan_revision ?? 1, amendment: .None } }) }
     }
     for want in [data.Needs.Answer, .Review] {

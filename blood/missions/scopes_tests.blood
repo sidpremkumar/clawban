@@ -55,3 +55,49 @@ test "without a list of files globs are compared as patterns" {
     }
     assert conflict(["a//b"], "S1", ["c"], "S2") == .Some("S1 has an invalid write_scope \"a//b\".")
 }
+
+test "scopes_subset_of permits strict subsets and fails closed on widening and case-insensitive sensitive paths" {
+    let frozen: Vec<str> = ["blood/missions/**", "blood/screens/home/*.blood", "new: blood/data/extra"]
+    // Valid strict subsets
+    let ok_cases: Vec<Vec<str>> = [
+        ["blood/missions/plan.blood"]
+        ["blood/missions/*.blood"]
+        ["blood/missions/sub/**/*.blood"]
+        ["new: blood/missions/added.blood"]
+        ["blood/screens/home/view.blood"]
+        ["new: blood/data/extra/part.blood"]
+    ]
+    for ok in ok_cases {
+        assert scopes_subset_of(ok, frozen).is_ok()
+    }
+    // Scope widening must fail closed
+    let empty: Vec<str> = []
+    let wide_cases: Vec<Vec<str>> = [
+        empty
+        ["blood/**"]
+        ["blood/outside/foo.blood"]
+        ["blood/screens/home/**"]
+        ["blood/screens/home/*"]
+        ["new: blood/data"]
+        ["new: blood/outside/x.blood"]
+    ]
+    for wide in wide_cases {
+        assert scopes_subset_of(wide, frozen).is_err()
+    }
+    assert scopes_subset_of(["blood/missions/plan.blood"], []).is_err()
+
+    // Case-insensitive sensitive paths and catch-all wildcards must ALWAYS fail closed even against broad frozen lists.
+    let broad: Vec<str> = [".github/**", "blood/**", "**", "*"]
+    for sensitive in [
+        "*", "**", "**/*"
+        ".github/workflows/**", ".github/workflows/ci.yml", ".GITHUB/WORKFLOWS/release.yml", ".GitHub/Workflows/**"
+        "new: .github/workflows/evil.yml", "new: .GITHUB/WORKFLOWS/EVIL.YML"
+        "blood/mcp/guard.blood", "BLOOD/MCP/GUARD.BLOOD", "blood/mcp/*.blood", "blood/mcp/**"
+        ".git/config", ".GIT/**", ".env", ".ENV.local", "blood/pack/publish.sh", "BLOOD/PACK/PROMOTE.SH"
+    ] {
+        let got: Result<(), str> = scopes_subset_of([sensitive.clone()], broad)
+        std.test.assert_eq("sensitive blocked: $sensitive", got.is_err(), true)
+    }
+    // Legitimate non-sensitive MCP tools subdir stays allowed when in frozen union.
+    assert scopes_subset_of(["blood/mcp/tools/missions.blood"], ["blood/mcp/tools/**"]).is_ok()
+}

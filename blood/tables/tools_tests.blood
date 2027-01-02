@@ -47,6 +47,10 @@ test "the tools are the recorded ones, name by name and argument by argument" {
         }
         std.test.assert_eq("differences", differs, [])
         assert meant == ON_PURPOSE.len()
+        let .Some(ask_tool) = ours.find({ t => t.name == "mission_ask" }) else { assert false; return }
+        assert ask_tool.args.any({ a => a.name == "stages" })
+        let .Some(upd_tool) = ours.find({ t => t.name == "update_mission" }) else { assert false; return }
+        assert upd_tool.args.any({ a => a.name == "reslice" })
     }
 }
 

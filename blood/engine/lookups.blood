@@ -16,7 +16,7 @@ fn lookups(boards: data.Workspace, command: data.Command, today: str) -> Vec<Loo
             out
         }
         .Agent(.Import { thread, .. }) | .Crew(.Seat { thread: .Some(thread), .. }) => [.Thread(thread.clone())]
-        .Mission(.Submit { mission, .. }) => [.Files { folder: folder_of(boards, mission) }]
+        .Mission(.Submit { mission, .. } | .Reslice { mission, .. }) => [.Files { folder: folder_of(boards, mission) }]
         .Mission(.Together(all)) => {
             let out: Vec<Lookup> = []
             for one in all { for what in lookups(boards, .Mission(one.clone()), today) { out.push(what.clone()) } }

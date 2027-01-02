@@ -449,3 +449,71 @@ test "the strip shows as many of its pills as fit whole, and how many more there
         }
     }
 }
+
+test "scoped Build questions keep active_step on Build and render multi-question union, 0-others, >3-tag truncation, and mission-wide badges" {
+    let r = at_bench_with(true, false) { mut row =>
+        row.mission.phase = .Build
+        let s1 = samples.id<base.of.Stage>(501)
+        let s2 = samples.id<base.of.Stage>(502)
+        let s3 = samples.id<base.of.Stage>(503)
+        let s4 = samples.id<base.of.Stage>(504)
+        let s5 = samples.id<base.of.Stage>(505)
+        let s6 = samples.id<base.of.Stage>(506)
+        let s7 = samples.id<base.of.Stage>(507)
+        row.mission.stages = [
+            json.keep(data.Stage { id: s1, title: "One", brief: "b", deps: .Some([]) })
+            json.keep(data.Stage { id: s2, title: "Two", brief: "b", deps: .Some([]) })
+            json.keep(data.Stage { id: s3, title: "Three", brief: "b", deps: .Some([]) })
+            json.keep(data.Stage { id: s4, title: "Four", brief: "b", deps: .Some([]) })
+            json.keep(data.Stage { id: s5, title: "Five", brief: "b", deps: .Some([s4]) })
+            json.keep(data.Stage { id: s6, title: "Six", brief: "b", deps: .Some([]) })
+            json.keep(data.Stage { id: s7, title: "Seven", brief: "b", deps: .Some([]) })
+        ]
+        row.stages = [
+            data.StageRow { stage: row.mission.stages[i].value.clone(), stands: if i < 3 { .Working } else { .NotStarted }, tag: "S${i + 1}", unblocked: true }
+            for i in 0..7u64
+        ]
+        row.mission.questions = [json.keep(data.Question { id: samples.id(71), question: "Scope S4?", options: ["A", "B"], stages: .Some(["S4"]) })]
+        row.held_stages = ["S4", "S5"]
+        row.unheld_stages = 5
+    }
+    let row = r.page.missions[1].clone()
+    assert active_step(row) == .Some(.Build) && row_phase_label(row) == "Build"
+    assert steps_of(row, false) == "✓ Plan › ✓ Approve › ● Build › Checks"
+    assert r.shows("Holds S4, S5 · 5 others keep going") && r.shows("STEP 3 OF 4 · BUILD")
+
+    // >3-tag union truncation ("Holds S4, S5 +2 · 3 others keep going")
+    r.page.missions[1].mission.questions.push(json.keep(data.Question { id: samples.id(72), question: "Scope S6 and S7?", options: ["X"], stages: .Some(["S6", "S7"]) }))
+    r.page.missions[1].held_stages = ["S4", "S5", "S6", "S7"]
+    r.page.missions[1].unheld_stages = 3
+    r.news()
+    assert active_step(r.page.missions[1]) == .Some(.Build)
+    assert r.shows("Holds S4, S5 +2 · 3 others keep going")
+
+    // 0 others left
+    r.page.missions[1].held_stages = ["S4"]
+    r.page.missions[1].unheld_stages = 0
+    r.news()
+    assert r.shows("Holds S4 · 0 others left")
+
+    // Mission-wide question rewinds active_step to Plan and shows "Holds all stages · 0 others left"
+    r.page.missions[1].mission.questions.push(json.keep(data.Question { id: samples.id(73), question: "Whole mission?" }))
+    r.page.missions[1].held_stages = []
+    r.page.missions[1].unheld_stages = 0
+    r.news()
+    assert active_step(r.page.missions[1]) == .Some(.Plan) && row_phase_label(r.page.missions[1]) == "Plan"
+    assert r.shows("Holds all stages · 0 others left")
+}
+
+test "a scoped Build question does not shadow a pending Amendment in the Mission workbench" {
+    let r = at_bench_with(true, false) { mut row =>
+        row.mission.phase = .Build
+        row.mission.questions = [json.keep(data.Question { id: samples.id(81), question: "Hold S2?", options: ["Keep", "Split"], stages: .Some(["S2"]) })]
+        row.held_stages = ["S2"]
+        row.unheld_stages = 2
+        samples.change(mut row)
+    }
+    // Both Approve/Reject for the pending amendment AND the scoped question + hold badge are visible and actionable!
+    assert r.shows("The plan is to change") && r.shows("Approve amendment 2") && r.shows("Reject")
+    assert r.shows("Hold S2?") && r.shows("Holds S2 · 2 others keep going")
+}

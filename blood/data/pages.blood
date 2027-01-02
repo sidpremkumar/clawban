@@ -554,7 +554,12 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     Card { row: CardRow, requests: Vec<Request> }
     Inbox { item: InboxItem, @std.Json(omit_empty: true) stuck: Option<LoopGuard> = .None }
     /// The mission's next question. `waiting` counts all its open ones.
-    Question { mission: base.Id<base.of.Mission>, title: str, question: Question, waiting: u32 }
+    Question {
+        mission: base.Id<base.of.Mission>, title: str, question: Question, waiting: u32
+        held_all: bool = false
+        @std.Json(omit_empty: true) held_stages: Vec<str> = []
+        @std.Json(omit_empty: true) unheld_stages: Option<u32> = .None
+    }
     /// The mission pauses until the user lets these stages start.
     Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
     /// A plan to read, by its revision, or that change of an approved one.
@@ -635,6 +640,62 @@ pub fn Waits.plan_mission_id(what: Waits) -> Option<base.Id<base.of.Mission>> {
     pub stale: Map<str, str> = Map.new()
     /// What counts of the review: the worst of its own verdict and its lenses'. None when it was of an earlier plan and doesn't block.
     pub verdict: Option<Verdict> = .None
+    /// Stage tags held by the union of open scoped questions (including transitive descendants).
+    @std.Json(omit_empty: true) pub held_stages: Vec<str> = []
+    /// Active/unstarted stages outside the held union (`0` when any open question is mission-wide).
+    pub unheld_stages: u32 = 0
+}
+
+/// Canonical scoped hold badge for a `MissionRow` across Mac, Home, Bridge, Inbox, and iOS.
+pub fn MissionRow.hold_badge(row: MissionRow) -> str {
+    let m: view Mission = row.mission
+    if m.questions.is_empty() { return "" }
+    if m.has_mission_wide_question() {
+        return if m.phase == .Build { format_hold_badge(true, [], 0) } else { "" }
+    }
+    if !row.held_stages.is_empty() {
+        return format_hold_badge(false, row.held_stages, row.unheld_stages)
+    }
+    let tags: Vec<str> = if m.held_stage_indices() is .Some(ix) {
+        [stage_tag_at(i) for i in ix]
+    } else { [] }
+    if tags.is_empty() {
+        for q in m.questions {
+            for raw in q.value.stages ?? [] {
+                let norm: str = std.text.upper(base.trimmed(raw))
+                if !norm.is_empty() && !tags.contains(norm) { tags.push(norm) }
+            }
+        }
+    }
+    let stands: Vec<Stand> = [s.stands for s in row.stages]
+    let others: u32 = m.unheld_stage_count(stands)
+    format_hold_badge(false, tags, others)
+}
+
+/// Shared multi-question union hold summary `(held_all, held_stages, unheld_stages, questions_to_emit)`
+/// used by `rules/needs_you.blood` and `ios/made_up.blood` when emitting `Waits.Question` items.
+pub fn question_waits_for(m: Mission, held_tags: Vec<str>, unheld: u32) -> (bool, Vec<str>, Option<u32>, Vec<Question>) {
+    if m.questions.is_empty() { return (false, [], .None, []) }
+    let has_wide: bool = m.has_mission_wide_question()
+    let has_scoped: bool = m.questions.any({ q => q.value.is_scoped() })
+    let held_all: bool = m.phase == .Build && has_wide
+    let tags: Vec<str> = if has_wide { [] } else if !held_tags.is_empty() { held_tags.clone() } else if m.held_stage_indices() is .Some(ix) { [stage_tag_at(i) for i in ix] } else { [] }
+    let others: Option<u32> = if has_wide { if m.phase == .Build { .Some(0) } else { .None } } else { .Some(unheld) }
+    let emit: Vec<Question> = if !has_wide || has_scoped { [q.value.clone() for q in m.questions] } else { [m.questions[0].value.clone()] }
+    (held_all, tags, others, emit)
+}
+
+/// Canonical scoped hold badge for a `Waits` item, preferring a loaded `MissionRow` when available.
+pub fn Waits.hold_badge(what: Waits, row: Option<MissionRow> = .None) -> str {
+    if row is .Some(mr) { return mr.hold_badge() }
+    if what is .Question { question, held_all, held_stages, unheld_stages, .. } {
+        if held_all { return format_hold_badge(true, [], 0) }
+        if !held_stages.is_empty() { return format_hold_badge(false, held_stages.clone(), unheld_stages ?? 0) }
+        if question.stages is .Some(tags) && !tags.is_empty() {
+            return format_hold_badge(false, tags.clone(), unheld_stages ?? 0)
+        }
+    }
+    ""
 }
 
 @derive(std.Json, Eq) pub struct MissionsPage { pub crew: Vec<CrewMessage> = [], pub missions: Vec<MissionRow> = [] }

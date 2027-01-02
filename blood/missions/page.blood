@@ -72,7 +72,9 @@ fn row(m: data.Mission, site: Site) -> data.MissionRow {
     let next: Option<Next> = next_wave(m, site, stands)
     let (done, cards): (u32, u32) = (0, 0)
     for kept in site.cards[..] { if kept.value.mission_id == .Some(m.id) && !kept.value.pending_archive { cards += 1; if site.is_done(kept.value) { done += 1 } } }
-    data.MissionRow { done, cards, let_go: if next is .Some(wave) && wave.pressed { .Some(wave.press()) } else { .None }, mission: m.clone(), next: presses(m, site, next), stages, stale, verdict: counted(m) }
+    let held_stages: Vec<str> = if m.held_stage_indices() is .Some(ix) { ix.map { i => tag(i) } } else { [] }
+    let unheld_stages: u32 = m.unheld_stage_count(stands)
+    data.MissionRow { done, cards, held_stages, unheld_stages, let_go: if next is .Some(wave) && wave.pressed { .Some(wave.press()) } else { .None }, mission: m.clone(), next: presses(m, site, next), stages, stale, verdict: counted(m) }
 }
 
 fn page_of(missions: Vec<json.Kept<data.Mission>>, site: Site) -> data.MissionsPage {

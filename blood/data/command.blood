@@ -523,6 +523,8 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
     /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
     Together(Vec<MissionCommand>), RecordCapsuleVerdict { mission: base.Id<base.of.Mission>, stage: str, ac_id: Option<str>, capsule_id: str, check_digest: str, verdict: CapsuleVerdict }
+    /// Scope-bounded re-slicing of unstarted stages in an approved Build mission.
+    Reslice { mission: base.Id<base.of.Mission>, stages: Vec<StageDraft> }
 }
 
 /// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
@@ -534,7 +536,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)
-        .ReviseDefault { mission, .. } | .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } => .Some(mission)
+        .ReviseDefault { mission, .. } | .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } | .Reslice { mission, .. } => .Some(mission)
     }
 }
 
@@ -557,6 +559,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 
 @derive(std.Json, Eq) pub struct QuestionDraft {
     pub question: str, pub context: Option<str> = .None, pub blocks: Option<str> = .None, pub options: Vec<str> = []
+    @std.Json(omit_empty: true) pub stages: Option<Vec<str>> = .None
 }
 
 /// Who reviewed, and when, the rules know themselves. So it is for a check.
