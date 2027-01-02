@@ -66,7 +66,6 @@ ABOUT = {
     "phone": ("ios/app", "scripts/ios", "../scripts/app-store.sh", "../scripts/testflight.sh"),
     "pack": ("pack", "scripts/pack", "data/engine.blood"),
     "publishing": ("pack", "scripts/pack", "../.github/workflows", "../scripts", "scripts/facts.py", "scripts/check.sh"),
-    "landing": ("scripts/landing", "work/landing.blood", "work/programs.blood", "work/git.blood", "work/tools.blood", "work/hooks.blood", "work/repos.blood", "outside/services.blood"),
 }
 # What a change can be about beside blood/: what the tests of `publishing` read.
 BESIDE = (".github/workflows", "scripts")
@@ -129,7 +128,7 @@ REAL = ("Proofs.test_the_real_steps_that_a_release_runs_are_all_known_and_what_t
 # The last one reads what is saved, for the scripts: scripts/store/state.py.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial", "store.rounds:rounds")
 PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial", "recover.beside:clawban-guard"),
-            "workshop": (*ENGINE, "workshop.main:clawban-workshop")}
+            "workshop": (*ENGINE, "workshop.main:clawban-workshop"), "landing": ("landing.trial:landing-trial",)}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
 ACCEPTED = {
     ("kit.Theme.of", "bool_param_flag"): "the app has one call, with named values, and both bools may be left out",

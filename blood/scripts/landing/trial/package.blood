@@ -1,0 +1,13 @@
+/// Test only: real `outside.Repos` landing primitives as a CLI program, for `scripts/landing/check.sh`. Never in the bundle.
+Package {
+    name: "landing.trial"
+    entry: "landing.trial.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "base", source: .Path { path: "../../../base" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../../../data" }, caps: [] }
+        Dep { name: "outside", source: .Path { path: "../../../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "work", source: .Path { path: "../../../work" }, caps: [.Clock, .Env, .Fs, .Random, .Scheduler], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["CC_SHA256", "work_*"] }
+}

@@ -559,7 +559,8 @@ pub fn settle_budget_reservation(
 }
 
 /// Post-run host `git diff` write-scope verifier: rejects any file changed outside `allowed_prefixes`,
-/// containing `..` traversal or leading `/`, or touching frozen base hooks / checker scripts before push or PR creation.
+/// containing `..` traversal, leading `/`, or `.git` segments, or touching frozen base hooks / checker scripts before push or PR creation.
+/// Uses the shared case-insensitive glob + `new:` matcher (`data.path_matches_write_scopes`).
 pub fn verify_write_scope(
     changed_paths: [str]
     allowed_prefixes: [str]
@@ -576,32 +577,38 @@ pub fn verify_write_scope(
             .Ok(clean) => clean
             .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: ${why.why}")
         }
-        if !p.is_empty() { norm_paths.push(p) }
+        if !p.is_empty() {
+            if data.has_dot_git_segment(p) {
+                return .Err("ERR_WRITE_SCOPE_VIOLATION: path '$p' touches forbidden .git metadata.")
+            }
+            norm_paths.push(p)
+        }
     }
     if allowed_prefixes.is_empty() { return .Ok(()) }
-    let norm_prefixes: Vec<(str, bool)> = []
+    let has_non_empty_scope = false
     for raw_pref in allowed_prefixes {
-        let want_dir = raw_pref.trim().ends_with("/")
-        let clean_pref = match (try data.normalize_rel_path(raw_pref)) {
+        let trimmed = raw_pref.trim()
+        let lo = std.text.lower(trimmed)
+        let body = if lo.starts_with("new:") { trimmed["new:".len()..].trim() } else { trimmed }
+        if body.is_empty() { continue }
+        if body == "." || body == "./" || body == "*" || body == "**" {
+            has_non_empty_scope = true
+            continue
+        }
+        let clean_pref = match (try data.normalize_rel_path(body)) {
             .Ok(clean) => clean
             .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: invalid allowed prefix (${why.why}).")
         }
-        if !clean_pref.is_empty() {
-            norm_prefixes.push((clean_pref, want_dir))
-        }
+        if !clean_pref.is_empty() { has_non_empty_scope = true }
     }
-    if norm_prefixes.is_empty() {
+    if !has_non_empty_scope {
         return .Err("ERR_WRITE_SCOPE_VIOLATION: allowed write scope prefixes are empty after normalization.")
     }
     for p in norm_paths {
-        let ok = norm_prefixes.any({ entry =>
-            let (clean_pref, want_dir) = entry
-            if want_dir {
-                p.starts_with("$clean_pref/")
-            } else {
-                p == clean_pref || p.starts_with("$clean_pref/")
-            }
-        })
+        let ok = match (try data.path_matches_write_scopes(p, allowed_prefixes)) {
+            .Ok(matched) => matched
+            .Err(why) => return .Err("ERR_WRITE_SCOPE_VIOLATION: ${why.why}")
+        }
         if !ok {
             return .Err("ERR_WRITE_SCOPE_VIOLATION: path '$p' is outside allowed write scopes.")
         }

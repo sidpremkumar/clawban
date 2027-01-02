@@ -79,6 +79,29 @@ fn real(path: str) -> Option<str> needs { std.sys.Fs } {
     if std.sys.Fs.exists(found) ?? false { .Some(found.clone()) } else { .None }
 }
 
+/// Returns every `.git` metadata directory associated with `folder` (`--absolute-git-dir`,
+/// `--path-format=absolute --git-common-dir`, and `$folder/.git`), including symlink-resolved paths.
+/// Denying all returned paths in Seatbelt closes the linked-worktree `.git` pointer gap.
+pub fn repo_git_dirs(folder: str) -> Vec<str> needs { outside.Programs, std.sys.Fs } {
+    let out: Vec<str> = ["$folder/.git"]
+    let queries: Vec<Vec<str>> = [
+        ["rev-parse", "--absolute-git-dir"]
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    ]
+    for args in queries {
+        if (try said(git(folder, args))).ok() is .Some(raw) {
+            let trimmed = without_newline(raw)
+            if !trimmed.is_empty() {
+                if !out.contains(trimmed) { out.push(trimmed.clone()) }
+                if real(trimmed) is .Some(resolved) && !out.contains(resolved) {
+                    out.push(resolved)
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Reads an immutable file blob directly from git commit `commit_sha` (`git show <sha>:<rel>`) without touching
 /// the candidate working tree. Rejects non-40-hex commits and traversal paths.
 pub fn git_show_blob(folder: str, commit_sha: str, rel_path: str) -> str needs { outside.Programs } fails { outside.Failed } {

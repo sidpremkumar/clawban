@@ -100,25 +100,54 @@ test "mission branch regex, forbidden_bases, APFS scopes, and binary validator e
     }
     assert !is_forbidden_base("mission/safe-1", ["mission/protected-base"])
 
-    // Case-insensitive APFS scope matching
+    // Case-insensitive APFS scope matching including globs (`*`, `**`, `?`) and `new:` prefix
     assert path_matches_scopes("Src/Api/Handler.ts", ["src/api/"])?
     assert path_matches_scopes("README.MD", ["readme.md"])?
     assert path_matches_scopes("src/café-日本語.txt", ["src/"])?
+    assert path_matches_scopes("Sources/Foo/Bar.swift", ["Sources/Foo/*.swift"])?
+    assert path_matches_scopes("sources/foo/bar.swift", ["Sources/Foo/*.swift"])?
+    assert !path_matches_scopes("Sources/Foo/Nested/Bar.swift", ["Sources/Foo/*.swift"])?
+    assert path_matches_scopes("Sources/Foo/Nested/Bar.swift", ["Sources/Foo/**/*.swift"])?
+    assert path_matches_scopes("blood/work/landing.blood", ["new: blood/work/landing.blood"])?
     assert !path_matches_scopes("src/apiclient/other.ts", ["src/api/"])?
+    assert !path_matches_scopes("src/ui", ["src/ui/"])?
     assert !path_matches_scopes("src/file.txt", [])?
     assert !path_matches_scopes(".GIT/config", ["*"])?
     assert path_matches_scopes("anything/file.txt", ["*"])?
 
-    // Binary validator before sandbox-exec
-    provide { std.sys.Host } {
-        assert validate_landing_check_binary("python3", "/Users/alice")?.ends_with("/python3")
-        assert validate_landing_check_binary("/usr/bin/true", "/Users/alice")? == "/usr/bin/true"
-        assert validate_landing_check_binary("/bin/cat", "/Users/alice")? == "/bin/cat"
-        for blocked in [
-            "", "sh", "/bin/sh", "bash", "/bin/bash", "zsh", "/bin/zsh", "sudo", "env"
-            "curl", "ssh", "sandbox-exec", "./scripts/evil.sh", "../python3", "/tmp/python3", "unknown-tool"
-        ] {
-            assert (try validate_landing_check_binary(blocked, "/Users/alice")) is .Err(e) && e.fault == .Refused
+    // Binary validator routes through `outside.Programs.find` -> `work_trusted` and shares `data.BLOCKED_COMMANDS`
+    provide { std.sys.Host, Sys } {
+        let mac = real_mac()
+        let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st)
+        provide { ThisMac(mac, st) } {
+            assert validate_landing_check_binary("python3", "/Users/alice")?.ends_with("/python3")
+            assert validate_landing_check_binary("/usr/bin/true", "/Users/alice")? == "/usr/bin/true"
+            assert validate_landing_check_binary("/bin/cat", "/Users/alice")? == "/bin/cat"
+            for blocked in [
+                "", "sh", "/bin/sh", "bash", "/bin/bash", "zsh", "/bin/zsh", "sudo", "/usr/bin/sudo", "env"
+                "curl", "/usr/bin/curl", "ssh", "sandbox-exec", "./scripts/evil.sh", "../python3", "/tmp/python3", "unknown-tool"
+            ] {
+                assert (try validate_landing_check_binary(blocked, "/Users/alice")) is .Err(e) && e.fault == .Refused
+                assert (try validate_sandbox_executable(blocked, "/Users/alice")) is .Err(e) && e.fault == .Refused
+            }
+        }
+        // Verify `work_trusted` rejects a binary in a world-writable directory even when placed in `~/.local/bin`!
+        let tmp_home_dir = std.r#test.TempDir.new_in("/tmp", "work-trusted-bin")?
+        defer std.r#test.TempDir.close_quiet(move tmp_home_dir)
+        let bad_home = tmp_home_dir.path().clone()
+        let bad_bin_dir = "$bad_home/.local/bin"
+        std.sys.Fs.make_dir_all(bad_bin_dir)?
+        std.sys.Fs.write("$bad_bin_dir/pytest", std.bytes.of_str("#!/bin/sh\nexit 0\n"))?
+        let _ = std.sys.Process.run_status(std.sys.Command { program: "/bin/chmod", args: ["0777", "$bad_bin_dir/pytest"], cwd: "/", stdout: .Capture, stderr: .Capture, timeout_ns: 5_000_000_000 })?
+        let env: Map<str, str> = Map.new()
+        env.insert("HOME", bad_home.clone())
+        env.insert("PATH", "/bin:/usr/bin")
+        let custom_mac = Mac { env, user: Sys.user() }
+        let st2 = Shared.new_mutex<Map<u64, Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, Followed>>(move st2)
+        provide { ThisMac(custom_mac, st2) } {
+            assert (try validate_landing_check_binary("$bad_bin_dir/pytest", bad_home)) is .Err(e) && e.fault == .NotReady
         }
     }
 }
@@ -458,7 +487,7 @@ test "run_landing_check uses hardened ephemeral checkout and Seatbelt denies all
                 folder: repo.clone()
                 commit_oid: s1_head.clone()
                 argv: [
-                    "python3", "-c", probe
+                    "python3", "-c", probe.clone()
                     "$fake_home/.config/gh/hosts.yml"
                     "$fake_home/.git-credentials"
                     "$fake_home/.netrc"
@@ -482,7 +511,19 @@ test "run_landing_check uses hardened ephemeral checkout and Seatbelt denies all
             })?
             assert !cat_denied.passed && cat_denied.status != 0 && !cat_denied.output.contains("netrc-canary")
 
-            // 4. Blocked shell binary in argv[0] is refused BEFORE sandbox-exec
+            // 4. Linked worktree check denies reading BOTH `--absolute-git-dir` and `--git-common-dir`!
+            let linked_wt = dir.join("linked-wt")?
+            let _ = run_git_ok(repo, ["worktree", "add", "--detach", linked_wt.clone(), s1_head.clone()])?
+            let wt_git_dir = run_git_ok(linked_wt, ["rev-parse", "--absolute-git-dir"])?
+            let wt_probe = outside.Repos.run_landing_check(outside.LandingCheckRequest {
+                folder: linked_wt
+                commit_oid: s1_head.clone()
+                argv: ["python3", "-c", probe, "$wt_git_dir/HEAD", "$repo/.git/HEAD"]
+                denied_worktrees: [sibling_wt.clone()]
+            })?
+            assert wt_probe.passed && wt_probe.output.contains("ALL_DENIED")
+
+            // 5. Blocked shell binary in argv[0] is refused BEFORE sandbox-exec
             let bad_bin = try outside.Repos.run_landing_check(outside.LandingCheckRequest {
                 folder: repo.clone()
                 commit_oid: s1_head

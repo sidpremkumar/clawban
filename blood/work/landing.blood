@@ -225,39 +225,12 @@ pub fn parse_diff_tree_raw_z(raw: str) -> Vec<DiffTreeEntry> fails { outside.Fai
     out
 }
 
-priv fn has_dot_git_segment(norm_path: str) -> bool {
-    for seg in norm_path.split("/") {
-        if std.text.eq_ignore_ascii_case(seg, ".git") { return true }
-    }
-    false
-}
-
-/// Case-insensitive (macOS APFS) relative path scope check.
+/// Case-insensitive (macOS APFS) relative path scope check with glob (`*`, `**`, `?`) and `new:` prefix support,
+/// backed by the shared `data.path_matches_write_scopes` matcher.
 pub fn path_matches_scopes(path: str, write_scopes: [str]) -> bool fails { outside.Failed } {
-    let norm_path = data.normalize_rel_path(path) catch {
+    data.path_matches_write_scopes(path, write_scopes) catch {
         data.Refused { why, .. } => fail outside.refused(why)
     }
-    if norm_path.is_empty() || has_dot_git_segment(norm_path) { return false }
-    let p_lo = std.text.lower(norm_path)
-    for raw_scope in write_scopes {
-        let s = raw_scope.trim().clone()
-        if s.is_empty() { continue }
-        if s == "." || s == "./" || s == "*" || s == "**" { return true }
-        loop {
-            if s.ends_with("/**") { s = s[..s.len() - 3].clone() }
-            else if s.ends_with("/*") { s = s[..s.len() - 2].clone() }
-            else if s.ends_with("/") { s = s[..s.len() - 1].clone() }
-            else { break }
-        }
-        if s.is_empty() || s == "." || s == "*" { return true }
-        let norm_scope = data.normalize_rel_path(s) catch {
-            data.Refused { why, .. } => fail outside.refused("ERR_INVALID_WRITE_SCOPE: $why")
-        }
-        if norm_scope.is_empty() { continue }
-        let s_lo = std.text.lower(norm_scope)
-        if p_lo == s_lo || p_lo.starts_with("$s_lo/") { return true }
-    }
-    false
 }
 
 /// Parses `git -c core.quotePath=false merge-tree --write-tree --name-only -z` conflict output (status 1).
@@ -300,13 +273,6 @@ priv fn format_landing_message(req: outside.LandRequest, norm_slice_head: str) -
 
 priv fn git_common_dir(folder: str) -> Option<str> needs { outside.Programs, std.sys.Fs } {
     let raw = (try said(git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))).ok() ?? return .None
-    let trimmed = without_newline(raw)
-    if trimmed.is_empty() { return .None }
-    .Some(real(trimmed) ?? trimmed)
-}
-
-priv fn git_dir_abs(folder: str) -> Option<str> needs { outside.Programs, std.sys.Fs } {
-    let raw = (try said(git(folder, ["rev-parse", "--path-format=absolute", "--git-dir"]))).ok() ?? return .None
     let trimmed = without_newline(raw)
     if trimmed.is_empty() { return .None }
     .Some(real(trimmed) ?? trimmed)
@@ -497,10 +463,8 @@ pub fn run_landing_check_cmd(req: outside.LandingCheckRequest, home: str) -> out
     let program = validate_landing_check_binary(req.argv[0], home)?
     let norm_commit = std.text.lower(req.commit_oid)
 
-    // Collect parent .git directories to explicitly deny inside Seatbelt.
-    let denied_git_dirs: Vec<str> = ["$folder/.git"]
-    if git_dir_abs(folder) is .Some(gd) && !denied_git_dirs.contains(gd) { denied_git_dirs.push(gd) }
-    if git_common_dir(folder) is .Some(cd) && !denied_git_dirs.contains(cd) { denied_git_dirs.push(cd) }
+    // Collect both `--absolute-git-dir` and `--git-common-dir` (plus `$folder/.git`) to explicitly deny inside Seatbelt.
+    let denied_git_dirs = repo_git_dirs(folder)
 
     let ephemeral_root = make_ephemeral_root()?
     defer { let _ = (try std.sys.Fs.remove_tree(ephemeral_root)).is_ok() }
