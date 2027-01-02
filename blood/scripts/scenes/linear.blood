@@ -2,10 +2,10 @@
 namespace scenes
 
 /// What the Linear menu picks (downstream stages add modes here without overwriting earlier fixtures).
-@derive(Copy, Eq) pub enum LinearMode { Default, OAuthNotice }
+@derive(Copy, Eq) pub enum LinearMode { Default, OAuthNotice, Threads }
 
-priv const LINEAR_MODES: [(LinearMode, str); 2] = [
-    (.Default, "Default"), (.OAuthNotice, "OAuth Notice"),
+priv const LINEAR_MODES: [(LinearMode, str); 3] = [
+    (.Default, "Default"), (.OAuthNotice, "OAuth Notice"), (.Threads, "Threads"),
 ]
 
 pub struct LinearScene {
@@ -25,18 +25,34 @@ fn LinearScene.new(mode: LinearMode = .Default) -> LinearScene {
         ]
     }
     let now = samples.FLOW_NOW
+    let first_desc: str = if mode == .Threads {
+        "## Rollout checklist\n\nWebhooks sent during rolling deploys hit a brief `502` and currently drop after one attempt:\n\n- Add exponential backoff with **25% jitter** and cap retries at `5`\n- Gate behind `webhook_jitter_enabled` before Friday's deploy\n\n```sh\nclawban-worker --jitter=0.25 --max-retries=5\n```"
+    } else {
+        "Webhooks sent during rolling deploys hit a brief 502 and currently drop after one attempt. Add exponential backoff with 25% jitter and cap retries at 5 attempts."
+    }
+    let first_comments: Vec<data.IssueComment> = if mode == .Threads {
+        [
+            data.IssueComment { id: .Some("c-root-1"), by: .Some("Maya Lin"), text: "Reproduced on staging — **3 webhooks** dropped during the `14:20` rollout.", at: .Some(now.minus(base.Span.minutes(42))) }
+            data.IssueComment { id: .Some("c-rep-1"), parent_id: .Some("c-root-1"), by: .Some("Sam Patel"), text: "Happy to review once there's a PR up. Might want a `dead_letter_total` counter too.", at: .Some(now.minus(base.Span.minutes(24))) }
+            data.IssueComment { id: .Some("c-rep-2"), parent_id: .Some("c-root-1"), by: .Some("Maya Lin"), text: "Added `dead_letter_total` + feature flag — ready for a look.", at: .Some(now.minus(base.Span.minutes(12))) }
+            data.IssueComment { id: .Some("c-orphan-1"), parent_id: .Some("c-older-0"), by: .Some("Alex Kim"), text: "Confirmed this also fired in `eu-west-1` last Tuesday.", at: .Some(now.minus(base.Span.minutes(6))) }
+        ]
+    } else {
+        [
+            data.IssueComment { id: .Some("c-1"), by: .Some("Maya Lin"), text: "Reproduced on staging — 3 webhooks dropped during the 14:20 rollout.", at: .Some(now.minus(base.Span.minutes(42))) }
+            data.IssueComment { id: .Some("c-2"), by: .Some("Sam Patel"), text: "Happy to review once there's a PR up. Might want a dead-letter counter too.", at: .Some(now.minus(base.Span.minutes(18))) }
+        ]
+    }
     let issues: Vec<data.AssignedLinearIssue> = [
         data.AssignedLinearIssue {
             issue: data.Issue {
                 link: data.IssueLink { issue_id: base.TextId { text: "lin-101" }, identifier: "ENG-418", url: "https://linear.app/acme/issue/ENG-418" }
                 state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-eng" }
                 title: "Retry webhook delivery with jitter after 502"
-                description: "Webhooks sent during rolling deploys hit a brief 502 and currently drop after one attempt. Add exponential backoff with 25% jitter and cap retries at 5 attempts."
+                description: first_desc
                 priority: 1, due: .Some("2027-01-03"), labels: ["reliability", "backend"]
-                comments: [
-                    data.IssueComment { by: .Some("Maya Lin"), text: "Reproduced on staging — 3 webhooks dropped during the 14:20 rollout.", at: .Some(now.minus(base.Span.minutes(42))) }
-                    data.IssueComment { by: .Some("Sam Patel"), text: "Happy to review once there's a PR up. Might want a dead-letter counter too.", at: .Some(now.minus(base.Span.minutes(18))) }
-                ]
+                comments: first_comments
+                more_comments: mode == .Threads
             }
             state_name: "In Progress", state_type: "started", team_name: "Core Platform", team_key: "ENG", project_name: "Webhooks"
             suggested_board: .Some(pier), suggested_board_name: "Harbour"

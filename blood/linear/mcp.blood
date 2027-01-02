@@ -307,7 +307,21 @@ priv fn mcp_issues(session: Shared<std.sync.Mutex<SignedIn>>, what: outside.Issu
             let .Some(issue) = mcp_issue(answer, mcp_states(session, team)?, viewer(session)) else { fail no_issue(name) }
             let goes_on: bool = if said.get_view("hasNextPage") is .Some(b) { b.as_bool() == .Some(true) } else { false }
             let comments: Vec<data.IssueComment> = each_row<data.IssueComment>([said], "comments") { row =>
-                if text_of(row, "body") is .Some(text) { .Some(data.IssueComment { at: moment(text_of(row, "createdAt")), by: text_or(row, "author", ["name"]), text: comment_text(text) }) } else { .None }
+                if text_of(row, "body") is .Some(text) {
+                    let author: Option<str> = text_or(row, "author", ["name"])
+                    let by: Option<str> = if author.is_some() { author } else { text_or(row, "user", ["name"]) }
+                    let uid: Option<str> = uuid_of(row)
+                    let cid: Option<str> = if uid.is_some() { uid } else { text_of(row, "id") }
+                    let pid1: Option<str> = text_of(row, "parentId")
+                    let parent_id: Option<str> = if pid1.is_some() { pid1 } else { text_or(row, "parent", ["id", "uuid"]) }
+                    .Some(data.IssueComment {
+                        at: moment(text_of(row, "createdAt"))
+                        by
+                        id: cid
+                        parent_id
+                        text: comment_text(text)
+                    })
+                } else { .None }
             }
             for i in 0..std.num.min(comments.len(), 50) { issue.comments.push(comments[i].clone()) }
             issue.more_comments = goes_on || comments.len() > 50
@@ -415,7 +429,7 @@ priv fn mcp_assigned_issues(session: Shared<std.sync.Mutex<SignedIn>>) -> Vec<da
     out
 }
 
-priv fn mcp_comment(session: Shared<std.sync.Mutex<SignedIn>>, issue_id: str, body: str, parent_id: Option<str>) -> str needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
+priv fn mcp_comment(session: Shared<std.sync.Mutex<SignedIn>>, issue_id: str, body: str, parent_id: Option<str>, _client_id: Option<str>) -> str needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
     let arguments: Fields = Fields { text: "" }
     arguments.say("issueId", .Some(issue_id.clone()))
     arguments.say("body", .Some(body.clone()))

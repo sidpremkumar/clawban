@@ -351,6 +351,9 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                             let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
                             kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(st_tone)) }, t)
                         } else if item.what is .Linear { notification, .. } {
+                            if notification.folded_count > 1 {
+                                kit.badge(mut v, "folded", "${notification.folded_count} updates", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
+                            }
                             let (llabel, ltint) = linear_verb_badge(notification, t)
                             kit.badge(mut v, "lin", llabel, kit.BadgeLook { as_: .Pill, tint: ltint }, t)
                         } else if s.pull_for(item) is .Some(p) {
@@ -449,6 +452,11 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
     let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || (stuck is .Some(g) && g.paused_at.is_some())
     draw_card(mut v, s, title, t) { mut v =>
         draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else if item.what is .Linear { .. } { "Linear" } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.what is .Linear { .. } { .Purple } else if item.blocking { t.asking_tone() } else { .Blue }, t)
+        if item.what is .Linear { notification, .. } && notification.folded_count > 1 {
+            v.row("folded-row", ui.Box { align: .Center }) { mut v =>
+                kit.badge(mut v, "folded", "${notification.folded_count} updates", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
+            }
+        }
         let q_hold = screens.sent.hold_badge(item.what, s.mission_of_item(item))
         if q_hold != "" { v.row("hold-row", ui.Box { align: .Center }) { mut v => kit.badge(mut v, "hold", q_hold, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()) }, t) } }
         if stuck is .Some(guard) {

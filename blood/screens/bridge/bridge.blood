@@ -110,6 +110,12 @@ pub struct Bridge {
     pub board_list: Vec<data.BoardRow> = []
     /// Keys of `.Linear` rows whose inline reply composer is currently expanded (collapsed by default).
     linear_reply_open: Vec<str> = []
+    /// Stable client UUIDs per `.Linear` row key, reused across retries until cleared or succeeded.
+    linear_reply_client_ids: Vec<(str, str)> = []
+    /// Deterministic session UUID seed injected from `mac` (keeps `screens.bridge` `caps: []`).
+    linear_uuid_seed: data.ClientUuidSeed = data.ClientUuidSeed {}
+    /// In-flight Linear reply commands `(cmd_n, key)` so `went` clears the client UUID only on success.
+    linear_replying: Vec<(u64, str)> = []
     plan_pages: screens.page.PlanPages = screens.page.PlanPages {}
     now: base.Moment = base.Moment { ms: 0 }
     listed: base.Moment = base.Moment { ms: 0 }
@@ -127,6 +133,11 @@ pub struct Bridge {
 
 /// `slot` is the first of the slots its web pages get.
 pub fn Bridge.new(at: ui.Id, slot: u32) -> Bridge { Bridge { at, beside: at, list: screens.pick.Rows.new(true), pane: kit.Scroll.new([GUESS]), pages: screens.page.Cards.new(slot) } }
+
+/// Seeds the deterministic client-UUID generator used for Linear `CommentCreateInput.id` retry idempotency.
+pub fn Bridge.seed_client_ids(mut s: Bridge, seed: std.Uuid) {
+    s.linear_uuid_seed = data.ClientUuidSeed.from_uuid(seed)
+}
 
 fn Bridge.is_wide(s: Bridge) -> bool { s.width >= TWO_PANES }
 /// How wide the list is that stands beside an item.
@@ -344,6 +355,7 @@ priv fn Bridge.relist(mut s: Bridge) {
     let keys = s.keys.clone()
     s.sent.troubles.retain({ t => keys.contains(t.key) })
     s.linear_reply_open.retain({ k => keys.contains(k) })
+    s.linear_reply_client_ids.retain({ one => keys.contains(one.0) })
     s.cards.retain({ page => keys.any({ key => key.ends_with(page.card.id.text()) }) })
 }
 
@@ -389,12 +401,25 @@ fn place_of(row: data.BridgeRow) -> screens.sent.Place {
 
 /// Sends something about an item, once. `ask` names the draft that goes with it.
 fn Bridge.asks(mut s: Bridge, key: str, command: data.Command, ask: str = "", secret: bool = false) {
-    if s.sent.asks(key, ask, secret) is .Some(n) { s.outs.push(.Do { n, command: command.clone(), secret }) }
+    let _ = s.asks_n(key, command, ask, secret)
+}
+
+fn Bridge.asks_n(mut s: Bridge, key: str, command: data.Command, ask: str = "", secret: bool = false) -> Option<u64> {
+    let n: u64 = s.sent.asks(key, ask, secret)?
+    s.outs.push(.Do { n, command: command.clone(), secret })
+    .Some(n)
 }
 
 /// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
 pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
-    let .Some(it) = s.sent.went(n, how) else { return false }
+    let reply_req: Option<(u64, str)> = s.linear_replying.find({ one => one.0 == n })
+    s.linear_replying.retain({ one => one.0 != n })
+    let .Some(it) = s.sent.went(n, how) else {
+        if reply_req is .Some((_, rkey)) {
+            s.linear_reply_client_ids.retain({ one => one.0 != rkey })
+        }
+        return false
+    }
     if !s.keys.contains(it.key) && it.key != HARBOUR_ROW {
         s.sent.troubles.retain({ t => t.key != it.key })
         return false

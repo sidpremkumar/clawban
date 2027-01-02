@@ -17,15 +17,16 @@ fn HomeScene.new(state: HomeState) -> HomeScene {
         .LinearMention => {
             let notif = data.LinearNotification {
                 id: "lin-mention-1", kind: "issueCommentMention", created_at: samples.FLOW_NOW.minus(base.Span.minutes(12))
-                actor: "Maya Lin", comment_id: .Some("c-88")
+                actor: "Maya Lin", comment_id: .Some("c-88"), comment_parent_id: .Some("c-80")
                 comment_body: "@you Can we gate the retry backoff behind a feature flag before Friday's rollout? The staging burst test looked clean."
+                folded_ids: ["lin-mention-1", "lin-mention-0b", "lin-mention-0a"], folded_count: 3
                 issue_id: "lin-101", issue_identifier: "ENG-418", issue_title: "Retry webhook delivery with jitter after 502"
                 issue_url: "https://linear.app/acme/issue/ENG-418", issue_state: "In Progress", issue_priority: 1
                 team_id: "t-eng", team_key: "ENG", team_name: "Core Platform", project_id: .Some("p-wh"), project_name: "Webhooks"
                 issue_description: "Add exponential backoff with 25% jitter for 502 responses during rolling deploys."
             }
             let lin_item = data.ActionItem {
-                id: data.ActionId { subject: "linear:lin-mention-1", generation: "lin-mention-1" }, verb: .Decide
+                id: data.ActionId { subject: "linear:lin-mention-1", generation: "3" }, verb: .Decide
                 board_id: .None, board_name: "Linear", subject_id: "lin-mention-1", blocking: true
                 what: .Linear { notification: notif, suggested_board: .Some(samples.pier()), suggested_board_name: "Harbour" }
             }
@@ -33,6 +34,20 @@ fn HomeScene.new(state: HomeState) -> HomeScene {
             for it in on.has.needs.items { items.push(it.clone()) }
             on.has.needs = data.NeedsYouPage.of(items, samples.FLOW_NOW)
             on.has.needs.counts_into(mut on.has.boards)
+            let thread_issue = data.AssignedLinearIssue {
+                issue: data.Issue {
+                    link: data.IssueLink { issue_id: base.TextId { text: "lin-101" }, identifier: "ENG-418", url: "https://linear.app/acme/issue/ENG-418" }
+                    state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-eng" }
+                    title: "Retry webhook delivery with jitter after 502"
+                    comments: [
+                        data.IssueComment { id: .Some("c-80"), by: .Some("Sam Patel"), text: "Saw 3 dropped webhooks during the `14:20` rolling deploy.", at: .Some(samples.FLOW_NOW.minus(base.Span.minutes(45))) }
+                        data.IssueComment { id: .Some("c-84"), parent_id: .Some("c-80"), by: .Some("Alex Kim"), text: "Added jittered exponential backoff in staging — zero drops in the burst run.", at: .Some(samples.FLOW_NOW.minus(base.Span.minutes(25))) }
+                        data.IssueComment { id: .Some("c-88"), parent_id: .Some("c-80"), by: .Some("Maya Lin"), text: "@you Can we gate the retry backoff behind a feature flag before Friday's rollout?", at: .Some(samples.FLOW_NOW.minus(base.Span.minutes(12))) }
+                    ]
+                }
+                state_name: "In Progress", state_type: "started", team_name: "Core Platform", team_key: "ENG", project_name: "Webhooks"
+            }
+            on.s.take(.Own(.MyLinear(data.MyLinearPage { connected: true, issues: [thread_issue] })))
         }
         // One kind of item alone, so that it can be looked at.
         .Plan => { on.leaves("mission-"); on.has.inbox = [] }
@@ -42,8 +57,8 @@ fn HomeScene.new(state: HomeState) -> HomeScene {
     on.shows()
     if state == .LinearMention {
         let mut_cmds = ui.Cmds.new<screens.home.In>()
-        on.s.on(.Select { key: "linear:lin-mention-1@lin-mention-1" }, mut mut_cmds)
-        on.s.set_linear_reply_draft("linear:lin-mention-1@lin-mention-1", "Yes — adding `webhook_jitter_enabled` flag now.")
+        on.s.on(.Select { key: "linear:lin-mention-1@3" }, mut mut_cmds)
+        on.s.set_linear_reply_draft("linear:lin-mention-1@3", "Yes — adding `webhook_jitter_enabled` flag now.")
     }
     if state == .Offline { on.s.apart = "The engine stopped." }
     on

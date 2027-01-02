@@ -239,6 +239,12 @@ test "an agent gets only what a tool does" {
         .App(.Clove { folder: "/work/garden", on: true }),
         .App(.Dictate { what: .Ready }), .App(.Voice { what: .Allow { tool: "whisper-cli", path: "/bin/w", sha256: "ab" } }),
         .App(.Tools { cli: .Claude, on: true, of: .Hex }),
+        .Linear(.ReplyComment { issue_id: "i-1", body: "hi", parent_id: .Some("c-1"), mark_read: .Some("n-1"), extra_ids: ["n-2"], client_id: .Some("11111111-2222-4333-8444-555555555555") }),
+        .Linear(.MarkNotificationRead { id: "n-1", extra_ids: ["n-2"] }),
+        .Linear(.SnoozeNotification { id: "n-1", until: base.Moment { ms: 1000 }, extra_ids: ["n-2"] }),
+        .Linear(.ArchiveNotification { id: "n-1", extra_ids: ["n-2"] }),
+        .Linear(.DiveInIssue { issue: "ENG-1", board: board(), column: .None, start_agent: true, mark_read: .Some("n-1"), extra_ids: ["n-2"] }),
+        .Linear(.Refresh),
     ]
     for i in 0..refused.len() {
         if refused[i].has_tool() { let _ = dbg(i) }
@@ -309,4 +315,11 @@ test "a debug text is for the app alone, and what says of a worktree that its fo
     assert Call.Read(.Debug(board())).may_come_from(.Some(.App)) && !Call.Read(.Debug(board())).may_come_from(.Some(.Server)) && !Call.Read(.Debug(board())).may_come_from(.None)
     let old: str = std.json.encode<Command>(.Agent(.Settle { card: card(), settled: true, remove_worktree: true, keep_forks: true })).replace(",\"keep_forks\":true", "")
     assert !old.contains("keep_forks") && std.json.decode<Command>(old)? == .Agent(.Settle { card: card(), settled: true, remove_worktree: true })
+    // Backward-compatible LinearCommand JSON decoding without extra_ids / client_id.
+    let old_reply: Command = .Linear(.ReplyComment { issue_id: "iss-1", body: "Hi", parent_id: .Some("c-1"), mark_read: .Some("n-1") })
+    let old_reply_json: str = std.json.encode<Command>(old_reply)
+    assert !old_reply_json.contains("extra_ids") && !old_reply_json.contains("client_id")
+    assert std.json.decode<Command>(old_reply_json)? == old_reply
+    assert old_reply.takes_long() && Command.Linear(.MarkNotificationRead { id: "n-1" }).takes_long()
+    assert !Command.Linear(.DiveInIssue { issue: "ENG-1", board: board(), column: .None }).takes_long() && !Command.Linear(.Refresh).takes_long()
 }

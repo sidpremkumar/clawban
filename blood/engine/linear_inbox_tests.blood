@@ -141,3 +141,57 @@ test "my_linear_page flags notifications_via_mcp_unavailable only for OAuth-only
         assert p4.connected && !p4.notifications_via_mcp_unavailable
     } }
 }
+
+test "bulk Linear actions tombstone and clear all folded notification IDs and carry_out forwards extra_ids and client_id" {
+    provide { Lists } { provide { rules.Rules } {
+        let o: Owner = opened("one")?
+        o.ready.insert(data.LINEAR_KEY.clone(), true)
+        let n1 = data.LinearNotification { created_at: AT, ..sample_notif("n-f1", "issueCommentMention", "iss-fold", "CLW-418") }
+        let n2 = data.LinearNotification { created_at: AT.plus(base.Span.seconds(10)), comment_id: .Some("c-2"), comment_parent_id: .Some("c-1"), ..sample_notif("n-f2", "issueCommentReply", "iss-fold", "CLW-418") }
+        let n3 = data.LinearNotification { created_at: AT.plus(base.Span.seconds(20)), comment_id: .Some("c-3"), comment_parent_id: .Some("c-1"), ..sample_notif("n-f3", "issueCommentReply", "iss-fold", "CLW-418") }
+        o.heard_linear_inbox(LinearInboxSnapshot { connected: true, notifications: .Some([n1.clone(), n2.clone(), n3.clone()]), assigned: .Some([sample_assigned("iss-fold", "CLW-418")]), started_at: AT }, AT)
+        // 3 notifications on iss-fold fold into 1 NeedsYou row with folded_count == 3.
+        let needs0 = o.needs_you()
+        assert needs0.total == 1 && needs0.linear_notifications == 1
+        assert needs0.items[0].what is .Linear { notification, .. } && notification.id == "n-f3" && notification.folded_count == 3 && notification.folded_ids == ["n-f3", "n-f2", "n-f1"]
+
+        // Bulk MarkNotificationRead clears & tombstones ALL 3 IDs at once.
+        let acted_at = AT.plus(base.Span { ms: 5_000 })
+        o.linear_acted(.MarkNotificationRead { id: "n-f3", extra_ids: ["n-f2", "n-f1"] }, acted_at)
+        assert o.needs_you().total == 0 && o.linear_notifications.is_empty()
+
+        // Stale poll started before acted_at cannot resurrect ANY of the 3 IDs!
+        o.heard_linear_inbox(LinearInboxSnapshot { connected: true, notifications: .Some([n1.clone(), n2.clone(), n3.clone()]), assigned: .None, started_at: AT.plus(base.Span { ms: 1_000 }) }, AT.plus(base.Span { ms: 6_000 }))
+        assert o.needs_you().total == 0 && o.linear_notifications.is_empty()
+
+        // ReplyComment with client_id appends optimistic threaded comment once (idempotent on duplicate client_id).
+        let cid: str = "11111111-2222-4333-8444-555555555555"
+        let reply_cmd: data.LinearCommand = .ReplyComment { issue_id: "iss-fold", body: "Threaded reply", parent_id: .Some("c-1"), mark_read: .Some("n-f3"), extra_ids: ["n-f2", "n-f1"], client_id: .Some(cid.clone()) }
+        o.linear_acted(reply_cmd, AT.plus(base.Span { ms: 8_000 }))
+        o.linear_acted(reply_cmd, AT.plus(base.Span { ms: 9_000 }))
+        let .Own(.MyLinear(ml)) = o.read(.MyLinear)? else { assert false; return }
+        assert ml.issues[0].issue.comments.len() == 1
+        assert ml.issues[0].issue.comments[0].id == .Some(cid.clone()) && ml.issues[0].issue.comments[0].parent_id == .Some("c-1")
+    } }
+
+    // carry_out calls outside.Linear for ALL folded IDs on Mark Read, Snooze, Archive, and Reply + forwards client_id.
+    let cid: str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    let errands: Vec<Errand> = [
+        Errand { command: .Linear(.ReplyComment { issue_id: "iss-fold", body: "Done", parent_id: .Some("c-root"), mark_read: .Some("n-3"), extra_ids: ["n-2", "n-1"], client_id: .Some(cid.clone()) }), by_user: true }
+        Errand { command: .Linear(.MarkNotificationRead { id: "m-3", extra_ids: ["m-2", "m-1"] }), by_user: true }
+        Errand { command: .Linear(.SnoozeNotification { id: "s-2", until: AT.plus(base.Span.hours(2)), extra_ids: ["s-1"] }), by_user: true }
+        Errand { command: .Linear(.ArchiveNotification { id: "a-2", extra_ids: ["a-1"] }), by_user: true }
+    ]
+    let seen: Seen = does(errands, false, outside.Known {})?
+    assert seen.failed.is_empty()
+    assert seen.asked.any({ a => a == "linear.comment iss-fold c-root cid=$cid Done" })
+    for id in ["n-3", "n-2", "n-1", "m-3", "m-2", "m-1"] {
+        assert seen.asked.any({ a => a.starts_with("linear.update_notification $id read=- snooze=-") })
+    }
+    for id in ["s-2", "s-1"] {
+        assert seen.asked.any({ a => a.starts_with("linear.update_notification $id read=- snooze=") && !a.ends_with("snooze=-") })
+    }
+    for id in ["a-2", "a-1"] {
+        assert seen.asked.any({ a => a == "linear.archive_notification $id" })
+    }
+}

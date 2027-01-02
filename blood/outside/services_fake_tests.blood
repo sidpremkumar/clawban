@@ -139,8 +139,9 @@ pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
     fn assigned_issues() -> Vec<data.AssignedLinearIssue> fails { Failed } {
         told(state, "linear.assigned_issues")?.assigned_issues
     }
-    fn comment(issue_id: str, body: str, parent_id: Option<str>) -> str fails { Failed } {
-        let _ = told(state, "linear.comment $issue_id ${parent_id ?? "-"} $body")?
+    fn comment(issue_id: str, body: str, parent_id: Option<str>, client_id: Option<str>) -> str fails { Failed } {
+        let cid_suffix: str = if client_id is .Some(cid) && !cid.is_empty() { " cid=$cid" } else { "" }
+        let _ = told(state, "linear.comment $issue_id ${parent_id ?? "-"}$cid_suffix $body")?
         "c-new"
     }
     fn update_notification(id: str, read_at: Option<base.Moment>, snoozed_until_at: Option<base.Moment>) fails { Failed } {
@@ -336,7 +337,7 @@ test "FakeLinear serves notifications, assigned issues, and comment/triage mutat
     provide { FakeLinear(state) } {
         assert Linear.notifications()? == [notif]
         assert Linear.assigned_issues()? == [assigned]
-        assert Linear.comment("i-1", "Looks good", .Some("c-1"))? == "c-new"
+        assert Linear.comment("i-1", "Looks good", .Some("c-1"), .None)? == "c-new"
         Linear.update_notification("n-1", .Some(base.Moment { ms: 1_000 }), .None)?
         assert (try Linear.archive_notification("n-1")).is_err()
     }

@@ -500,16 +500,22 @@ test "Linear notifications in Bridge triage all 5 actions with exact LinearComma
     r.input(.Focus { id: r.a.s.linear_reply_field_id(key) })
     r.types(" On it — PR up shortly. ")
     r.click(hands.find(r.w, "Send Reply"))
-    assert r.sent() == [.Linear(.ReplyComment {
-        issue_id: "iss-101", body: "On it — PR up shortly.", parent_id: .Some("c-77"), mark_read: .Some("lin-1")
-    })]
+    let sent1 = r.sent()
+    assert sent1.len() == 1
+    let .Linear(.ReplyComment {
+        issue_id: "iss-101", body: "On it — PR up shortly.", parent_id: .Some("c-77"), mark_read: .Some("lin-1"), extra_ids: ex1, client_id: .Some(cid1)
+    }) = sent1[0] else { assert false; return }
+    assert ex1.is_empty() && (try std.Uuid.parse(cid1)).is_ok()
     // Refusal preserves the typed draft and renders inline feedback.
     assert r.a.s.went(1, .Refused(data.Refused { why: "Linear rate limited." }))
     r.settle()
     assert r.kept() == " On it — PR up shortly. " && r.says().contains("Linear rate limited.") && r.says().contains("Send Reply")
-    // Retrying and succeeding clears the draft.
+    // Retrying reuses the exact same client_id UUID and succeeding clears the draft.
     r.click(hands.find(r.w, "Send Reply"))
-    assert r.sent().len() == 1 && !r.a.s.went(2, .Done)
+    let sent2 = r.sent()
+    assert sent2.len() == 1
+    let .Linear(.ReplyComment { client_id: .Some(cid2), .. }) = sent2[0] else { assert false; return }
+    assert cid2 == cid1 && !r.a.s.went(2, .Done)
     assert r.kept() == ""
     r.news()
 
@@ -557,4 +563,81 @@ test "Linear notifications in Bridge triage all 5 actions with exact LinearComma
     r.click(hands.find(r.w, "Open in Linear"))
     assert r.opened("https://linear.app/acme/issue/CLW-101")
     assert !hands.CanvasUse.of(r.w).lost
+}
+
+test "Bridge folded Linear notifications render N updates badge, resolve root parentId, bulk-clear extra_ids, and mint fresh clientId after success" {
+    let notif = data.LinearNotification {
+        id: "lin-fold-3"
+        kind: "issueCommentMention"
+        created_at: base.Moment { ms: NOW - HOUR }
+        actor: "Maya"
+        comment_id: .Some("c-reply-88")
+        comment_parent_id: .Some("c-root-80")
+        comment_body: "@you check the latest retry patch"
+        folded_ids: ["lin-fold-3", "lin-fold-2", "lin-fold-1"]
+        folded_count: 3
+        issue_id: "iss-418"
+        issue_identifier: "ENG-418"
+        issue_title: "Retry webhook delivery"
+        issue_url: "https://linear.app/acme/issue/ENG-418"
+        issue_state: "In Progress"
+        issue_priority: 1
+        team_name: "Core"
+        project_name: "Webhooks"
+    }
+    let row = data.BridgeRow {
+        blocking: true
+        board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }
+        board_name: "Linear"
+        since: .Some(base.Moment { ms: NOW - HOUR })
+        what: .Linear { notification: notif, suggested_board: .Some(id(3)) }
+    }
+    let r = rig([row], 1000.0)
+    r.a.s.seed_client_ids(std.Uuid { hi: 0xDEAD_BEEF_1234_4567, lo: 0x8000_AAAA_BBBB_CCCC })
+    r.takes(.Boards(linear_boards()))
+    let says = r.says()
+    assert says.contains("3 updates") && says.contains("ENG-418") && !hands.CanvasUse.of(r.w).lost
+
+    // Reply resolves root parentId (c-root-80, NOT c-reply-88) and forwards extra_ids + valid client_id.
+    r.click(hands.find(r.w, "Reply"))
+    let key = r.a.s.picked.clone()
+    r.input(.Focus { id: r.a.s.linear_reply_field_id(key) })
+    r.types("Shipping right now")
+    r.click(hands.find(r.w, "Send Reply"))
+    let sent1 = r.sent()
+    assert sent1.len() == 1
+    let .Linear(.ReplyComment {
+        issue_id: "iss-418", body: "Shipping right now", parent_id: .Some("c-root-80"), mark_read: .Some("lin-fold-3"), extra_ids: ex1, client_id: .Some(cid1)
+    }) = sent1[0] else { assert false; return }
+    assert ex1 == ["lin-fold-2", "lin-fold-1"] && (try std.Uuid.parse(cid1)).is_ok()
+    assert !r.a.s.went(1, .Done)
+    r.news()
+
+    // Next reply mints a distinct valid client_id UUID.
+    r.input(.Focus { id: r.a.s.linear_reply_field_id(key) })
+    r.types("Follow up note")
+    r.click(hands.find(r.w, "Send Reply"))
+    let sent2 = r.sent()
+    let .Linear(.ReplyComment { client_id: .Some(cid2), .. }) = sent2[0] else { assert false; return }
+    assert cid2 != cid1 && (try std.Uuid.parse(cid2)).is_ok()
+    assert !r.a.s.went(2, .Done)
+    r.news()
+
+    // Mark Read, Snooze 2h, Archive, and Send to Board all include extra_ids.
+    r.click(hands.find(r.w, "Mark Read"))
+    assert r.sent() == [.Linear(.MarkNotificationRead { id: "lin-fold-3", extra_ids: ["lin-fold-2", "lin-fold-1"] })]
+    let _ = r.a.s.went(3, .Done); r.news()
+
+    let later = base.Moment { ms: NOW + 5_000 }
+    r.a.s.look(later)
+    r.click(hands.find(r.w, "Snooze 2h"))
+    assert r.sent() == [.Linear(.SnoozeNotification { id: "lin-fold-3", until: later.plus(base.Span.hours(2)), extra_ids: ["lin-fold-2", "lin-fold-1"] })]
+    let _ = r.a.s.went(4, .Done); r.news()
+
+    r.click(hands.find(r.w, "Archive"))
+    assert r.sent() == [.Linear(.ArchiveNotification { id: "lin-fold-3", extra_ids: ["lin-fold-2", "lin-fold-1"] })]
+    let _ = r.a.s.went(5, .Done); r.news()
+
+    r.click(hands.find(r.w, "Send to Board"))
+    assert r.sent() == [.Linear(.DiveInIssue { issue: "ENG-418", board: id(3), column: .None, start_agent: false, mark_read: .Some("lin-fold-3"), extra_ids: ["lin-fold-2", "lin-fold-1"] })]
 }

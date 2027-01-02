@@ -200,7 +200,13 @@ pub fn queued_label(pulls: [Pull]) -> Option<str> {
 @derive(std.Json, Copy, Eq) pub enum MergeState { Behind, Blocked, Clean, Dirty, Draft, HasHooks, Unstable, Unknown }
 
 /// Written by anybody who can write in the user's Linear: whoever puts one before an agent marks it as from outside.
-@derive(std.Json, Eq) pub struct IssueComment { pub at: Option<base.Moment> = .None, pub by: Option<str> = .None, pub text: str }
+@derive(std.Json, Eq) pub struct IssueComment {
+    pub at: Option<base.Moment> = .None
+    pub by: Option<str> = .None
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    @std.Json(omit_empty: true) pub parent_id: Option<str> = .None
+    pub text: str
+}
 
 @derive(std.Json, Eq) pub struct Issue {
     /// Gone to Linear's archive.

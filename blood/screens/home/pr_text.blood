@@ -166,6 +166,18 @@ pub fn Home.prepare(mut s: Home, t: kit.Theme, measure: |str, ui.Font| -> f32) {
             if !notification.issue_description.is_empty() {
                 want.push(("linear-desc-$key", notification.issue_description.clone(), wide))
             }
+            if s.linear_thread_context(notification) is .Some(thread) {
+                let thread_wide = std.num.max(wide - 24.0, DESC_MIN_WIDE)
+                let reply_wide = std.num.max(wide - 40.0, DESC_MIN_WIDE)
+                if !thread.orphaned && !thread.root.text.is_empty() {
+                    want.push(("linear-thread-root-$key", thread.root.text.clone(), thread_wide))
+                }
+                for ri in 0..thread.replies.len() {
+                    if !thread.replies[ri].text.is_empty() {
+                        want.push(("linear-thread-rep-$key-$ri", thread.replies[ri].text.clone(), reply_wide))
+                    }
+                }
+            }
         }
         let msgs = s.agent_messages_for(item)
         if !msgs.is_empty() {

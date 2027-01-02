@@ -1392,9 +1392,10 @@ test "paired iPhone Bridge receives BoardsPage and now, keeps Linear cards compa
     for ev in [ui.Input.Down { x: send_btn.x + send_btn.w / 2.0, y: send_btn.y + send_btn.h / 2.0 }, .Up { x: send_btn.x + send_btn.w / 2.0, y: send_btn.y + send_btn.h / 2.0 }] {
         r.w.input_with(mut r.p, ev, draw, hear)
     }
-    assert r.p.todo.len() == 1 && r.p.todo[0].0 == .Linear(.ReplyComment {
-        issue_id: "iss-101", body: "Checked from iPhone", parent_id: .Some("c-77"), mark_read: .Some("lin-ios-1")
-    })
+    assert r.p.todo.len() == 1
+    assert r.p.todo[0].0 is .Linear(.ReplyComment {
+        issue_id: "iss-101", body: "Checked from iPhone", parent_id: .Some("c-77"), mark_read: .Some("lin-ios-1"), extra_ids, client_id: .Some(cid)
+    }) && extra_ids.is_empty() && (try std.Uuid.parse(cid)).is_ok()
     let _ = provide { ReadOnlyLinearGate(now.ms) } { r.p.turn(now) }
     r.lay()
     // Bridge handles the refusal inline (p.trouble stays empty) and preserves the reply draft.

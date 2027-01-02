@@ -112,11 +112,12 @@ test "My Linear shows unboarded issues by default, supports Show on boards toggl
     assert a.s.went(dive_n, .Done, [.Card(new_card)])
     assert std.mem.replace(mut a.s.outs, []) == [.OpenCard(new_card)]
 
-    // Inline comment reply sends ReplyComment and clears draft + shows toast on .Done.
+    // Inline comment reply sends ReplyComment with valid client_id UUID and clears draft + shows toast on .Done.
     let _ = a.does(.ReplyField { issue_id: "iss-2", what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Investigating now." } } })
     let reply_outs = a.does(.SendReply { issue_id: "iss-2" })
-    assert reply_outs.len() == 1 && reply_outs[0] is .Do { n: rn, command: .Linear(.ReplyComment { issue_id: "iss-2", body: "Investigating now.", parent_id: .None, mark_read: .None }) }
-    let .Do { n: reply_n, .. } = reply_outs[0] else { assert false; return }
+    assert reply_outs.len() == 1
+    let .Do { n: reply_n, command: .Linear(.ReplyComment { issue_id: "iss-2", body: "Investigating now.", parent_id: .None, mark_read: .None, extra_ids, client_id: .Some(reply_cid) }) } = reply_outs[0] else { assert false; return }
+    assert extra_ids.is_empty() && (try std.Uuid.parse(reply_cid)).is_ok()
     assert a.s.went(reply_n, .Done, [])
     assert a.s.reply_field("iss-2").value == ""
     assert std.mem.replace(mut a.s.outs, []).any({ o => o is .Toast { title, .. } && title == "Comment posted to Linear" })
@@ -236,4 +237,74 @@ test "My Linear keyboard shortcuts dispatch //r/d/D/o/g, guard narrow-mode r, su
     assert s_narrow.focused() != a_narrow.s.reply_field_id("iss-1")
     let _ = a_narrow.does(.FocusReply)
     assert a_narrow.cmds.pop().is_none()
+}
+
+test "My Linear renders Markdown + grouped comment threads, collapses per-thread Reply behind toggle, emits Out.Copy, and reuses clientId across retries" {
+    let threaded = data.AssignedLinearIssue {
+        issue: data.Issue {
+            link: data.IssueLink { issue_id: base.TextId { text: "iss-md" }, identifier: "ENG-418", url: "https://linear.app/acme/issue/ENG-418" }
+            state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-eng" }
+            title: "Markdown & threaded comments", priority: 1
+            description: "## Rollout plan\n\n- Enable **jitter**\n\n```sh\nclawban --jitter=0.25\n```"
+            comments: [
+                data.IssueComment { id: .Some("c-root"), by: .Some("Maya"), text: "Root comment with `code`" }
+                data.IssueComment { id: .Some("c-r1"), parent_id: .Some("c-root"), by: .Some("Sam"), text: "First reply under root" }
+                data.IssueComment { id: .Some("c-orphan"), parent_id: .Some("c-missing"), by: .Some("Alex"), text: "Orphaned reply body" }
+            ]
+            more_comments: true
+        }
+        state_name: "In Progress", state_type: "started", team_name: "Core", team_key: "ENG", project_name: "Webhooks"
+        suggested_board: .Some(id(1)), suggested_board_name: "Clawban"
+    }
+    let page = data.MyLinearPage { connected: true, synced_at: .Some(NOW), unboarded_count: 1, issues: [threaded] }
+    let a = seat_with(page)
+    a.s.seed_client_ids(std.Uuid { hi: 0xAA00_BB11_CC22_4D33, lo: 0x8011_2233_4455_6677 })
+    a.s.prepare(kit.Theme.new(.Dark), { text, font => text.len().to_f32() * font.effective_pt() * 0.5 })
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 1200.0), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    let says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert says.contains("Rollout plan") && says.contains("Older comments in Linear")
+    assert says.contains("Root comment with") && says.contains("First reply under root")
+    assert says.contains("Earlier comment not loaded") && says.contains("Orphaned reply body")
+    // Per-thread Reply composers start collapsed behind a compact "Reply" toggle button.
+    assert says.contains("Reply") && !says.contains("Send Reply")
+    assert !hands.CanvasUse.of(scene).lost
+
+    // Out.Copy fires from CopyText (code-block copy button).
+    assert a.does(.CopyText { text: "clawban --jitter=0.25" }) == [.Copy { text: "clawban --jitter=0.25" }]
+    assert a.does(.CopyText { text: "" }).is_empty()
+
+    // Expand thread reply composer for c-root, type a reply, and submit.
+    let _ = a.does(.ToggleThreadReply { issue_id: "iss-md", parent_id: "c-root" })
+    let open_says = a.says()
+    assert open_says.contains("Send Reply") && open_says.contains("Reply to thread")
+
+    let _ = a.does(.ThreadReplyField { issue_id: "iss-md", parent_id: "c-root", what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Looks solid!" } } })
+    let outs1 = a.does(.SendThreadReply { issue_id: "iss-md", parent_id: "c-root" })
+    assert outs1.len() == 1
+    let .Do { n: n1, command: .Linear(.ReplyComment { issue_id: "iss-md", body: "Looks solid!", parent_id: .Some("c-root"), mark_read: .None, extra_ids: ex1, client_id: .Some(cid1) }) } = outs1[0] else { assert false; return }
+    assert ex1.is_empty() && (try std.Uuid.parse(cid1)).is_ok()
+
+    // Refusal preserves draft AND reuses the exact same client_id on retry.
+    assert a.s.went(n1, .Refused(data.Refused { why: "Linear 503" }), [])
+    let _ = std.mem.replace(mut a.s.outs, [])
+    let outs2 = a.does(.SendThreadReply { issue_id: "iss-md", parent_id: "c-root" })
+    assert outs2.len() == 1
+    let .Do { n: n2, command: .Linear(.ReplyComment { client_id: .Some(cid2), .. }) } = outs2[0] else { assert false; return }
+    assert cid2 == cid1
+
+    // Success clears draft, collapses composer, and next reply mints a fresh client_id UUID.
+    assert a.s.went(n2, .Done, [])
+    let _ = std.mem.replace(mut a.s.outs, [])
+    assert !a.says().contains("Send Reply")
+
+    let _ = a.does(.ToggleThreadReply { issue_id: "iss-md", parent_id: "c-root" })
+    let _ = a.does(.ThreadReplyField { issue_id: "iss-md", parent_id: "c-root", what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Second reply" } } })
+    let outs3 = a.does(.SendThreadReply { issue_id: "iss-md", parent_id: "c-root" })
+    let .Do { command: .Linear(.ReplyComment { client_id: .Some(cid3), .. }), .. } = outs3[0] else { assert false; return }
+    assert cid3 != cid1 && (try std.Uuid.parse(cid3)).is_ok()
 }

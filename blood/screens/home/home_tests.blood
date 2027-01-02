@@ -986,12 +986,14 @@ test "Home Power Inbox triages Linear notifications with inline reply, optimisti
         std.test.assert_eq(want, words.contains(want), true)
     }
 
-    // Inline reply with auto-mark-read sends commentCreate + optimistic removal.
+    // Inline reply with auto-mark-read sends commentCreate + valid client_id UUID + optimistic removal.
     let key = "linear:lin-n1@lin-n1"
     let _ = a.does(.LinearReplyField { key: key.clone(), what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "On it — PR up shortly." } } })
     let outs = a.does(.LinearSendReply { key: key.clone() })
     let cmd_n = ordered(outs) ?? 0
-    assert cmd_n > 0 && sent(outs) == [.Linear(.ReplyComment { issue_id: "iss-101", body: "On it — PR up shortly.", parent_id: .Some("c-77"), mark_read: .Some("lin-n1") })]
+    let sent_cmds = sent(outs)
+    assert cmd_n > 0 && sent_cmds.len() == 1
+    assert sent_cmds[0] is .Linear(.ReplyComment { issue_id: "iss-101", body: "On it — PR up shortly.", parent_id: .Some("c-77"), mark_read: .Some("lin-n1"), extra_ids, client_id: .Some(cid) }) && extra_ids.is_empty() && (try std.Uuid.parse(cid)).is_ok()
     // Optimistically removed immediately while in flight.
     assert a.s.waiting() == 0
 
@@ -1300,4 +1302,89 @@ test "Home Linear keyboard shortcuts triage via e/m/h/H/r/d/D/Enter, suppress wh
     assert a_narrow.cmds.pop().is_none()
     let _ = a_narrow.does(.FocusDesk)
     assert a_narrow.cmds.pop().is_none()
+}
+
+test "Home folded Linear notifications display N updates badge, bulk-clear extra_ids, resolve root parentId, show thread context, and reuse clientId on retry" {
+    let a = triage()
+    a.s.seed_client_ids(std.Uuid { hi: 0x1122_3344_5566_4788, lo: 0x89AB_CDEF_0123_4567 })
+    let f = samples.flow()
+    // Notification points to nested reply c-88 whose parent is root comment c-80, folding 3 unread updates.
+    let notif = data.LinearNotification {
+        id: "lin-n3", kind: "issueCommentMention", created_at: NOW, actor: "Maya"
+        comment_id: .Some("c-88"), comment_parent_id: .Some("c-80"), comment_body: "@you ship it?"
+        folded_ids: ["lin-n3", "lin-n2", "lin-n1"], folded_count: 3
+        issue_id: "iss-418", issue_identifier: "ENG-418", issue_title: "Retry webhook delivery"
+        issue_url: "https://linear.app/acme/issue/ENG-418", issue_state: "In Progress", issue_priority: 1
+        team_name: "Core", team_key: "ENG", project_name: "Webhooks"
+    }
+    let item = data.ActionItem {
+        id: data.ActionId { subject: "linear:lin-n3", generation: "3" }, verb: .Decide
+        board_id: .None, board_name: "Linear", subject_id: "lin-n3", blocking: true
+        what: .Linear { notification: notif.clone(), suggested_board: .Some(samples.pier()), suggested_board_name: "Harbour" }
+    }
+    f.needs = data.NeedsYouPage.of([item.clone()], NOW)
+    a.gets(f)
+    assert a.s.reads().contains(.MyLinear)
+
+    // Hydrate MyLinearPage comments so Home inspector renders surrounding thread context.
+    let issue_with_thread = data.AssignedLinearIssue {
+        issue: data.Issue {
+            link: data.IssueLink { issue_id: base.TextId { text: "iss-418" }, identifier: "ENG-418", url: "https://linear.app/acme/issue/ENG-418" }
+            state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-1" }, title: "Retry webhook delivery"
+            comments: [
+                data.IssueComment { id: .Some("c-80"), by: .Some("Sam"), text: "Root thread opener" }
+                data.IssueComment { id: .Some("c-88"), parent_id: .Some("c-80"), by: .Some("Maya"), text: "@you ship it?" }
+            ]
+        }
+        state_type: "started"
+    }
+    a.s.take(.Own(.MyLinear(data.MyLinearPage { connected: true, issues: [issue_with_thread] })))
+
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 900.0), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        a.s.prepare(kit.Theme.new(.Dark), { text, font => text.len().to_f32() * font.effective_pt() * 0.5 })
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    let words = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert words.contains("3 updates") && words.contains("THREAD CONTEXT") && words.contains("Root thread opener")
+    assert !hands.CanvasUse.of(scene).lost
+
+    // 1. Reply resolves root parentId (c-80, NOT nested c-88), passes extra_ids ["lin-n2", "lin-n1"], and reuses client_id on retry.
+    let key = "linear:lin-n3@3"
+    let _ = a.does(.LinearReplyField { key: key.clone(), what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Shipping now." } } })
+    let outs1 = a.does(.LinearSendReply { key: key.clone() })
+    let n1 = ordered(outs1) ?? 0
+    let cmds1 = sent(outs1)
+    assert cmds1.len() == 1
+    let .Linear(.ReplyComment { issue_id: "iss-418", body: "Shipping now.", parent_id: .Some("c-80"), mark_read: .Some("lin-n3"), extra_ids: ex1, client_id: .Some(cid1) }) = cmds1[0] else { assert false; return }
+    assert ex1 == ["lin-n2", "lin-n1"] && (try std.Uuid.parse(cid1)).is_ok()
+
+    // Simulate failure -> restores item, keeps draft, and retry MUST reuse the exact same client_id!
+    assert a.s.went(n1, .Refused(data.Refused { why: "Network timeout" }), [])
+    assert a.s.waiting() == 1
+    let outs2 = a.does(.LinearSendReply { key: key.clone() })
+    let n2 = ordered(outs2) ?? 0
+    let cmds2 = sent(outs2)
+    assert cmds2.len() == 1
+    let .Linear(.ReplyComment { client_id: .Some(cid2), .. }) = cmds2[0] else { assert false; return }
+    assert cid2 == cid1
+
+    // Succeeding clears draft + client_id and settles all 3 IDs.
+    assert a.s.went(n2, .Done, [])
+    assert a.s.waiting() == 0
+
+    // 2. Mark Read, Snooze 2h, Archive, and DiveIn all carry extra_ids ["lin-n2", "lin-n1"].
+    let b = triage(); b.gets(f)
+    assert sent(b.does(.LinearMarkRead { key: key.clone() })) == [.Linear(.MarkNotificationRead { id: "lin-n3", extra_ids: ["lin-n2", "lin-n1"] })]
+
+    let c = triage(); c.gets(f)
+    assert sent(c.does(.LinearSnooze { key: key.clone(), hours: 2 })) == [.Linear(.SnoozeNotification { id: "lin-n3", until: NOW.plus(base.Span.hours(2)), extra_ids: ["lin-n2", "lin-n1"] })]
+
+    let d = triage(); d.gets(f)
+    assert sent(d.does(.LinearArchive { key: key.clone() })) == [.Linear(.ArchiveNotification { id: "lin-n3", extra_ids: ["lin-n2", "lin-n1"] })]
+
+    let e = triage(); e.gets(f)
+    assert sent(e.does(.LinearDiveIn { key: key.clone(), start_agent: false })) == [.Linear(.DiveInIssue { issue: "ENG-418", board: samples.pier(), column: .None, start_agent: false, mark_read: .Some("lin-n3"), extra_ids: ["lin-n2", "lin-n1"] })]
 }

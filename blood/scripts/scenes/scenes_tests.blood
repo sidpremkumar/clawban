@@ -223,17 +223,21 @@ test "the scene of Home answers what is pressed, and its menu has each of its st
     for i in 0..HOME_STATES.len() {
         shell.App.update(mut a.s, Msg.HomeIs { state: HOME_STATES[i].0 }, mut cmds)
         assert settle(mut a, mut scene, mut sh)
-        assert std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n").contains(words[i])
+        let rendered = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+        assert rendered.contains(words[i])
+        if HOME_STATES[i].0 == .LinearMention {
+            assert rendered.contains("3 updates") && rendered.contains("THREAD CONTEXT") && !hands.CanvasUse.of(scene).lost
+        }
     }
     assert shell.App.menus(a.s).lines().contains("Needs You")
 }
 
-test "the scene of My Linear switches LinearMode cleanly via menu and renders OAuth Notice without canvas loss" {
+test "the scene of My Linear switches LinearMode cleanly via menu and renders OAuth Notice and Threads without canvas loss" {
     let a = Seat { s: Scenes.new(.Some(.MyLinear), [], true) }
     let (scene, sh, cmds) = (still(8192), ui.Window.headless(.Dark), ui.Cmds.new<Msg>())
     assert settle(mut a, mut scene, mut sh)
     let menu_lines = shell.App.menus(a.s).lines()
-    assert menu_lines.contains("Default") && menu_lines.contains("OAuth Notice")
+    assert menu_lines.contains("Default") && menu_lines.contains("OAuth Notice") && menu_lines.contains("Threads")
     let default_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
     assert default_says.contains("My Linear") && default_says.contains("/ search") && !default_says.contains("Add API key")
     assert !hands.CanvasUse.of(scene).lost
@@ -242,6 +246,14 @@ test "the scene of My Linear switches LinearMode cleanly via menu and renders OA
     assert settle(mut a, mut scene, mut sh)
     let oauth_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
     assert oauth_says.contains("Add API key") && oauth_says.contains("Unread Linear notifications require a personal Linear API key")
+    assert !hands.CanvasUse.of(scene).lost
+
+    shell.App.update(mut a.s, Msg.LinearIs { mode: .Threads }, mut cmds)
+    assert settle(mut a, mut scene, mut sh)
+    let thread_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert thread_says.contains("Rollout checklist") && thread_says.contains("Older comments in Linear")
+    assert thread_says.contains("Earlier comment not loaded") && thread_says.contains("Reply")
+    assert !thread_says.contains("Send Reply")
     assert !hands.CanvasUse.of(scene).lost
 }
 
@@ -284,13 +296,23 @@ test "a picture that was sent is removed once the agent is done, stopped or left
     }
 }
 
-test "the scene of the Bridge has each kind of item, and one that is dismissed goes" {
+test "the scene of the Bridge has each kind of item, including folded Linear triage, and one that is dismissed goes" {
     let sh = ui.Window.headless(.Dark)
     let a = Seat { s: Scenes.new(.Some(.Bridge), few_columns(), true) }
     let scene = still(8192)
     assert settle(mut a, mut scene, mut sh)
     let says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
-    for words in ["4 blocking", "2 review", "How long is the pier open?", "Harbour lights", "Pick the paint", "Save crossings to a wish list", "Close the chart on Escape"] { std.test.assert_eq(words, says.contains(words), true) }
+    for words in ["5 blocking", "2 review", "How long is the pier open?", "Harbour lights", "Pick the paint", "ENG-418", "3 updates", "Save crossings to a wish list", "Close the chart on Escape"] { std.test.assert_eq(words, says.contains(words), true) }
+    assert !hands.CanvasUse.of(scene).lost
+    // Select the folded Linear notification item and verify triage actions render cleanly.
+    let lin_key: str = "${base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }.text()}-linear-lin-bridge-3"
+    shell.App.update(mut a.s, Msg.Bridge { what: .Find { what: .Line { key: lin_key, takes: false } } }, mut ui.Cmds.new<Msg>())
+    assert settle(mut a, mut scene, mut sh)
+    let lin_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    for words in ["ENG-418", "3 updates", "Reply", "Mark Read", "Snooze 2h", "Archive", "Send to Board", "Open in Linear"] {
+        std.test.assert_eq("bridge linear $words", lin_says.contains(words), true)
+    }
+    assert !hands.CanvasUse.of(scene).lost
     let done = a.s.bridge.rows.len()
     shell.App.update(mut a.s, Msg.Bridge { what: .Dismiss { key: "", card: id(34) } }, mut ui.Cmds.new<Msg>())
     assert settle(mut a, mut scene, mut sh) && a.s.bridge.rows.len() == done - 1
