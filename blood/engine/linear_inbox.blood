@@ -237,6 +237,7 @@ fn Owner.my_linear_page(o: Owner) -> data.MyLinearPage {
         issues.push(item)
     }
     let active_notifs: Vec<data.LinearNotification> = [n.clone() for n in o.linear_notifications if n.is_actionable(o.seen.at)]
+    let notifications_via_mcp_unavailable: bool = o.ready.lookup(data.LINEAR_SIGN_IN) == .Some(true) && o.ready.lookup(data.LINEAR_KEY) != .Some(true)
     data.MyLinearPage {
         connected: true
         loading: !o.has_linear_inbox && o.linear_trouble.is_none()
@@ -245,5 +246,6 @@ fn Owner.my_linear_page(o: Owner) -> data.MyLinearPage {
         issues
         notifications: active_notifs
         unboarded_count: unboarded
+        notifications_via_mcp_unavailable
     }
 }

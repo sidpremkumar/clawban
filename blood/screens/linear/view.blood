@@ -41,6 +41,18 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
             v.key(.Up, ui.Mods {}, .Step { down: false })
             v.key(.Char { ch: 'j' }, ui.Mods {}, .Step { down: true })
             v.key(.Char { ch: 'k' }, ui.Mods {}, .Step { down: false })
+            v.key(.Char { ch: '/' }, ui.Mods {}, .FocusSearch)
+            v.key(.Char { ch: 'g' }, ui.Mods {}, .GroupBy { by_priority: !s.by_priority })
+            if s.selected_issue() is .Some(sel) {
+                let sel_id: str = sel.issue.link.issue_id.text.clone()
+                if s.is_wide() {
+                    v.key(.Char { ch: 'r' }, ui.Mods {}, .FocusReply)
+                }
+                v.key(.Char { ch: 'd' }, ui.Mods {}, .DiveIn { issue_id: sel_id.clone(), start_agent: false })
+                v.key(.Char { ch: 'D' }, ui.Mods { shift: true }, .DiveIn { issue_id: sel_id.clone(), start_agent: true })
+                v.key(.Char { ch: 'd' }, ui.Mods { shift: true }, .DiveIn { issue_id: sel_id.clone(), start_agent: true })
+                v.key(.Char { ch: 'o' }, ui.Mods {}, .OpenSelected)
+            }
         }
 
         draw_header(mut v, s, t)
@@ -74,6 +86,12 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
                 kit.scroll(mut v, "list", "Assigned Linear issues", s.list, kit.ScrollLook {}, t, { what => In.List { what } }) { mut v, i =>
                     draw_line(mut v, s, i, t)
                 }
+                if t.touch() == 0.0 && !vis.is_empty() {
+                    kit.rule(mut v, "keys-rule", t)
+                    v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        v.text("words", "j/k · / search · r comment · d/D dive · o open · g group", t.words(mut v, .Micro, .TextFaint))
+                    }
+                }
             }
             if !s.is_wide() { return }
             v.rect("divider", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
@@ -106,6 +124,18 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             )
             kit.toggle(mut v, "show-boarded", "Show on boards", kit.ToggleLook { on: s.show_boarded }, t, .ToggleBoarded)
             kit.button(mut v, "refresh", "Refresh", kit.ButtonLook { kind: .Plain, icon: "arrow.clockwise", disabled: s.apart != "" }, t, .Refresh)
+        }
+        if s.page.notifications_via_mcp_unavailable {
+            let notice_look = ui.Style {
+                bg: .Some(t.laid(t.shade(.Amber), 0.10))
+                border_w: 1.0, border: .Some(t.laid(t.shade(.Amber), 0.30))
+                radius: kit.RADIUS_MD
+            }
+            v.row("oauth-notice", ui.Box { w: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 6.0), style: v.style(notice_look) }) { mut v =>
+                kit.symbol(mut v, "icon", "info.circle", t.icon(.Meta), t.color(.AmberText))
+                kit.one_line(mut v, "msg", "Unread Linear notifications require a personal Linear API key in Settings (OAuth only syncs assigned issues).", t.words(mut v, .Meta, .Text))
+                kit.button(mut v, "add-key", "Add API key", kit.ButtonLook { kind: .Bare, icon: "key" }, t, .ConnectLinear)
+            }
         }
         if s.page.trouble is .Some(why) && !why.is_empty() {
             v.text("trouble", why, t.words(mut v, .Meta, .AmberText))

@@ -54,12 +54,26 @@ pub fn draw_with<Msg: std.Clone + std.Storable>(
         let zero = v.spring("home-zero", if s.says() == "Zero fires." { 1.0 } else { 0.0 }, kit.CLEARED)
 
         // Keyboard triage navigation (only when not typing in a text field, not steering live chat, and not inspecting the right-panel graph/chat).
+        let linear_selected: Option<str> = if !s.shows_going() && s.selected_item() is .Some(sel) && sel.what is .Linear { .. } { .Some(key_of(sel)) } else { .None }
         if !s.is_typing && !s.shows_going() && !s.steering && !s.need_keys().is_empty() {
             v.key(.Down, ui.Mods {}, wrap(.Step { down: true }))
             v.key(.Up, ui.Mods {}, wrap(.Step { down: false }))
             v.key(.Char { ch: 'j' }, ui.Mods {}, wrap(.Step { down: true }))
             v.key(.Char { ch: 'k' }, ui.Mods {}, wrap(.Step { down: false }))
             v.key(.Char { ch: 'o' }, ui.Mods {}, wrap(.OpenSelected))
+            if linear_selected is .Some(sel_key) {
+                v.key(.Char { ch: 'e' }, ui.Mods {}, wrap(.LinearArchive { key: sel_key.clone() }))
+                v.key(.Char { ch: 'm' }, ui.Mods {}, wrap(.LinearMarkRead { key: sel_key.clone() }))
+                v.key(.Char { ch: 'h' }, ui.Mods {}, wrap(.LinearSnooze { key: sel_key.clone(), hours: 2 }))
+                v.key(.Char { ch: 'H' }, ui.Mods { shift: true }, wrap(.LinearSnooze { key: sel_key.clone(), hours: 0 }))
+                v.key(.Char { ch: 'h' }, ui.Mods { shift: true }, wrap(.LinearSnooze { key: sel_key.clone(), hours: 0 }))
+                if s.is_split() {
+                    v.key(.Char { ch: 'r' }, ui.Mods {}, wrap(.LinearFocusReply))
+                }
+                v.key(.Char { ch: 'd' }, ui.Mods {}, wrap(.LinearDiveIn { key: sel_key.clone(), start_agent: false }))
+                v.key(.Char { ch: 'D' }, ui.Mods { shift: true }, wrap(.LinearDiveIn { key: sel_key.clone(), start_agent: true }))
+                v.key(.Char { ch: 'd' }, ui.Mods { shift: true }, wrap(.LinearDiveIn { key: sel_key.clone(), start_agent: true }))
+            }
         }
         if s.is_split() && !s.shows_going() { v.key(.Escape, ui.Mods {}, wrap(.FocusQueue)) }
 
@@ -73,7 +87,12 @@ pub fn draw_with<Msg: std.Clone + std.Storable>(
                         if t.touch() == 0.0 && !s.need_keys().is_empty() {
                             kit.rule(mut v, "keys-rule", t)
                             v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                                v.text("words", "j/k triage · ⏎ reply · o open · esc queue", t.words(mut v, .Micro, .TextFaint))
+                                let hint_words: str = if linear_selected.is_some() {
+                                    "e archive · m read · h/H snooze · r reply · d/D dive · o open"
+                                } else {
+                                    "j/k triage · ⏎ reply · o open · esc queue"
+                                }
+                                v.text("words", hint_words, t.words(mut v, .Micro, .TextFaint))
                             }
                         }
                     }
