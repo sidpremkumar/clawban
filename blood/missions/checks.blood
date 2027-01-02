@@ -22,7 +22,6 @@ pub const SWEEP_TIMEOUT: base.Span = base.Span.minutes(20)
 
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct SweepExtraCard {
     card_id: str
-    column_id: str
     pulls: Vec<SweepPull> = []
 }
 
@@ -89,7 +88,7 @@ fn integration_digest(m: data.Mission, site: Site) -> str needs { outside.Hashes
     for kept in site.cards[..] {
         let c: view data.Card = kept.value
         if c.pending_archive || c.mission_id != .Some(m.id) || stage_cards.contains(c.id) { continue }
-        extra_cards.push(SweepExtraCard { card_id: c.id.text(), column_id: c.column_id.text(), pulls: card_pulls_for_digest(site, .Some(kept.value.clone())) })
+        extra_cards.push(SweepExtraCard { card_id: c.id.text(), pulls: card_pulls_for_digest(site, .Some(kept.value.clone())) })
     }
     extra_cards.sort_by { a, b => a.card_id.cmp(b.card_id) }
     let payload: str = std.json.encode<SweepIntegration>(SweepIntegration {

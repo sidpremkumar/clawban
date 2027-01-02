@@ -433,3 +433,28 @@ test "timed-out closing checks never auto-rerun even when an extra card merges" 
     let _ = w.add_fix_card(9, .Some(.Merged), true)
     assert w.looks() == "" && w.m().check_round == .Some(1)
 }
+
+test "pc-1: moving an existing fix card across columns without code or PR changes keeps integration_digest unchanged and triggers zero spurious reruns" {
+    let w: World = checking(true)?
+    let fix1: u64 = w.add_fix_card(1, .Some(.Merged), true)
+    let _ = w.looks()
+    let _ = w.looks()
+    assert w.m().check_round == .Some(1)
+    let seen1: data.Seen = w.seen()
+    let digest_before: str = provide { Folded } { integration_digest(w.m(), site_of(w.boards, 0, w.settings, seen1)) }
+
+    // Round 1 fails Bugs, passes Performance.
+    assert w.does(minion(), w.correlated(.Performance, true, "60 fps")) == ""
+    assert w.does(minion(), w.correlated(.Bugs, false, "Minor bug")) == ""
+
+    // Move the existing merged fix card from Done -> Todo -> Done without touching its code or PR state.
+    w.boards.cards[fix1].value.column_id = w.boards.boards[0].value.columns[0].value.id
+    let seen_todo: data.Seen = w.seen()
+    let digest_todo: str = provide { Folded } { integration_digest(w.m(), site_of(w.boards, 0, w.settings, seen_todo)) }
+    assert digest_todo == digest_before
+    w.boards.cards[fix1].value.column_id = w.boards.boards[0].value.columns[1].value.id
+    let seen_done: data.Seen = w.seen()
+    let digest_done: str = provide { Folded } { integration_digest(w.m(), site_of(w.boards, 0, w.settings, seen_done)) }
+    assert digest_done == digest_before
+    assert w.looks() == "" && w.m().check_round == .Some(1)
+}

@@ -12,7 +12,11 @@ test "a card whose agent was starting when the engine ended says so once, and no
             let next: Owner = opened("two")?
             if came { next.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("t") })) }
             let _ = next.say_left(AT)
-            assert said_left(next).len() == (if is_over || came { 0 } else { 1 }) && underway(opened("three")?.boards).is_empty()
+            let reloaded: Owner = opened("three")?
+            let expected_left: bool = !is_over && !came
+            assert said_left(next).len() == (if expected_left { 1 } else { 0 })
+            assert underway(reloaded.boards).len() == (if expected_left { 1 } else { 0 })
+            assert !expected_left || (underway(reloaded.boards)[0].is_left && next.seen.left_cards == [FIRST] && reloaded.seen.left_cards == [FIRST])
         }
     }
 }

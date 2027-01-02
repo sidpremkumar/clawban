@@ -42,6 +42,9 @@ fn Window.has_missions(w: Window) -> bool {
 
 /// After each message, once the pages of its board are there. The live mission is the board's own, so its tab is open wherever it was picked.
 fn Window.show_missions(mut w: Window) {
+    if w.prefs.page is .Some((settings_page, _)) {
+        w.missions.screen.at_once = settings_page.settings.missions.value.max_parallel_stages
+    }
     let (is_new, goal) = (w.missions.of != w.on, w.missions.goal)
     if w.page is .Some((page, _)) && w.missions.page is .Some(them) {
         w.missions.screen.show(page, them, w.missions.news)

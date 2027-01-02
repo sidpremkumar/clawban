@@ -389,3 +389,16 @@ test "whatever is done to a pull request is the user's alone, but for the labels
         }
     } } }
 }
+
+test "Board.Delete is refused when a card on the board is in seen.left_cards" {
+    let w: data.Workspace = shared_garden()
+    for c in mut w.cards {
+        c.value.agent = .None
+        c.value.hands_off = .None
+    }
+    let then: data.Now = now()
+    then.seen.left_cards = [c(2)]
+    let del: data.Command = .Board(.Delete { board: n<base.of.Board>(GARDEN) })
+    let came = provide { Rules } { try { data.BoardRules.apply(mut w, data.Settings {}, del, .Captain { board: n<base.of.Board>(GARDEN) }, then)? } }
+    assert came is .Err(why) && why.why.contains("An agent is still at work on a card of that board")
+}

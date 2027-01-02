@@ -22,14 +22,6 @@ fn approve(mut m: data.Mission, board: data.Board, most: u64, skip_review: bool,
         })
         m.stages[i].value.card_id = .Some(id)
     }
-    let rev: u32 = m.plan_revision ?? 0
-    let first_waves: Vec<Vec<u64>> = waves(m.stages)
-    if !first_waves.is_empty() {
-        for i in batch(m, first_waves[0], [], most).start {
-            m.stages[i].value.start_note_at = .Some(at)
-            m.stages[i].value.start_note_revision = .Some(rev)
-        }
-    }
     m.phase = .Build
     m.original_plan_digest = .Some(digest(m, false))
     m.effective_plan_digest = .Some(digest(m, true))
@@ -45,11 +37,11 @@ fn pull_word(state: Option<data.PrState>) -> str { data.pull_state_name(state) }
 
 /// Whether a stage that others build on has really merged. With pull requests GitHub has to say so: a card dragged to Done
 /// isn't enough. Without any, one in Done is.
-fn Site.is_merged(s: Site, card: Option<data.Card>) -> bool { data.card_is_merged(s.board, s.pulls, card) }
+fn Site.is_merged(s: Site, card: Option<data.Card>, mission: Option<data.Mission> = .None) -> bool { data.card_is_merged(s.board, s.cards, mission, s.pulls, card) }
 
 /// Whether stage `at` can start now: prerequisites merged, single-tip stackable open PR, or blocked.
 fn Site.readiness(s: Site, m: data.Mission, at: u64) -> data.StageReady {
-    data.stage_readiness(s.board, s.cards, s.pulls, s.starting, m, at)
+    data.stage_readiness(s.board, s.cards, s.pulls, s.starting, s.left_cards, m, at)
 }
 
 fn Site.can_start_prereqs(s: Site, m: data.Mission, at: u64) -> bool { !(s.readiness(m, at) is .Blocked { .. }) }
@@ -71,7 +63,7 @@ priv fn has_own_worktree(card: Option<data.Card>, board: data.Board) -> bool {
 /// Formats an unmerged prerequisite stage with its pull request state.
 priv fn unmerged_label(m: data.Mission, site: Site, k: u64) -> str {
     let before: Option<data.Card> = site.card(m.stages[k].value.card_id)
-    "${tag(k)} (${if shown_pull(before) is .Some(p) { "PR #${p.number} is ${site.state_word(p)}" } else { "not merged" }})"
+    "${tag(k)} (${if data.card_shown_pull(site.cards, .Some(m.clone()), site.pulls, before) is .Some(p) { "PR #${p.number} is ${site.state_word(p)}" } else { "not merged" }})"
 }
 
 /// Whether an agent may start on `card`. One that is no stage only waits while a decision about the plan does. `worktree`

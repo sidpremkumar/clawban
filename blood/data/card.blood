@@ -558,21 +558,24 @@ pub fn issue_of(card: Card) -> Option<json.Kept<IssueLink>> {
     if card.linear.is_some() { card.linear.clone() } else { card.imported_from.clone() }
 }
 
-/// The card on the board that `card` is a part of: the one it names by id, else the one with the issue it names.
-pub fn parent_of(boards: Workspace, card: Card) -> Option<u64> {
+/// The card in `cards` that `card` is a part of: the one it names by id, else the one with the issue it names.
+pub fn parent_in(cards: view Vec<json.Kept<Card>>, card: Card) -> Option<u64> {
     if card.parent_card_id.is_none() && card.parent_identifier.is_none() { return .None }
     let named: Option<u64> = .None
-    for i in 0..boards.cards.len() {
-        let other: view Card = boards.cards[i].value
+    for i in 0..cards.len() {
+        let other: view Card = cards[i].value
         if other.board_id != card.board_id || other.pending_archive { continue }
         if card.parent_card_id == .Some(other.id) { return if other.id == card.id { .None } else { .Some(i) } }
         if named.is_none() && card.parent_identifier is .Some(name) {
             if issue_of(other) is .Some(link) { if std.text.upper(link.value.identifier) == std.text.upper(name) { named = .Some(i) } }
         }
     }
-    if named is .Some(i) { if boards.cards[i].value.id == card.id { return .None } }
+    if named is .Some(i) { if cards[i].value.id == card.id { return .None } }
     named
 }
+
+/// The card on the board that `card` is a part of: the one it names by id, else the one with the issue it names.
+pub fn parent_of(boards: Workspace, card: Card) -> Option<u64> { parent_in(boards.cards, card) }
 
 /// The places of the board's cards that aren't on their way out.
 pub fn cards_on(boards: Workspace, board: base.Id<base.of.Board>) -> Vec<u64> {

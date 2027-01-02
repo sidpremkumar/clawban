@@ -10,7 +10,9 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
             // One that was opened or merged since is news all the same.
             let pulls: Vec<data.Pull> = [pull.clone() for pull in all if !boards.first_read(pull.url) || [pull.created_at, pull.merged_at].any({ since => since is .Some(at) && !boards.is_old(at) })]
             for pull in all { if !pulls.contains(pull) { taken_in(mut boards, pull) } }
-            let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(boards, happened)
+            let known_pulls: Vec<data.Pull> = [pull.clone() for pull in all]
+            for pull in now.seen.pulls { if !(all.any { p => data.pull_key(p.url) == data.pull_key(pull.url) }) { known_pulls.push(pull.clone()) } }
+            let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(boards, happened, known_pulls)
             pulls_read(mut boards, pulls, now, mut out)?
             for b in 0..boards.boards.len() { end_watches(mut boards, b, now.seen.at) }
             // `i` is still its place: a read changes a card's own fields, and neither adds, takes away nor reorders any.
@@ -129,24 +131,18 @@ priv fn reset_loop(mut boards: data.Workspace, i: u64, why: str, at: base.Moment
     boards.cards[i].value.agent = .Some(agent)
 }
 
-const NOT_STARTED: str = "Couldn't start: "
-
-priv fn open_start(board: data.Board, card: base.Id<base.of.Card>) -> Option<u64> {
-    board.inbox.find_index { item => item.value.resolved_at.is_none() && item.value.card_id == .Some(card) && item.value.summary.starts_with(NOT_STARTED) }
-}
-
 /// Nothing on a card can hold why its agent didn't start, so the inbox does, once for a card. On a hands-off card too: the user
 /// started that one.
 priv fn start_failed(mut boards: data.Workspace, i: u64, why: str, at: base.Moment) fails { data.Refused } {
     let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
     let id: base.Id<base.of.Card> = boards.cards[i].value.id
-    if open_start(boards.boards[b].value, id) is .Some(n) {
+    if boards.boards[b].value.open_start(id) is .Some(n) {
         boards.boards[b].value.inbox[n].value.detail = why.clone()
         return
     }
     boards.boards[b].value.inbox.push(json.keep(data.InboxItem {
         card_id: .Some(id), created_at: at, detail: why.clone(), id: base.TextId<base.of.InboxItem> { text: "start-${base.first_chars(id.text(), 8)}-${at.ms / 1000}" }
-        kind: .Action, reviewed_at: .Some(at), summary: base.noted("$NOT_STARTED${boards.cards[i].value.title}", SUMMARY_LIMIT)
+        kind: .Action, reviewed_at: .Some(at), summary: base.noted("${data.NOT_STARTED}${boards.cards[i].value.title}", SUMMARY_LIMIT)
     }))
 }
 
@@ -171,7 +167,7 @@ priv fn started(
         new.title_prefixed = .Some(!waits_for_title)
     }
     let b: u64 = board_at(boards, card.board_id)?
-    if open_start(boards.boards[b].value, card.id) is .Some(n) { settle(mut boards.boards[b].value, n, "Its agent started", at) }
+    if boards.boards[b].value.open_start(card.id) is .Some(n) { settle(mut boards.boards[b].value, n, "Its agent started", at) }
     take_agent(mut boards.cards[i].value, new)
     let .Some(here) = column_at(boards.boards[b].value, card.column_id) else { return }
     if !card.moves_with(boards.boards[b].value, new).0 || !(card.auto_move ?? true) || step_of(boards.boards[b].value.columns[here].value.role) >= step_of(.InProgress) { return }
@@ -248,7 +244,7 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
         return
     }
     // An agent that began since shows that a later start worked.
-    if open_start(boards.boards[b].value, boards.cards[i].value.id) is .Some(n) {
+    if boards.boards[b].value.open_start(boards.cards[i].value.id) is .Some(n) {
         if !is_after(.Some(boards.boards[b].value.inbox[n].value.created_at), .Some(new.started_at)) { settle(mut boards.boards[b].value, n, "Its agent started", at) }
     }
     count_run(mut new, boards.cards[i].value, mut boards.boards[b].value, at)
@@ -275,13 +271,15 @@ priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now
         if mine.is_empty() { continue }
         let b: u64 = board_at(boards, boards.cards[i].value.board_id) ?? { continue }
         for p in mine {
+            if !boards.card_owns_pull(boards.cards[i].value, pulls[p].url, pulls[p].branch) { continue }
             let .Some(kept) = boards.cards[i].value.agent.clone() else { continue }
             let old: data.Agent = kept.value.clone()
             // T3 looks after the pull requests of its own threads.
             if old.runs_in() == .Rex {
                 for n in 0..old.pull_requests.len() { if data.pull_key(old.pull_requests[n].value.url) == data.pull_key(pulls[p].url) { kept.value.pull_requests[n].value.state = .Some(pulls[p].state) } }
             }
-            after_checks(mut kept.value, boards.cards[i].value, mut boards.boards[b].value, pulls[p], known, now.seen.at)
+            let other_failing: bool = pulls[p].state == .Open && pulls[p].checks == .Passing && has_other_owned_failing(boards, boards.cards[i].value, kept.value, pulls[p], known)
+            after_checks(mut kept.value, boards.cards[i].value, mut boards.boards[b].value, pulls[p], other_failing, now.seen.at)
             if kept.value == old { continue }
             let new: data.Agent = kept.value.clone()
             boards.cards[i].value.agent = .Some(kept)
@@ -292,7 +290,9 @@ priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now
 
 /// The first read of a pull request from before: how it stands is noted, and that is all.
 priv fn taken_in(mut boards: data.Workspace, pull: data.Pull) {
+    let snapshot: data.Workspace = boards.clone()
     for card in mut boards.cards {
+        if !snapshot.card_owns_pull(card.value, pull.url, pull.branch) { continue }
         let .Some(agent) = card.value.agent.clone() else { continue }
         for n in 0..agent.value.pull_requests.len() { if data.pull_key(agent.value.pull_requests[n].value.url) == data.pull_key(pull.url) { agent.value.pull_requests[n].value.state = .Some(pull.state) } }
         card.value.agent = .Some(agent)

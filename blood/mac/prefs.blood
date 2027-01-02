@@ -117,6 +117,7 @@ fn Mac.dress_prefs(mut a: Mac) {
 
 fn Window.takes_settings(mut w: Window, page: data.SettingsPage, revision: u64) {
     w.prefs.page = .Some((page.clone(), revision))
+    w.missions.screen.at_once = page.settings.missions.value.max_parallel_stages
     w.each_setup({ mut s => s.show(page, revision) })
     w.show_updates()
 }

@@ -93,11 +93,76 @@ pub fn pull_state_word(pulls: view Vec<Pull>, pull: PullRequest) -> str {
     pull_state_name(state)
 }
 
+priv fn card_holds_pr_branch(other: Card, key: str, pr_branch: str) -> bool {
+    let .Some(agent) = other.agent else { return false }
+    let other_branch: str = (agent.value.branch ?? "").trim().clone()
+    let branch_matches: bool = other_branch.is_empty() || pr_branch.is_empty() || other_branch == pr_branch
+    branch_matches && agent.value.pull_requests.any({ pr => pull_key(pr.value.url) == key })
+}
+
+/// Whether `pr_url` (with optional `pr_branch`) belongs to `card`'s own agent rather than an inherited stacked parent
+/// or prerequisite stage card. Shared across loop guard, PR sync/events, monitor, and mission stacking/standing.
+pub fn card_owns_pull_in(
+    cards: view Vec<json.Kept<Card>>, mission: Option<Mission>, pulls: view Vec<Pull>, card: Card, pr_url: str, pr_branch: Option<str> = .None
+) -> bool {
+    let .Some(agent) = card.agent else { return false }
+    let key: str = pull_key(pr_url)
+    if key.is_empty() || !agent.value.pull_requests.any({ pr => pull_key(pr.value.url) == key }) { return false }
+    let resolved_branch: Option<str> = if pr_branch.is_some() { pr_branch.clone() } else if pull_in(pulls, pr_url) is .Some(live) { live.branch.clone() } else { .None }
+    let own_branch: str = (agent.value.branch ?? "").trim().clone()
+    let branch: str = (resolved_branch ?? "").trim().clone()
+    if !own_branch.is_empty() && !branch.is_empty() && own_branch != branch { return false }
+    if parent_in(cards, card) is .Some(pi) && card_holds_pr_branch(cards[pi].value, key, branch) { return false }
+    if mission is .Some(m) {
+        if m.stages.find_index({ s => s.value.card_id == .Some(card.id) }) is .Some(at) {
+            for p in 0..m.stages.len() {
+                if p == at || !stage_builds_on(m.stages, at, p) { continue }
+                if card_in(cards, m.stages[p].value.card_id) is .Some(prereq) && card_holds_pr_branch(prereq, key, branch) { return false }
+            }
+        }
+    }
+    if own_branch.is_empty() && !branch.is_empty() {
+        for other in cards[..] {
+            if other.value.id == card.id || other.value.board_id != card.board_id || other.value.pending_archive { continue }
+            if other.value.agent is .Some(oa) && (oa.value.branch ?? "").trim() == branch && oa.value.pull_requests.any({ pr => pull_key(pr.value.url) == key }) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Workspace-level PR ownership check for `card` (resolving the card's mission automatically).
+pub fn Workspace.card_owns_pull(boards: Workspace, card: Card, pr_url: str, pr_branch: Option<str> = .None, pulls: Vec<Pull> = []) -> bool {
+    let mission: Option<Mission> = if card.mission_id is .Some(mid) { boards.mission(card.board_id, mid) } else { .None }
+    card_owns_pull_in(boards.cards, mission, pulls, card, pr_url, pr_branch)
+}
+
+/// The pull requests on `card` that belong to `card` itself (excluding PRs inherited from stacked parent/prerequisite cards).
+pub fn card_owned_pulls(cards: view Vec<json.Kept<Card>>, mission: Option<Mission>, pulls: view Vec<Pull>, card: Option<Card>) -> Vec<PullRequest> {
+    let .Some(there) = card else { return [] }
+    let .Some(agent) = there.agent.clone() else { return [] }
+    let out: Vec<PullRequest> = []
+    for pr in agent.value.pull_requests {
+        if card_owns_pull_in(cards, mission, pulls, there, pr.value.url) { out.push(pr.value.clone()) }
+    }
+    out
+}
+
+/// The pull request shown for `card` (preferring an open PR, else the latest) among PRs owned by `card`.
+pub fn card_shown_pull(cards: view Vec<json.Kept<Card>>, mission: Option<Mission>, pulls: view Vec<Pull>, card: Option<Card>) -> Option<PullRequest> {
+    let last: Option<PullRequest> = .None
+    for pr in card_owned_pulls(cards, mission, pulls, card) {
+        if pr.state == .Some(.Open) || !(last is .Some(one) && one.state == .Some(.Open)) { last = .Some(pr.clone()) }
+    }
+    last
+}
+
 /// Whether a stage's card has really merged. With pull requests GitHub has to say so: dragging to Done isn't enough.
-/// Without any pull requests, a card in a Done column counts as merged.
-pub fn card_is_merged(board: view Board, pulls: view Vec<Pull>, card: Option<Card>) -> bool {
+/// Without any owned pull requests, a card in a Done column counts as merged.
+pub fn card_is_merged(board: view Board, cards: view Vec<json.Kept<Card>>, mission: Option<Mission>, pulls: view Vec<Pull>, card: Option<Card>) -> bool {
     let .Some(there) = card else { return false }
-    let prs: Vec<PullRequest> = if there.agent is .Some(agent) { agent.value.pull_requests.map { p => p.value.clone() } } else { [] }
+    let prs: Vec<PullRequest> = card_owned_pulls(cards, mission, pulls, card)
     if prs.is_empty() { return board.columns.any { c => c.value.id == there.column_id && c.value.role == .Done } }
     let states: Vec<str> = prs.map { p => pull_state_word(pulls, p) }
     states.contains("merged") && states.all({ w => w == "merged" || w == "closed" })
@@ -109,52 +174,57 @@ priv fn valid_branch(name: Option<str>) -> Option<str> {
     if !trimmed.is_empty() && base.is_branch_name(trimmed) { .Some(trimmed) } else { .None }
 }
 
-/// The branch of a card's open PR, preferring GitHub's `headRefName` and falling back to the agent's recorded branch.
-pub fn card_pr_branch(pulls: view Vec<Pull>, card: Option<Card>) -> Option<str> {
+/// The branch of a card's owned open PR, preferring GitHub's `headRefName` and falling back to the agent's recorded branch.
+pub fn card_pr_branch(cards: view Vec<json.Kept<Card>>, mission: Option<Mission>, pulls: view Vec<Pull>, card: Option<Card>) -> Option<str> {
     let .Some(there) = card else { return .None }
     let .Some(agent) = there.agent.clone() else { return .None }
-    if agent.value.shown_pull() is .Some(pr) && pull_in(pulls, pr.url) is .Some(live) {
+    if card_shown_pull(cards, mission, pulls, card) is .Some(pr) && pull_in(pulls, pr.url) is .Some(live) {
         if valid_branch(live.branch) is .Some(branch) { return .Some(branch) }
     }
     valid_branch(agent.value.branch)
 }
 
 /// Whether a prerequisite stage has an open, non-draft PR whose agent is no longer actively holding a slot and whose branch is known.
-pub fn card_stack_base(pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, card: Option<Card>, stage_index: u64) -> Option<StackBase> {
+pub fn card_stack_base(
+    cards: view Vec<json.Kept<Card>>, mission: Option<Mission>, pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, left_cards: view Vec<base.Id<base.of.Card>>, card: Option<Card>, stage_index: u64
+) -> Option<StackBase> {
     let .Some(there) = card else { return .None }
-    if starting.contains(there.id) { return .None }
+    if starting.contains(there.id) || left_cards.contains(there.id) { return .None }
     let .Some(agent) = there.agent.clone() else { return .None }
     if agent.value.holds_a_place() { return .None }
-    let .Some(pr) = agent.value.shown_pull() else { return .None }
+    let .Some(pr) = card_shown_pull(cards, mission, pulls, card) else { return .None }
     if pull_state_word(pulls, pr) != "open" { return .None }
-    let .Some(branch) = card_pr_branch(pulls, card) else { return .None }
+    let .Some(branch) = card_pr_branch(cards, mission, pulls, card) else { return .None }
     .Some(StackBase { stage_index, stage_tag: stage_tag_at(stage_index), branch, pr_number: .Some(pr.number), pr_url: .Some(pr.url.clone()) })
 }
 
 /// Whether a prerequisite stage has delivered work for scheduling/Continue: either merged, or an open non-draft PR whose agent finished.
-pub fn card_is_delivered_idle(board: view Board, pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, card: Option<Card>) -> bool {
-    if card_is_merged(board, pulls, card) { return true }
+pub fn card_is_delivered_idle(
+    board: view Board, cards: view Vec<json.Kept<Card>>, mission: Option<Mission>, pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, left_cards: view Vec<base.Id<base.of.Card>>, card: Option<Card>
+) -> bool {
+    if card_is_merged(board, cards, mission, pulls, card) { return true }
     let .Some(there) = card else { return false }
-    if starting.contains(there.id) { return false }
+    if starting.contains(there.id) || left_cards.contains(there.id) { return false }
     let .Some(agent) = there.agent.clone() else { return false }
     if agent.value.holds_a_place() { return false }
-    let .Some(pr) = agent.value.shown_pull() else { return false }
+    let .Some(pr) = card_shown_pull(cards, mission, pulls, card) else { return false }
     pull_state_word(pulls, pr) == "open"
 }
 
 /// Resolves whether stage `at` of mission `m` can start now (merged prerequisites, single-tip stackable PR, or blocked).
 pub fn stage_readiness(
-    board: view Board, cards: view Vec<json.Kept<Card>>, pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, m: view Mission, at: u64
+    board: view Board, cards: view Vec<json.Kept<Card>>, pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, left_cards: view Vec<base.Id<base.of.Card>>, m: view Mission, at: u64
 ) -> StageReady {
+    let owned_mission: Option<Mission> = .Some(m.to_owned())
     let unmerged: Vec<u64> = []
     for k in stage_prereqs(m.stages, at) {
-        if !card_is_merged(board, pulls, card_in(cards, m.stages[k].value.card_id)) { unmerged.push(k) }
+        if !card_is_merged(board, cards, owned_mission, pulls, card_in(cards, m.stages[k].value.card_id)) { unmerged.push(k) }
     }
     if unmerged.is_empty() { return .Merged }
     if !m.stacks_prs() { return .Blocked { unmerged, too_many_open: false } }
     let bases: Vec<(u64, StackBase)> = []
     for k in unmerged {
-        let .Some(sb) = card_stack_base(pulls, starting, card_in(cards, m.stages[k].value.card_id), k) else {
+        let .Some(sb) = card_stack_base(cards, owned_mission, pulls, starting, left_cards, card_in(cards, m.stages[k].value.card_id), k) else {
             return .Blocked { unmerged, too_many_open: false }
         }
         bases.push((k, sb))
@@ -177,7 +247,7 @@ pub fn Workspace.stack_base_for(boards: Workspace, seen: Seen, card: Card) -> Op
     let b: u64 = boards.boards.find_index({ one => one.value.id == card.board_id })?
     let m: Mission = boards.mission(card.board_id, mission_id)?
     let at: u64 = m.stages.find_index({ s => s.value.card_id == .Some(card.id) })?
-    match stage_readiness(boards.boards[b].value, boards.cards, seen.pulls, seen.starting, m, at) {
+    match stage_readiness(boards.boards[b].value, boards.cards, seen.pulls, seen.starting, seen.left_cards, m, at) {
         .Stacked(sb) => .Some(sb)
         _ => .None
     }

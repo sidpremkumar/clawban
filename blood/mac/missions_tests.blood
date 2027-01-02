@@ -229,3 +229,19 @@ test "the chat of a mission's mate has the mission's name, and the captain's has
     now = r.a.window.chats.screen.now
     assert r.a.window.chats.thread == .Some(chat_of("captain-1")) && r.a.window.chats.screen.talks[now].name == "Captain"
 }
+
+test "missions screen defaults to 4 parallel stages and live-updates when settings change" {
+    let r = at_missions()
+    let plan_id = samples.missions().missions[0].mission.id
+    r.hear(.Missions { what: .Tab { mission: .Some(plan_id) } })
+    assert r.a.window.missions.screen.at_once == 0 && r.says("UP TO 4 IN PARALLEL")
+
+    let six = data.Settings {}
+    six.missions.value.max_parallel_stages = 6
+    r.came(.Page { it: data.Held { read: .Settings, revision: 9, page: .Settings(data.SettingsPage { settings: six }) } })
+    assert r.a.window.missions.screen.at_once == 6 && r.says("UP TO 6 IN PARALLEL")
+
+    // Returning to default (0) immediately restores 4 parallel stages.
+    r.came(.Page { it: data.Held { read: .Settings, revision: 10, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    assert r.a.window.missions.screen.at_once == 0 && r.says("UP TO 4 IN PARALLEL")
+}
