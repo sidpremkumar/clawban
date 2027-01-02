@@ -412,8 +412,9 @@ fn touched_by_cancel(m: data.Mission, site: Site) -> (Vec<base.Id<base.of.Card>>
         let card: view data.Card = site.cards[i].value
         if card.mission_id != .Some(m.id) || card.pending_archive { continue }
         cards.push(card.id)
-        // Nothing was ever started on it: it had no agent and no pull request, the user hasn't taken it over, and it isn't done.
-        if card.agent.is_none() && card.past_thread_ids.is_empty() && card.labelled_prs.is_empty() && !(card.hands_off ?? false) && !site.is_done(card) {
+        // Nothing was ever started on it: it had no agent, no landing state, and no pull request, the user hasn't taken it over, and it isn't done.
+        let is_landing_stage: bool = m.stages.any({ s => s.value.card_id == .Some(card.id) && (s.value.is_landed() || s.value.landing_state.is_some()) })
+        if !is_landing_stage && card.agent.is_none() && card.past_thread_ids.is_empty() && card.labelled_prs.is_empty() && !(card.hands_off ?? false) && !site.is_done(card) {
             unstarted.push(card.id); if card.linear.is_some() && !(card.local_only ?? false) { in_linear += 1 }
         }
         let .Some(agent) = card.agent else { continue }

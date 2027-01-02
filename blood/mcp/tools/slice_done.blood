@@ -8,45 +8,6 @@ namespace mcp.tools
     queued: bool
 }
 
-/// Validates an `AC-*` criterion identifier (case-insensitive `AC-` prefix followed by ASCII alphanumeric + `[A-Za-z0-9._-]`).
-priv fn is_valid_ac_id(raw: str) -> bool {
-    let s: str = raw.trim()
-    if s.len() < 4 || !s.is_char_boundary(3) { return false }
-    if !std.text.eq_ignore_ascii_case(s[0..3], "AC-") { return false }
-    if !std.text.is_ascii_alnum(s.byte(3)) { return false }
-    for b in std.bytes.of_str(s[3..]) {
-        if !(std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-') { return false }
-    }
-    true
-}
-
-/// Parses optional `meets` entries: either `"AC-1"` strings or `{id, evidence?, head_sha?}` objects.
-priv fn Call.slice_meets(call: Call) -> Vec<data.PassingDraft> fails { data.Refused } {
-    let .Some(all) = call.given("meets") else { return [] }
-    if !all.is_array() { fail call.wrong("meets", "a list of AC-* ids (e.g. [\"AC-1\"])") }
-    let out: Vec<data.PassingDraft> = []
-    for i in 0..all.len() {
-        let item: std.json.Value = if all.at_view(i) is .Some(there) { there.to_owned() } else { .Null }
-        if item.as_str() is .Some(raw_id) {
-            let clean: str = raw_id.trim()
-            if !is_valid_ac_id(clean) { fail call.wrong("meets", "valid AC-* ids (got \"$raw_id\")") }
-            out.push(data.PassingDraft { id: clean })
-            continue
-        }
-        if !item.is_object() { fail call.wrong("meets", "a list of AC-* ids (e.g. [\"AC-1\"])") }
-        let one: Call = call.with(item)
-        let raw_id: str = one.needed("id")?
-        if !is_valid_ac_id(raw_id) { fail call.wrong("meets", "valid AC-* ids (got \"$raw_id\")") }
-        let head: Option<str> = one.words("head_sha")?
-        if head.is_none() { head = one.words("headSHA")? }
-        if head is .Some(h) && !data.is_hex_40(h) {
-            fail refused("ERR_SHA_NOT_40HEX: per-AC `head_sha` must be an exact 40-hex SHA.")
-        }
-        out.push(data.PassingDraft { id: raw_id, evidence: one.words("evidence")?, head })
-    }
-    out
-}
-
 fn slice_done(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let raw_head: str = call.needed("head")?
     if !data.is_hex_40(raw_head) {
@@ -54,7 +15,7 @@ fn slice_done(call: Call) -> Said needs { data.Engine } fails { data.Refused, da
     }
     let head: str = std.text.lower(raw_head)
     let proof: str = call.needed("proof")?
-    let meets: Vec<data.PassingDraft> = call.slice_meets()?
+    let meets: Vec<data.PassingDraft> = call.passing("meets", true)?
 
     let target: data.Card = match call.by {
         // Card agents bind directly to their own (board, card), ignoring any `board` or `card` args.

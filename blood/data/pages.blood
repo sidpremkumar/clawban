@@ -406,10 +406,14 @@ pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.
     pub needs_user: bool = false
     pub working: bool = false
     pub is_fixing: bool = false
+    @std.Json(omit_empty: true) pub execution_mode: Option<ExecutionMode> = .None
 }
 
 /// The phase as the user sees it for a compact board-level mission summary.
 pub fn BoardMission.phase_label(m: BoardMission) -> str { if m.is_fixing { "Fixing" } else { m.phase.label() } }
+
+/// Effective execution mode of a board-level mission summary.
+pub fn BoardMission.mode(m: BoardMission) -> ExecutionMode { m.execution_mode ?? .StackedPrs }
 
 @derive(std.Json, Eq) pub struct BoardRow {
     pub at_work: u32 = 0

@@ -206,7 +206,7 @@ test "Noticed.SliceBounced marks stage .Bounced and emits .Agent(.Send) with red
         mission: mission_id(), card: s1_card, head: SHA_1, proof: "ok", meets: []
     }) == ""
 
-    let raw_secret: str = "check failed: Authorization: Bearer super_secret_tok_123 ghp_abcdef1234567890 token=mysecretval \u{1b}[31mFAIL\u{1b}[0m"
+    let raw_secret: str = "check failed: Authorization: Bearer super_secret_tok_123 ghp_abcdef123456789012345678 token=mysecretval password=hunter2secret \u{1b}[31mFAIL\u{1b}[0m \u{1b}]0;evil\u{7}"
     assert w.notices(.SliceBounced {
         mission: mission_id(), stage: stage_id(0), card: s1_card
         land_key: slice_land_key(mission_id(), stage_id(0), SHA_1)
@@ -218,7 +218,7 @@ test "Noticed.SliceBounced marks stage .Bounced and emits .Agent(.Send) with red
     assert after.landing_queue.is_empty()
     let .Some(.Bounced(summary)) = after.stages[0].value.landing_state else { assert false; return }
     assert summary.contains("check_failed") && summary.contains("[REDACTED]")
-    assert !summary.contains("super_secret_tok_123") && !summary.contains("ghp_abcdef1234567890") && !summary.contains("mysecretval") && !summary.contains("\u{1b}")
+    assert !summary.contains("super_secret_tok_123") && !summary.contains("ghp_abcdef123456789012345678") && !summary.contains("mysecretval") && !summary.contains("hunter2secret") && !summary.contains("\u{1b}") && !summary.contains("evil")
 
     // Verify `.Agent(.Send)` emitted to S1's thread with redacted details.
     let sent: Option<str> = .None
@@ -230,7 +230,7 @@ test "Noticed.SliceBounced marks stage .Bounced and emits .Agent(.Send) with red
     }
     let .Some(msg) = sent else { assert false; return }
     assert msg.contains("Landing bounced for S1") && msg.contains("[REDACTED]")
-    assert !msg.contains("super_secret_tok_123") && !msg.contains("ghp_abcdef1234567890") && !msg.contains("mysecretval")
+    assert !msg.contains("super_secret_tok_123") && !msg.contains("ghp_abcdef123456789012345678") && !msg.contains("mysecretval") && !msg.contains("hunter2secret") && !msg.contains("\u{1b}")
 }
 
 test "LandingPlanner Phase A pins Conflict and ScopeViolation culprits directly without bisecting" {
@@ -332,4 +332,42 @@ test "LandingPlanner Phase B handles culprit at index 0 cleanly and re-chains re
 
     p.advance_after_commit()
     assert p.next_action() == .TryLand { parent_oid: BASE_OID, submission: sub_for(1, SHA_2) }
+}
+
+test "building checkpoint, continue_note, and continued_batch use landed wording for CheckpointBranch stages" {
+    // 1. PauseEachStage mission in CheckpointBranch: S1 lands -> checkpoint & continue card say landed, not PR up / merge.
+    let w: World = World.building(diamond(), .PauseEachStage, [criterion("AC-1", "S1")])?
+    let m: data.Mission = w.m()
+    m.execution_mode = .Some(.CheckpointBranch)
+    w.set(m)
+    let s1_card = w.card_id(0)
+    assert w.does(.CardAgent { board: board_id(), card: s1_card }, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1, proof: "S1 verified.", meets: [data.PassingDraft { id: "AC-1" }]
+    }) == ""
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(0), card: s1_card
+        landed_oid: OID_1, head_sha: SHA_1, land_key: slice_land_key(mission_id(), stage_id(0), SHA_1)
+    }) == ""
+
+    // Coordinator checkpoint message and user Continue notification say landed, never PR up / review and merge.
+    let sent: str = w.looks()
+    assert missing(sent, [
+        "S1 \"Stage 1\" is landed on the checkpoint branch."
+        "tell the user S1 is ready for them."
+        "user: Continue \"Offline mode\"?: S1 \"Stage 1\" is landed. Continue to Wave 2 (S2, S3, S4) when you're ready."
+    ]) == []
+    assert !sent.contains("has its PR up") && !sent.contains("to review and merge")
+
+    // 2. continued_batch in CheckpointBranch: S2 landed, S3 & S4 still working -> Wave 3 (S5) waits ONLY on S3, S4 to land first.
+    let m2: data.Mission = w.m()
+    m2.stages[1].value.landed_oid = .Some(OID_2)
+    m2.stages[1].value.landing_state = .Some(.Landed)
+    w.set(m2)
+    let seen: data.Seen = w.seen()
+    let site: Site = site_of(w.boards, 0, w.settings, seen)
+    let next: Next = Next { number: 3, size: 1, stages: [4], before: [1, 2, 3], pressed: true }
+    let (batch_msg, started) = continued_batch(w.m(), site, next, [2, 3], 3)
+    assert started.start.is_empty()
+    assert batch_msg.contains("S5 waits on S3, S4 to land first; Clawban starts it automatically as they land.")
+    assert !batch_msg.contains("S2") && !batch_msg.contains("to merge first")
 }

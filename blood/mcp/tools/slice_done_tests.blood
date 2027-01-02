@@ -40,8 +40,8 @@ test "slice_done validates 40-hex head, non-empty proof, and AC-* meets before h
     assert held(w, "slice_done", "{\"head\":\"$HEAD_A\"}", card_caller).is_no("Missing `proof`.")
     assert held(w, "slice_done", "{\"head\":\"$HEAD_A\",\"proof\":\"   \"}", card_caller).is_no("Missing `proof`.")
 
-    // Invalid AC ids in meets fail closed.
-    for bad_meets in ["[\"not-an-ac\"]", "[\"AC-\"]", "[\"AC-1 bad\"]", "[\"AC-1;drop\"]", "\"AC-1\"", "[123]"] {
+    // Invalid AC ids (including lowercase `ac-`) in meets fail closed via shared `data.is_criterion_id`.
+    for bad_meets in ["[\"not-an-ac\"]", "[\"ac-1\"]", "[\"AC-\"]", "[\"AC-1 bad\"]", "[\"AC-1;drop\"]", "\"AC-1\"", "[123]"] {
         let did: Did = held(w, "slice_done", "{\"head\":\"$HEAD_A\",\"proof\":\"verified\",\"meets\":$bad_meets}", card_caller)
         assert did.is_no("clawban_slice_done: `meets`")
     }

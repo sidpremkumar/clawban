@@ -32,19 +32,32 @@ fn stage_proof(call: Call) -> Said needs { data.Engine } fails { data.Refused, d
 }
 
 /// The criteria the proof shows met: each with its evidence, or only its id when a line of the proof says the rest.
-priv fn Call.passing(call: Call) -> Vec<data.PassingDraft> fails { data.Refused } {
-    let .Some(all) = call.given("passing_ac") else { return [] }
-    if !all.is_array() { fail call.wrong("passing_ac", "a list of {id, evidence, head_sha?}") }
+/// Shared by `stage_proof` (`passing_ac`, `strict = false`) and `slice_done` (`meets`, `strict = true`).
+fn Call.passing(call: Call, field: str = "passing_ac", strict: bool = false) -> Vec<data.PassingDraft> fails { data.Refused } {
+    let .Some(all) = call.given(field) else { return [] }
+    let shape: str = if strict { "a list of valid AC-* ids (e.g. [\"AC-1\"])" } else { "a list of {id, evidence, head_sha?}" }
+    if !all.is_array() { fail call.wrong(field, shape) }
     let out: Vec<data.PassingDraft> = []
     for i in 0..all.len() {
         let item: std.json.Value = if all.at_view(i) is .Some(there) { there.to_owned() } else { .Null }
-        if item.as_str() is .Some(id) { out.push(data.PassingDraft { id }); continue }
-        if !item.is_object() { fail call.wrong("passing_ac", "a list of {id, evidence, head_sha?}") }
+        if item.as_str() is .Some(raw_id) {
+            let id: str = if strict { raw_id.trim() } else { raw_id }
+            if strict && !data.is_criterion_id(id) { fail call.wrong(field, "valid AC-* ids (got \"$raw_id\")") }
+            out.push(data.PassingDraft { id })
+            continue
+        }
+        if !item.is_object() { fail call.wrong(field, shape) }
         let one: Call = call.with(item)
+        let id: str = if strict { one.needed("id")? } else { one.or_blank("id")? }
+        if strict && !data.is_criterion_id(id) { fail call.wrong(field, "valid AC-* ids (got \"$id\")") }
         let head: Option<str> = one.words("head_sha")?
         // Some agents write it like the app's own files do.
         if head.is_none() { head = one.words("headSHA")? }
-        out.push(data.PassingDraft { id: one.or_blank("id")?, evidence: .Some(one.or_blank("evidence")?), head })
+        if strict && head is .Some(h) && !data.is_hex_40(h) {
+            fail refused("ERR_SHA_NOT_40HEX: per-AC `head_sha` must be an exact 40-hex SHA.")
+        }
+        let evidence: Option<str> = if strict { one.words("evidence")? } else { .Some(one.or_blank("evidence")?) }
+        out.push(data.PassingDraft { id, evidence, head })
     }
     out
 }

@@ -1301,3 +1301,19 @@ test "Home Linear keyboard shortcuts triage via e/m/h/H/r/d/D/Enter, suppress wh
     let _ = a_narrow.does(.FocusDesk)
     assert a_narrow.cmds.pop().is_none()
 }
+
+test "Home summary mission wording uses landed for CheckpointBranch and merged for StackedPrs" {
+    let bid: base.Id<base.of.Board> = samples.pier()
+    let cp = data.BoardMission {
+        id: samples.id(0xF1), title: "Fast lane", phase: .Build
+        stages: 3, merged: 2, execution_mode: .Some(.CheckpointBranch)
+    }
+    let pr = data.BoardMission {
+        id: samples.id(0xF2), title: "PR stack", phase: .Build
+        stages: 3, merged: 2, execution_mode: .Some(.StackedPrs)
+    }
+    let hm_cp = home_mission_from_summary(bid, "Harbour", cp)
+    let hm_pr = home_mission_from_summary(bid, "Harbour", pr)
+    assert hm_cp.status == "2 of 3 stages landed" && hm_cp.progress == "2/3 stages"
+    assert hm_pr.status == "2 of 3 stages merged" && hm_pr.progress == "2/3 stages"
+}

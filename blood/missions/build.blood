@@ -38,23 +38,13 @@ fn shown_pull(card: Option<data.Card>) -> Option<data.PullRequest> {
 /// Landed when `stage.is_landed()` is set (CheckpointBranch landing) before final merge.
 fn Site.stage_stand(s: Site, m: data.Mission, stage: data.Stage) -> data.Stand {
     let card: Option<data.Card> = s.card(stage.card_id)
+    let pulls: Vec<data.PullRequest> = if card.is_some() { data.card_owned_pulls(s.cards, .Some(m.clone()), s.pulls, card) } else { [] }
     if card is .Some(there) {
-        let pulls: Vec<data.PullRequest> = data.card_owned_pulls(s.cards, .Some(m.clone()), s.pulls, card)
         let over: bool = pulls.all { p => p.state == .Some(.Merged) || p.state == .Some(.Closed) }
         if s.is_done(there) || (over && pulls.any({ p => p.state == .Some(.Merged) })) { return .Merged }
     }
     if stage.is_landed() { return .Landed }
     let .Some(there) = card else { return .NotStarted }
-    let pulls: Vec<data.PullRequest> = data.card_owned_pulls(s.cards, .Some(m.clone()), s.pulls, card)
-    if there.agent.is_none() { .NotStarted } else if pulls.any({ p => p.state == .Some(.Open) }) { .PrOpen } else { .Working }
-}
-
-/// Merged when the card is in a Done column, or when an owned pull request merged and none is open or unknown.
-fn Site.stand(s: Site, m: data.Mission, card: Option<data.Card>) -> data.Stand {
-    let .Some(there) = card else { return .NotStarted }
-    let pulls: Vec<data.PullRequest> = data.card_owned_pulls(s.cards, .Some(m.clone()), s.pulls, card)
-    let over: bool = pulls.all { p => p.state == .Some(.Merged) || p.state == .Some(.Closed) }
-    if s.is_done(there) || (over && pulls.any({ p => p.state == .Some(.Merged) })) { return .Merged }
     if there.agent.is_none() { .NotStarted } else if pulls.any({ p => p.state == .Some(.Open) }) { .PrOpen } else { .Working }
 }
 
@@ -338,7 +328,7 @@ fn due(m: data.Mission, site: Site) -> Vec<Due> {
         let head: Option<str> = if is_done_stage { .None } else { site.open_head(stage) }
         out.push(Due {
             notes: [.Checkpoint(stage.id)], text: checkpoint(m, site, i, stands, asked, data.card_shown_pull(site.cards, mission, site.pulls, card), head)
-            for_user: if asked is .Some(wave) { .Some(continue_note(m, i, wave, is_done_stage)) } else { .None }
+            for_user: if asked is .Some(wave) { .Some(continue_note(m, i, wave, stands[i])) } else { .None }
         })
         if asked.is_some() { next = .None }
     }

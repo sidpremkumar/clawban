@@ -74,10 +74,14 @@ priv fn proof_line(stage: data.Stage, me: str, head: Option<str>) -> str {
     if is_from_pull(stage) { "Its proof was taken from the PR description. " } else { "Its proof is recorded. " }
 }
 
-/// A stage's pull request is up, or merged already: see to its proof, then stop, wait or go on.
+/// A stage's pull request is up, landed on the checkpoint branch, or merged already: see to its proof, then stop, wait or go on.
 fn checkpoint(m: data.Mission, site: Site, i: u64, stands: Vec<data.Stand>, next: Option<Next>, pull: Option<data.PullRequest>, head: Option<str>) -> str {
     let is_merged: bool = stands[i] == .Merged
-    let about: str = if pull is .Some(p) { "has PR #${p.number} ${if is_merged { "merged" } else { "up" }} (${p.url})" } else if is_merged { "is merged" } else { "has its PR up" }
+    let is_landed: bool = stands[i] == .Landed
+    let about: str = if is_landed { "is landed on the checkpoint branch" }
+        else if pull is .Some(p) { "has PR #${p.number} ${if is_merged { "merged" } else { "up" }} (${p.url})" }
+        else if is_merged { "is merged" }
+        else { "has its PR up" }
     let stage: view data.Stage = m.stages[i].value
     "[Clawban] Mission \"${base.noted(m.title)}\": ${tag(i)} \"${base.noted(stage.title)}\" $about. ${proof_line(stage, tag(i), head)}${what_next(m, site, i, stands, next)} Never merge; merging is the user's call."
 }
@@ -92,7 +96,7 @@ priv fn what_next(m: data.Mission, site: Site, i: u64, stands: Vec<data.Stand>, 
         if direct(m.stages, k).contains(i) { on_it.push(k) }
         if k != i && numbers[k] == wave && !has_delivered(stands[k]) { unfinished.push(k) }
     }
-    let for_them: str = if stands[i] == .Merged { "" } else { " to review and merge" }
+    let for_them: str = if stands[i] is .Landed | .Merged { "" } else { " to review and merge" }
     if next is .Some(asked) {
         let short: str = if asked.size > 1 && asked.stages.len() > 1 { "W${asked.number}" } else { tag(asked.stages[0]) }
         let name: str = if asked.size > 1 && asked.stages.len() > 1 { "Wave ${asked.number}" } else { short }
@@ -220,9 +224,14 @@ fn continued_batch(m: data.Mission, site: Site, next: Next, active: Vec<u64>, mo
     if !waiting.is_empty() {
         let too_many: bool = waiting.any { i => site.readiness(m, i) is .Blocked { too_many_open: true, .. } }
         let mission: Option<data.Mission> = .Some(m.clone())
-        let before: Vec<u64> = next.before.filter { p => !site.is_merged(site.card(m.stages[p].value.card_id), mission) && waiting.any({ i => direct(m.stages, i).contains(p) }) }
+        let before: Vec<u64> = next.before.filter { p =>
+            let done_p: bool = site.is_merged(site.card(m.stages[p].value.card_id), mission) || (m.mode() == .CheckpointBranch && m.stages[p].value.is_landed())
+            !done_p && waiting.any({ i => direct(m.stages, i).contains(p) })
+        }
         if too_many {
             s.push("${tags(waiting)} wait${if waiting.len() == 1 { "s" } else { "" }} until at most one of ${tags(before)} remains unmerged so it can stack automatically (merging is the user's call); Clawban starts it automatically as soon as one merges. ")
+        } else if m.mode() == .CheckpointBranch {
+            s.push("${tags(waiting)} wait${if waiting.len() == 1 { "s" } else { "" }} on ${tags(before)} to land first; Clawban starts ${if waiting.len() == 1 { "it" } else { "them" }} automatically as ${if before.len() == 1 { "it lands" } else { "they land" }}. ")
         } else {
             s.push("${tags(waiting)} wait${if waiting.len() == 1 { "s" } else { "" }} on ${tags(before)} to merge first (merging is the user's call); Clawban starts ${if waiting.len() == 1 { "it" } else { "them" }} automatically as ${if before.len() == 1 { "it merges" } else { "they merge" }}. ")
         }
@@ -252,6 +261,11 @@ fn all_merged(m: data.Mission, has_minion: bool) -> str {
 }
 
 /// The notification when a paused build waits: what is ready, and what a Continue starts.
-fn continue_note(m: data.Mission, i: u64, next: Next, is_merged: bool) -> str {
-    "${tag(i)} \"${one_line(m.stages[i].value.title, 80)}\" is ${if is_merged { "merged" } else { "ready to review and merge" }}. Continue to ${next.label()} when you're ready."
+fn continue_note(m: data.Mission, i: u64, next: Next, stand: data.Stand) -> str {
+    let state_word: str = match stand {
+        .Landed => "landed"
+        .Merged => "merged"
+        _ => "ready to review and merge"
+    }
+    "${tag(i)} \"${one_line(m.stages[i].value.title, 80)}\" is $state_word. Continue to ${next.label()} when you're ready."
 }
