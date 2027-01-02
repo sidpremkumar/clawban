@@ -89,9 +89,24 @@ fn ask(mut m: data.Mission, given: data.QuestionDraft, now: data.Now) -> Option<
     let waiting: u64 = m.questions.len()
     if waiting >= QUESTIONS_MOST { fail no("$waiting decisions already wait on the user. Wait for their answers before asking more.", "") }
     if m.questions.any({ q => base.letters_of(q.value.question) == base.letters_of(question) }) { return .None }
+    let stages: Option<Vec<str>> = .None
+    if given.stages is .Some(raw_stages) {
+        if raw_stages.is_empty() { fail no("If `stages` is passed, name at least one stage tag (e.g. [\"S4\"]); omit `stages` for a mission-wide decision.", "") }
+        if raw_stages.len() > STAGES_MOST { fail no("At most $STAGES_MOST stage tags per question (got ${raw_stages.len()}).", "") }
+        if m.stages.is_empty() { fail no("This mission has no stages yet; omit `stages` for a mission-wide decision.", m.title) }
+        let picked: Vec<u64> = []
+        for raw in raw_stages {
+            let norm: str = stage_tag(raw, .Some(m.stages.len()))?
+            for i in 0..m.stages.len() {
+                if tag(i) == norm && !picked.contains(i) { picked.push(i) }
+            }
+        }
+        picked.sort_by { a, b => a.cmp(b) }
+        stages = .Some(picked.map { i => tag(i) })
+    }
     m.questions.push(json.keep(data.Question {
         asked_at: now.seen.at, blocks: filled(given.blocks), context: filled(given.context), id: base.Id<base.of.Question> { uuid: new_id(now, 0)? }
-        options: entries(given.options, 4, std.u64.MAX), question: question.clone()
+        options: entries(given.options, 4, std.u64.MAX), question: question.clone(), stages
     }))
     m.updated_at = now.seen.at
     .Some(question)
@@ -121,20 +136,25 @@ priv fn after(line: str, name: str) -> Option<str> {
     .Some(line[to..].clone())
 }
 
-/// The brief has a Proof section, bold, as a heading or as `Proof:`, with something in it before the next section.
-fn has_proof(brief: str) -> bool {
+/// The brief has a named section (bold, heading, or `Name:`) with at least `min_chars` non-punctuation characters before the next section.
+priv fn has_section(brief: str, wanted: str, min_chars: u64) -> bool {
     let section: Option<str> = .None
     for line in normalized(brief).split("\n") {
         if section.is_none() {
-            section = after(line, "proof")
+            section = after(line, wanted)
         } else {
-            if ["goal", "context", "steps", "done when", "verify", "out of scope"].any({ name => after(line, name).is_some() }) { break }
+            if ["goal", "context", "steps", "done when", "verify", "out of scope", "proof"].any({ name => name != wanted && after(line, name).is_some() }) { break }
             section = .Some("${section ?? ""}\n$line")
         }
     }
     // Marks around the words are no words.
-    std.text.char_count(std.text.trim_bytes(trimmed(section ?? ""), { b => is_mark(b) })) >= 20
+    std.text.char_count(std.text.trim_bytes(trimmed(section ?? ""), { b => is_mark(b) })) >= min_chars
 }
+
+/// The brief has a Proof section, bold, as a heading or as `Proof:`, with something in it before the next section.
+fn has_proof(brief: str) -> bool { has_section(brief, "proof", 20) }
+fn has_verify(brief: str) -> bool { has_section(brief, "verify", 3) }
+fn has_out_of_scope(brief: str) -> bool { has_section(brief, "out of scope", 3) }
 
 priv fn is_mark(b: u8) -> bool { b == '*' || b == '_' || b == ':' || b == '#' || b == '-' || std.text.is_ascii_space(b) }
 
@@ -250,4 +270,298 @@ fn send_back(mut m: data.Mission, now: base.Moment) {
     m.review = .None
     m.review_requested_at = .None
     m.updated_at = now
+}
+
+/// Whether stage `i` has not started at all (no agent attached, starting, left, PR open, merged, or hands-off).
+priv fn is_unstarted_stage(m: data.Mission, site: Site, i: u64) -> bool {
+    let stage: view data.Stage = m.stages[i].value
+    if site.stand(m, site.card(stage.card_id)) != .NotStarted { return false }
+    let .Some(card_id) = stage.card_id else { return true }
+    if site.starting.contains(card_id) || site.left_cards.contains(card_id) { return false }
+    if site.card(.Some(card_id)) is .Some(card) {
+        if card.agent.is_some() || (card.hands_off ?? false) { return false }
+    }
+    true
+}
+
+priv fn stage_as_draft(s: data.Stage) -> data.StageDraft {
+    data.StageDraft {
+        id: s.id, title: s.title.clone(), brief: s.brief.clone(), deps: s.deps.clone()
+        size: s.size, write_scopes: s.write_scopes.clone(), capsule_id: s.capsule_id.clone(), capsule_check_digest: s.capsule_check_digest.clone()
+    }
+}
+
+priv fn same_started_draft(old: data.Stage, given: data.StageDraft) -> bool fails { data.Refused } {
+    if old.id != given.id { return false }
+    if trimmed(old.title) != trimmed(given.title) { return false }
+    if normalized(old.brief) != normalized(given.brief) { return false }
+    if old.deps != given.deps { return false }
+    if old.write_scopes != given.write_scopes { return false }
+    if old.size != given.size { return false }
+    if filled(old.capsule_id) != filled(given.capsule_id) { return false }
+    let cdig = checked_capsule_digest(given.capsule_check_digest)?
+    if old.capsule_check_digest != cdig { return false }
+    true
+}
+
+/// Scope-bounded frictionless re-slicing of unstarted stages in a frozen Build-phase mission.
+/// Fails closed on: touching started/delivered/merged stages, deleting unstarted stages, stripping Verify/Out of scope/Proof,
+/// scope widening beyond the replaced unstarted stages' frozen union, case-insensitive sensitive paths, dropping/altering
+/// capsule_id/capsule_check_digest, DAG cycles, or overlapping scopes. Preserves `original_plan_digest` and `stage_id`-anchored ACs,
+/// and returns atomic card reconciliation commands for replaced unstarted cards only.
+fn reslice_unstarted(mut m: data.Mission, site: Site, given: Vec<data.StageDraft>, now: data.Now) -> Vec<data.Command> needs { outside.Hashes } fails { data.Refused } {
+    if m.phase != .Build { fail no("This mission is in ${m.phase.label()}; unstarted re-slicing is only allowed during Build.", m.title) }
+    if m.original_plan_digest.is_none() { fail no("This mission is not frozen yet; resubmit the plan during Plan instead of re-slicing.", m.title) }
+    if m.amendments.any({ a => a.value.status == .Pending }) { fail no("A pending amendment is waiting for user review; resolve it before re-slicing.", m.title) }
+    if given.is_empty() { fail no("`reslice` must be a non-empty array of replacement stages.", "") }
+
+    let (started_ix, unstarted_ix): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..m.stages.len() {
+        if is_unstarted_stage(m, site, i) { unstarted_ix.push(i) } else { started_ix.push(i) }
+    }
+    if unstarted_ix.is_empty() {
+        fail no("Cannot reslice: all stages have already started, delivered, or merged.", m.title)
+    }
+
+    // Detect whether caller supplied full stage list (containing started stage IDs) or only replacement unstarted stages.
+    let touches_started: bool = given.any({ d => started_ix.any({ i => m.stages[i].value.id == d.id }) })
+    let replacements: Vec<data.StageDraft> = []
+    if touches_started {
+        if given.len() < m.stages.len() {
+            fail no("Cannot touch or drop started/delivered/merged stages during reslice.", m.title)
+        }
+        for i in started_ix {
+            if !same_started_draft(m.stages[i].value, given[i])? {
+                fail no("Cannot reslice started/delivered/merged stage ${tag(i)}; only unstarted stages may be re-sliced.", m.title)
+            }
+        }
+        for k in 0..given.len() {
+            if !started_ix.contains(k) { replacements.push(given[k].clone()) }
+        }
+    } else {
+        replacements = given.clone()
+    }
+
+    if replacements.len() < unstarted_ix.len() {
+        fail no("Cannot delete unstarted stages during reslice (expected at least ${unstarted_ix.len()} replacement stages, got ${replacements.len()}).", m.title)
+    }
+    let total_stages: u64 = started_ix.len() + replacements.len()
+    if total_stages > STAGES_MOST {
+        fail no("At most $STAGES_MOST stages after reslice (got $total_stages).", m.title)
+    }
+
+    check_briefs(replacements)?
+    for r in replacements {
+        let name: str = trimmed(r.title)
+        if !has_verify(r.brief) { fail no("Resliced stage \"$name\" strips or omits a **Verify** section.", "") }
+        if !has_out_of_scope(r.brief) { fail no("Resliced stage \"$name\" strips or omits an **Out of scope** section.", "") }
+    }
+
+    let frozen_union: Vec<str> = []
+    for i in unstarted_ix {
+        let scopes: Vec<str> = m.stages[i].value.write_scopes ?? []
+        if scopes.is_empty() {
+            fail no("Cannot reslice unstarted stage ${tag(i)} without frozen write_scopes.", m.title)
+        }
+        for s in scopes { if !frozen_union.contains(s) { frozen_union.push(s.clone()) } }
+    }
+    for r in replacements {
+        let cand: Vec<str> = r.write_scopes ?? []
+        if scopes_subset_of(cand, frozen_union) is .Err(why) {
+            fail no("Reslice scope check failed for \"${trimmed(r.title)}\": $why", "")
+        }
+    }
+
+    // Preserve capsule_id and capsule_check_digest on replaced unstarted stages (fail closed on drop or alteration).
+    let rep_capsules: Vec<(Option<str>, Option<str>)> = []
+    for r in replacements {
+        let cid: Option<str> = filled(r.capsule_id)
+        let cdig: Option<str> = checked_capsule_digest(r.capsule_check_digest)?
+        rep_capsules.push((cid, cdig))
+    }
+    for i in unstarted_ix {
+        let old: view data.Stage = m.stages[i].value
+        let old_cid: Option<str> = filled(old.capsule_id)
+        let old_dig: Option<str> = old.capsule_check_digest.clone()
+        if old_cid.is_none() && old_dig.is_none() { continue }
+        if replacements.find_index({ r => r.id == old.id }) is .Some(ri) {
+            if rep_capsules[ri].0 != old_cid || rep_capsules[ri].1 != old_dig {
+                fail no("Cannot drop or alter capsule_id/capsule_check_digest on resliced stage ${tag(i)}.", m.title)
+            }
+        }
+        if !rep_capsules.any({ pair => pair.0 == old_cid && pair.1 == old_dig }) {
+            fail no("Cannot drop or alter capsule_id/capsule_check_digest from replaced stage ${tag(i)}.", m.title)
+        }
+    }
+
+    // Assemble combined stage list without shifting started stage indices.
+    let combined: Vec<data.StageDraft> = []
+    let unstarted_pos: u64 = 0
+    for i in 0..m.stages.len() {
+        if started_ix.contains(i) {
+            combined.push(stage_as_draft(m.stages[i].value))
+        } else {
+            combined.push(replacements[unstarted_pos].clone())
+            unstarted_pos += 1
+        }
+    }
+    while unstarted_pos < replacements.len() {
+        combined.push(replacements[unstarted_pos].clone())
+        unstarted_pos += 1
+    }
+
+    let validated: Vec<json.Kept<data.Stage>> = checked_stages(combined, now.seen.repo_files()?)?
+    // Restore exact started stage records (preserving card_id, proof, timestamps, capsule_verdict, and unknown JSON extras).
+    for i in started_ix { validated[i] = m.stages[i].clone() }
+
+    // Atomic card reconciliation for replaced unstarted stages only.
+    // First preserve existing card_id for any slice keeping an unstarted stage's id; then reuse remaining
+    // unstarted cards; finally create new cards for any extra split slices.
+    let column: Option<base.Id<base.of.Column>> = if site.board.usual_column() is .Some(one) { .Some(one.id) } else { .None }
+    let commands: Vec<data.Command> = []
+    let to_add: Vec<data.CardDraft> = []
+    let id_cursor: u64 = 0
+    let target_slots: Vec<u64> = unstarted_ix.clone()
+    for idx in m.stages.len()..validated.len() { target_slots.push(idx) }
+    let claimed_cards: Vec<base.Id<base.of.Card>> = []
+    let assigned_slots: Vec<u64> = []
+    for idx in target_slots {
+        let sid: base.Id<base.of.Stage> = validated[idx].value.id
+        for old_i in unstarted_ix {
+            if m.stages[old_i].value.id != sid { continue }
+            if m.stages[old_i].value.card_id is .Some(cid) && site.card(.Some(cid)).is_some() && !claimed_cards.contains(cid) {
+                claimed_cards.push(cid)
+                assigned_slots.push(idx)
+                validated[idx].value.card_id = .Some(cid)
+                if trimmed(m.stages[old_i].value.title) != validated[idx].value.title || normalized(m.stages[old_i].value.brief) != normalized(validated[idx].value.brief) {
+                    commands.push(.Card(.Edit { card: cid, edits: [.Title(validated[idx].value.title.clone()), .Notes(validated[idx].value.brief.clone())] }))
+                }
+            }
+            break
+        }
+    }
+    let spare_cards: Vec<base.Id<base.of.Card>> = []
+    for old_i in unstarted_ix {
+        if m.stages[old_i].value.card_id is .Some(cid) && site.card(.Some(cid)).is_some() && !claimed_cards.contains(cid) {
+            spare_cards.push(cid)
+        }
+    }
+    let spare_pos: u64 = 0
+    for idx in target_slots {
+        if assigned_slots.contains(idx) { continue }
+        if spare_pos < spare_cards.len() {
+            let cid: base.Id<base.of.Card> = spare_cards[spare_pos]
+            spare_pos += 1
+            validated[idx].value.card_id = .Some(cid)
+            commands.push(.Card(.Edit { card: cid, edits: [.Title(validated[idx].value.title.clone()), .Notes(validated[idx].value.brief.clone())] }))
+        } else {
+            if column.is_none() { fail no("The board has no column to put the new stage cards in.", "") }
+            let cid: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: new_id(now, id_cursor)? }
+            id_cursor += 1
+            validated[idx].value.card_id = .Some(cid)
+            to_add.push(data.CardDraft { column, edits: [.Notes(validated[idx].value.brief.clone()), .Mission(.Some(m.id))], id: .Some(cid), local_only: false, title: validated[idx].value.title.clone() })
+        }
+    }
+    if !to_add.is_empty() {
+        commands.push(.Card(.Add { board: site.board.id, cards: to_add }))
+    }
+
+    // Preserve acceptance criteria verbatim (no AC edits), re-anchoring stage_tag via stage_id.
+    let old_stages: Vec<json.Kept<data.Stage>> = m.stages.clone()
+    for a in 0..m.acceptance.len() {
+        if m.acceptance[a].value.stage_id.is_none() {
+            for oi in 0..old_stages.len() {
+                if same(m.acceptance[a].value.stage_tag, tag(oi)) {
+                    m.acceptance[a].value.stage_id = .Some(old_stages[oi].value.id)
+                    break
+                }
+            }
+        }
+        if m.acceptance[a].value.stage_id is .Some(sid) {
+            if validated.find_index({ s => s.value.id == sid }) is .Some(new_idx) {
+                m.acceptance[a].value.stage_tag = tag(new_idx)
+            } else if old_stages.find_index({ s => s.value.id == sid }) is .Some(old_idx) && old_idx < validated.len() {
+                m.acceptance[a].value.stage_id = .Some(validated[old_idx].value.id)
+                m.acceptance[a].value.stage_tag = tag(old_idx)
+            }
+        }
+    }
+
+    // Remap open scoped question holds through old_stages -> validated so splits/reorders never shift holds onto the wrong stage.
+    let new_slice_ix: Vec<u64> = []
+    for idx in target_slots {
+        let sid: base.Id<base.of.Stage> = validated[idx].value.id
+        if !old_stages.any({ s => s.value.id == sid }) { new_slice_ix.push(idx) }
+    }
+    let fallback_ix: Vec<u64> = if !new_slice_ix.is_empty() { new_slice_ix } else { target_slots }
+    for q in 0..m.questions.len() {
+        let .Some(old_tags) = m.questions[q].value.stages.clone() else { continue }
+        let mapped_ix: Vec<u64> = []
+        for raw in old_tags {
+            let found_old: Option<u64> = .None
+            for oi in 0..old_stages.len() {
+                if same(tag(oi), trimmed(raw)) { found_old = .Some(oi); break }
+            }
+            let .Some(oi) = found_old else { continue }
+            let old_sid: base.Id<base.of.Stage> = old_stages[oi].value.id
+            if validated.find_index({ s => s.value.id == old_sid }) is .Some(new_idx) {
+                if !mapped_ix.contains(new_idx) { mapped_ix.push(new_idx) }
+            } else {
+                // Held unstarted stage was replaced with brand-new slice IDs: fail closed by holding the new replacement slices.
+                for idx in fallback_ix { if !mapped_ix.contains(idx) { mapped_ix.push(idx) } }
+            }
+        }
+        mapped_ix.sort_by { a, b => a.cmp(b) }
+        if !mapped_ix.is_empty() {
+            m.questions[q].value.stages = .Some([tag(idx) for idx in mapped_ix])
+        }
+    }
+
+    // Anchor and remap existing amendment stage tags through old_stages -> validated so future replays hit the right stages.
+    for ai in 0..m.amendments.len() {
+        let remapped_affected: Vec<str> = []
+        for raw in m.amendments[ai].value.affected_stages {
+            let mapped: str = std.text.upper(trimmed(raw))
+            for oi in 0..old_stages.len() {
+                if same(tag(oi), trimmed(raw)) {
+                    if validated.find_index({ s => s.value.id == old_stages[oi].value.id }) is .Some(new_idx) { mapped = tag(new_idx) }
+                    break
+                }
+            }
+            if !remapped_affected.contains(mapped) { remapped_affected.push(mapped) }
+        }
+        m.amendments[ai].value.affected_stages = remapped_affected
+        for bi in 0..m.amendments[ai].value.updated_briefs.len() {
+            if m.amendments[ai].value.updated_briefs[bi].value.stage_id.is_none() {
+                for oi in 0..old_stages.len() {
+                    if same(m.amendments[ai].value.updated_briefs[bi].value.stage_tag, tag(oi)) {
+                        m.amendments[ai].value.updated_briefs[bi].value.stage_id = .Some(old_stages[oi].value.id)
+                        break
+                    }
+                }
+            }
+            if m.amendments[ai].value.updated_briefs[bi].value.stage_id is .Some(sid) && validated.find_index({ s => s.value.id == sid }) is .Some(new_idx) {
+                m.amendments[ai].value.updated_briefs[bi].value.stage_tag = tag(new_idx)
+            }
+        }
+        for si in 0..m.amendments[ai].value.supersedes.len() {
+            if m.amendments[ai].value.supersedes[si].value.stage_id.is_none() {
+                for oi in 0..old_stages.len() {
+                    if same(m.amendments[ai].value.supersedes[si].value.stage_tag, tag(oi)) {
+                        m.amendments[ai].value.supersedes[si].value.stage_id = .Some(old_stages[oi].value.id)
+                        break
+                    }
+                }
+            }
+            if m.amendments[ai].value.supersedes[si].value.stage_id is .Some(sid) && validated.find_index({ s => s.value.id == sid }) is .Some(new_idx) {
+                m.amendments[ai].value.supersedes[si].value.stage_tag = tag(new_idx)
+            }
+        }
+    }
+
+    m.stages = validated
+    // original_plan_digest stays strictly immutable; effective_plan_digest reflects the new unstarted slices.
+    m.effective_plan_digest = .Some(digest(m, true))
+    m.updated_at = now.seen.at
+    commands
 }

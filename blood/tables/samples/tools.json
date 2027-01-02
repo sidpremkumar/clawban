@@ -1032,7 +1032,7 @@
   "name": "clawban_start_mission"
  },
  {
-  "description": "Captain or mission mate: ask the user ONE decision for a mission in its Plan phase, or in Build when the build shows the plan is wrong (stop that card first; the mission shows Plan again until they answer). It shows in the chat as a card with your options as buttons and a box to reply in their own words; their answer comes back as a [Clawban] message \"Decision D<n>\" and is saved with that number. Give background and a concrete example in `context`, and 2-4 options. Ask one at a time; don't carry on with a guess.",
+  "description": "Captain or mission mate: ask the user ONE decision for a mission in its Plan phase, or in Build (pass `stages` like [\"S4\"] to hold only those stages and their dependents while unheld stages keep building in Build; omit `stages` only for a mission-wide plan change — stop running cards first, and the mission shows Plan again until they answer). It shows in the chat as a card with your options as buttons and a box to reply in their own words; their answer comes back as a [Clawban] message \"Decision D<n>\" and is saved with that number. Give background and a concrete example in `context`, and 2-4 options. Ask one at a time; don't carry on with a guess.",
   "inputSchema": {
    "properties": {
     "blocks": {
@@ -1061,6 +1061,13 @@
     "question": {
      "description": "The decision, as one question.",
      "type": "string"
+    },
+    "stages": {
+     "description": "Optional stage tags held by this question during Build (e.g. [\"S4\", \"S5\"]). Unheld stages keep building while you wait for an answer; omit for a mission-wide decision.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
     }
    },
    "required": [
@@ -1071,7 +1078,7 @@
   "name": "clawban_mission_ask"
  },
  {
-  "description": "Captain or mission mate: keep a mission's record current. `agent_defaults` is everything you had to assume and the user hasn't decided (replaces the list: send it whole; an item you've asked about and got a decision on comes off it). `notes` is your working notes for resuming (replaces them). `add_cards` / `remove_cards` attach cards the board already has to the mission (a card belongs to at most one mission; once the plan is frozen, frozen stage cards cannot be detached without a human-approved amendment). `scoping` (4-lens blast-radius coverage) and `acceptance` (`AC-1..N` criteria, all starting `failing`) may be updated during Plan before approval; once frozen (`original_plan_digest` set), direct edits to `acceptance` or `scoping` are refused — propose a `pending_amendment` instead (amendments can ONLY be approved or rejected by the user in the Clawban UI, never via MCP) and record build-phase gaps with `escapes`. `decided` records answers the user gave in the chat to question cards still waiting (Q1, Q2, ... in the mission's `waiting_on_user`): each becomes the next numbered decision and its card goes away (the board's captain may record one for any mission, by `mission`; Clawban passes it to that mission's mate). `continue` presses a paused mission's Continue for the user (its next stage, e.g. \"S4\"), only when the user told you in the chat to go on; Clawban also asks them with a card in the chat, so otherwise point them at it. Without arguments, returns the mission: goal, phase, numbered decisions, defaults, questions, scoping, acceptance, digests, amendments, escapes, notes.",
+  "description": "Captain or mission mate: keep a mission's record current. `agent_defaults` is everything you had to assume and the user hasn't decided (replaces the list: send it whole; an item you've asked about and got a decision on comes off it). `notes` is your working notes for resuming (replaces them). `add_cards` / `remove_cards` attach cards the board already has to the mission (a card belongs to at most one mission; once the plan is frozen, frozen stage cards cannot be detached without a human-approved amendment). `scoping` (4-lens blast-radius coverage) and `acceptance` (`AC-1..N` criteria, all starting `failing`) may be updated during Plan before approval; once frozen (`original_plan_digest` set), direct edits to `acceptance` or `scoping` are refused — propose a `pending_amendment` instead (amendments can ONLY be approved or rejected by the user in the Clawban UI, never via MCP) and record build-phase gaps with `escapes`. `reslice` splits or refines unstarted stages during Build inside the replaced stages' frozen `write_scopes` union while preserving `original_plan_digest`, capsules, `Verify`/`Out of scope`, and `stage_id`-anchored `acceptance`. `decided` records answers the user gave in the chat to question cards still waiting (Q1, Q2, ... in the mission's `waiting_on_user`): each becomes the next numbered decision and its card goes away (the board's captain may record one for any mission, by `mission`; Clawban passes it to that mission's mate). `continue` presses a paused mission's Continue for the user (its next stage, e.g. \"S4\"), only when the user told you in the chat to go on; Clawban also asks them with a card in the chat, so otherwise point them at it. Without arguments, returns the mission: goal, phase, numbered decisions, defaults, questions, scoping, acceptance, digests, amendments, escapes, notes.",
   "inputSchema": {
    "properties": {
     "acceptance": {
@@ -1104,9 +1111,9 @@
       },
       "required": [
        "id",
-       "text",
+       "proof_signal",
        "stage",
-       "proof_signal"
+       "text"
       ],
       "type": "object"
      },
@@ -1151,8 +1158,8 @@
        }
       },
       "required": [
-       "question",
-       "answer"
+       "answer",
+       "question"
       ],
       "type": "object"
      },
@@ -1181,9 +1188,9 @@
        }
       },
       "required": [
-       "stage",
+       "description",
        "kind",
-       "description"
+       "stage"
       ],
       "type": "object"
      },
@@ -1246,10 +1253,10 @@
         },
         "required": [
          "id",
+         "proof_signal",
          "replacement_id",
          "replacement_text",
-         "stage_tag",
-         "proof_signal"
+         "stage_tag"
         ],
         "type": "object"
        },
@@ -1269,8 +1276,8 @@
          }
         },
         "required": [
-         "stage",
-         "brief"
+         "brief",
+         "stage"
         ],
         "type": "object"
        },
@@ -1278,8 +1285,8 @@
       }
      },
      "required": [
-      "reason",
       "affected_stages",
+      "reason",
       "summary"
      ],
      "type": "object"
@@ -1287,6 +1294,65 @@
     "remove_cards": {
      "items": {
       "type": "string"
+     },
+     "type": "array"
+    },
+    "reslice": {
+     "description": "Scope-bounded re-slicing of unstarted stages in a frozen Build mission (count >= unstarted stages; never touches started stages, preserves original_plan_digest, capsules, and acceptance).",
+     "items": {
+      "properties": {
+       "brief": {
+        "description": "Full stage brief with Goal, Context, Steps, Done when, Verify, Out of scope, and Proof sections.",
+        "type": "string"
+       },
+       "capsule_check_digest": {
+        "description": "Optional 64-hex Capsule check digest preserved from the replaced unstarted stage.",
+        "type": "string"
+       },
+       "capsule_id": {
+        "description": "Optional Capsule id preserved from the replaced unstarted stage.",
+        "type": "string"
+       },
+       "deps": {
+        "description": "Optional stage tags this stage depends on (started stage tags or resulting resliced tags).",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "size": {
+        "description": "Optional size estimate.",
+        "enum": [
+         "XS",
+         "S",
+         "M",
+         "L",
+         "XL"
+        ],
+        "type": "string"
+       },
+       "stage": {
+        "description": "Optional existing unstarted stage tag (e.g. `S3`) whose identity this slice preserves for AC anchoring.",
+        "type": "string"
+       },
+       "title": {
+        "description": "Card title.",
+        "type": "string"
+       },
+       "write_scopes": {
+        "description": "Required repo-relative globs or `new: <path>`, strictly within the replaced unstarted stages' frozen write_scopes union.",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "brief",
+       "title",
+       "write_scopes"
+      ],
+      "type": "object"
      },
      "type": "array"
     },

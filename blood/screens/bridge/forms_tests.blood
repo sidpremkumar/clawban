@@ -404,3 +404,20 @@ test "a mission mate's prompt on the Bridge answers inline via Agent.Answer and 
     let gate = data.AttentionGate { board: id(1), execution: "wf-1", kind: .TrialDecision, generation: "g1", target: "s1" }
     assert place_of(waits(1, true, 1, .Gate { gate, title: "Confirm", summary: "Ready?" })) == .Gate { board: id(1) }
 }
+
+test "Bridge renders scoped hold badges with multi-question union, 0-others-left, >3-tag truncation, and mission-wide states" {
+    let q_scoped = data.Question { id: id(31), options: ["Keep", "Drop"], question: "Split S4?", stages: .Some(["S4"]) }
+    let r = rig([
+        waits(1, true, 3, .Question { mission: id(20), title: "Pond", question: q_scoped.clone(), waiting: 2, held_all: false, held_stages: ["S4", "S5"], unheld_stages: .Some(3) })
+        waits(1, true, 4, .Question { mission: id(21), title: "Pier", question: data.Question { id: id(32), question: "Zero left?", stages: .Some(["S4"]) }, waiting: 1, held_all: false, held_stages: ["S4"], unheld_stages: .Some(0) })
+        waits(1, true, 5, .Question { mission: id(22), title: "Dock", question: data.Question { id: id(33), question: "Many held?", stages: .Some(["S4", "S5", "S6", "S7"]) }, waiting: 2, held_all: false, held_stages: ["S4", "S5", "S6", "S7"], unheld_stages: .Some(3) })
+        waits(1, true, 6, .Question { mission: id(23), title: "Hull", question: data.Question { id: id(34), question: "Global?" }, waiting: 1, held_all: true, held_stages: [], unheld_stages: .Some(0) })
+    ], 1000.0)
+    assert r.says().contains(hands.spoken("Holds S4, S5 · 3 others keep going"))
+    r.key(.Down)
+    assert r.says().contains(hands.spoken("Holds S4 · 0 others left"))
+    r.key(.Down)
+    assert r.says().contains(hands.spoken("Holds S4, S5 +2 · 3 others keep going"))
+    r.key(.Down)
+    assert r.says().contains(hands.spoken("Holds all stages · 0 others left"))
+}

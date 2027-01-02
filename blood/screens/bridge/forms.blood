@@ -124,7 +124,9 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
         // A card says what its agent asks, and the question itself is right under that.
         let twice = short && row.what is .Card { .. } && ask is .Some(it) && it.text.trim() == s.sort_of(row).trim()
         if !twice { v.text("sort", s.sort_of(row), t.words(mut v, .Meta, if row.blocking { t.asking_tone(.AmberText) } else { .TextDim })) }
-        if row.what is .Question { question, .. } {
+        if row.what is .Question { mission, question, .. } {
+            let hold = screens.sent.hold_badge(row.what, s.mission_of(mission))
+            if hold != "" { v.row("hold-row", ui.Box { align: .Center }) { mut v => kit.badge(mut v, "hold", hold, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()) }, t) } }
             if question.blocks is .Some(blocks) { v.text("blocks", "Blocks $blocks", t.words(mut v, .Meta, .TextDim)) }
             if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
         }

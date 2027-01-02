@@ -155,7 +155,14 @@ fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
     }
 }
 
-fn Bridge.line_under(s: Bridge, row: data.BridgeRow) -> str { if s.by_board { s.sort_of(row) } else { "${row.board_name} · ${s.sort_of(row)}" } }
+fn Bridge.line_under(s: Bridge, row: data.BridgeRow) -> str {
+    let base: str = if s.by_board { s.sort_of(row) } else { "${row.board_name} · ${s.sort_of(row)}" }
+    if row.what is .Question { mission, .. } {
+        let hold = screens.sent.hold_badge(row.what, s.mission_of(mission))
+        if hold != "" { return "$base · $hold" }
+    }
+    base
+}
 
 fn Bridge.waited(s: Bridge, row: data.BridgeRow) -> str { if row.since is .Some(since) { s.now.since(since).compact() } else { "" } }
 

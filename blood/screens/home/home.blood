@@ -176,6 +176,7 @@ pub enum In {
     pub phase_label: str
     pub status: str
     pub progress: str
+    pub hold_badge: str = ""
     pub needs_user: bool = false
     pub is_busy: bool = false
 }
@@ -492,6 +493,9 @@ fn Home.pull_of(s: Home, url: str) -> Option<data.PullPage> {
 fn Home.mission_of(s: Home, id: base.Id<base.of.Mission>) -> Option<data.MissionRow> {
     for (_, rows) in s.missions { if rows.find({ one => one.mission.id == id }) is .Some(row) { return .Some(row.clone()) } }
     .None
+}
+fn Home.mission_of_item(s: Home, item: data.ActionItem) -> Option<data.MissionRow> {
+    if item.what is .Question { mission, .. } { s.mission_of(mission) } else { .None }
 }
 fn Home.is_turned(s: Home, key: str) -> bool { s.turned.contains(key) }
 fn Home.is_checked(s: Home, key: str, ix: u64) -> bool { s.checked.any({ one => one.0 == key && one.1 == ix }) }
@@ -1059,6 +1063,7 @@ priv fn home_mission_from_row(board: base.Id<base.of.Board>, board_name: str, ro
     HomeMission {
         board, board_name: board_name.clone(), id: m.id, title: m.title.clone(), phase: m.phase, phase_label: row.phase_label()
         status: now.title, progress: mission_progress(all, merged, row.cards.to_u64(), row.done.to_u64())
+        hold_badge: row.hold_badge()
         needs_user: now.who == .You || summary_needs, is_busy: now.is_busy || working > 0 || summary_working
     }
 }

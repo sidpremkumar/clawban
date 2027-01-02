@@ -34,7 +34,12 @@ fn mate_prompt(m: data.Mission, site: Site, everywhere: str, takes_over: bool) -
 
 /// The mission in full, for somebody who knows nothing of it.
 fn brief(m: data.Mission, site: Site) -> str {
-    let again: str = if m.phase == .Build && !m.questions.is_empty() { " (re-planning: a new decision is open)" } else { "" }
+    let again: str = if m.phase == .Build && m.has_mission_wide_question() {
+        " (re-planning: a new decision is open)"
+    } else if m.phase == .Build && !m.questions.is_empty() {
+        let held: Vec<str> = if m.held_stage_indices() is .Some(ix) { [tag(i) for i in ix] } else { [] }
+        if !held.is_empty() { " (scoped decision open holding ${std.text.join(held, ", ")}; unheld stages keep building)" } else { "" }
+    } else { "" }
     let parts: Vec<str> = ["**${base.noted(m.title)}** (id ${m.id.text()}, link clawban://mission/${m.id.text()})\nGoal: ${base.in_a_line(m.goal)}\nPhase: ${m.phase.label()}$again. Autonomy: ${m.autonomy.label()}. PR stacking: ${if m.stacks_prs() { "on" } else { "off" }}."]
     if m.milestone is .Some(name) && !name.is_empty() { parts.push("Milestone: ${base.noted(name)}") }
     let decided: Vec<str> = m.decisions.map { d => "D${d.value.number} ${base.in_a_line(d.value.question)} -> ${d.value.answer}" }
@@ -42,7 +47,10 @@ fn brief(m: data.Mission, site: Site) -> str {
     let own: Vec<str> = m.users_defaults()
     parts.push(listed("Set by the user in place of what the mate assumed (binding, they stay whatever `agent_defaults` says)", own.map { one => base.noted(one, SAID_MOST) }))
     parts.push(listed("Assumed by the mate, not decided by the user", [base.noted(one, SAID_MOST) for one in m.agent_defaults if !own.contains(one)]))
-    parts.push(listed("Open questions waiting on the user", m.questions.map { q => base.noted(q.value.question, SAID_MOST) }))
+    parts.push(listed("Open questions waiting on the user", m.questions.map { q =>
+        let scope: str = if q.value.stages is .Some(tags) && !tags.is_empty() { " [holds ${std.text.join(tags, ", ")}]" } else { "" }
+        "${base.noted(q.value.question, SAID_MOST)}$scope"
+    }))
     if m.notes is .Some(notes) && !notes.is_empty() { parts.push("Working notes:\n$notes") }
     if m.plan is .Some(plan) && !plan.is_empty() { parts.push("Plan: $plan") }
     if m.review is .Some(review) { parts.push(review_line(review.value)) }

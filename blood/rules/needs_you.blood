@@ -26,7 +26,7 @@ priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeR
     for kept in boards.boards {
         let board: view data.Board = kept.value
         if board.completed_at.is_some() { continue }
-        for mission in boards.missions.lookup(board.id.text()) ?? [] { mission_asks(mut ranked, board, mission.value) }
+        for mission in boards.missions.lookup(board.id.text()) ?? [] { mission_asks(mut ranked, boards, board, mission.value, known) }
         for item in board.inbox {
             if !asks_user(board, item.value) { continue }
             let it: data.InboxItem = item.value.clone()
@@ -117,13 +117,26 @@ priv fn attempt_of(card: data.Card) -> str {
     "${agent.started_at.ms}/${if ends is .Some(at) { at.ms } else { 0 }}${if agent.waiting_request is .Some(asks) { "/${data.plain_hash(asks)}" } else { "" }}"
 }
 
-priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, board: data.Board, m: data.Mission) {
+priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Workspace, board: data.Board, m: data.Mission, known: Map<str, data.Pull>) {
     if !m.phase.is_started() { return }
     let (id, title): (str, str) = (m.id.text(), m.title.clone())
     if !m.questions.is_empty() {
-        let question: data.Question = m.questions[0].value.clone()
-        ranked.push((1, action(board, .Decide, "question", id, question.id.text(), true, .Some(question.asked_at), .Question { mission: m.id, title, question, waiting: m.questions.len().to_u32() })))
-        return
+        let held_ix: Vec<u64> = m.held_stage_indices() ?? []
+        let others: u32 = 0
+        for i in 0..m.stages.len() {
+            if held_ix.contains(i) { continue }
+            let merged: bool = if m.stages[i].value.card_id is .Some(cid) && data.card_in(boards.cards, .Some(cid)) is .Some(card) {
+                is_done_column(board, card.column_id) || (card.agent is .Some(agent) && agent.value.is_all_merged_with(known))
+            } else { false }
+            if !merged { others += 1 }
+        }
+        let (held_all, held_stages, unheld_stages, emit) = data.question_waits_for(m, [], others)
+        let waiting: u32 = m.questions.len().to_u32()
+        for question in emit {
+            ranked.push((1, action(board, .Decide, "question", id, question.id.text(), true, .Some(question.asked_at), .Question { mission: m.id, title: m.title.clone(), question: question.clone(), waiting, held_all, held_stages: held_stages.clone(), unheld_stages })))
+        }
+        // Only suppress plan approval before Build; never shadow pending Amendments in Build!
+        if m.phase != .Build { return }
     }
     let revision: u32 = m.plan_revision ?? 0
     if m.phase == .Approve {
@@ -135,7 +148,7 @@ priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, board: data.Board,
     }
     for a in m.amendments {
         if a.value.status != .Pending { continue }
-        ranked.push((1, action(board, .Approve, "amendment", id, "${a.value.seq}", true, .Some(a.value.proposed_at), .Approve { mission: m.id, title, revision, amendment: .Some(a.value.seq) })))
+        ranked.push((1, action(board, .Approve, "amendment", id, "${a.value.seq}", true, .Some(a.value.proposed_at), .Approve { mission: m.id, title: title.clone(), revision, amendment: .Some(a.value.seq) })))
         return
     }
     if m.phase == .Checks && m.check_requested_at.is_some() {

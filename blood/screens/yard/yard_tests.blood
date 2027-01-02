@@ -291,3 +291,12 @@ test "the wheel over a chat that can be named moves the list" {
     r.input(hands.wheel(r.w, hands.find(r.w, "Mend pier 1"), 30.0))
     std.test.assert_eq("moved", r.a.s.list.offset(), 30.0)
 }
+
+test "multiple scoped Question rows for the same mission dedupe to one Answer step in Shipping Yard" {
+    let row = mission(22, "Offline", .Build, 2)
+    let q1 = waits(.Question { mission: row.mission.id, title: row.mission.title.clone(), question: row.mission.questions[0].value.clone(), waiting: 2, held_stages: ["S4", "S5"], unheld_stages: .Some(3) })
+    let q2 = waits(.Question { mission: row.mission.id, title: row.mission.title.clone(), question: row.mission.questions[1].value.clone(), waiting: 2, held_stages: ["S4", "S5"], unheld_stages: .Some(3) })
+    let got = steps(id(1), [row], [q1, q2], base.Moment { ms: NOW })
+    assert got.len() == 1
+    same(told(got), "Answer 2 questions: Offline")
+}

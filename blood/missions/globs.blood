@@ -118,3 +118,44 @@ fn matches(glob: Vec<Vec<Mark>>, path: Vec<str>) -> bool {
     }
     meet(glob, texts)
 }
+
+/// Whether every character matched by `a` is also matched by `b`. Fails closed on complex or non-ASCII negated classes.
+priv fn Mark.subset_of(a: Mark, b: Mark) -> bool {
+    match b {
+        .Star => true
+        .Any => !(a is .Star | .Deep)
+        .One(y) => match a { .One(x) => x == y, _ => false }
+        .Class { negated: nb, ranges: rb } => match a {
+            .One(x) => allows(nb, rb, x)
+            .Class { negated: na, ranges: ra } => {
+                if na == nb && ra.len() == rb.len() {
+                    for i in 0..ra.len() {
+                        if ra[i].0 != rb[i].0 || ra[i].1 != rb[i].1 { break }
+                    } else { return true }
+                }
+                if na { return false }
+                for r in ra {
+                    if r.1 > std.text.Char(127) { return false }
+                    for code in 0u32..128 {
+                        let ch: std.text.Char = std.text.Char(code)
+                        if r.0 <= ch && ch <= r.1 && !allows(nb, rb, ch) { return false }
+                    }
+                }
+                true
+            }
+            _ => false
+        }
+        .Deep => a is .Deep
+    }
+}
+
+/// Sound subset check for one path segment: every string matching `sub` also matches `sup`.
+priv fn parts_subset(sub: Vec<Mark>, sup: Vec<Mark>) -> bool {
+    align(sub.len(), sup.len(), { _ => false }, { k => sup[k] is .Star }, { i, k => !(sub[i] is .Star) && sub[i].subset_of(sup[k]) })
+}
+
+/// Sound subset check for repo-relative path globs: every path matching `sub` also matches `sup`.
+/// Fails closed (returns false) whenever widening is possible.
+fn glob_subset(sub: Vec<Vec<Mark>>, sup: Vec<Vec<Mark>>) -> bool {
+    align(sub.len(), sup.len(), { _ => false }, { k => is_deep(sup[k]) }, { i, k => !is_deep(sub[i]) && parts_subset(sub[i], sup[k]) })
+}

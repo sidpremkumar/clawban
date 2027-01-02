@@ -37,7 +37,7 @@ fn amend(mut m: data.Mission, given: data.AmendmentDraft, now: base.Moment) -> d
     for a in m.amendments { seq = std.num.max(seq, a.value.seq + 1) }
     let made: data.Amendment = data.Amendment {
         affected_stages, proposed_at: now, reason: first(reason, 1000), seq, summary: first(summary, 500)
-        supersedes: checked_supersedes(m, given.supersedes)?, updated_briefs: checked_updates(given.updated_briefs, m.stages.len())?
+        supersedes: checked_supersedes(m, given.supersedes)?, updated_briefs: checked_updates(m, given.updated_briefs)?
     }
     m.amendments.push(json.keep(made.clone()))
     m.updated_at = now
@@ -69,25 +69,29 @@ priv fn checked_supersedes(m: data.Mission, given: Vec<data.Supersession>) -> Ve
         let text: str = first(trimmed(one.replacement_text), CRITERION_MOST)
         if text.is_empty() { fail no("A `supersedes_ac` entry needs non-empty `replacement_text`.", id) }
         let at_stage: str = stage_tag(one.stage_tag, .Some(m.stages.len()))?
+        let anchor_id: Option<base.Id<base.of.Stage>> = .None
+        for si in 0..m.stages.len() { if same(tag(si), at_stage) { anchor_id = .Some(m.stages[si].value.id); break } }
         let signal: str = first(trimmed(one.proof_signal), CRITERION_MOST)
         if signal.is_empty() { fail no("A `supersedes_ac` entry needs non-empty `proof_signal`.", id) }
         let cdig = checked_capsule_digest(one.capsule_check_digest)?
-        out.push(json.keep(data.Supersession { id, proof_signal: signal, replacement_id: new, replacement_text: text, stage_tag: at_stage, capsule_id: filled(one.capsule_id), capsule_check_digest: cdig }))
+        out.push(json.keep(data.Supersession { id, proof_signal: signal, replacement_id: new, replacement_text: text, stage_id: anchor_id, stage_tag: at_stage, capsule_id: filled(one.capsule_id), capsule_check_digest: cdig }))
     }
     out
 }
 
-priv fn checked_updates(given: Vec<data.StageBrief>, stages: u64) -> Vec<json.Kept<data.StageBrief>> fails { data.Refused } {
+priv fn checked_updates(m: data.Mission, given: Vec<data.StageBrief>) -> Vec<json.Kept<data.StageBrief>> fails { data.Refused } {
     if given.len() > STAGES_MOST { fail no("At most $STAGES_MOST `updated_briefs` entries per amendment (got ${given.len()}).", "") }
     let out: Vec<json.Kept<data.StageBrief>> = []
     for one in given {
-        let at: str = stage_tag(one.stage_tag, .Some(stages))?
+        let at: str = stage_tag(one.stage_tag, .Some(m.stages.len()))?
         if out.any({ o => o.value.stage_tag == at }) { fail no("Duplicate `updated_briefs` entry for stage $at.", "") }
         let brief: str = trimmed(one.brief)
         let count: u64 = std.text.char_count(brief)
         if count == 0 { fail no("`updated_briefs` entry for $at needs non-empty `brief`.", "") }
         if count > BRIEF_MOST { fail no("`updated_briefs` brief for $at exceeds $BRIEF_MOST characters (got $count).", "") }
-        out.push(json.keep(data.StageBrief { brief, stage_tag: at }))
+        let anchor_id: Option<base.Id<base.of.Stage>> = .None
+        for si in 0..m.stages.len() { if same(tag(si), at) { anchor_id = .Some(m.stages[si].value.id); break } }
+        out.push(json.keep(data.StageBrief { brief, stage_id: anchor_id, stage_tag: at }))
     }
     out
 }
@@ -107,10 +111,22 @@ fn resolve(mut m: data.Mission, seq: u32, approved: bool, now: base.Moment) -> (
     let changed: Vec<u64> = []
     for i in 0..m.stages.len() {
         let brief: Option<str> = .None
-        for a in applied { for b in a.updated_briefs { if same(b.value.stage_tag, tag(i)) { brief = .Some(b.value.brief.clone()) } } }
-        if m.amendments[at].value.supersedes.any({ s => same(s.value.stage_tag, tag(i)) && (s.value.capsule_id.is_some() || s.value.capsule_check_digest.is_some()) }) { m.stages[i].value.capsule_verdict = .None }
+        let sid: base.Id<base.of.Stage> = m.stages[i].value.id
+        for a in applied {
+            for b in a.updated_briefs {
+                let matches: bool = if b.value.stage_id is .Some(bid) { bid == sid } else { same(b.value.stage_tag, tag(i)) }
+                if matches { brief = .Some(b.value.brief.clone()) }
+            }
+        }
+        if m.amendments[at].value.supersedes.any({ s =>
+            let matches: bool = if s.value.stage_id is .Some(bid) { bid == sid } else { same(s.value.stage_tag, tag(i)) }
+            matches && (s.value.capsule_id.is_some() || s.value.capsule_check_digest.is_some())
+        }) { m.stages[i].value.capsule_verdict = .None }
         let .Some(text) = brief else { continue }
-        if m.stages[i].value.brief != text || m.amendments[at].value.updated_briefs.any({ b => same(b.value.stage_tag, tag(i)) && b.value.brief == text }) { changed.push(i) }
+        if m.stages[i].value.brief != text || m.amendments[at].value.updated_briefs.any({ b =>
+            let matches: bool = if b.value.stage_id is .Some(bid) { bid == sid } else { same(b.value.stage_tag, tag(i)) }
+            matches && b.value.brief == text
+        }) { changed.push(i) }
         m.stages[i].value.brief = text
     }
     m.effective_plan_digest = .Some(digest(m, true))
@@ -130,8 +146,13 @@ priv fn replace_criteria(mut m: data.Mission, applied: Vec<data.Amendment>) {
         }
         if items.any({ c => same(c.value.id, s.replacement_id) }) { continue }
         if known.find_index({ c => same(c.value.id, s.replacement_id) }) is .Some(i) { items.push(known[i].clone()); continue }
+        let anchor_id: Option<base.Id<base.of.Stage>> = s.stage_id
+        if anchor_id.is_none() {
+            for si in 0..m.stages.len() { if same(tag(si), s.stage_tag) { anchor_id = .Some(m.stages[si].value.id); break } }
+        }
+        let resolved_tag: str = resolve_stage_tag(m, anchor_id, s.stage_tag)
         items.push(json.keep(data.Acceptance {
-            id: s.replacement_id.clone(), proof_signal: s.proof_signal.clone(), stage_tag: std.text.upper(s.stage_tag), text: s.replacement_text.clone()
+            id: s.replacement_id.clone(), proof_signal: s.proof_signal.clone(), stage_id: anchor_id, stage_tag: resolved_tag, text: s.replacement_text.clone()
             capsule_id: s.capsule_id.clone(), capsule_check_digest: s.capsule_check_digest.clone()
         }))
     }

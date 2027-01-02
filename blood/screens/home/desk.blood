@@ -94,6 +94,8 @@ fn draw_thread_header(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit
             }
             let (vlabel, vtint) = verb_badge(item, t)
             kit.badge(mut v, "verb", vlabel, kit.BadgeLook { as_: .Pill, tint: vtint }, t)
+            let q_hold = screens.sent.hold_badge(item.what, s.mission_of_item(item))
+            if q_hold != "" { kit.badge(mut v, "hold", q_hold, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()) }, t) }
             if item.waiting_since is .Some(since) { v.text("waited", "waiting ${s.now.since(since).compact()}", t.words(mut v, .Mono, .TextFaint)) }
             if busy { kit.badge(mut v, "busy", if item.what is .Gate { .. } | .Approve { .. } { screens.sent.CONFIRMING } else { "Sending" }, kit.BadgeLook { as_: .Pill, busy: .Some(.TextDim) }, t) }
             v.space()
@@ -149,6 +151,8 @@ fn draw_pinned_bar(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Th
                 _ => std.text.upper(vlabel)
             }
             v.text("label", heading, t.strong(mut v, .Micro, .TextDim))
+            let pin_hold = screens.sent.hold_badge(item.what, s.mission_of_item(item))
+            if pin_hold != "" { kit.badge(mut v, "hold", pin_hold, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()) }, t) }
             if item.what is .Inbox { item: one, .. } && one.html is .Some(html) && !html.trim_view().is_empty() {
                 kit.button(mut v, "see-page", "View attached page", kit.ButtonLook { kind: .Bare, icon: "doc.richtext", tip: "View the rendered HTML page in Overview" }, t, .PickDeskTab { tab: .Overview })
             }
@@ -239,8 +243,10 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
                 _ => ""
             }
             let sort = sort_words(item)
+            let desk_hold = screens.sent.hold_badge(item.what, s.mission_of_item(item))
             v.row("sub", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
                 v.text("sort", sort, t.words(mut v, .Meta, if failed { .RedText } else { .TextDim }))
+                if desk_hold != "" { kit.badge(mut v, "hold", desk_hold, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()) }, t) }
                 if issue != "" { kit.badge(mut v, "issue", issue, kit.BadgeLook { as_: .Mono }, t) }
                 if branch != "" { kit.badge(mut v, "branch", branch, kit.BadgeLook { as_: .Mono, icon: "arrow.triangle.branch" }, t) }
             }

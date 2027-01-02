@@ -207,3 +207,32 @@ test "a board without a captain has no tray, so a mission's question stays over 
     r.settle()
     assert !r.says("Inbox: ") && r.button_in(captain_id(r.p.at).child("top").child("missions").child("all"), "Whole screen").is_some()
 }
+
+test "iOS renders scoped hold badges across Captain tray, Mission tab, and Inbox Bridge without rewinding Build to Plan" {
+    let r = rig(.Captain, 0, 393.0, 2400.0)
+    // Turn mission 2 into a Build mission with scoped questions holding S4, S5 while 3 others keep going.
+    r.made.missions[2].1.mission.phase = .Build
+    r.made.missions[2].1.mission.questions = [
+        json.keep(data.Question { id: ios.made_up.made<base.of.Question>(5, 1), question: "Scope S4?", options: ["Use A", "Use B"], stages: .Some(["S4"]) })
+        json.keep(data.Question { id: ios.made_up.made<base.of.Question>(5, 2), question: "Scope S5?", options: ["Keep"], stages: .Some(["S5"]) })
+    ]
+    r.made.missions[2].1.held_stages = ["S4", "S5"]
+    r.made.missions[2].1.unheld_stages = 3
+    r.made.changed(.Missions(ios.made_up.board_id(0)))
+    r.settle()
+
+    // 1. Captain tray shows scoped hold badge
+    assert r.press_there("Inbox:") && r.p.tray_open
+    assert r.says("Holds S4, S5 · 3 others keep going")
+
+    // 2. Mission tab stays in Build phase and shows scoped hold badge
+    r.p.on(.OpenMission { mission: ios.made_up.mission_id(2) }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.p.missions[2].phase_label() == "Build"
+    assert r.says("Holds S4, S5 · 3 others keep going")
+
+    // 3. iOS Inbox (Bridge) shows scoped hold badge too
+    r.p.on(.Go { place: .Inbox }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.says("Holds S4, S5 · 3 others keep going")
+}

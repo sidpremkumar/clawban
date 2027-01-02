@@ -254,7 +254,11 @@ priv fn draw_header(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.
                 v.text_box("name", m.title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
                 if row.cards > 0 { v.text("done", "${row.done}/${row.cards}", t.words(mut v, .Mono, .TextDim)) }
             } }
-            .Needs => if s.folded { kit.button(mut v, "needs", needs, kit.ButtonLook { tint: .Some(t.asking()), tip: "The mate is waiting on a decision from you" }, t, .Fold) } else { tag(mut v, "needs", needs, t.asking_tone(), t) }
+            .Needs => {
+                let hold = row.hold_badge()
+                let tip = if hold != "" { hold } else { "The mate is waiting on a decision from you" }
+                if s.folded { kit.button(mut v, "needs", needs, kit.ButtonLook { tint: .Some(t.asking()), tip }, t, .Fold) } else { kit.badge(mut v, "needs", needs, kit.BadgeLook { as_: .Pill, tint: .Some(t.asking()), tip }, t) }
+            }
             .With => {
                 let why = if coming { "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's captain has it." }
                     else { "This mission has no mate of its own yet, so the board's captain runs it. Opening its tab again tries in a few minutes." }

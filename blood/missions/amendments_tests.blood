@@ -120,6 +120,95 @@ test "what planning missed is kept, all of it or none" {
     assert w.does(mate(), .Escaped { mission: mission_id(), escapes: Vec.filled(49, missed) }).contains("currently 2, attempted to add 49")
 }
 
+const CAP_DIGEST_RESLICE: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const CAP_DIGEST_OTHER: str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+test "reslice_unstarted splits unstarted stages safely while preserving original_plan_digest, capsules, and stage_id-anchored ACs" {
+    let s1: data.StageDraft = staged(0, [], ["blood/a/**"])
+    let s2: data.StageDraft = data.StageDraft { capsule_id: .Some("cap-s2"), capsule_check_digest: .Some(CAP_DIGEST_RESLICE), ..staged(1, [0], ["blood/b/**", "blood/c/**"]) }
+    let s3: data.StageDraft = staged(2, [1], ["blood/d/**"])
+    let w: World = World.building([s1, s2, s3], .RunToEnd, [criterion("AC-1", "S1"), criterion("AC-2", "S2"), criterion("AC-3", "S3")])?
+    let orig_digest: Option<str> = w.m().original_plan_digest
+    let s1_card: base.Id<base.of.Card> = w.card_id(0)
+    let s2_card: base.Id<base.of.Card> = w.card_id(1)
+    let s3_card: base.Id<base.of.Card> = w.card_id(2)
+    // Mark S1 as active (started) so only S2 and S3 are unstarted.
+    w.agent(0, .Running)
+    assert w.m().acceptance[0].value.stage_id == .Some(stage_id(0))
+    assert w.m().acceptance[1].value.stage_id == .Some(stage_id(1))
+    assert w.m().acceptance[2].value.stage_id == .Some(stage_id(2))
+
+    // Valid split: S2 -> S2a (id stage_id(1), blood/b/**, keeps capsule) + S2b (id stage_id(10), blood/c/**), S3 kept (id stage_id(2), blood/d/**).
+    let s2a: data.StageDraft = data.StageDraft {
+        id: stage_id(1), title: "Stage 2a", brief: GOOD_BRIEF, deps: .Some([stage_id(0)])
+        write_scopes: .Some(["blood/b/**"]), capsule_id: .Some("cap-s2"), capsule_check_digest: .Some(CAP_DIGEST_RESLICE)
+    }
+    let s2b: data.StageDraft = data.StageDraft {
+        id: stage_id(10), title: "Stage 2b", brief: GOOD_BRIEF, deps: .Some([stage_id(0)])
+        write_scopes: .Some(["blood/c/**"])
+    }
+    let s3_kept: data.StageDraft = data.StageDraft {
+        id: stage_id(2), title: "Stage 3", brief: GOOD_BRIEF, deps: .Some([stage_id(1), stage_id(10)])
+        write_scopes: .Some(["blood/d/**"])
+    }
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [s2a.clone(), s2b.clone(), s3_kept.clone()] }) == ""
+    let m: data.Mission = w.m()
+    // original_plan_digest stays strictly immutable; effective_plan_digest updates; started S1 stays at index 0 untouched.
+    assert m.original_plan_digest == orig_digest
+    assert m.effective_plan_digest == .Some(folded(m, true)) && m.effective_plan_digest != orig_digest
+    assert m.stages.len() == 4 && m.stages[0].value.id == stage_id(0) && m.stages[0].value.card_id == .Some(s1_card)
+    assert m.stages[1].value.id == stage_id(1) && m.stages[1].value.capsule_id == .Some("cap-s2") && m.stages[1].value.capsule_check_digest == .Some(CAP_DIGEST_RESLICE)
+    // AC-3 followed stage_id(2) to its new index S4 without mutating AC text/count/status.
+    assert m.acceptance.len() == 3
+    assert m.acceptance[0].value.stage_tag == "S1" && m.acceptance[0].value.stage_id == .Some(stage_id(0))
+    assert m.acceptance[1].value.stage_tag == "S2" && m.acceptance[1].value.stage_id == .Some(stage_id(1))
+    assert m.acceptance[2].value.stage_tag == "S4" && m.acceptance[2].value.stage_id == .Some(stage_id(2))
+    // Card reconciliation touches ONLY replaced unstarted cards (edits s2_card, keeps s3_card on stage_id(2), adds 1 card for s2b; zero edits on s1_card).
+    assert !w.last.next.any({ c => c is .Card(.Edit { card, .. }) && card == s1_card })
+    assert w.last.next.any({ c => c is .Card(.Edit { card, .. }) && card == s2_card })
+    assert w.last.next.any({ c => c is .Card(.Add { cards, .. }) && cards.len() == 1 })
+    assert m.stages[3].value.card_id == .Some(s3_card)
+}
+
+test "reslice_unstarted fails closed on scope widening, sensitive paths, deletion, stripped Verify/Out of scope, capsule drops, started stages, and AC edits" {
+    let s1: data.StageDraft = staged(0, [], ["blood/a/**"])
+    let s2: data.StageDraft = data.StageDraft { capsule_id: .Some("cap-s2"), capsule_check_digest: .Some(CAP_DIGEST_RESLICE), ..staged(1, [0], ["blood/b/**"]) }
+    let s3: data.StageDraft = staged(2, [1], ["blood/c/**"])
+    let w: World = World.building([s1.clone(), s2, s3], .RunToEnd, [criterion("AC-1", "S1"), criterion("AC-2", "S2")])?
+    w.agent(0, .Running)
+
+    let ok_s2: data.StageDraft = data.StageDraft { id: stage_id(1), title: "S2", brief: GOOD_BRIEF, deps: .Some([stage_id(0)]), write_scopes: .Some(["blood/b/**"]), capsule_id: .Some("cap-s2"), capsule_check_digest: .Some(CAP_DIGEST_RESLICE) }
+    let ok_s3: data.StageDraft = data.StageDraft { id: stage_id(2), title: "S3", brief: GOOD_BRIEF, deps: .Some([stage_id(1)]), write_scopes: .Some(["blood/c/**"]) }
+
+    // 1. Scope widening beyond frozen unstarted union
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [data.StageDraft { write_scopes: .Some(["blood/outside/**"]), ..ok_s2.clone() }, ok_s3.clone()] }).contains("widens beyond")
+    // 2. Case-insensitive sensitive paths
+    for bad in [".github/workflows/**", ".GITHUB/WORKFLOWS/ci.yml", "blood/mcp/guard.blood", "BLOOD/MCP/GUARD.BLOOD", "*", "**"] {
+        assert w.does(mate(), .Reslice { mission: mission_id(), stages: [data.StageDraft { write_scopes: .Some([bad.clone()]), ..ok_s2.clone() }, ok_s3.clone()] }).contains("blocked during re-slicing")
+    }
+    // 3. Deleting unstarted stages (1 < 2 replaced)
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [ok_s2.clone()] }).contains("Cannot delete unstarted stages")
+    // 4. Stripping Verify or Out of scope
+    let no_verify: str = "**Goal** Store saved trails on the device so they open offline.\n**Context** Mission Offline mode, D1.\n**Steps** 1. Add TrailCache in Sources/Trails/TrailCache.swift. 2. Write each saved trail to it on save.\n**Done when**\n- [ ] A saved trail opens in airplane mode\n**Out of scope** Sync.\n**Proof** Run the app, save a trail, go offline, open it; save a screenshot of the trail open to /tmp/offline.png."
+    let no_oos: str = "**Goal** Store saved trails on the device so they open offline.\n**Context** Mission Offline mode, D1.\n**Steps** 1. Add TrailCache in Sources/Trails/TrailCache.swift. 2. Write each saved trail to it on save.\n**Done when**\n- [ ] A saved trail opens in airplane mode\n**Verify** Run the app and test.\n**Proof** Run the app, save a trail, go offline, open it; save a screenshot of the trail open to /tmp/offline.png."
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [data.StageDraft { brief: no_verify, ..ok_s2.clone() }, ok_s3.clone()] }).contains("**Verify**")
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [data.StageDraft { brief: no_oos, ..ok_s2.clone() }, ok_s3.clone()] }).contains("**Out of scope**")
+    // 5. Dropping or altering capsule_id / capsule_check_digest
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [data.StageDraft { capsule_id: .None, capsule_check_digest: .None, ..ok_s2.clone() }, ok_s3.clone()] }).contains("capsule_id/capsule_check_digest")
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [data.StageDraft { capsule_check_digest: .Some(CAP_DIGEST_OTHER), ..ok_s2.clone() }, ok_s3.clone()] }).contains("capsule_id/capsule_check_digest")
+    // 6. Touching a started/delivered/merged stage
+    let modified_s1: data.StageDraft = data.StageDraft { title: "Tampered S1", ..s1.clone() }
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [modified_s1, ok_s2.clone(), ok_s3.clone()] }).contains("Cannot reslice started/delivered/merged stage S1")
+    // 7. Attempting AC edits alongside reslice in Together fails closed atomically
+    assert w.does(mate(), .Together([.Edit { mission: mission_id(), edits: [.Acceptance([criterion("AC-9", "S1")])] }, .Reslice { mission: mission_id(), stages: [ok_s2.clone(), ok_s3.clone()] }])).contains("frozen")
+    // 8. Overlapping scopes between unordered resliced stages fails closed
+    let clash_s3: data.StageDraft = data.StageDraft { deps: .Some([stage_id(0)]), write_scopes: .Some(["blood/b/**"]), ..ok_s3.clone() }
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [ok_s2.clone(), clash_s3] }).contains("PKT-SCOPE-002")
+    // 9. Starting / left / delivered stages are treated as started and cannot be resliced
+    w.starting = [w.card_id(1), w.card_id(2)]
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [ok_s2, ok_s3] }).contains("all stages have already started")
+}
+
 test "a stage whose card the user deleted holds nothing up" {
     let w: World = two()?
     w.boards.cards = w.boards.cards.filter { c => c.value.title != "Stage 1" }
@@ -127,4 +216,41 @@ test "a stage whose card the user deleted holds nothing up" {
     one.updated_briefs = [data.StageBrief { brief: "New", stage_tag: "S1" }]
     assert w.does(mate(), amending(one)) == "" && w.does(.User, deciding(1, true)) == "" && w.m().stages[0].value.brief == "New"
     assert !w.last.next.any({ c => c is .Card(.Edit { .. }) }) && w.looks() == ""
+}
+
+test "reslice_unstarted remaps open scoped question holds and approved amendment updated_briefs across splits" {
+    let s1: data.StageDraft = staged(0, [], ["blood/a/**"])
+    let s2: data.StageDraft = staged(1, [0], ["blood/b/**"])
+    let s3: data.StageDraft = staged(2, [0], ["blood/c/**"])
+    let w: World = World.building([s1, s2, s3], .RunToEnd, [criterion("AC-1", "S1"), criterion("AC-2", "S3")])?
+    w.agent(0, .Running)
+
+    // Approve an amendment updating S3's brief (anchored to stage_id(2)).
+    let amend_s3: data.AmendmentDraft = change(["S3"])
+    let s3_updated_brief: str = "**Goal** Keep S3 updated after reslice so saved trails stay cached offline cleanly.\n**Context** Amended brief for S3 in Mission Offline mode, D1.\n**Steps** 1. Implement S3 TrailCache sync hooks in blood/c/cache.blood. 2. Verify saved trails open cleanly.\n**Done when**\n- [ ] S3 done and verified offline\n**Verify** Run the app and test offline opening.\n**Out of scope** Other stages.\n**Proof** Run the app, open a saved trail offline, and capture a screenshot to /tmp/s3.png."
+    amend_s3.updated_briefs = [data.StageBrief { brief: s3_updated_brief.clone(), stage_tag: "S3" }]
+    assert w.does(mate(), amending(amend_s3)) == "" && w.does(.User, deciding(1, true)) == ""
+    assert w.m().amendments[0].value.updated_briefs[0].value.stage_id == .Some(stage_id(2))
+
+    // Open a scoped question holding S3 (stage_id(2)).
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Hold S3?", stages: .Some(["S3"]) } }) == ""
+    assert w.m().held_stage_indices() == .Some([2])
+
+    // Split unstarted S2 into S2a (stage_id(1)) + S2b (stage_id(8)), shifting old S3 (stage_id(2)) to index 3 (S4)!
+    let s2a: data.StageDraft = data.StageDraft { id: stage_id(1), title: "S2 part A", brief: GOOD_BRIEF, deps: .Some([stage_id(0)]), write_scopes: .Some(["blood/b/a/**"]) }
+    let s2b: data.StageDraft = data.StageDraft { id: stage_id(8), title: "S2 part B", brief: GOOD_BRIEF, deps: .Some([stage_id(1)]), write_scopes: .Some(["blood/b/b/**"]) }
+    let s3_kept: data.StageDraft = data.StageDraft { id: stage_id(2), title: "Stage 3", brief: s3_updated_brief.clone(), deps: .Some([stage_id(0)]), write_scopes: .Some(["blood/c/**"]) }
+    assert w.does(mate(), .Reslice { mission: mission_id(), stages: [s2a, s2b, s3_kept] }) == ""
+
+    let m: data.Mission = w.m()
+    // Open question hold remapped cleanly from S3 -> S4; newly split S3 (S2 part B) is NOT held!
+    assert m.questions[0].value.stages == .Some(["S4"])
+    assert m.held_stage_indices() == .Some([3])
+    assert !m.is_stage_held(2) && m.is_stage_held(3)
+    // Approved amendment updated_briefs remapped to S4 and Plain.replay keeps S3 (S2 part B)'s brief untouched!
+    assert m.amendments[0].value.affected_stages == ["S4"]
+    assert m.amendments[0].value.updated_briefs[0].value.stage_tag == "S4"
+    let canon: str = canonical(m, true)
+    assert canon.contains("\"tag\":\"S3\",\"title\":\"S2 part B\"") && canon.contains("\"brief\":\"**Goal** Keep S3 updated after reslice so saved trails")
+    assert canon.contains("\"stageTag\":\"S4\"")
 }

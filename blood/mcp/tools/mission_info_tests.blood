@@ -88,3 +88,15 @@ test "a mission shows its record: decisions, review, checks, and what came up in
     m.checks = []
     assert shown(row(m)).at("checks") == "[]"
 }
+
+test "mission_info omits replanning for scoped Build questions and surfaces held_stages" {
+    let m: data.Mission = planned(1, "Beds")
+    m.phase = .Build
+    m.questions = [json.keep(data.Question { id: n<base.of.Question>(9), question: "Which mulch?", stages: .Some(["S2"]) })]
+    let r: data.MissionRow = data.MissionRow { held_stages: ["S2", "S3"], unheld_stages: 1, ..row(m) }
+    let did: Did = shown(r)
+    assert did.at("replanning") == "" && did.at("held_stages") == r#"["S2","S3"]"#
+    r.mission.questions.push(a_waiting_question(10, "Global change?"))
+    r.held_stages = []
+    assert shown(r).at("replanning") == "true"
+}

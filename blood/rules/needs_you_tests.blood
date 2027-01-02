@@ -372,3 +372,44 @@ test "partial-wave Continue prompts for the same wave carry distinct stage-scope
     assert both.items[0].id.generation == "2:S3,S4"
     assert empty.items[0].id.generation == "2"
 }
+
+test "scoped questions in Build do not shadow sibling questions or pending Amendments, and compute multi-question union" {
+    let w: data.Workspace = world()
+    let garden: str = n<base.of.Board>(GARDEN).text()
+    let m: json.Kept<data.Mission> = planned(.Build, 2)
+    let s1: base.Id<base.of.Stage> = n<base.of.Stage>(1)
+    let s2: base.Id<base.of.Stage> = n<base.of.Stage>(2)
+    let s3: base.Id<base.of.Stage> = n<base.of.Stage>(3)
+    let s4: base.Id<base.of.Stage> = n<base.of.Stage>(4)
+    let s5: base.Id<base.of.Stage> = n<base.of.Stage>(5)
+    m.value.stages = [
+        json.keep(data.Stage { id: s1, title: "One", brief: "b", deps: .Some([]) })
+        json.keep(data.Stage { id: s2, title: "Two", brief: "b", deps: .Some([]) })
+        json.keep(data.Stage { id: s3, title: "Three", brief: "b", deps: .Some([]) })
+        json.keep(data.Stage { id: s4, title: "Four", brief: "b", deps: .Some([]) })
+        json.keep(data.Stage { id: s5, title: "Five", brief: "b", deps: .Some([s4]) })
+    ]
+    let q1: data.Question = data.Question { asked_at: NOW, id: n<base.of.Question>(101), question: "How should S4 parse?", stages: .Some(["S4"]) }
+    let q2: data.Question = data.Question { asked_at: NOW.plus(base.Span.seconds(5)), id: n<base.of.Question>(102), question: "Which color for S3?", stages: .Some(["S3"]) }
+    m.value.questions = [json.keep(q1), json.keep(q2)]
+    m.value.amendments = [json.keep(data.Amendment { proposed_at: NOW.plus(base.Span.seconds(10)), reason: "r", seq: 7, status: .Pending, summary: "Update S2" })]
+    w.missions.insert(garden.clone(), [m.clone()])
+
+    let page: data.NeedsYouPage = waiting_now(w, [], [])
+    assert page.is_sound() && page.total == 3 && page.on(n<base.of.Board>(GARDEN)) == 3
+    // Both sibling scoped questions AND the pending amendment appear (zero shadowing!).
+    assert page.items[0].what is .Question { question: fq1, held_all: false, held_stages: hs1, unheld_stages: .Some(2), .. } && fq1.id == n<base.of.Question>(101) && hs1 == ["S3", "S4", "S5"]
+    assert page.items[1].what is .Question { question: fq2, held_all: false, held_stages: hs2, unheld_stages: .Some(2), .. } && fq2.id == n<base.of.Question>(102) && hs2 == ["S3", "S4", "S5"]
+    assert page.items[2].what is .Approve { amendment: .Some(7), .. }
+    assert page.items[0].what.hold_badge() == "Holds S3, S4, S5 · 2 others keep going"
+
+    // Adding a mission-wide question alongside a scoped question sets held_all=true and unheld_stages=0, still without shadowing the pending Amendment.
+    let q_wide: data.Question = data.Question { asked_at: NOW.plus(base.Span.seconds(15)), id: n<base.of.Question>(103), question: "Switch DB?", stages: .None }
+    m.value.questions.push(json.keep(q_wide))
+    w.missions.insert(garden, [m])
+    let mixed: data.NeedsYouPage = waiting_now(w, [], [])
+    assert mixed.is_sound() && mixed.total == 4
+    assert mixed.items[0].what is .Question { held_all: true, unheld_stages: .Some(0), .. }
+    assert mixed.items[0].what.hold_badge() == "Holds all stages · 0 others left"
+    assert mixed.items.any({ it => it.what is .Approve { amendment: .Some(7), .. } })
+}

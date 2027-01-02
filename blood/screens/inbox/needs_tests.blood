@@ -145,3 +145,34 @@ test "a mission mate's question shows in the board Inbox and tray, answers inlin
     r.press("Open Mission")
     assert r.shown() == [.Seat { board: id(1), seat: .MissionMate(id(61)) }]
 }
+
+test "a scoped mission question shows its hold badge in the Inbox and tray across union, 0-others, >3-tag truncation, and mission-wide states" {
+    let r = rig([])
+    let scoped = data.Question { id: id(71), question: "Which SQLite journal mode?", options: ["WAL", "DELETE"], stages: .Some(["S4", "S5"]) }
+    let q_union: data.ActionItem = need(1, "question:m-1:q-71", .Decide, .Question {
+        mission: id(61), title: "Repaint the pier", question: scoped, waiting: 1, held_stages: ["S4", "S5"], unheld_stages: .Some(3)
+    })
+    let q_zero: data.ActionItem = need(1, "question:m-2:q-72", .Decide, .Question {
+        mission: id(62), title: "Caulk the hull",
+        question: data.Question { id: id(72), question: "Use tar?", options: ["Yes"], stages: .Some(["S4"]) },
+        waiting: 1, held_stages: ["S4"], unheld_stages: .Some(0)
+    })
+    let q_many: data.ActionItem = need(1, "question:m-3:q-73", .Decide, .Question {
+        mission: id(63), title: "Refit rigging",
+        question: data.Question { id: id(73), question: "Replace stays?", options: ["Yes"], stages: .Some(["S4", "S5", "S6", "S7"]) },
+        waiting: 1, held_stages: ["S4", "S5", "S6", "S7"], unheld_stages: .Some(3)
+    })
+    let q_all: data.ActionItem = need(1, "question:m-4:q-74", .Decide, .Question {
+        mission: id(64), title: "Drydock check",
+        question: data.Question { id: id(74), question: "Delay launch?", options: ["Yes"] },
+        waiting: 1, held_all: true, unheld_stages: .Some(0)
+    })
+    r.needs([q_union, q_zero, q_many, q_all])
+    assert r.says().contains(hands.spoken("Holds S4, S5 · 3 others keep going"))
+    assert r.says().contains(hands.spoken("Holds S4 · 0 others left"))
+    assert r.says().contains(hands.spoken("Holds S4, S5 +2 · 3 others keep going"))
+    assert r.says().contains(hands.spoken("Holds all stages · 0 others left"))
+    assert r.a.s.has_tray()
+    r.press("Inbox: 4 to settle")
+    assert r.says().split(hands.spoken("Holds S4, S5 · 3 others keep going")).len() == 3
+}

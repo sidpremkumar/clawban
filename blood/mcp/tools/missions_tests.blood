@@ -255,3 +255,27 @@ test "a plan goes in with its stages in order, and names what it builds on" {
     }
     assert p.captain("submit_plan", r#"{"scoping":[{"lens":"code"}]}"#).why == "Missing `status`."
 }
+
+test "mission_ask forwards scoped stages and update_mission maps reslice stages" {
+    let m: data.Mission = planned(1, "Beds")
+    m.phase = .Build
+    let s1_id: base.Id<base.of.Stage> = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 1, lo: 1 } }
+    let s2_id: base.Id<base.of.Stage> = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 1, lo: 2 } }
+    let r: data.MissionRow = data.MissionRow {
+        done: 0, mission: m.clone()
+        stages: [
+            data.StageRow { stage: data.Stage { id: s1_id, title: "Dig", brief: "b1" }, stands: .Working, tag: "S1", unblocked: true }
+            data.StageRow { stage: data.Stage { id: s2_id, title: "Fill", brief: "b2" }, stands: .NotStarted, tag: "S2", unblocked: false }
+        ]
+    }
+    let p: Plot = plot([r])
+    let asked: Did = p.captain("mission_ask", r#"{"question":"Which soil?","stages":["S2"]}"#)
+    assert asked.words().contains("Held stages (S2)")
+    assert asked.asked() == [.Ask { mission: m.id, question: data.QuestionDraft { question: "Which soil?", stages: .Some(["S2"]) } }]
+
+    let resliced: Did = p.captain("update_mission", r#"{"reslice":[{"stage":"S2","title":"Fill A","brief":"b2a","deps":["S1"],"write_scopes":["beds/a/**"]},{"title":"Fill B","brief":"b2b","deps":["S2"],"write_scopes":["beds/b/**"]}]}"#)
+    let .Some(.Reslice { mission, stages }) = resliced.asked().get_cloned(0) else { assert false; return }
+    assert mission == m.id && stages.len() == 2
+    assert stages[0].id == s2_id && stages[0].deps == .Some([s1_id]) && stages[0].write_scopes == .Some(["beds/a/**"])
+    assert stages[1].id != s2_id && stages[1].deps == .Some([s2_id]) && stages[1].write_scopes == .Some(["beds/b/**"])
+}

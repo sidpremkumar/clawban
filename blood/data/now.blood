@@ -119,8 +119,19 @@ priv fn MissionRow.now_in(row: MissionRow, cards: [CardRow], done_cols: [base.Id
     let m: view Mission = row.mission
     let who = if m.has_mate() || lead is .Starting { "The mate" } else { "The board's captain" }
     if m.phase.is_started() {
+        if m.phase is .Build | .Checks && !m.has_mission_wide_question() && m.waiting_change() is .Some(change) {
+            return MissionNow { title: "The plan is to change", about: "Approve the change, or reject it and the plan stays as you approved it.", who: .You, next: .Some(.TakeChange { seq: change.seq }) }
+        }
         let n = m.questions.len()
-        if n > 0 { return MissionNow { title: if n == 1 { "One decision is yours" } else { "$n decisions are yours" }, about: "$who goes on once you have answered.", who: .You, next: .Some(.Answer) } }
+        if n > 0 {
+            let about: str = if m.phase == .Build && !m.has_mission_wide_question() {
+                let hold = row.hold_badge()
+                if hold != "" { "$hold." } else { "Unheld stages keep going while you answer." }
+            } else {
+                "$who goes on once you have answered."
+            }
+            return MissionNow { title: if n == 1 { "One decision is yours" } else { "$n decisions are yours" }, about, who: .You, next: .Some(.Answer) }
+        }
         if m.phase is .Build | .Checks && m.waiting_change() is .Some(change) {
             return MissionNow { title: "The plan is to change", about: "Approve the change, or reject it and the plan stays as you approved it.", who: .You, next: .Some(.TakeChange { seq: change.seq }) }
         }

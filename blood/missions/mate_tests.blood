@@ -80,3 +80,18 @@ test "a mate that takes over is told where the mission stands" {
         assert w.takes_over(mission_id()) == ""
     }
 }
+
+test "mate brief does not stamp re-planning on scoped Build questions and includes held stages" {
+    let w: World = World.building([staged(0, [], ["a/*"]), staged(1, [0], ["b/*"]), staged(2, [0], ["c/*"])], .RunToEnd, [])?
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Split S2?", stages: .Some(["S2"]) } }) == ""
+    let scoped_brief: str = w.takes_over(mission_id())
+    assert !scoped_brief.contains("(re-planning: a new decision is open)")
+    assert scoped_brief.contains("(scoped decision open holding S2; unheld stages keep building)")
+    assert scoped_brief.contains("- Split S2? [holds S2]")
+
+    // Adding a mission-wide Build question restores the re-planning banner.
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Change whole architecture?", stages: .None } }) == ""
+    let wide_brief: str = w.takes_over(mission_id())
+    assert wide_brief.contains("(re-planning: a new decision is open)")
+    assert wide_brief.contains("- Change whole architecture?")
+}
