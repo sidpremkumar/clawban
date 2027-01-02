@@ -176,7 +176,7 @@ blood --db build/db/build build ios.host --emit staticlib --target ios-sim-arm64
 | `files.Failed` | What went wrong; `.text()` is a sentence without paths or content |
 | `store.Held.take(place, .Engine)`, `.open()`, `.save(boards)`, `.release()` | The data folder, held against a second engine. `open` gives one of the five cases of `data.Opened`; only after a good one does `save` write. The app takes its own with `.App`, for `clawban-ui.bdb` |
 | `held.doc(key)`, `.keep(changes)` | One value of `clawban.bdb`, and several saved at once, all or none. Whatever is new to remember is a key there and no file of its own. `store.canvas_key(file)` and the other keys are in `store/import.blood`. The engine asks through its `Keeper` |
-| `held.prefs<T>("settings", now)`, `.save_prefs(p)` | A value that may start over: what doesn't read falls back alone, and a copy stays. Change `p.file.value` in place |
+| `held.prefs<T>(.Settings, now)`, `.save_prefs(p)` | A value that may start over: what doesn't read falls back alone, and a copy stays. Change `p.file.value` in place |
 | `held.inner(.Icons)` | A `files.Folder` for the icons, or `.Logs` and what else stays a file. Like `held.folder`, it fails once the data folder was moved or replaced |
 | `store.NotHeld.refusal(place)`, `NotSaved.text()`, `NoPrefs.text()` | What to tell the user |
 | `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is `Shared.new_mutex<keys.Redactor>(keys.Redactor.new())`, which learns each key that is read or saved. The names are in `outside`: `outside.LINEAR_KEY` |

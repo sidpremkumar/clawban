@@ -67,6 +67,11 @@ pub fn Redacted.truncate(r: Redacted, max_chars: u64) -> Redacted {
     Redacted { text: base.first_chars(r.text, max_chars) }
 }
 
+/// Safe post-redaction cut to at most `most` Unicode scalar characters (with `…` when cut, matching `base.cut`).
+pub fn Redacted.cut(r: Redacted, most: u64) -> Redacted {
+    Redacted { text: base.cut(r.text, most) }
+}
+
 /// Redacts secrets and terminal codes from `raw`, returning a sealed `Redacted` value.
 pub fn Redactor.clean_text(r: Redactor, raw: str) -> Redacted { Redacted { text: r.clean(raw) } }
 

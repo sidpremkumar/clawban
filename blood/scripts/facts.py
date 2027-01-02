@@ -384,7 +384,7 @@ def unlisted_writers(texts):
         writes, listed = bool(WRITES.search(text)), f in CLEANED or f in OWN_WORDS
         if writes and not listed:
             bad.append(f"{f}: writes a log, a notification or a debug text. Put what others wrote through keys.Redactor, and the file into CLEANED or OWN_WORDS in scripts/facts.py")
-        elif f in CLEANED and not re.search(r"\bredactor\.(?:clean|line)\(|\bsecrets\.(?:clean|line)\(|\bRedactor\.new\(\)\.line\(", text):
+        elif f in CLEANED and not re.search(r"\bredactor\.(?:clean|clean_text|clean_line|line)\(|\bsecrets\.(?:clean|clean_text|clean_line|line)\(|\bRedactor\.new\(\)\.line\(", text):
             bad.append(f"{f}: is in CLEANED in scripts/facts.py and puts nothing through keys.Redactor")
         elif listed and not writes:
             bad.append(f"{f}: writes no log, notification or debug text any more, so take it out of scripts/facts.py")
@@ -392,7 +392,7 @@ def unlisted_writers(texts):
 
 
 # What cleans a text, and what shortens one.
-CLEANS = r"\b(?:redactor|secrets|Redactor\.new\(\))\.(?:clean|line)\(|\b(?:cleaned|masked|mask|shown)\("
+CLEANS = r"\b(?:redactor|secrets|Redactor\.new\(\))\.(?:clean|clean_text|clean_line|line)\(|\b(?:cleaned|masked|mask|shown)\("
 CUTS = re.compile(r"\bfirst_chars\(|\bbase\.cut\(|\bfirst_line\(|\bfloor_char_boundary\(|\bone_line\(.*, *\d+\)|\[\.\.")
 
 

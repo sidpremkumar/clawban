@@ -77,7 +77,7 @@ priv fn run(mut held: store.Held, boards: json.Kept<data.Workspace>, args: Vec<s
         save(mut held, next)?
     } else if what == "prefs" {
         if held.needs_save() { save(mut held, boards)? }
-        let settings = held.prefs<data.Settings>("settings", base.Moment.at(std.sys.Clock.wall())) catch { e => fail Stop { why: e.text() } }
+        let settings = held.prefs<data.Settings>(.Settings, base.Moment.at(std.sys.Clock.wall())) catch { e => fail Stop { why: e.text() } }
         held.save_prefs<data.Settings>(settings) catch { e => fail Stop { why: e.text() } }
     } else if what == "first" {
         // What the engine writes at a first start, with one of each of what may wait.

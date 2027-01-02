@@ -145,7 +145,14 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           R="repos/$GITHUB_REPOSITORY"
-          green=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || green=""
+          green=""
+          candidates=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=success&per_page=20" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"') || candidates=""
+          while read -r run_id rhead; do
+            [ -n "$run_id" ] || continue
+            check_done=$(gh api "$R/actions/runs/$run_id/jobs?per_page=10" \
+              --jq '[.jobs[] | select(.name == "check" and .conclusion == "success")] | length') || continue
+            if [ "${check_done:-0}" -gt 0 ]; then green="$rhead"; break; fi
+          done <<< "$candidates"
           since=""
           if [ -n "$green" ]; then
             since=$(gh api "$R/compare/$green...$GITHUB_SHA" --jq '.commits[] | "\(.sha[0:10]) \(.commit.message | split("\n")[0])"') || since=""

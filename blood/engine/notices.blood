@@ -16,10 +16,10 @@ fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page,
     let at: Option<data.Place> = if item.is_some() && board is .Some(on) { .Some(.Inbox(on)) } else { leads_to(boards, board, card, mission, kind) }
     if at is .Some(place) && is_before(boards, place, looking) { return .None }
     let from: Option<str> = if at is .Some(place) { asks_from(boards, place, redactor) } else { .None }
-    let words: str = base.cut(base.seen(redactor.clean(text)).trim(), TEXT)
+    let words: str = base.cut(base.seen(redactor.clean_text(text).as_str()).trim(), TEXT)
     let on: Option<base.Id<base.of.Board>> = if at is .Some(place) { board_of(boards, place) } else { .None }
     .Some(.Notify {
-        id: if item is .Some(one) { note_id(one) } else { id.clone() }, title: base.cut(redactor.line(title), TITLE)
+        id: if item is .Some(one) { note_id(one) } else { id.clone() }, title: redactor.clean_line(title).cut(TITLE).as_str()
         text: if from is .Some(line) { "$line\n$words" } else { words }, at, board: on, sound: kind != .Update
     })
 }
@@ -107,7 +107,7 @@ priv fn mission_in_words(boards: data.Workspace, board: base.Id<base.of.Board>, 
     if boards.mission(board, id) is .Some(m) { "🎯 Mission: ${short(m.title, redactor)}" } else { "🎯 Mission" }
 }
 
-priv fn short(name: str, redactor: keys.Redactor) -> str { base.cut(redactor.line(name), NAME) }
+priv fn short(name: str, redactor: keys.Redactor) -> str { redactor.clean_line(name).cut(NAME).as_str() }
 
 priv fn note_id(item: base.TextId<base.of.InboxItem>) -> str { "inbox-${item.text}" }
 

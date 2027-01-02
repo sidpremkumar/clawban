@@ -104,7 +104,7 @@ class World
   def run(at, files, message, newest, labelled, event, ref, fails, room, flow, from)
     @at, @repo = at, "#{at}/repo"
     FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home #{@temp}])
-    %w[ci-release-plan.sh ci-promote-plan.sh ci-ios-plan.sh ci-bundle.sh].each { |one| program("#{@repo}/scripts/#{one}", File.read("#{ROOT}/scripts/#{one}")) }
+    %w[ci-release-plan.sh ci-promote-plan.sh ci-ios-plan.sh ci-bundle.sh ci-blood.sh].each { |one| program("#{@repo}/scripts/#{one}", File.read("#{ROOT}/scripts/#{one}")) }
     stand_in("#{@repo}/blood/pack/certificate.sh", "certificate", "echo #{SHA1}")
     # Some folders of the real one can't be written, so they don't go by themselves.
     stand_in("#{@repo}/blood/pack/toolchain.sh", "toolchain", 'mkdir -p "$1/bin" "$1/shut" && touch "$1/shut/it" && printf "#!/bin/bash\n" >"$1/bin/blood" && chmod 755 "$1/bin/blood" && chmod 555 "$1/shut"')
@@ -759,7 +759,9 @@ at_once do
     Dir.mktmpdir("red") do |at|
       stand_in("#{at}/bin/gh", "gh", <<~SH)
         for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
-        case "$*" in *workflows/#{file}/runs*) printf '%s' '#{JSON.dump(workflow_runs: found ? [{ head_sha: "1" * 40 }] : [])}' ;;
+        case "$*" in *workflows/#{file}/runs*) printf '%s' '#{JSON.dump(workflow_runs: found ? [{ id: 2, head_sha: "9" * 40 }, { id: 1, head_sha: "1" * 40 }] : [])}' ;;
+          *actions/runs/2/jobs*) printf '%s' '{"jobs": [{"name": "whether", "conclusion": "success"}]}' ;;
+          *actions/runs/1/jobs*) printf '%s' '{"jobs": [{"name": "check", "conclusion": "success"}]}' ;;
           *compare/#{"1" * 40}...#{"4" * 40}*) printf '%s' '#{JSON.dump(commits: [{ sha: "2" * 40, commit: { message: "Change one\n\nmore" } }, { sha: "3" * 40, commit: { message: "Change two" } }])}' ;; *) exit 8 ;; esac | jq -r "$jq"
       SH
       env = { "PATH" => "#{at}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{at}/calls", "RUNNER_TEMP" => at, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "4" * 40, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
@@ -874,7 +876,9 @@ at_once do
       end
       stand_in("#{dir}/bin/gh", "gh", <<~SH)
         for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
-        case "$*" in *workflows/slow.yml/runs*) printf '%s' '#{JSON.dump(workflow_runs: [{ id: 1, head_sha: last, conclusion: conclusion }])}' ;;
+        case "$*" in *workflows/slow.yml/runs*) printf '%s' '#{JSON.dump(workflow_runs: [{ id: 2, head_sha: sha, conclusion: "success" }, { id: 1, head_sha: last, conclusion: conclusion }])}' ;;
+          *actions/runs/2/jobs*) printf '%s' '{"jobs": [{"name": "whether", "conclusion": "success"}]}' ;;
+          *actions/runs/1/jobs*) printf '%s' '#{JSON.dump(jobs: [{ name: "check", conclusion: conclusion }])}' ;;
           *actions/runs?status=queued*) printf '%s' '#{JSON.dump(workflow_runs: Array.new(others) { |i| { id: 10 + i } })}' ;; *actions/runs?status=*) printf '%s' '{"workflow_runs": []}' ;;
           *compare/*) printf '%s' '#{JSON.dump(files: Array.new(changed) { |i| { filename: "blood/a#{i}.blood" } } + [{ filename: "docs/a.md" }])}' ;; *) exit 8 ;; esac | jq -r "$jq"
       SH
@@ -893,20 +897,23 @@ at_once do
   ok("release.yml: whether the slow steps keep up is looked at after the plan, whatever came before, and holds up nothing",
      keeps && keeps["if"] == "always()" && keeps["continue-on-error"] == true && FLOW["jobs"]["check"]["steps"].index(keeps) > FLOW["jobs"]["check"]["steps"].index { |one| one["id"] == "plan" }, keeps)
   at = ->(hours) { (Time.now.utc - hours * 3600).strftime("%Y-%m-%dT%H:%M:%SZ") }
-  fresh = [{ head_sha: "1" * 40, conclusion: "success", updated_at: at[1] }]
+  fresh = [{ id: 90, head_sha: "1" * 40, conclusion: "success", updated_at: at[1] }]
   { "slow.yml" => ["slow steps", 24], "sanitizers.yml" => ["sanitizers", 48] }.each do |file, (name, hours)|
     # The other one has a result of an hour ago, so it says nothing.
     other = file == "slow.yml" ? "sanitizers.yml" : "slow.yml"
-    { "#{hours + 6} hours ago, with changes in blood/ since" => [[{ head_sha: "1" * 40, conclusion: "success", updated_at: at[hours + 6] }], 3, "The #{name} on main last ended #{hours + 6} hours ago, on 1111111111, and 3 files in blood/"],
-      "#{hours - 2} hours ago" => [[{ head_sha: "1" * 40, conclusion: "failure", updated_at: at[hours - 2] }], 3, nil],
-      "#{hours + 6} hours ago, but nothing in blood/ changed since" => [[{ head_sha: "1" * 40, conclusion: "success", updated_at: at[hours + 6] }], 0, nil],
-      "only a cancelled one, never with a result" => [[{ head_sha: "1" * 40, conclusion: "cancelled", updated_at: at[1] }], 3, "The #{name} on main have never ended with a result"],
+    { "#{hours + 6} hours ago, with changes in blood/ since" => [[{ id: 10, head_sha: "4" * 40, conclusion: "success", updated_at: at[1] }, { id: 11, head_sha: "1" * 40, conclusion: "success", updated_at: at[hours + 6] }], 3, "The #{name} on main last ended #{hours + 6} hours ago, on 1111111111, and 3 files in blood/"],
+      "#{hours - 2} hours ago" => [[{ id: 11, head_sha: "1" * 40, conclusion: "failure", updated_at: at[hours - 2] }], 3, nil],
+      "#{hours + 6} hours ago, but nothing in blood/ changed since" => [[{ id: 11, head_sha: "1" * 40, conclusion: "success", updated_at: at[hours + 6] }], 0, nil],
+      "only a cancelled one, never with a result" => [[{ id: 10, head_sha: "4" * 40, conclusion: "success", updated_at: at[1] }, { id: 12, head_sha: "1" * 40, conclusion: "cancelled", updated_at: at[1] }], 3, "The #{name} on main have never ended with a result"],
       "GitHub doesn't answer" => [nil, 3, nil] }.each do |what, (runs, changed, says)|
       Dir.mktmpdir("keeps") do |dir|
         stand_in("#{dir}/bin/gh", "gh", <<~SH)
           for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
           #{runs ? "" : "case \"$*\" in *workflows/#{file}/runs*) exit 1 ;; esac"}
           case "$*" in *workflows/#{file}/runs*) printf '%s' '#{JSON.dump(workflow_runs: runs || [])}' ;; *workflows/#{other}/runs*) printf '%s' '#{JSON.dump(workflow_runs: fresh)}' ;;
+            *actions/runs/10/jobs*) printf '%s' '{"jobs": [{"name": "whether", "conclusion": "success"}]}' ;;
+            *actions/runs/11/jobs*) printf '%s' '#{JSON.dump(jobs: [{ name: "check", conclusion: (runs && runs.find { |r| r[:id] == 11 } || {})[:conclusion] || "success" }])}' ;;
+            *actions/runs/90/jobs*) printf '%s' '{"jobs": [{"name": "check", "conclusion": "success"}]}' ;;
             *compare/#{"1" * 40}...#{"4" * 40}*) printf '%s' '#{JSON.dump(files: Array.new(changed) { |i| { filename: "blood/a#{i}.blood" } } + [{ filename: "docs/a.md" }, { filename: ".github/workflows/a.yml" }, { filename: "scripts/a.sh" }])}' ;; *) exit 8 ;; esac | jq -r "$jq"
         SH
         # Main's check from nothing is an hour old.
@@ -926,7 +933,7 @@ end
 # Release's summary names main's check from nothing when it is over a day old, or nothing of it is kept.
 at_once do
   keeps = FLOW["jobs"]["check"]["steps"].find { |one| one["name"] == "Whether the slow steps keep up" }
-  fresh = [{ head_sha: "1" * 40, conclusion: "success", updated_at: (Time.now.utc - 3600).strftime("%Y-%m-%dT%H:%M:%SZ") }]
+  fresh = [{ id: 90, head_sha: "1" * 40, conclusion: "success", updated_at: (Time.now.utc - 3600).strftime("%Y-%m-%dT%H:%M:%SZ") }]
   { "an hour old" => [1, nil], "25 hours old" => [25, "Main's check from nothing last began 25 hours ago"],
     "never green, or thrown away" => [nil, "Nothing of main's check from nothing is kept on this Mac: its last run was red, or none has been green yet"] }.each do |what, (hours, says)|
     Dir.mktmpdir("fresh") do |dir|
@@ -937,7 +944,8 @@ at_once do
       end
       stand_in("#{dir}/bin/gh", "gh", <<~SH)
         for ((i = 1; i <= $#; i++)); do [ "${!i}" != --jq ] || { i=$((i + 1)); jq="${!i}"; }; done
-        case "$*" in *workflows/*/runs*) printf '%s' '#{JSON.dump(workflow_runs: fresh)}' ;; *) exit 8 ;; esac | jq -r "$jq"
+        case "$*" in *workflows/*/runs*) printf '%s' '#{JSON.dump(workflow_runs: fresh)}' ;;
+          *actions/runs/90/jobs*) printf '%s' '{"jobs": [{"name": "check", "conclusion": "success"}]}' ;; *) exit 8 ;; esac | jq -r "$jq"
       SH
       env = { "PATH" => "#{dir}/bin:/usr/bin:/bin:#{File.dirname(`which jq`.strip)}", "CALLS" => "#{dir}/calls", "RUNNER_TEMP" => dir, "HOME" => "#{dir}/home", "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => "4" * 40, "GITHUB_STEP_SUMMARY" => "#{dir}/summary" }
       said, done = Open3.capture2e(env, "/bin/bash", "-e", "-c", keeps["run"], unsetenv_others: true)

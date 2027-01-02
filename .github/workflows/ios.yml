@@ -72,17 +72,12 @@ jobs:
         timeout-minutes: 5
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
-      # Blood for what is checked out, in a stable folder shared across runs (as ci-bundle.sh does), so Blood's cache stays warm.
+      # Blood for what is checked out, in a stable folder shared across runs via scripts/ci-blood.sh (holds $at.using until Clean up).
       - name: Blood
         id: blood
         timeout-minutes: 10
         run: |
-          want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin)"
-          bloods="${CLAWBAN_BLOODS:-$HOME/Library/Caches/clawban-blood-kept/bloods}"
-          mkdir -p "$bloods"
-          at="$bloods/blood-${want:0:16}"
-          lockf -k "$at.making" /bin/bash -c '[ -e "$1.done" ] || { [ ! -e "$1" ] || { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }; blood/pack/toolchain.sh "$1" && : >"$1.done"; }' _ "$at"
-          touch "$at.done"
+          at="$(scripts/ci-blood.sh --hold-pid "$RUNNER_TEMP/blood-build.using.pid")"
           echo "folder=$at" >> "$GITHUB_OUTPUT"
           echo "$at/bin" >> "$GITHUB_PATH"
 
@@ -97,7 +92,8 @@ jobs:
         if: always() && steps.blood.outputs.folder != ''
         timeout-minutes: 5
         run: |
-          # What this job built goes; the toolchain stays in bloods/ for reuse.
+          # What this job built goes; release the toolchain lock while keeping it in bloods/ for reuse.
+          scripts/ci-blood.sh --release "$RUNNER_TEMP/blood-build.using.pid"
           blood/scripts/pack/clear.sh blood/build
 
   testflight:
@@ -150,18 +146,13 @@ jobs:
         timeout-minutes: 5
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
-      # Blood for what is checked out, in a stable folder shared across runs (as ci-bundle.sh does), so Blood's cache stays warm.
+      # Blood for what is checked out, in a stable folder shared across runs via scripts/ci-blood.sh (holds $at.using until Clean up).
       - name: Blood
         if: steps.plan.outputs.plan == 'testflight'
         id: blood
         timeout-minutes: 10
         run: |
-          want="$(git ls-tree HEAD blood/pack/toolchain.sh blood/package.lock | git hash-object --stdin)"
-          bloods="${CLAWBAN_BLOODS:-$HOME/Library/Caches/clawban-blood-kept/bloods}"
-          mkdir -p "$bloods"
-          at="$bloods/blood-${want:0:16}"
-          lockf -k "$at.making" /bin/bash -c '[ -e "$1.done" ] || { [ ! -e "$1" ] || { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }; blood/pack/toolchain.sh "$1" && : >"$1.done"; }' _ "$at"
-          touch "$at.done"
+          at="$(scripts/ci-blood.sh --hold-pid "$RUNNER_TEMP/blood-testflight.using.pid")"
           echo "folder=$at" >> "$GITHUB_OUTPUT"
           echo "$at/bin" >> "$GITHUB_PATH"
 
@@ -182,5 +173,6 @@ jobs:
         if: always() && steps.blood.outputs.folder != ''
         timeout-minutes: 5
         run: |
-          # What this job built goes; the toolchain stays in bloods/ for reuse.
+          # What this job built goes; release the toolchain lock while keeping it in bloods/ for reuse.
+          scripts/ci-blood.sh --release "$RUNNER_TEMP/blood-testflight.using.pid"
           blood/scripts/pack/clear.sh blood/build

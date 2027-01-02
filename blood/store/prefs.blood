@@ -18,11 +18,11 @@ pub fn NoPrefs.text(e: NoPrefs) -> str {
     }
 }
 
-/// `T` has to read `{}`, which gives its first values. `name` is `settings` or `ui-state`.
+/// `T` has to read `{}`, which gives its first values. `key` is `.Settings` or `.UiState`.
 ///
 /// What only iCloud has fails, and isn't as if there were none. Of a list with something unreadable in it nothing is left. Without `keeps_copy` no file is written, and the next one that reads it makes the copy.
-pub fn Held.prefs<T: std.Json>(h: Held, name: str, now: base.Moment, keeps_copy: bool = true) -> Prefs<T> needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NoPrefs } {
-    let key = AppKey.parse(name) ?? fail .Unread { why: NotSaved.Reserved { key: name.clone() }.text() }
+pub fn Held.prefs<T: std.Json>(h: Held, key: AppKey, now: base.Moment, keeps_copy: bool = true) -> Prefs<T> needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NoPrefs } {
+    let name = key.as_str()
     let read = (if h.who is .App { h.left_there()? } else { h.doc(key)? }) catch { NotSaved.Disk(why) => fail .Disk(why), e => fail .Unread { why: e.text() } }
     let bytes = read ?? std.bytes.of_str("{}")
     let text: Option<str> = try {
@@ -33,13 +33,13 @@ pub fn Held.prefs<T: std.Json>(h: Held, name: str, now: base.Moment, keeps_copy:
     // Without a member it reads as nothing.
     let text = text ?? "[]"
     let file: Option<json.Kept<T>> = try { .Some(std.json.decode<json.Kept<T>>(text)?) } catch { std.json.Bad { .. } => .None }
-    if move file is .Some(file) { return Prefs<T> { file, key } }
+    if move file is .Some(file) { return Prefs<T> { file, key: key.clone() } }
     if keeps_copy { let _ = h.keep_copy("$name.unreadable-", bytes, now) catch { e => fail .Disk(e) } }
     let left = std.json.decode<json.Kept<T>>(readable<T>(text, "", "")) catch {
         // `T` doesn't read `{}`, a mistake of ours.
         std.json.Bad { .. } => fail .Disk(files.Failed { doing: .Load, name: name.clone(), why: .Other { code: 0 } })
     }
-    Prefs<T> { file: left, key }
+    Prefs<T> { file: left, key: key.clone() }
 }
 
 /// The members of the object `raw` that `T` reads, each tried beside those before it, with `head` and `tail` around them. Of

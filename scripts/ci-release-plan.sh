@@ -26,7 +26,7 @@ APP='^blood/'
 NOT_APP='^blood/(docs|scripts|ios)/|/samples/|_tests\.blood$'
 # Of the link to the iPhone only clawban-gate is in the app.
 NOT_APP+='|^blood/link/(relay/|Tests/|trial-app/|Sources/link-trial/|check\.sh$)'
-NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed|certificate|notes|appcast|ed25519)\.sh|ed25519\.swift|(first-beta|release)\.txt)$'
+NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/blood-lint\.json$|^blood/pack/(check\.(py|sh)|(publish|promote|feed|certificate|notes|appcast|ed25519)\.sh|ed25519\.swift|(first-beta|release)\.txt)$'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 

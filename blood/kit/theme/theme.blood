@@ -21,13 +21,6 @@ priv const STRONGER: [(Tone, Tone); 11] = [
     (.SelectionFill, .HairlineStrong), (.SelectionBorder, .Text), (.FocusRing, .Text)
 ]
 
-/// A theme-derived drawing colour, sealed to `kit` so screens can adopt typed paints without constructing raw `ui.Color`.
-@sealed @derive(Copy, Eq)
-pub struct Paint { priv color: ui.Color }
-
-/// Extracts the underlying linear `ui.Color` at the drawing boundary.
-pub fn Paint.raw(p: Paint) -> ui.Color { p.color }
-
 @sealed
 pub struct Theme {
     pub look: Look
@@ -99,18 +92,6 @@ pub fn Theme.laid(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).ov
 
 /// The same for text and symbols.
 pub fn Theme.written(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.lightest, t.over.darkest) }
-
-/// Typed sealed paint for a theme tone, ready for drawing without exposing raw `ui.Color` construction.
-pub fn Theme.paint_tone(t: Theme, tone: Tone) -> Paint { Paint { color: t.color(tone) } }
-
-/// Typed sealed paint for a see-through edge or fill (`Theme.laid`).
-pub fn Theme.paint_laid(t: Theme, c: Srgb, by: f64 = 1.0) -> Paint { Paint { color: t.laid(c, by) } }
-
-/// Typed sealed paint for text and symbols (`Theme.written`).
-pub fn Theme.paint_written(t: Theme, c: Srgb, by: f64 = 1.0) -> Paint { Paint { color: t.written(c, by) } }
-
-/// Typed sealed paint for a neutral wash (`Theme.wash`).
-pub fn Theme.paint_wash(t: Theme, opacity: f64) -> Paint { Paint { color: t.wash(opacity) } }
 
 /// How much shows of what can't be used now, so that it is told from the rest at a glance and can still be read. Blood mixes in linear
 /// light, where one number for both looks leaves it nearly as bright as the rest on dark, and nearly gone on light.

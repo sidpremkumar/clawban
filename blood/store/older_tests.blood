@@ -241,7 +241,7 @@ test "the app saves over an older Clawban's file only once the engine has its co
         older_folder(place.path())?
         let app = Held.take(place, .App)?
         defer app.release()
-        let state = app.prefs<Windows>("ui-state", now())?
+        let state = app.prefs<Windows>(.UiState, now())?
         assert why(try app.save_left<Windows>(state)) == "Nothing is saved until there is a copy of your files as they were." && std.sys.Fs.read_text("${place.path()}/ui-state.json")? == "{}"
         let _ = begins(place, now())?
         for _ in 0..2u64 { app.save_left<Windows>(state)? }
@@ -265,7 +265,7 @@ test "what the window keeps isn't saved over a file that only iCloud has, and is
             older_folder(place.path())?
             let app = Held.take(place, .App)?
             defer app.release()
-            let state = app.prefs<Windows>("ui-state", now())?
+            let state = app.prefs<Windows>(.UiState, now())?
             let _ = begins(place, now())?
             let (path, placeholder) = ("${place.path()}/ui-state.json", "${place.path()}/.ui-state.json.icloud")
             if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(is_away) { mut a => a = true } }

@@ -510,7 +510,7 @@ test "a folder that was moved away, and one put in its place, get nothing" {
                 assert is_left_alone(text, true, is_replaced) { mut h => said = why(try h.save(json.keep(data.Workspace {}))) }?
                 assert said.contains("was moved")
                 // Before the settings are read, of which it keeps a copy when they don't.
-                assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.prefs<data.Settings>("settings", now())?; "read" } catch { e => e.text() } }?
+                assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.prefs<data.Settings>(.Settings, now())?; "read" } catch { e => e.text() } }?
                 assert said == "clawban.bdb can't be read: its folder is gone."
                 for which in [Inner.Icons, Inner.Logs, Inner.Digests, Inner.Renders, Inner.States, Inner.Prompts, Inner.Tokens, Inner.Attachments] {
                     assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.inner(which)?; "opened" } catch { e => e.text() } }?

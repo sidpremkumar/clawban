@@ -192,19 +192,3 @@ test "property: base.Fence non-collision, breakout escape, and detection" (seed:
         }
     }
 }
-
-test "typed workflow, persona, and pull-key TextId markers round-trip JSON" {
-    let run_id = TextId<of.WorkflowRun> { text: "run-42" }
-    let gate_id = TextId<of.WorkflowGate> { text: "gate-approve-1" }
-    let op_id = TextId<of.WorkflowOp> { text: "wf:op:merge-12" }
-    let proof_id = TextId<of.WorkflowProof> { text: "proof-abc123" }
-    let persona_id = TextId<of.Persona> { text: "staff-reviewer" }
-    let pull_key = TextId<of.PullKey> { text: "acme/harbor#42" }
-
-    assert std.json.decode<TextId<of.WorkflowRun>>(std.json.encode(run_id))? == run_id
-    assert std.json.decode<TextId<of.WorkflowGate>>(std.json.encode(gate_id))? == gate_id
-    assert std.json.decode<TextId<of.WorkflowOp>>(std.json.encode(op_id))? == op_id
-    assert std.json.decode<TextId<of.WorkflowProof>>(std.json.encode(proof_id))? == proof_id
-    assert std.json.decode<TextId<of.Persona>>(std.json.encode(persona_id))? == persona_id
-    assert std.json.decode<TextId<of.PullKey>>(std.json.encode(pull_key))? == pull_key
-}

@@ -28,11 +28,11 @@ priv fn ButtonLook.opacity(b: ButtonLook, t: Theme) -> f32 { if b.busy { 0.75 } 
 
 /// What it is painted with. On dark so little shows of one that can't be pressed that dark words on a bright accent are gone: those get the ink
 /// of all other text.
-fn ButtonLook.paint(b: ButtonLook, kind: Kind, t: Theme) -> ControlPaint {
+fn ButtonLook.paint(b: ButtonLook, kind: Kind, t: Theme) -> Paint {
     let p = t.paint(kind, b.tint, b.on is .Some(true))
     if !b.disabled || b.busy || !(t.look is .Dark) || !(kind is .Primary | .PrimaryDanger) { return p }
     let ink = t.written(t.shade(.Text))
-    ControlPaint { ink, hover_ink: ink, keys: ink, ..p }
+    Paint { ink, hover_ink: ink, keys: ink, ..p }
 }
 
 /// Declares the part that is pressed. Blood itself keeps the pointer and Tab from one that is described as disabled.

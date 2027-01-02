@@ -77,12 +77,12 @@ fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
 }
 
 priv fn Moves.label(m: Moves, card: data.Card) -> str {
-    // Cut after the helper.
-    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.redactor.line(card.title), 60)}”" }
+    // Cut after the helper via sealed `keys.Redacted`.
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${m.redactor.clean_line(card.title).truncate(60).as_str()}”" }
 }
 
 /// A line of the log; also what a rule left out, in its own words, as it wrote them.
-fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${base.cut(m.redactor.line(line), MOST_LINE)}\n") }
+fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${m.redactor.clean_line(line).cut(MOST_LINE).as_str()}\n") }
 
 /// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
 /// a time for a file: this one's is the engine's own thread, which has the `Owner`.

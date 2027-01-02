@@ -2,8 +2,6 @@
 /// sign that there were boards, and its look whether the folder is still ours.
 namespace engine
 
-const SETTINGS: str = "settings"
-
 /// Explicit fate of a single-commit `Keeper.save_with_workflows` call.
 @derive(Eq)
 pub enum SaveFate {
@@ -116,7 +114,7 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
         if home != place.path() { fail data.Refused { why: "Nothing was changed. These settings are from another folder." } }
         Shared.with_mutex(held) { mut h =>
             // Read once more, so that nothing is put in the place of a newer build's, or of some nobody has a copy of.
-            let there: store.Prefs<data.Settings> = h.prefs<data.Settings>(SETTINGS, at) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+            let there: store.Prefs<data.Settings> = h.prefs<data.Settings>(.Settings, at) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
             there.file = settings.clone()
             h.save_prefs(there) catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
         }
@@ -258,7 +256,7 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     let since: Option<base.Moment> = boards.value.before.clone().map({ move b => b.value.since })
     if !is_quiet { Shared.with_mutex(held) { mut h => h.clear_leftovers(since) } }
     // Only now: nothing is written beside boards that can't be read, not even a copy of the settings.
-    let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(SETTINGS, seen.at, !is_quiet) catch { e => fail data.Refused { why: e.text() } } }
+    let settings: store.Prefs<data.Settings> = Shared.with_mutex(held) { mut h => h.prefs<data.Settings>(.Settings, seen.at, !is_quiet) catch { e => fail data.Refused { why: e.text() } } }
     let o: Owner = Owner.new(name, place.path(), boards, settings.file.value.clone(), seen, is_quiet)?
     o.settings = settings.file
     if start_res is .Some(res) {

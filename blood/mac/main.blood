@@ -986,7 +986,7 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.os.
         return say_why(word, e.refusal(place))
     } }
     defer held.release()
-    let (prefs, trouble): (Option<store.Prefs<Left>>, str) = try { (.Some(held.prefs<Left>("ui-state", base.Moment.at(std.sys.Clock.wall()))?), "") } catch { e => (.None, e.text()) }
+    let (prefs, trouble): (Option<store.Prefs<Left>>, str) = try { (.Some(held.prefs<Left>(.UiState, base.Moment.at(std.sys.Clock.wall()))?), "") } catch { e => (.None, e.text()) }
     let own = Shared.new_mutex<Own>(Own {})
     defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
     let starts = Shared.new_mutex<Starts>(Starts.open(held.folder))
