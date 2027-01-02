@@ -246,6 +246,17 @@ pub fn validate_ui_verify_command(raw: str, trust: RepoTrust) -> str fails { Ref
     text
 }
 
+/// Normalizes a repository path for pure trust/change comparisons: trims whitespace, collapses
+/// repeated slashes and `/./` segments, and strips trailing slashes (preserving `"/"`).
+pub fn normalize_repo_path(raw: str) -> str {
+    let s = raw.trim().clone()
+    if s.is_empty() { return "" }
+    while s.contains("//") { s = s.replace("//", "/") }
+    while s.contains("/./") { s = s.replace("/./", "/") }
+    while s.len() > 1 && s.ends_with("/") { s = s[..s.len() - 1].clone() }
+    s
+}
+
 /// Validates a per-board `landing_check_command` argv array fail-closed:
 /// requires `RepoTrust.Trusted`, non-empty argv, no control/NUL/invisible chars, no `..` in executable,
 /// and blocks shell wrappers (`BLOCKED_COMMANDS` including `env`/`xargs`/`find`/`osascript`) plus

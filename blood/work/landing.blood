@@ -465,8 +465,16 @@ pub fn run_landing_check_cmd(req: outside.LandingCheckRequest, home: str) -> out
 
     let norm_commit = std.text.lower(req.commit_oid)
 
+    // Validate req.argv[0] via work/tools.blood and ALWAYS enforce full argv/eval-flag validation
+    // (`python3 -m`/`-c`, `node -p`/`--print`/`-e`, `git -c`/`--exec-path`, etc.) unconditionally —
+    // even when `req.base_sha` is `.None` — BEFORE creating checkouts or wrapping in sandbox-exec.
+    let program = validate_landing_check_binary(req.argv[0], home)?
+    let validated_argv: Vec<str> = data.validate_landing_check_command(req.argv, .Trusted) catch {
+        data.Refused { why, .. } => fail outside.refused(why)
+    }
+
     // When a trusted base commit SHA is provided, fail-closed verify frozen base hooks + check-script pinning
-    // (runs even when `.clawban/hooks.json` is absent) and enforce extended blocked wrappers/eval flags BEFORE checkout.
+    // (runs even when `.clawban/hooks.json` is absent) and enforce `req.trust` BEFORE checkout.
     if req.base_sha is .Some(base_sha) {
         let _ = verify_candidate_against_base_hooks(BaseHookCheckReq {
             repo_folder: folder.clone()
@@ -474,12 +482,9 @@ pub fn run_landing_check_cmd(req: outside.LandingCheckRequest, home: str) -> out
             base_sha: base_sha.clone()
             head_sha: norm_commit.clone()
             trust: req.trust
-            extra_check_argv: req.argv.clone()
+            extra_check_argv: validated_argv.clone()
         })?
     }
-
-    // Validate req.argv[0] via work/tools.blood BEFORE creating checkouts or wrapping in sandbox-exec.
-    let program = validate_landing_check_binary(req.argv[0], home)?
 
     // Collect both `--absolute-git-dir` and `--git-common-dir` (plus `$folder/.git`) to explicitly deny inside Seatbelt.
     let denied_git_dirs = repo_git_dirs(folder)

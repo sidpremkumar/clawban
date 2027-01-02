@@ -89,8 +89,8 @@ fn HooksDraft.clear(mut d: HooksDraft) {
 fn HooksDraft.active_trust(d: HooksDraft, effective: Option<data.EffectiveHooks>, settings: data.Settings, board: data.Board) -> data.RepoTrust {
     if d.trust is .Some(explicit) { return explicit }
     if effective is .Some(eff) { return eff.repo_trust }
-    let repo: str = if board.t3 is .Some(t3) && !t3.value.workspace_root.is_empty() { t3.value.workspace_root.clone() } else if board.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }
-    if !repo.is_empty() && settings.skills_now().trusted_repos.contains(repo) { .Trusted } else { .Untrusted }
+    let repo: str = data.normalize_repo_path(if board.t3 is .Some(t3) && !t3.value.workspace_root.is_empty() { t3.value.workspace_root.clone() } else if board.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" })
+    if !repo.is_empty() && settings.skills_now().trusted_repos.any({ t => data.normalize_repo_path(t) == repo }) { .Trusted } else { .Untrusted }
 }
 
 /// Parses and validates the current board override draft fail-closed.

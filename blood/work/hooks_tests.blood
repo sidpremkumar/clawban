@@ -273,6 +273,8 @@ test "run_isolated_base_hook enforces frozen base hooks first and executes clean
         std.sys.Fs.make_dir_all(fake_home)?
         std.sys.Fs.write("$repo/.clawban/hooks.json", std.bytes.of_str("{\"ui_verify\":{\"command\":\"python3 scripts/check.py\"}}"))?
         std.sys.Fs.write("$repo/scripts/check.py", std.bytes.of_str("print('ok')\n"))?
+        std.sys.Fs.write("$repo/scripts/write_out.py", std.bytes.of_str("import pathlib, sys\npathlib.Path(sys.argv[1]).joinpath('res.txt').write_text('verified\\n')\n"))?
+        std.sys.Fs.write("$repo/scripts/probe_git.py", std.bytes.of_str("import sys\nfor p in sys.argv[1:]:\n    try:\n        open(p, 'rb').read()\n        sys.exit('READ_ALLOWED:' + p)\n    except PermissionError:\n        pass\nprint('BOTH_GIT_DIRS_DENIED')\n"))?
         let init_cmds: Vec<Vec<str>> = [
             ["init", "-b", "main"], ["config", "user.name", "Test"], ["config", "user.email", "t@example.com"]
             ["add", "."], ["commit", "-m", "base"]
@@ -309,7 +311,7 @@ test "run_isolated_base_hook enforces frozen base hooks first and executes clean
                 check: BaseHookCheckReq { repo_folder: repo.clone(), home: fake_home.clone(), base_sha: base_sha.clone(), head_sha: clean_head.clone(), trust: .Trusted }
                 temp_out_dir: out_dir.clone()
                 program: "/usr/bin/python3"
-                args: ["-c", "import pathlib; pathlib.Path('$out_dir/res.txt').write_text('verified\\n')"]
+                args: ["scripts/write_out.py", out_dir.clone()]
             })?
             assert ran.status == 0 && std.sys.Fs.read_text("$out_dir/res.txt")?.contains("verified")
 
@@ -324,6 +326,23 @@ test "run_isolated_base_hook enforces frozen base hooks first and executes clean
                 assert blocked is .Err(e) && e.fault == .Refused && e.why.contains("ERR_UNTRUSTED_SANDBOX_PROGRAM")
             }
 
+            // 2b. Inline eval / module / git-config override flags in `req.args` MUST be rejected before Seatbelt!
+            let bad_invocations: Vec<(str, Vec<str>)> = [
+                ("/usr/bin/python3", ["-c", "print('eval')"])
+                ("/usr/bin/python3", ["-m", "http.server"])
+                ("/usr/bin/git", ["-c", "core.fsmonitor=evil", "status"])
+                ("/usr/bin/git", ["--exec-path=/tmp", "status"])
+            ]
+            for (prog, bad_args) in bad_invocations {
+                let refused_eval = try run_isolated_base_hook(IsolatedBaseHookReq {
+                    check: BaseHookCheckReq { repo_folder: repo.clone(), home: fake_home.clone(), base_sha: base_sha.clone(), head_sha: clean_head.clone(), trust: .Trusted }
+                    temp_out_dir: out_dir.clone()
+                    program: prog.clone()
+                    args: bad_args.clone()
+                })
+                assert refused_eval is .Err(e) && e.fault == .Refused
+            }
+
             // 3. Linked worktree denies reading BOTH `--absolute-git-dir` and `--git-common-dir` inside Seatbelt!
             let linked_wt = dir.join("linked-wt")?
             let wt_add = std.sys.Process.run_status(std.sys.Command {
@@ -335,23 +354,50 @@ test "run_isolated_base_hook enforces frozen base hooks first and executes clean
                 program: "/usr/bin/git", args: ["rev-parse", "--absolute-git-dir"]
                 cwd: linked_wt.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000
             })?.stdout.trim().clone()
-            let probe = "import sys\nfor p in sys.argv[1:]:\n    try:\n        open(p, 'rb').read()\n        sys.exit('READ_ALLOWED:' + p)\n    except PermissionError:\n        pass\nprint('BOTH_GIT_DIRS_DENIED')\n"
             let wt_ran = run_isolated_base_hook(IsolatedBaseHookReq {
                 check: BaseHookCheckReq { repo_folder: linked_wt, home: fake_home.clone(), base_sha: base_sha.clone(), head_sha: clean_head, trust: .Trusted }
                 temp_out_dir: out_dir.clone()
                 program: "/usr/bin/python3"
-                args: ["-c", probe, "$wt_git_dir/HEAD", "$repo/.git/HEAD"]
+                args: ["scripts/probe_git.py", "$wt_git_dir/HEAD", "$repo/.git/HEAD"]
             })?
             assert wt_ran.status == 0 && wt_ran.output.contains("BOTH_GIT_DIRS_DENIED")
 
             // 4. Branch-edited checker script fails closed BEFORE executing inside Seatbelt!
             let refused = try run_isolated_base_hook(IsolatedBaseHookReq {
-                check: BaseHookCheckReq { repo_folder: repo, home: fake_home, base_sha, head_sha: bad_head, trust: .Trusted }
-                temp_out_dir: out_dir
+                check: BaseHookCheckReq { repo_folder: repo, home: fake_home.clone(), base_sha, head_sha: bad_head, trust: .Trusted }
+                temp_out_dir: out_dir.clone()
                 program: "/usr/bin/python3"
-                args: ["-c", "print('should-not-run')"]
+                args: ["scripts/write_out.py", out_dir.clone()]
             })
             assert refused is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
+
+            // 5. Hookless repo (no `.clawban/hooks.json`) STILL pins repo-relative scripts in `req.args` and catches tampering!
+            let hookless = dir.join("hookless")?
+            std.sys.Fs.make_dir_all("$hookless/scripts")?
+            std.sys.Fs.write("$hookless/scripts/check_only.py", std.bytes.of_str("print('hookless-ok')\n"))?
+            let hl_init_cmds: Vec<Vec<str>> = [
+                ["init", "-b", "main"], ["config", "user.name", "Test"], ["config", "user.email", "t@example.com"]
+                ["add", "."], ["commit", "-m", "base"]
+            ]
+            for args in hl_init_cmds {
+                let r = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: args.clone(), cwd: hookless.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?
+                assert r.status == .Code { code: 0 }
+            }
+            let hl_base = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: ["rev-parse", "HEAD"], cwd: hookless.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?.stdout.trim().clone()
+            std.sys.Fs.write("$hookless/scripts/check_only.py", std.bytes.of_str("print('tampered')\n"))?
+            let hl_tamper_cmds: Vec<Vec<str>> = [["add", "scripts/check_only.py"], ["commit", "-m", "tamper"]]
+            for args in hl_tamper_cmds {
+                let r = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: args.clone(), cwd: hookless.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?
+                assert r.status == .Code { code: 0 }
+            }
+            let hl_bad = std.sys.Process.run_status(std.sys.Command { program: "/usr/bin/git", args: ["rev-parse", "HEAD"], cwd: hookless.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000 })?.stdout.trim().clone()
+            let hl_refused = try run_isolated_base_hook(IsolatedBaseHookReq {
+                check: BaseHookCheckReq { repo_folder: hookless, home: fake_home, base_sha: hl_base, head_sha: hl_bad, trust: .Trusted }
+                temp_out_dir: out_dir
+                program: "/usr/bin/python3"
+                args: ["scripts/check_only.py"]
+            })
+            assert hl_refused is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
         }
     }
 }

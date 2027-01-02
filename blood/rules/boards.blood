@@ -288,12 +288,13 @@ pub fn first_board(mut boards: data.Workspace, now: data.Now) fails { data.Refus
 }
 
 priv fn repo_of(board: data.Board) -> str {
-    if board.t3 is .Some(t3) && !t3.value.workspace_root.trim().is_empty() { t3.value.workspace_root.clone() } else if board.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }
+    let raw: str = if board.t3 is .Some(t3) && !t3.value.workspace_root.trim().is_empty() { t3.value.workspace_root.clone() } else if board.rex is .Some(rex) { rex.value.repo_path.clone() } else { "" }
+    data.normalize_repo_path(raw)
 }
 
 /// Effective trust level for validating `BoardEdit.LandingCheckCommand` within a batch of edits:
 /// respects repo changes (`T3`/`Rex`), explicit `LifecycleHooks.repo_trust` in the batch or existing board,
-/// and global `settings.skills.trusted_repos`.
+/// and global `settings.skills.trusted_repos` (normalized for trailing slashes / repeated separators).
 priv fn edits_repo_trust(board: data.Board, edits: Vec<data.BoardEdit>, settings: data.Settings) -> data.RepoTrust {
     let sim: data.Board = board.clone()
     let explicit: Option<data.RepoTrust> = if sim.lifecycle_hooks is .Some(kept) { kept.value.repo_trust } else { .None }
@@ -316,8 +317,8 @@ priv fn edits_repo_trust(board: data.Board, edits: Vec<data.BoardEdit>, settings
         }
     }
     if explicit is .Some(trust) { return trust }
-    let repo = repo_of(sim).trim().clone()
-    if !repo.is_empty() && settings.skills_now().trusted_repos.any({ t => t.trim() == repo }) {
+    let repo = repo_of(sim)
+    if !repo.is_empty() && settings.skills_now().trusted_repos.any({ t => data.normalize_repo_path(t) == repo }) {
         return .Trusted
     }
     .Untrusted
@@ -382,11 +383,11 @@ priv fn edit_board(mut board: data.Board, edit: data.BoardEdit, trust: data.Repo
             if hooks is .Some(given) {
                 // Whether the settings trust the repository, the engine asks each time an agent starts, and leaves the command out if not.
                 let checked = data.validate_lifecycle_hooks(given, .Trusted, .BoardOverride)?
-                if checked.repo_trust == .Some(.Untrusted) { board.landing_check_command = .None }
                 put(mut board.lifecycle_hooks, if checked.is_empty() { .None } else { .Some(checked) })
             } else {
                 board.lifecycle_hooks = .None
             }
+            if trust != .Trusted { board.landing_check_command = .None }
         }
         .LandingCheckCommand(cmd) => {
             if cmd is .Some(argv) {

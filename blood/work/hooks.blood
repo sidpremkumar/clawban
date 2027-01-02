@@ -260,8 +260,19 @@ pub struct IsolatedBaseHookReq {
 /// and `--git-common-dir` plus credentials, and runs the verification command inside `sandboxed_read_only_run`
 /// (with default `reads: false` so `outside.DryRun` blocks it).
 pub fn run_isolated_base_hook(req: IsolatedBaseHookReq) -> outside.Ran needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
-    let _ = verify_candidate_against_base_hooks(req.check)?
     let program = validate_sandbox_executable(req.program, req.check.home)?
+    let full_argv: Vec<str> = [req.program.clone()]
+    for a in req.args { full_argv.push(a.clone()) }
+    let validated_argv: Vec<str> = data.validate_landing_check_command(full_argv, req.check.trust) catch {
+        data.Refused { why, .. } => fail outside.refused(why)
+    }
+    if !req.check.extra_check_argv.is_empty() {
+        let _ = verify_candidate_against_base_hooks(req.check)?
+    }
+    let _ = verify_candidate_against_base_hooks(BaseHookCheckReq {
+        extra_check_argv: validated_argv
+        ..req.check.clone()
+    })?
     let clean_repo = validate_repo_root(req.check.repo_folder, req.check.home)?
     let denied_git_dirs = repo_git_dirs(clean_repo)
     let run = sandboxed_read_only_run(

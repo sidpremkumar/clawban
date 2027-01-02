@@ -506,8 +506,29 @@ test "landing_check_command is strictly user-only, requires trusted repo, reject
     assert w.boards[0].value.landing_check_command.is_none()
 
     // Explicitly setting trust to Untrusted ALSO clears landing_check_command.
-    assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .Some(.Trusted) })), .LandingCheckCommand(.Some(valid_argv))] }) == ""
+    assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .Some(.Trusted) })), .LandingCheckCommand(.Some(valid_argv.clone()))] }) == ""
     assert w.boards[0].value.landing_check_command.is_some()
     assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .Some(.Untrusted) }))] }) == ""
     assert w.boards[0].value.landing_check_command.is_none()
+
+    // Clearing lifecycle_hooks (.None, e.g. Board Settings Clear button) on a non-globally-trusted board MUST clear landing_check_command!
+    assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .Some(.Trusted) })), .LandingCheckCommand(.Some(valid_argv.clone()))] }) == ""
+    assert w.boards[0].value.landing_check_command == .Some(valid_argv.clone())
+    assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.None)] }) == ""
+    assert w.boards[0].value.landing_check_command.is_none()
+
+    // Clearing repo_trust to .None inside .LifecycleHooks(.Some(...)) on a non-globally-trusted board MUST ALSO clear landing_check_command!
+    assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .Some(.Trusted) })), .LandingCheckCommand(.Some(valid_argv.clone()))] }) == ""
+    assert w.boards[0].value.landing_check_command == .Some(valid_argv.clone())
+    assert board_does(mut w, .Edit { board, edits: [.LifecycleHooks(.Some(data.LifecycleHooks { repo_trust: .None, review_flavor: .Some(.Strict) }))] }) == ""
+    assert w.boards[0].value.landing_check_command.is_none()
+
+    // Globally trusted repo (matching after trailing-slash normalization) keeps landing_check_command across .LifecycleHooks(.None).
+    let settings = data.Settings { skills: .Some(json.keep(data.SettingsSkills { trusted_repos: ["/work/other/"] })) }
+    provide { Rules } {
+        let _ = data.BoardRules.apply(mut w, settings, .Board(.Edit { board, edits: [.LandingCheckCommand(.Some(valid_argv.clone()))] }), .User, now())?
+        assert w.boards[0].value.landing_check_command == .Some(valid_argv.clone())
+        let _ = data.BoardRules.apply(mut w, settings, .Board(.Edit { board, edits: [.LifecycleHooks(.None)] }), .User, now())?
+        assert w.boards[0].value.landing_check_command == .Some(valid_argv)
+    }
 }

@@ -1,0 +1,284 @@
+/// Shared pure batch-then-bisect landing planner and bounce redaction helpers.
+/// Lives in `data` so both `missions` and `engine` share one source of truth with zero `engine -> missions` imports.
+namespace data
+
+pub const BOUNCE_DETAIL_MOST: u64 = 1200
+pub const BOUNCE_SUMMARY_MOST: u64 = 300
+
+/// Pure secret & ANSI redaction for bounce failure details sent to a card's agent.
+pub fn redact_bounce_detail(raw: str) -> str {
+    base.first_chars(base.trimmed(base.printable(base.without_secrets(raw, []))), BOUNCE_DETAIL_MOST)
+}
+
+/// Outcome of virtually landing one slice in Phase A.
+@derive(Eq) pub enum TryLandOutcome {
+    /// Clean 3-way merge produced unattached commit `commit_oid` on top of previous parent.
+    Merged { commit_oid: str }
+    /// Direct 3-way merge conflict on `files` — culprit pinned directly without bisecting.
+    Conflict { files: Vec<str>, detail: str = "" }
+    /// Slice modified files outside its declared `write_scopes` — culprit pinned directly without bisecting.
+    ScopeViolation { paths: Vec<str>, detail: str = "" }
+    /// Slice introduced disallowed git mode (symlink `120000` or gitlink `160000`) — culprit pinned directly.
+    DisallowedMode { paths: Vec<str>, detail: str = "" }
+    /// Slice head SHA did not match worktree/branch provenance — culprit pinned directly.
+    ProvenanceMismatch { detail: str }
+    /// Infrastructure or stage error during Phase A — culprit pinned directly with structured reason.
+    LandingError { reason: str, detail: str }
+}
+
+/// One slice that cleanly merged in Phase A, carrying its chained commit OID.
+@derive(Eq) pub struct ChainedSlice {
+    pub submission: SliceSubmission
+    pub commit_oid: str
+}
+
+/// One slice rejected during Phase A or Phase B, with structured reason and redacted detail.
+@derive(Eq) pub struct BouncedSlice {
+    pub submission: SliceSubmission
+    pub reason: str
+    pub detail: str
+}
+
+/// Next step emitted by the pure `LandingPlanner` state machine.
+@derive(Eq) pub enum LandingAction {
+    /// Phase A: virtually land `submission` onto `parent_oid`.
+    TryLand { parent_oid: str, submission: SliceSubmission }
+    /// Phase B: run landing checks on `commit_oid` (covering `chained[0..=index]`).
+    RunCheck { commit_oid: str, index: u64 }
+    /// Commit step: land `landed` (advancing tip to `new_tip_oid`), bounce `bounced`, and carry `remaining` into the next round.
+    Commit {
+        new_tip_oid: Option<str>
+        landed: Vec<ChainedSlice>
+        bounced: Vec<BouncedSlice>
+        remaining: Vec<SliceSubmission>
+    }
+    /// Planner has finished all queued slices.
+    Done
+}
+
+@derive(Copy, Eq) priv enum PlanPhase { PhaseA, PhaseBFull, PhaseBBisect, ReadyCommit, Finished }
+
+/// Pure batch-then-bisect landing state machine:
+/// - Phase A chains `try_land` calls sequentially from `base_oid`; any `.Conflict`, `.ScopeViolation`,
+///   `.DisallowedMode`, `.ProvenanceMismatch`, or `.LandingError` pins culprit `k` directly into `bounced`
+///   without bisecting and continues chaining remaining slices onto the last clean `parent_oid`.
+/// - Phase B checks the chained tip once; if green, lands all `N` chained slices immediately. If red,
+///   runs exact binary bisection (`O(log N)` checks) over `0..N` to land the maximal verified-green prefix
+///   `0..lo` immediately, bounce exact culprit `lo`, and re-queue the unblamed suffix `lo+1..N` onto the
+///   new tip for the next round.
+pub struct LandingPlanner {
+    base_oid: str
+    pending: Vec<SliceSubmission>
+    cursor: u64 = 0
+    parent_oid: str
+    chained: Vec<ChainedSlice> = []
+    bounced: Vec<BouncedSlice> = []
+    phase: PlanPhase = .PhaseA
+    lo: u64 = 0
+    hi: u64 = 0
+    last_failure: str = ""
+    commit_tip: Option<str> = .None
+    commit_landed: Vec<ChainedSlice> = []
+    commit_remaining: Vec<SliceSubmission> = []
+}
+
+/// Selects queued submissions from `m.landing_queue` in deterministic mission stage order, skipping already-landed stages.
+pub fn select_landing_batch(m: Mission) -> Vec<SliceSubmission> {
+    let out: Vec<SliceSubmission> = []
+    for kept_stage in m.stages {
+        if kept_stage.value.is_landed() { continue }
+        if m.landing_queue.find({ q => q.value.stage_id == kept_stage.value.id }) is .Some(sub) {
+            out.push(sub.value.clone())
+        }
+    }
+    out
+}
+
+pub fn bounce_from_try_land(sub: SliceSubmission, outcome: TryLandOutcome) -> BouncedSlice {
+    match outcome {
+        .Conflict { files, detail } => {
+            let list: str = if files.is_empty() { "" } else { "Conflicting files: ${std.text.join(files, ", ")}" }
+            let msg: str = if list.is_empty() { detail } else if detail.is_empty() { list } else { "$list. $detail" }
+            BouncedSlice { submission: sub.clone(), reason: "conflict", detail: redact_bounce_detail(msg) }
+        }
+        .ScopeViolation { paths, detail } => {
+            let list: str = if paths.is_empty() { "" } else { "Out-of-scope paths: ${std.text.join(paths, ", ")}" }
+            let msg: str = if list.is_empty() { detail } else if detail.is_empty() { list } else { "$list. $detail" }
+            BouncedSlice { submission: sub.clone(), reason: "scope_violation", detail: redact_bounce_detail(msg) }
+        }
+        .DisallowedMode { paths, detail } => {
+            let list: str = if paths.is_empty() { "" } else { "Disallowed git modes: ${std.text.join(paths, ", ")}" }
+            let msg: str = if list.is_empty() { detail } else if detail.is_empty() { list } else { "$list. $detail" }
+            BouncedSlice { submission: sub.clone(), reason: "disallowed_mode", detail: redact_bounce_detail(msg) }
+        }
+        .ProvenanceMismatch { detail } => {
+            BouncedSlice { submission: sub.clone(), reason: "provenance_mismatch", detail: redact_bounce_detail(detail) }
+        }
+        .LandingError { reason, detail } => {
+            BouncedSlice { submission: sub.clone(), reason: reason.clone(), detail: redact_bounce_detail(detail) }
+        }
+        .Merged { .. } => BouncedSlice { submission: sub.clone(), reason: "unknown", detail: "" }
+    }
+}
+
+pub fn LandingPlanner.new(base_oid: str, batch: Vec<SliceSubmission>) -> LandingPlanner {
+    let phase: PlanPhase = if batch.is_empty() { .Finished } else { .PhaseA }
+    LandingPlanner { base_oid: base_oid.clone(), pending: batch.clone(), parent_oid: base_oid.clone(), phase }
+}
+
+pub fn LandingPlanner.is_bisecting(p: LandingPlanner) -> bool { p.phase == .PhaseBBisect }
+
+pub fn LandingPlanner.chained_stage_ids(p: LandingPlanner) -> Vec<base.Id<base.of.Stage>> {
+    [c.submission.stage_id for c in p.chained]
+}
+
+pub fn LandingPlanner.next_action(p: LandingPlanner) -> LandingAction {
+    match p.phase {
+        .PhaseA => {
+            if p.cursor < p.pending.len() {
+                .TryLand { parent_oid: p.parent_oid.clone(), submission: p.pending[p.cursor].clone() }
+            } else {
+                .Done
+            }
+        }
+        .PhaseBFull => {
+            let tip_idx: u64 = p.chained.len() - 1
+            .RunCheck { commit_oid: p.chained[tip_idx].commit_oid.clone(), index: tip_idx }
+        }
+        .PhaseBBisect => {
+            let mid: u64 = p.lo + (p.hi - p.lo) / 2
+            .RunCheck { commit_oid: p.chained[mid].commit_oid.clone(), index: mid }
+        }
+        .ReadyCommit => .Commit {
+            new_tip_oid: p.commit_tip.clone()
+            landed: p.commit_landed.clone()
+            bounced: p.bounced.clone()
+            remaining: p.commit_remaining.clone()
+        }
+        .Finished => .Done
+    }
+}
+
+/// Feeds one Phase A `try_land` outcome into the planner.
+/// `.Conflict` / `.ScopeViolation` / `.DisallowedMode` / `.ProvenanceMismatch` / `.LandingError` pin culprit `k` directly without bisecting.
+pub fn LandingPlanner.on_try_land(mut p: LandingPlanner, outcome: TryLandOutcome) {
+    if p.phase != .PhaseA || p.cursor >= p.pending.len() { return }
+    let sub: SliceSubmission = p.pending[p.cursor].clone()
+    p.cursor += 1
+    match outcome {
+        .Merged { commit_oid } => {
+            p.parent_oid = commit_oid.clone()
+            p.chained.push(ChainedSlice { submission: sub, commit_oid: commit_oid.clone() })
+        }
+        _ => {
+            p.bounced.push(bounce_from_try_land(sub, outcome))
+        }
+    }
+    if p.cursor >= p.pending.len() {
+        if p.chained.is_empty() {
+            // Every slice in the round was pinned directly in Phase A; zero checks needed.
+            p.commit_tip = .None
+            p.commit_landed = []
+            p.commit_remaining = []
+            p.phase = .ReadyCommit
+        } else {
+            p.phase = .PhaseBFull
+        }
+    }
+}
+
+/// Feeds one Phase B check result into the planner (either full batch tip or binary bisect midpoint).
+pub fn LandingPlanner.on_check(mut p: LandingPlanner, passed: bool, failure_detail: str = "") {
+    match p.phase {
+        .PhaseBFull => {
+            if passed {
+                let tip: str = p.chained[p.chained.len() - 1].commit_oid.clone()
+                p.commit_tip = .Some(tip)
+                p.commit_landed = p.chained.clone()
+                p.commit_remaining = []
+                p.phase = .ReadyCommit
+                return
+            }
+            p.last_failure = redact_bounce_detail(failure_detail)
+            if p.chained.len() == 1 {
+                p.bounced.push(BouncedSlice {
+                    submission: p.chained[0].submission.clone()
+                    reason: "check_failed"
+                    detail: p.last_failure.clone()
+                })
+                p.commit_tip = .None
+                p.commit_landed = []
+                p.commit_remaining = []
+                p.phase = .ReadyCommit
+                return
+            }
+            p.lo = 0
+            p.hi = p.chained.len() - 1
+            p.phase = .PhaseBBisect
+        }
+        .PhaseBBisect => {
+            let mid: u64 = p.lo + (p.hi - p.lo) / 2
+            if passed {
+                p.lo = mid + 1
+            } else {
+                p.last_failure = redact_bounce_detail(failure_detail)
+                p.hi = mid
+            }
+            if p.lo == p.hi {
+                let culprit: u64 = p.lo
+                let landed: Vec<ChainedSlice> = []
+                for i in 0..culprit { landed.push(p.chained[i].clone()) }
+                let tip: Option<str> = if culprit > 0 { .Some(p.chained[culprit - 1].commit_oid.clone()) } else { .None }
+                p.bounced.push(BouncedSlice {
+                    submission: p.chained[culprit].submission.clone()
+                    reason: "check_failed"
+                    detail: p.last_failure.clone()
+                })
+                let remaining: Vec<SliceSubmission> = []
+                for i in culprit + 1..p.chained.len() { remaining.push(p.chained[i].submission.clone()) }
+                p.commit_tip = tip
+                p.commit_landed = landed
+                p.commit_remaining = remaining
+                p.phase = .ReadyCommit
+            }
+        }
+        _ => ()
+    }
+}
+
+/// Fails every chained slice in Phase B at once (for example, when board check-command policy refuses to execute).
+pub fn LandingPlanner.fail_all_checks(mut p: LandingPlanner, reason: str, detail: str) {
+    if !(p.phase is .PhaseBFull | .PhaseBBisect) { return }
+    let clean: str = redact_bounce_detail(detail)
+    for c in p.chained {
+        p.bounced.push(BouncedSlice {
+            submission: c.submission.clone()
+            reason: reason.clone()
+            detail: clean.clone()
+        })
+    }
+    p.commit_tip = .None
+    p.commit_landed = []
+    p.commit_remaining = []
+    p.phase = .ReadyCommit
+}
+
+/// Advances the planner after the caller has applied a `.Commit` action (moving the branch tip and emitting notices).
+/// If unblamed suffix slices remain, starts a fresh Phase A round chained onto the updated `base_oid`.
+pub fn LandingPlanner.advance_after_commit(mut p: LandingPlanner) {
+    if p.phase != .ReadyCommit { return }
+    if p.commit_tip.clone() is .Some(new_tip) { p.base_oid = new_tip }
+    let next_batch: Vec<SliceSubmission> = p.commit_remaining.clone()
+    p.pending = next_batch
+    p.cursor = 0
+    p.parent_oid = p.base_oid.clone()
+    p.chained = []
+    p.bounced = []
+    p.lo = 0
+    p.hi = 0
+    p.last_failure = ""
+    p.commit_tip = .None
+    p.commit_landed = []
+    p.commit_remaining = []
+    p.phase = if p.pending.is_empty() { .Finished } else { .PhaseA }
+}

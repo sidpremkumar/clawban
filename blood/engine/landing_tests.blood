@@ -1,6 +1,6 @@
 /// End-to-end tests for the dedicated CheckpointBranch engine landing worker (`engine/landing.blood`),
 /// startup reconciliation, fail-closed git provenance, hookless-repo script pinning, binary bisection,
-/// secret redaction, dedicated landing lane (`working.blood`), and debug status (`debug.blood`).
+/// secret redaction, independent `keep_landing` lifecycle, and debug status (`debug.blood`).
 namespace engine
 
 const SECRET_CANARY: str = "sk-live-secret-canary-987654321"
@@ -567,7 +567,7 @@ test "dedicated landing worker lands a 4-stage diamond DAG on a hookless temp gi
     }
 }
 
-test "startup reconciliation recovers landed trailer commits, resets stale spinners, working isolates landing lane, and debug reports landing status" {
+test "startup reconciliation recovers landed trailer commits, resets stale spinners, keep_landing runs independently, and debug reports landing status" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new_in("/tmp", "s5-reconcile")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -636,7 +636,7 @@ test "startup reconciliation recovers landed trailer commits, resets stale spinn
             let dbg: str = owner.debug(HOME)?
             assert dbg.contains("checkpoint landing (1 mission(s)):") && dbg.contains(cp_branch) && dbg.contains("0/2 landed · 1 queued")
 
-            // 2. `reconcile_landed_missions` recovers already-landed S1 via `outside.Repos.landed` without duplicating commits!
+            // 2. `keep_landing` runs startup reconciliation via `outside.Repos.landed` and exits cleanly when `Engine.news` closes (without touching `Todo` lanes).
             let box: Shared<std.sync.Mutex<LandingBox>> = Shared.new_mutex<LandingBox>(LandingBox { owner, redactor: keys.Redactor.new() })
             defer Shared.release_mutex<LandingBox>(move box)
             let homes = Homes { home: dir.path() }
@@ -645,35 +645,10 @@ test "startup reconciliation recovers landed trailer commits, resets stale spinn
                 LiveGitRepos(scratch), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeLinear(state)
                 outside.FakeGitHub(state), Offline, Shows(state), NoPocket, NobodyWaits, Notes(state)
             } {
-                assert reconcile_landed_missions(homes)? == 1
+                keep_landing(homes)
                 assert stage_of(box, s_id(1)).landing_state == .Some(.Landed)
                 assert outside.Repos.landed(repo, cp_branch, main_base)?.len() == 1
             }
         }
     }
-
-    // 3. Dedicated landing lane in `working.blood`: does not block or consume any of the 4 parallel slice-agent start lanes!
-    let slice_errand = Errand {
-        command: .Mission(.SliceDone { mission: MISSION, card: c_id(1), head: "a".repeat(40), proof: "ok", meets: [] })
-        by_user: false
-    }
-    let slice_errand2 = Errand {
-        command: .Mission(.SliceDone { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 2 } }, card: c_id(2), head: "b".repeat(40), proof: "ok", meets: [] })
-        by_user: false
-    }
-    let slice_errand3 = Errand {
-        command: .Mission(.SliceDone { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 3 } }, card: c_id(3), head: "c".repeat(40), proof: "ok", meets: [] })
-        by_user: false
-    }
-    let starts: Vec<Errand> = [Errand { command: .Agent(.Start { card: c_id(i), how: how() }), by_user: false } for i in 1..5u64]
-    let all_errands: Vec<Errand> = [slice_errand, slice_errand2, slice_errand3]
-    for s in starts { all_errands.push(s.clone()) }
-    let t: Todo = Todo { jobs: lanes(all_errands) }
-    let landing_begun: u64 = 0
-    let start_begun: u64 = 0
-    loop {
-        let .Some(job) = t.begin() else { break }
-        if job.lanes[0].starts_with(LANDING_LANES) { landing_begun += 1 } else { start_begun += 1 }
-    }
-    assert landing_begun == MOST_LANDING_JOBS && start_begun == 4 && t.jobs.len() == 1
 }

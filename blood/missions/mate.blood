@@ -40,7 +40,12 @@ fn brief(m: data.Mission, site: Site) -> str {
         let held: Vec<str> = if m.held_stage_indices() is .Some(ix) { [tag(i) for i in ix] } else { [] }
         if !held.is_empty() { " (scoped decision open holding ${std.text.join(held, ", ")}; unheld stages keep building)" } else { "" }
     } else { "" }
-    let parts: Vec<str> = ["**${base.noted(m.title)}** (id ${m.id.text()}, link clawban://mission/${m.id.text()})\nGoal: ${base.in_a_line(m.goal)}\nPhase: ${m.phase.label()}$again. Autonomy: ${m.autonomy.label()}. PR stacking: ${if m.stacks_prs() { "on" } else { "off" }}."]
+    let mode_line: str = match m.mode() {
+        .CheckpointBranch => "Execution mode: Checkpoint branch (`${m.checkpoint_branch()}`)."
+        .StackedPrs => "Execution mode: Stacked PRs (PR stacking: on)."
+        .MergeGated => "Execution mode: Merge-gated (PR stacking: off)."
+    }
+    let parts: Vec<str> = ["**${base.noted(m.title)}** (id ${m.id.text()}, link clawban://mission/${m.id.text()})\nGoal: ${base.in_a_line(m.goal)}\nPhase: ${m.phase.label()}$again. Autonomy: ${m.autonomy.label()}. $mode_line"]
     if m.milestone is .Some(name) && !name.is_empty() { parts.push("Milestone: ${base.noted(name)}") }
     let decided: Vec<str> = m.decisions.map { d => "D${d.value.number} ${base.in_a_line(d.value.question)} -> ${d.value.answer}" }
     parts.push(listed("Decisions (the user's words)", decided))

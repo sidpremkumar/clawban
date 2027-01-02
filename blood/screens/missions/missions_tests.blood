@@ -630,6 +630,41 @@ test "a Continue says what starts at once, what waits, and what goes on once it 
     let mixed_go = Go { wave: 2, stages: ["S2", "S3"], shared: true }
     assert mixed_go.starts(mixed_row) == "One Continue authorizes all of Wave 2: S2 starts immediately; S3 starts once at most one of S1, S2 remains unmerged."
     assert mixed_go.goes_on(mixed_row, 3) == "Authorized Wave 2 (S2, S3): S2 can start now; the others start once at most one of S1, S2 remains unmerged."
+
+    // CheckpointBranch uses "land" / "lands" / "checkpoint branch" / "as a slot opens" — never "PRs merge".
+    let cp_single = samples.missions().missions[1].clone()
+    cp_single.mission.execution_mode = .Some(.CheckpointBranch)
+    cp_single.stages[1].after = ["S1"]
+    cp_single.stages[1].unblocked = false
+    let cp_go1 = Go { wave: 2, stages: ["S2"], shared: false }
+    assert cp_go1.starts(cp_single) == "S2 builds on S1, so it starts once that slice lands on the checkpoint branch."
+    assert cp_go1.goes_on(cp_single, 3) == "Asked the mate to start S2; it starts after S1 lands."
+
+    let cp_multi = samples.missions().missions[1].clone()
+    cp_multi.mission.execution_mode = .Some(.CheckpointBranch)
+    cp_multi.stages[2].after = ["S1", "S2"]
+    cp_multi.stages[2].unblocked = false
+    let cp_go2 = Go { wave: 3, stages: ["S3"], shared: false }
+    assert cp_go2.starts(cp_multi) == "S3 builds on S1, S2, so it starts once those slices land on the checkpoint branch."
+    assert cp_go2.goes_on(cp_multi, 3) == "Asked the mate to start S3; it starts after S1, S2 land."
+
+    let cp_wave = samples.missions().missions[1].clone()
+    cp_wave.mission.execution_mode = .Some(.CheckpointBranch)
+    cp_wave.stages[1].after = []
+    cp_wave.stages[1].unblocked = true
+    cp_wave.stages[2].after = ["S1"]
+    cp_wave.stages[2].unblocked = false
+    let cp_gow = Go { wave: 2, stages: ["S2", "S3"], shared: true }
+    assert cp_gow.starts(cp_wave) == "One Continue authorizes all of Wave 2: S2 starts immediately; S3 starts once S1 lands."
+    assert cp_gow.goes_on(cp_wave, 3) == "Authorized Wave 2 (S2, S3): S2 can start now; the others wait on S1 to land."
+
+    let cp_ready = samples.missions().missions[1].clone()
+    cp_ready.mission.execution_mode = .Some(.CheckpointBranch)
+    cp_ready.stages[1].after = []
+    cp_ready.stages[1].unblocked = true
+    cp_ready.stages[2].after = []
+    cp_ready.stages[2].unblocked = true
+    assert cp_gow.goes_on(cp_ready, 3) == "Authorized Wave 2 (S2, S3): up to 3 run in parallel, and the next one starts as a slot opens."
 }
 
 test "a question is answered once, by a click, its number or own words, and a refusal is beside it" {

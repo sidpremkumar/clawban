@@ -273,15 +273,22 @@ priv fn Go.stacks(go: Go, row: data.MissionRow) -> Vec<str> {
 fn Go.starts(go: Go, row: data.MissionRow) -> str {
     let (before, ready, rest) = go.waits(row)
     let stacks: Vec<str> = go.stacks(row)
+    let is_cp: bool = row.mission.mode() == .CheckpointBranch
     if before.len() == 0 {
         if stacks.is_empty() { return "" }
         let on: str = if stacks.len() == 1 { "${stacks[0]}'s open PR" } else { std.text.join(stacks, ", ") }
         return "Starts immediately stacked on $on."
     }
-    let (on, merge) = (std.text.join(before, ", "), if before.len() > 1 { "merge" } else { "merges" })
-    let wait_phrase: str = if row.mission.stacks_prs() && before.len() > 1 { "at most one of $on remains unmerged" } else { "$on $merge" }
+    let on: str = std.text.join(before, ", ")
+    let verb: str = if is_cp {
+        if before.len() > 1 { "land" } else { "lands" }
+    } else {
+        if before.len() > 1 { "merge" } else { "merges" }
+    }
+    let wait_phrase: str = if row.mission.stacks_prs() && before.len() > 1 { "at most one of $on remains unmerged" } else { "$on $verb" }
     if !go.shared {
         if row.mission.stacks_prs() && before.len() > 1 { "${go.name()} builds on $on, so it starts once at most one remains unmerged." }
+        else if is_cp { "${go.name()} builds on $on, so it starts once ${if before.len() > 1 { "those slices land on the checkpoint branch" } else { "that slice lands on the checkpoint branch" }}." }
         else { "${go.name()} builds on $on, so it starts once ${if before.len() > 1 { "those PRs merge" } else { "that PR is merged" }}." }
     }
     else if ready.len() == 0 { "One Continue authorizes all of ${go.name()}; starts once $wait_phrase." }
@@ -292,23 +299,30 @@ fn Go.starts(go: Go, row: data.MissionRow) -> str {
 fn Go.goes_on(go: Go, row: data.MissionRow, most: u64) -> str {
     let (before, ready, _) = go.waits(row)
     let stacks: Vec<str> = go.stacks(row)
-    let (on, merge) = (std.text.join(before, ", "), if before.len() > 1 { "merge" } else { "merges" })
+    let is_cp: bool = row.mission.mode() == .CheckpointBranch
+    let on: str = std.text.join(before, ", ")
+    let verb: str = if is_cp {
+        if before.len() > 1 { "land" } else { "lands" }
+    } else {
+        if before.len() > 1 { "merge" } else { "merges" }
+    }
     if !go.shared {
         if before.len() == 0 {
             if stacks.len() == 1 { return "Asked the mate to start ${go.name()} stacked on ${stacks[0]}'s open PR." }
             return "Asked the mate to start ${go.name()}."
         }
         return if row.mission.stacks_prs() && before.len() > 1 { "Asked the mate to start ${go.name()}; it starts once at most one of $on remains unmerged." }
-            else { "Asked the mate to start ${go.name()}; it starts after $on $merge." }
+            else { "Asked the mate to start ${go.name()}; it starts after $on $verb." }
     }
     if before.len() == 0 {
-        let refill: str = if row.mission.stacks_prs() { "as a slot opens" } else { "as each merges" }
+        let refill: str = if row.mission.stacks_prs() || is_cp { "as a slot opens" } else { "as each merges" }
         let stacked: str = if stacks.is_empty() { "" } else { " (stacked on ${std.text.join(stacks, ", ")})" }
         return "Authorized ${go.name()}: up to $most run in parallel$stacked, and the next one starts $refill."
     }
-    let after_phrase: str = if row.mission.stacks_prs() && before.len() > 1 { "once at most one of $on remains unmerged" } else { "after $on $merge" }
+    let after_phrase: str = if row.mission.stacks_prs() && before.len() > 1 { "once at most one of $on remains unmerged" } else { "after $on $verb" }
     if ready.len() == 0 { "Authorized ${go.name()}; starts $after_phrase." }
     else if row.mission.stacks_prs() && before.len() > 1 { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others start once at most one of $on remains unmerged." }
+    else if is_cp { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others wait on $on to land." }
     else { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others wait on $on to merge." }
 }
 
