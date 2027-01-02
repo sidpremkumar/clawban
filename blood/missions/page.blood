@@ -65,7 +65,7 @@ fn row(m: data.Mission, site: Site) -> data.MissionRow {
         let stacks_on: Option<str> = if readiness is .Stacked(sb) { .Some(sb.stage_tag) } else { .None }
         let (queued, queue_place): (bool, Option<u32>) = if stands[i] == .PrOpen { site.stage_queued(m.stages[i].value) } else { (false, .None) }
         stages.push(data.StageRow {
-            after: if unblocked { [] } else { direct(m.stages, i).filter({ p => stands[p] != .Merged }).map({ p => tag(p) }) }, head, queued, queue_place, stacks_on, stage: m.stages[i].value.clone(), stale: site.stale(m, i), stale_proof: moved_past(m.stages[i].value, head).is_some()
+            after: if unblocked { [] } else { direct(m.stages, i).filter({ p => !(stands[p] is .Landed | .Merged) }).map({ p => tag(p) }) }, head, queued, queue_place, stacks_on, stage: m.stages[i].value.clone(), stale: site.stale(m, i), stale_proof: moved_past(m.stages[i].value, head).is_some()
             stands: stands[i], tag: tag(i), unblocked, wave: waves[i].to_u32()
         })
     }

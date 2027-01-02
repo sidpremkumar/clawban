@@ -79,8 +79,11 @@ priv fn may_speak(boards: data.Workspace, found: Found, id: base.Id<base.of.Miss
 }
 
 /// Who does a mission's work: the user, an agent of theirs that no board knows, its own mate and its board's captain. The
-/// board's minion only judges it. An agent on a card, and those of other missions and boards, do nothing here.
+/// board's minion only judges it. A CardAgent may only call `SliceDone` for its own board and card.
 priv fn may_do(boards: data.Workspace, found: Found, id: base.Id<base.of.Mission>, what: data.MissionCommand, by: data.Caller) -> bool {
+    if by is .CardAgent { board, card: own_card } {
+        return what is .SliceDone { card, .. } && board == boards.boards[found.board].value.id && own_card == card
+    }
     if by is .Minion { board } { return board == boards.boards[found.board].value.id && (what is .Review { .. } || what is .Check { .. }) }
     by == .Agent || may_speak(boards, found, id, by)
 }
@@ -151,7 +154,7 @@ priv fn may_leave(boards: data.Workspace, card: base.Id<base.of.Card>, to: Optio
 /// The mission that something is about.
 priv fn about(what: data.Noticed) -> Option<base.Id<base.of.Mission>> {
     match what {
-        .NoteTold { mission, .. } | .MateFailed { mission, .. } | .MilestoneSaved { mission, .. } | .MilestoneGone { mission, .. } => .Some(mission)
+        .NoteTold { mission, .. } | .MateFailed { mission, .. } | .MilestoneSaved { mission, .. } | .MilestoneGone { mission, .. } | .SliceLanded { mission, .. } | .SliceBounced { mission, .. } => .Some(mission)
         .Crew { seat: .MissionMate(mission), .. } => .Some(mission)
         _ => .None
     }
@@ -189,6 +192,15 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
                     .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, step.board, linear) { out.log.push(line.clone()) } }
                     .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)
+                    .SliceLanded { stage, card, landed_oid, head_sha, land_key, proof, meets, .. } => {
+                        record_slice_landed(mut kept.value, LandedSliceInput { stage, card, landed_oid: landed_oid.clone(), head_sha: head_sha.clone(), land_key: land_key.clone(), proof: proof.clone(), meets: meets.clone() }, now.seen.at)?
+                        step.poll(mut kept.value)
+                    }
+                    .SliceBounced { stage, card, land_key, reason, detail, .. } => {
+                        if record_slice_bounced(mut kept.value, step.site, BouncedSliceInput { stage, card, land_key: land_key.clone(), reason: reason.clone(), detail: detail.clone() }, now.seen.at)? is .Some(cmd) {
+                            step.next.push(cmd)
+                        }
+                    }
                     _ => step.poll(mut kept.value)
                 }
             }
@@ -574,6 +586,7 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             if !m.phase.is_open() { fail no("This mission is over.", m.title) }
             if on == m.stacks_prs() { return }
             m.stack_prs = .Some(on)
+            if m.execution_mode.is_some() { m.execution_mode = .Some(if on { .StackedPrs } else { .MergeGated }) }
             m.updated_at = step.now.seen.at
             if m.phase != .Proposed { step.tell(m, stacking_so(m)) }
             if m.phase == .Build && on { step.poll(mut m) }
@@ -599,6 +612,10 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             let commands: Vec<data.Command> = reslice_unstarted(mut m, step.site, stages, step.now)?
             for one in commands { step.next.push(one.clone()) }
             step.answer.notes.push("Re-sliced unstarted stages (${m.stages.len()} total stages; originalPlanDigest preserved).")
+        }
+        .SliceDone { card, head, proof, meets, .. } => {
+            let note: str = queue_slice_done(mut m, card, head, proof, meets, step.now.seen.at)?
+            step.answer.notes.push(note)
         }
         .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) | .RecordCapsuleVerdict { .. } => {}
     }

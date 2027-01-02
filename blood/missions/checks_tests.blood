@@ -458,3 +458,26 @@ test "pc-1: moving an existing fix card across columns without code or PR change
     assert digest_done == digest_before
     assert w.looks() == "" && w.m().check_round == .Some(1)
 }
+
+test "Cancel with delete_unstarted never classifies landed or landing-queued CheckpointBranch cards as unstarted" {
+    let w: World = World.building(numbered(3), .RunToEnd, [])?
+    let m: data.Mission = w.m()
+    m.execution_mode = .Some(.CheckpointBranch)
+    m.stages[0].value.landed_oid = .Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    m.stages[0].value.landing_state = .Some(.Landed)
+    m.stages[1].value.landing_state = .Some(.Queued)
+    w.set(m)
+
+    // Preview only classifies Stage 3 (no landed_oid, no landing_state) as unstarted.
+    let seen: data.Seen = w.seen()
+    let (_, preview) = touched_by_cancel(w.m(), site_of(w.boards, 0, w.settings, seen))
+    assert preview.unstarted == [w.card_id(2)]
+
+    // Cancel { delete_unstarted: true } deletes only Stage 3, leaving Stage 1 (landed) and Stage 2 (queued) intact.
+    assert w.does(.User, .Cancel { mission: mission_id(), delete_unstarted: true }) == ""
+    let deleted: Vec<base.Id<base.of.Card>> = []
+    for cmd in w.last.next {
+        if cmd is .Card(.Delete { card }) { deleted.push(card) }
+    }
+    assert deleted == [w.card_id(2)]
+}

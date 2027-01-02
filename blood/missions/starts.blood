@@ -98,7 +98,12 @@ fn check_start(m: data.Mission, site: Site, card: base.Id<base.of.Card>, worktre
     let needs_worktree: bool = false
     let stack_reason: str = ""
     match site.readiness(m, i) {
-        .Merged => {}
+        .Merged => {
+            if m.mode() == .CheckpointBranch {
+                needs_worktree = true
+                stack_reason = "in CheckpointBranch mode"
+            }
+        }
         .Stacked(sb) => {
             needs_worktree = true
             stack_reason = "stacked on ${sb.stage_tag}"
@@ -112,7 +117,8 @@ fn check_start(m: data.Mission, site: Site, card: base.Id<base.of.Card>, worktre
                 fail no("Cannot start $me: ${parts.len()} prerequisite stages are still open and unmerged (${std.text.join(parts, ", ")}). Wait until at most 1 remains unmerged to stack automatically, or pass `base_branch` with a combined branch.", names)
             } else {
                 let parts: Vec<str> = unmerged.map { k => unmerged_label(m, site, k) }
-                let tail: str = if m.stacks_prs() { "Wait for a prerequisite PR to open (non-draft, agent finished, branch known) to stack on, or for the user to merge." }
+                let tail: str = if m.mode() == .CheckpointBranch { "Wait for prerequisite slices to land on the checkpoint branch before starting dependent stages." }
+                    else if m.stacks_prs() { "Wait for a prerequisite PR to open (non-draft, agent finished, branch known) to stack on, or for the user to merge." }
                     else { "Wait for the user to merge before starting dependent stages." }
                 fail no("Cannot start $me: prerequisite stage${plural(parts.len())} not yet merged: ${std.text.join(parts, ", ")}. $tail", names)
             }

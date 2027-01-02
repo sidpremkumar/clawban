@@ -282,12 +282,18 @@ priv fn MissionRow.building(row: MissionRow, cards: [CardRow], has_minion: bool,
         return MissionNow { title: "$what waits for your go", about: "The work before it is there to look at.", who: .You, next: .Some(.Continue) }
     } }
     let all = row.stages.len()
-    let merged = row.stages.filter({ one => one.stands == .Merged }).len()
+    let merged = row.stages.filter({ one => one.stands is .Landed | .Merged }).len()
     let working = row.stages.filter({ one => one.stands == .Working }).len()
-    if all > 0 && merged == all { return MissionNow { title: "Everything is merged", about: "The closing checks come next, by themselves.", who: if has_minion { .Minion } else { .Mate }, is_busy: true } }
+    let is_checkpoint = row.mission.mode() == .CheckpointBranch
+    if all > 0 && merged == all {
+        if is_checkpoint && row.stages.any({ one => one.stands == .Landed }) {
+            return MissionNow { title: "All slices landed", about: "Every stage landed on the checkpoint branch.", who: .Mate }
+        }
+        return MissionNow { title: "Everything is merged", about: "The closing checks come next, by themselves.", who: if has_minion { .Minion } else { .Mate }, is_busy: true }
+    }
     let (unready, queued, ready) = row.open_pulls(cards)
     let waiting = ready.len()
-    let so_far = "$merged of $all stages merged."
+    let so_far = "$merged of $all stages ${if is_checkpoint { "landed" } else { "merged" }}."
     let next: Option<NextStep> = if waiting > 0 { .Some(.Look { pulls: ready.clone() }) } else { .None }
     let queued_tail = if queued > 0 { " $queued ${if queued == 1 { "is" } else { "are" }} in the merge queue." } else { "" }
     let unready_tail = if unready > 0 { " $unready more ${if unready == 1 { "isn't" } else { "aren't" }} ready yet." } else { "" }
@@ -421,8 +427,8 @@ pub fn MissionRow.still_open(row: MissionRow) -> Vec<str> {
     if row.stages.is_empty() { if m.phase == .Planning { out.push("There is no plan yet") } }
     else if m.phase == .Approve { out.push("The plan isn't approved") }
     else {
-        let left = row.stages.filter({ one => one.stands != .Merged }).len()
-        if left > 0 { out.push("$left of ${row.stages.len()} stages ${if left == 1 { "isn't" } else { "aren't" }} merged") }
+        let left = row.stages.filter({ one => !(one.stands is .Landed | .Merged) }).len()
+        if left > 0 { out.push("$left of ${row.stages.len()} stages ${if left == 1 { "isn't" } else { "aren't" }} ${if m.mode() == .CheckpointBranch { "landed" } else { "merged" }}") }
     }
     if row.cards > row.done { out.push("${row.cards - row.done} of ${row.cards} cards ${if row.cards - row.done == 1 { "isn't" } else { "aren't" }} done") }
     say_open(mut out, m.acceptance.filter({ one => one.value.status == .Failing }).len(), "1 criterion isn't met", "criteria aren't met")

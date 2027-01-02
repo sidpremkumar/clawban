@@ -6,7 +6,7 @@ namespace missions
 const RECORDED_MOST: u64 = 4000
 const EVIDENCE_MOST: u64 = 1000
 
-priv fn sha_of(text: Option<str>) -> Option<str> {
+fn sha_of(text: Option<str>) -> Option<str> {
     if filled(text) is .Some(sha) && data.is_hex_40(sha) { .Some(sha) } else { .None }
 }
 
@@ -47,7 +47,7 @@ fn moved_past(stage: data.Stage, head: Option<str>) -> Option<str> {
 }
 
 /// Whether acceptance criterion `c` belongs to stage index `at`, preferring `stage_id` when anchored.
-priv fn criterion_on_stage(m: data.Mission, c: data.Acceptance, at: u64) -> bool {
+fn criterion_on_stage(m: data.Mission, c: data.Acceptance, at: u64) -> bool {
     if c.stage_id is .Some(sid) { return sid == m.stages[at].value.id }
     same(c.stage_tag, tag(at))
 }
@@ -74,7 +74,7 @@ fn Site.stale(s: Site, m: data.Mission, at: u64) -> Option<str> {
 }
 
 /// Marks a criterion of this stage as met, unless another took its place.
-priv fn pass(mut m: data.Mission, at: u64, id: str, evidence: str, sha: str, now: base.Moment) {
+fn pass(mut m: data.Mission, at: u64, id: str, evidence: str, sha: str, now: base.Moment) {
     if open_criterion(m, at, id) is .Some(i) {
         m.acceptance[i].value.status = .Passing
         m.acceptance[i].value.evidence = .Some(first(evidence, EVIDENCE_MOST))
@@ -83,7 +83,7 @@ priv fn pass(mut m: data.Mission, at: u64, id: str, evidence: str, sha: str, now
     }
 }
 
-priv fn open_criterion(m: data.Mission, at: u64, id: str) -> Option<u64> {
+fn open_criterion(m: data.Mission, at: u64, id: str) -> Option<u64> {
     m.acceptance.find_index { c => same(c.value.id, id) && criterion_on_stage(m, c.value, at) && c.value.status != .Superseded }
 }
 

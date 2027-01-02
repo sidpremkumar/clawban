@@ -491,7 +491,9 @@ fn Known.about_card(k: Known, row: data.CardRow) -> Fact {
 }
 priv fn Known.about_mission(k: Known, board: base.Id<base.of.Board>, row: data.MissionRow) -> Fact {
     let goes_back = k.needs.items.view_of().any({ one => one.what is .SendBack { mission, .. } && mission == row.mission.id })
-    let stand = if row.may_approve() { "its plan waits for you" } else if goes_back { "the review blocked its plan, and it waits for you to send it back" } else if row.stages.is_empty() { "no plan yet" } else { "${[true for one in row.stages if one.stands == .Merged].len()} of ${kit.counted(row.stages.len(), "stage")} merged" }
+    let done_count = [true for one in row.stages if one.stands is .Landed | .Merged].len()
+    let done_word = if row.mission.mode() == .CheckpointBranch { "landed" } else { "merged" }
+    let stand = if row.may_approve() { "its plan waits for you" } else if goes_back { "the review blocked its plan, and it waits for you to send it back" } else if row.stages.is_empty() { "no plan yet" } else { "$done_count of ${kit.counted(row.stages.len(), "stage")} $done_word" }
     Fact { text: "${row.mission.title}: $stand", source: beside(k.name_of(board), "mission"), leads: .Mission { board, mission: row.mission.id } }
 }
 

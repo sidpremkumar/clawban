@@ -140,6 +140,10 @@ priv fn board_missions(boards: data.Workspace, board: data.Board, turns: Vec<(u6
         }
         let merged: u32 = 0
         for stage in m.stages {
+            if stage.value.is_landed() {
+                merged += 1
+                continue
+            }
             let .Some(cid) = stage.value.card_id else { continue }
             for (i, _) in turns {
                 let card: view data.Card = boards.cards[i].value
@@ -154,6 +158,7 @@ priv fn board_missions(boards: data.Workspace, board: data.Board, turns: Vec<(u6
             needs_user: m.phase == .Proposed || !m.questions.is_empty() || m.amendments.any({ a => a.value.status == .Pending })
             working
             is_fixing: m.has_hard_failed_check()
+            execution_mode: m.execution_mode
         })
     }
     out

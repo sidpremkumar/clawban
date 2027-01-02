@@ -1,0 +1,17 @@
+/// Mission slice-landing MCP tool kept beside `tables.tools()` so the 55-tool Blood port invariant
+/// and `tables/samples/roles.json` remain untouched.
+namespace tables
+
+pub fn mission_tools() -> Vec<Tool> {
+    [Tool {
+        name: "slice_done", family: .Missions, who: Who { card: true, mate: true, captain: true }
+        about: "Submit a finished mission stage slice for landing on a CheckpointBranch mission. Card agents bind directly to their own board and card (ignoring any `board`/`card` args) and pass `head` (40-hex SHA), `proof`, and optional `meets` (AC-* ids owned by this stage; Capsule-backed ACs are refused). Coordinators (captain, mission mate, interactive) pass `card` (and optional `board`) to submit for a stage card."
+        args: [
+            Arg { name: "board", kind: .Text, about: "Optional board id, link, or name (coordinators only; ignored for card agents)." }
+            Arg { name: "card", kind: .Text, about: "Stage card id, Linear identifier, or title (coordinators only; ignored for card agents)." }
+            Arg { name: "head", kind: .Text, about: "Exact 40-hex commit SHA of the finished slice head.", needed: true }
+            Arg { name: "meets", kind: .ListOf(Box.new(Kind.Text)), about: "Optional AC-* ids (e.g. \"AC-1\") owned by this stage demonstrated by `proof` (Capsule-backed ACs are refused)." }
+            Arg { name: "proof", kind: .Text, about: "Concrete verification steps, observed output, and evidence proving the slice works.", needed: true }
+        ]
+    }]
+}

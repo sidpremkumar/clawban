@@ -406,10 +406,14 @@ pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.
     pub needs_user: bool = false
     pub working: bool = false
     pub is_fixing: bool = false
+    @std.Json(omit_empty: true) pub execution_mode: Option<ExecutionMode> = .None
 }
 
 /// The phase as the user sees it for a compact board-level mission summary.
 pub fn BoardMission.phase_label(m: BoardMission) -> str { if m.is_fixing { "Fixing" } else { m.phase.label() } }
+
+/// Effective execution mode of a board-level mission summary.
+pub fn BoardMission.mode(m: BoardMission) -> ExecutionMode { m.execution_mode ?? .StackedPrs }
 
 @derive(std.Json, Eq) pub struct BoardRow {
     pub at_work: u32 = 0
@@ -592,8 +596,8 @@ pub fn Waits.plan_mission_id(what: Waits) -> Option<base.Id<base.of.Mission>> {
     }
 }
 
-/// Where a stage is, read off its card.
-@derive(std.Json, Copy, Eq) pub enum Stand { NotStarted, Working, PrOpen, Merged }
+/// Where a stage is, read off its card and landing state.
+@derive(std.Json, Copy, Eq) pub enum Stand { NotStarted, Working, PrOpen, Landed, Merged }
 
 @derive(std.Json, Eq) pub struct StageRow {
     /// The stages it builds on directly that haven't merged, by their tags.
