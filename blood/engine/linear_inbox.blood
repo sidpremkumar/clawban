@@ -199,6 +199,16 @@ priv fn scrub_cached_issue(a: data.AssignedLinearIssue, redactor: keys.Redactor)
         let s: str = scrub_cache_line(lbl, redactor, 64)
         if !s.is_empty() { labels.push(s) }
     }
+    let label_ids: Option<Vec<str>> = a.issue.label_ids.clone().map({ move raw_ids =>
+        let clean: Vec<str> = []
+        for lid in raw_ids {
+            if clean.len() >= LINEAR_CACHE_MAX_LABELS { break }
+            let s: str = scrub_cache_line(lid, redactor, 128)
+            if !s.is_empty() && !clean.contains(s) { clean.push(s) }
+        }
+        clean
+    })
+    let assignee_name: str = if a.issue.assignee is .Some(who) { scrub_cache_line(who.name, redactor, 160) } else { "" }
     data.CachedAssignedIssue {
         issue_id: scrub_cache_line(a.issue.link.issue_id.text, redactor, 128)
         identifier: scrub_cache_line(a.issue.link.identifier, redactor, 64)
@@ -206,11 +216,16 @@ priv fn scrub_cached_issue(a: data.AssignedLinearIssue, redactor: keys.Redactor)
         state_id: scrub_cache_line(a.issue.state.text, redactor, 128)
         team_id: scrub_cache_line(a.issue.team.text, redactor, 128)
         project_id: a.issue.project.clone().map({ move p => scrub_cache_line(p.text, redactor, 128) })
+        assignee_id: a.issue.assignee_id.clone().map({ move aid => scrub_cache_line(aid, redactor, 128) })
+        assignee_name
+        cycle_id: a.issue.cycle_id.clone().map({ move cid => scrub_cache_line(cid, redactor, 128) })
+        cycle_name: scrub_cache_line(a.issue.cycle_name, redactor, 120)
         title: scrub_cache_line(a.issue.title, redactor, 400)
         description: scrub_cache_prose(a.issue.description, redactor, LINEAR_CACHE_MAX_PROSE)
         priority: a.issue.priority
         due: a.issue.due.clone().map({ move d => scrub_cache_line(d, redactor, 64) })
         labels
+        label_ids
         more_comments: a.issue.more_comments
         created_at: a.issue.created_at
         state_name: scrub_cache_line(a.state_name, redactor, 120)
@@ -371,17 +386,9 @@ fn Owner.heard_linear_inbox(mut o: Owner, snap: LinearInboxSnapshot, at: base.Mo
 /// Immediately updates cached Linear notifications and assigned issues after a user mutation succeeds on Linear.
 fn Owner.linear_acted(mut o: Owner, cmd: data.LinearCommand, at: base.Moment) needs { Rules, Keeper } {
     o.acted_linear.retain { one => at.ms >= one.at.ms && at.since(one.at).ms < LINEAR_ACTED_FOR_MS }
-    let removed_ids: Vec<str> = []
+    let removed_ids: Vec<str> = cmd.notification_ids()
     match cmd {
-        .MarkNotificationRead { id, extra_ids } | .SnoozeNotification { id, extra_ids, .. } | .ArchiveNotification { id, extra_ids } => {
-            let primary: str = id.trim().clone()
-            if !primary.is_empty() { removed_ids.push(primary) }
-            for eid in extra_ids {
-                let trimmed: str = eid.trim().clone()
-                if !trimmed.is_empty() && !removed_ids.contains(trimmed) { removed_ids.push(trimmed) }
-            }
-        }
-        .ReplyComment { issue_id, body, parent_id, mark_read, extra_ids, client_id } => {
+        .ReplyComment { issue_id, body, parent_id, client_id, .. } => {
             let clean_body: str = data.clean_linear_prose(body)
             if !clean_body.is_empty() {
                 for i in 0..o.linear_assigned.len() {
@@ -399,13 +406,19 @@ fn Owner.linear_acted(mut o: Owner, cmd: data.LinearCommand, at: base.Moment) ne
                     }
                 }
             }
-            if mark_read is .Some(nid) {
-                let primary: str = nid.trim().clone()
-                if !primary.is_empty() { removed_ids.push(primary) }
+        }
+        .EditIssue { issue_id, set, .. } => {
+            let want_id: str = std.text.lower(issue_id.trim())
+            for i in 0..o.linear_assigned.len() {
+                let item_id: str = std.text.lower(o.linear_assigned[i].issue.link.issue_id.text.trim())
+                if item_id == want_id || o.linear_assigned[i].issue.link.identifier == issue_id {
+                    data.apply_linear_edit_to_assigned(mut o.linear_assigned[i], set)
+                }
             }
-            for eid in extra_ids {
-                let trimmed: str = eid.trim().clone()
-                if !trimmed.is_empty() && !removed_ids.contains(trimmed) { removed_ids.push(trimmed) }
+            for i in 0..o.linear_notifications.len() {
+                if std.text.lower(o.linear_notifications[i].issue_id.trim()) == want_id {
+                    data.apply_linear_edit_to_notification(mut o.linear_notifications[i], set)
+                }
             }
         }
         _ => ()

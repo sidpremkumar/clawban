@@ -107,7 +107,7 @@ fn BridgeScene.on(mut a: BridgeScene, what: screens.bridge.In, mut cmds: ui.Cmds
                 let clear_id: Option<str> = match lin_cmd {
                     .MarkNotificationRead { id, .. } | .SnoozeNotification { id, .. } | .ArchiveNotification { id, .. } => .Some(id.clone())
                     .ReplyComment { mark_read, .. } | .DiveInIssue { mark_read, .. } => mark_read.clone()
-                    .Refresh => .None
+                    .EditIssue { .. } | .Refresh => .None
                 }
                 if clear_id is .Some(nid) {
                     a.rows.retain({ row => !(row.what is .Linear { notification, .. } && notification.all_notification_ids().contains(nid)) })

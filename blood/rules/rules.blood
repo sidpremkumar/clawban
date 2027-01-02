@@ -33,6 +33,10 @@ pub layer Rules: data.BoardRules {
                     if !(by is .User | .Clawban) { fail no(ONLY_THE_USER) }
                     outside(command)
                 }
+                .EditIssue { .. } => {
+                    if by != .User { fail no(ONLY_THE_USER) }
+                    outside(command)
+                }
                 .Refresh => data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
             }
             .Noticed(what) => {

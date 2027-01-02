@@ -178,44 +178,101 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
 
 priv fn nothing_for() -> Result<(), outside.Failed> { .Err(outside.failed(.NotReady, NOT_YET)) }
 
-priv fn all_linear_notif_ids(primary: Option<str>, extra_ids: [str]) -> Vec<str> {
-    let out: Vec<str> = []
-    if primary is .Some(id) {
-        let trimmed: str = id.trim().clone()
-        if !trimmed.is_empty() { out.push(trimmed) }
+priv fn require_uuid(raw: str, what: str) -> str fails { outside.Failed } {
+    let parsed: std.Uuid = std.Uuid.parse(raw.trim()) catch { _ => fail outside.failed(.Refused, "Invalid Linear $what id.") }
+    parsed.text()
+}
+
+priv fn validate_opt_uuid(raw: Option<str>, what: str) -> Option<str> fails { outside.Failed } {
+    let .Some(text) = raw else { return .None }
+    let trimmed: str = text.trim().clone()
+    if trimmed.is_empty() { return .Some("") }
+    .Some(require_uuid(trimmed, what)?)
+}
+
+priv fn validate_linear_edit_patch(set: data.LinearEditPatch) -> data.LinearEditPatch fails { outside.Failed } {
+    let out: data.LinearEditPatch = set.clone()
+    if out.title is .Some(t) && t.trim().is_empty() {
+        fail outside.failed(.Refused, "Issue title cannot be blank.")
     }
-    for eid in extra_ids {
-        let trimmed: str = eid.trim().clone()
-        if !trimmed.is_empty() && !out.contains(trimmed) { out.push(trimmed) }
+    if out.state_id is .Some(sid) {
+        out.state_id = .Some(require_uuid(sid, "state")?)
     }
+    if out.priority is .Some(p) && p > 4 {
+        fail outside.failed(.Refused, "Priority must be between 0 and 4.")
+    }
+    out.assignee_id = validate_opt_uuid(out.assignee_id, "assignee")?
+    if out.label_ids is .Some(lids) {
+        let clean: Vec<str> = []
+        for raw in lids {
+            let parsed: str = require_uuid(raw, "label")?
+            if !clean.contains(parsed) { clean.push(parsed) }
+        }
+        out.label_ids = .Some(clean)
+    }
+    out.project_id = validate_opt_uuid(out.project_id, "project")?
+    out.cycle_id = validate_opt_uuid(out.cycle_id, "cycle")?
+    if out.due is .Some(d) {
+        let trimmed: str = d.trim().clone()
+        if !trimmed.is_empty() && base.Moment.of_day(trimmed).is_none() {
+            fail outside.failed(.Refused, "Due date must be YYYY-MM-DD.")
+        }
+        out.due = .Some(trimmed)
+    }
+    out.milestone_id = validate_opt_uuid(out.milestone_id, "milestone")?
     out
 }
 
-/// Runs a Linear inbox mutation (`commentCreate`, `notificationUpdate`, `notificationArchive`) against `outside.Linear`.
+/// Runs a Linear inbox mutation (`commentCreate`, `notificationUpdate`, `notificationArchive`, `issueUpdate`) against `outside.Linear`.
 priv fn linear_done(what: data.LinearCommand) needs { outside.Linear } fails { outside.Failed } {
+    let notif_ids: Vec<str> = what.notification_ids()
     match what {
-        .ReplyComment { issue_id, body, parent_id, mark_read, extra_ids, client_id } => {
+        .ReplyComment { issue_id, body, parent_id, client_id, .. } => {
             let trimmed: str = body.trim().clone()
             if trimmed.is_empty() { fail outside.failed(.Refused, "Write a reply before sending.") }
             let _ = outside.Linear.comment(issue_id, trimmed, parent_id, client_id)?
-            for nid in all_linear_notif_ids(mark_read, extra_ids) {
+            for nid in notif_ids {
                 let _ = (try outside.Linear.update_notification(nid, .None, .None)).is_ok()
             }
         }
-        .MarkNotificationRead { id, extra_ids } => {
-            for nid in all_linear_notif_ids(.Some(id.clone()), extra_ids) {
+        .MarkNotificationRead { .. } => {
+            for nid in notif_ids {
                 outside.Linear.update_notification(nid, .None, .None)?
             }
         }
-        .SnoozeNotification { id, until, extra_ids } => {
-            for nid in all_linear_notif_ids(.Some(id.clone()), extra_ids) {
+        .SnoozeNotification { until, .. } => {
+            for nid in notif_ids {
                 outside.Linear.update_notification(nid, .None, .Some(until))?
             }
         }
-        .ArchiveNotification { id, extra_ids } => {
-            for nid in all_linear_notif_ids(.Some(id.clone()), extra_ids) {
+        .ArchiveNotification { .. } => {
+            for nid in notif_ids {
                 outside.Linear.archive_notification(nid)?
             }
+        }
+        .EditIssue { issue_id, team_id, opened, set, force } => {
+            let clean_issue_id: str = require_uuid(issue_id, "issue")?
+            let _ = require_uuid(team_id, "team")?
+            let clean_set: data.LinearEditPatch = validate_linear_edit_patch(set)?
+            let found: Vec<data.Issue> = outside.Linear.issues(.One(clean_issue_id.clone()))?
+            let .Some(live_issue) = found.get_cloned(0) else {
+                fail outside.failed(.NotFound, "Linear no longer has this issue.")
+            }
+            let live_state_name: str = if std.text.lower(live_issue.state.text.trim()) == std.text.lower(opened.state_id.trim()) { opened.state_name.clone() } else { "" }
+            let live_project_name: str = if live_issue.project.clone().map({ move p => std.text.lower(p.text.trim()) }) == opened.project_id.clone().map({ move p => std.text.lower(p.trim()) }) { opened.project_name.clone() } else { "" }
+            let live_milestone_name: str = if live_issue.link.milestone_id.clone().map({ move m => std.text.lower(m.text.trim()) }) == opened.milestone_id.clone().map({ move m => std.text.lower(m.trim()) }) { opened.milestone_name.clone() } else { "" }
+            let live_snap: data.LinearEditSnapshot = data.LinearEditSnapshot.from_issue(live_issue, live_state_name, live_project_name, live_milestone_name)
+            let plan: data.LinearEditPlan = data.plan_linear_edit(opened, live_snap, clean_set)
+            if plan.is_noop { return }
+            if !force && !plan.conflict.is_empty() {
+                fail outside.Failed {
+                    fault: .Refused
+                    why: plan.conflict.summary()
+                    quoted: std.json.encode<data.LinearEditConflict>(plan.conflict)
+                    kind: .Stale
+                }
+            }
+            let _ = outside.Linear.save(.Some(base.TextId<base.of.LinearIssue> { text: clean_issue_id }), plan.change)?
         }
         .DiveInIssue { .. } | .Refresh => fail outside.failed(.NotReady, NOT_YET)
     }

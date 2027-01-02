@@ -385,3 +385,78 @@ test "Linear V1.5 queries newest comments with parent.id, populates notification
         assert bad.fault == .Refused && Shared.with_mutex(state) { mut s => s.bodies.is_empty() && s.said.is_empty() }
     } }
 }
+
+test "V2 team lookups (members, labels, cycles), rich issue edit metadata, and validated save fields" {
+    let u_me: str = "11111111-1111-4111-8111-111111111111"
+    let u_maya: str = "22222222-2222-4222-8222-222222222222"
+    let l_bug: str = "33333333-3333-4333-8333-333333333333"
+    let l_ws: str = "44444444-4444-4444-8444-444444444444"
+    let c_act: str = "55555555-5555-4555-8555-555555555555"
+    let c_nxt: str = "66666666-6666-4666-8666-666666666666"
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        // 1. LinearMembers: filters inactive, sorts self first then alphabetical, uses parameterized $id.
+        set(state, 200, "{\"data\":{\"team\":{\"members\":{\"nodes\":[{\"id\":\"$u_maya\",\"name\":\"Maya\",\"displayName\":\"maya\",\"active\":true,\"isMe\":false},{\"id\":\"inactive-1\",\"name\":\"Gone\",\"displayName\":\"gone\",\"active\":false,\"isMe\":false},{\"id\":\"$u_me\",\"name\":\"Zed\",\"displayName\":\"zed\",\"active\":true,\"isMe\":true}]}}}}")
+        let members: Vec<data.Named> = outside.Linear.names(.LinearMembers { team: "t-eng" })?
+        assert members == [
+            data.Named { id: u_me.clone(), name: "Zed", more: "me" }
+            data.Named { id: u_maya.clone(), name: "Maya", more: "maya" }
+        ]
+        assert last(state) == r#"{"id":"t-eng"}"#
+
+        // 2. LinearLabels: merges team + workspace labels, skips groups, deduplicates, sorts alphabetically, normalizes hex color.
+        set(state, 200, "{\"data\":{\"team\":{\"labels\":{\"nodes\":[{\"id\":\"$l_bug\",\"name\":\"Bug\",\"color\":\"#eb5757\",\"isGroup\":false},{\"id\":\"grp-1\",\"name\":\"Area\",\"color\":\"#ffffff\",\"isGroup\":true}]}},\"issueLabels\":{\"nodes\":[{\"id\":\"$l_ws\",\"name\":\"API\",\"color\":\"#2f80ed\",\"isGroup\":false},{\"id\":\"$l_bug\",\"name\":\"Bug\",\"color\":\"#eb5757\",\"isGroup\":false}]}}}")
+        let labels: Vec<data.Named> = outside.Linear.names(.LinearLabels { team: "t-eng" })?
+        assert labels == [
+            data.Named { id: l_ws.clone(), name: "API", color: .Some("#2F80ED") }
+            data.Named { id: l_bug.clone(), name: "Bug", color: .Some("#EB5757") }
+        ]
+        assert last(state) == r#"{"id":"t-eng"}"#
+
+        // 3. LinearCycles: active first, then next, then numbered; falls back to "Cycle N" when name is null.
+        set(state, 200, "{\"data\":{\"team\":{\"cycles\":{\"nodes\":[{\"id\":\"$c_nxt\",\"name\":null,\"number\":15,\"isActive\":false,\"isNext\":true},{\"id\":\"$c_act\",\"name\":\"Sprint 14\",\"number\":14,\"isActive\":true,\"isNext\":false}]}}}}")
+        let cycles: Vec<data.Named> = outside.Linear.names(.LinearCycles { team: "t-eng" })?
+        assert cycles == [
+            data.Named { id: c_act.clone(), name: "Sprint 14", more: "active" }
+            data.Named { id: c_nxt.clone(), name: "Cycle 15", more: "next" }
+        ]
+        assert last(state) == r#"{"id":"t-eng"}"#
+
+        // 4. .One and assigned_issues decode assignee_id, label_ids, cycle_id, and cycle_name.
+        let rich_extra: str = ",\"assignee\":{\"id\":\"$u_maya\",\"name\":\"Maya\",\"isMe\":false,\"avatarUrl\":null},\"labels\":{\"nodes\":[{\"id\":\"$l_bug\",\"name\":\"Bug\",\"color\":\"#eb5757\"},{\"id\":\"$l_ws\",\"name\":\"API\",\"color\":\"#2f80ed\"}]},\"cycle\":{\"id\":\"$c_act\",\"name\":null,\"number\":14}"
+        set(state, 200, "{\"data\":{\"issue\":${issue_json("77", rich_extra)}}}")
+        let one: data.Issue = outside.Linear.issues(.One("ENG-77"))?[0].clone()
+        assert one.assignee_id == .Some(u_maya.clone()) && one.label_ids == .Some([l_bug.clone(), l_ws.clone()])
+        assert one.cycle_id == .Some(c_act.clone()) && one.cycle_name == "Cycle 14"
+
+        // 5. gql_save serializes assigneeId, labelIds, cycleId via $variables, clears with null/[], and rejects bad UUIDs before HTTP.
+        set(state, 200, r#"{"data":{"done":{"success":true,"issue":{"id":"i1","identifier":"ENG-1","url":"u","updatedAt":"2026-12-05T10:00:00Z","title":"x","description":null}}}}"#)
+        Shared.with_mutex(state) { mut s => s.reads = [] }
+        let _ = outside.Linear.save(an_id("i1"), data.IssueChange {
+            assignee_id: .Some(u_maya.clone())
+            label_ids: .Some([l_bug.clone(), l_ws.clone(), l_bug.clone()])
+            cycle_id: .Some(c_act.clone())
+        })?
+        assert last(state) == "{\"id\":\"i1\",\"input\":{\"assigneeId\":\"$u_maya\",\"labelIds\":[\"$l_bug\",\"$l_ws\"],\"cycleId\":\"$c_act\"}}"
+        assert Shared.with_mutex(state) { mut s => s.reads == [false] }
+
+        let _ = outside.Linear.save(an_id("i1"), data.IssueChange {
+            assignee_id: .Some("")
+            label_ids: .Some([])
+            cycle_id: .Some("")
+        })?
+        assert last(state) == r#"{"id":"i1","input":{"assigneeId":null,"labelIds":[],"cycleId":null}}"#
+
+        // Malformed UUIDs fail Refused with 0 HTTP requests.
+        for bad_change in [
+            data.IssueChange { assignee_id: .Some("not-a-uuid") }
+            data.IssueChange { label_ids: .Some(["bad-label"]) }
+            data.IssueChange { cycle_id: .Some("bad-cycle") }
+        ] {
+            Shared.with_mutex(state) { mut s => s.bodies = []; s.said = [] }
+            let err = (try outside.Linear.save(an_id("i1"), bad_change)).error()?
+            assert err.fault == .Refused && Shared.with_mutex(state) { mut s => s.bodies.is_empty() && s.said.is_empty() }
+        }
+    } }
+}

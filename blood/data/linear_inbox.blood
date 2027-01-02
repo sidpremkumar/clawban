@@ -176,6 +176,7 @@ pub fn AssignedLinearIssue.is_on_board(a: AssignedLinearIssue) -> bool { a.on_ca
 /// Returns a copy with all untrusted Linear prose sanitized.
 pub fn AssignedLinearIssue.sanitized(a: AssignedLinearIssue) -> AssignedLinearIssue {
     let issue: Issue = Issue {
+        cycle_name: clean_linear_line(a.issue.cycle_name, 120)
         title: clean_linear_line(a.issue.title, MOST_LINEAR_TITLE)
         description: clean_linear_prose(a.issue.description)
         comments: [IssueComment {
@@ -258,11 +259,16 @@ pub const LINEAR_CACHE_VERSION: u32 = 1
     pub state_id: str = ""
     pub team_id: str = ""
     @std.Json(omit_empty: true) pub project_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub assignee_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub assignee_name: str = ""
+    @std.Json(omit_empty: true) pub cycle_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub cycle_name: str = ""
     pub title: str = ""
     pub description: str = ""
     pub priority: u8 = 0
     @std.Json(omit_empty: true) pub due: Option<str> = .None
     @std.Json(omit_empty: true) pub labels: Vec<str> = []
+    @std.Json(omit_empty: true) pub label_ids: Option<Vec<str>> = .None
     pub more_comments: bool = false
     @std.Json(omit_empty: true) pub created_at: Option<base.Moment> = .None
     pub state_name: str = ""
@@ -274,9 +280,17 @@ pub const LINEAR_CACHE_VERSION: u32 = 1
 
 /// Hydrates a cached assigned issue back into an `AssignedLinearIssue` with an empty `comments` list.
 pub fn CachedAssignedIssue.to_assigned_issue(c: CachedAssignedIssue) -> AssignedLinearIssue {
+    let assignee: Option<Assignee> = if !c.assignee_name.trim().is_empty() {
+        .Some(Assignee { is_you: true, name: c.assignee_name.clone() })
+    } else { .None }
     AssignedLinearIssue {
         issue: Issue {
+            assignee: assignee.clone()
+            assignee_id: c.assignee_id.clone()
+            cycle_id: c.cycle_id.clone()
+            cycle_name: c.cycle_name.clone()
             link: IssueLink {
+                assignee: assignee.map({ move a => json.keep(a) })
                 issue_id: base.TextId<base.of.LinearIssue> { text: c.issue_id.clone() }
                 identifier: c.identifier.clone()
                 url: c.url.clone()
@@ -289,6 +303,7 @@ pub fn CachedAssignedIssue.to_assigned_issue(c: CachedAssignedIssue) -> Assigned
             priority: c.priority
             due: c.due.clone()
             labels: c.labels.clone()
+            label_ids: c.label_ids.clone()
             comments: []
             more_comments: c.more_comments
             created_at: c.created_at
@@ -616,4 +631,505 @@ pub fn ClientUuidSeed.mint(mut g: ClientUuidSeed) -> str {
     let hi: u64 = (h1 & 0xFFFF_FFFF_FFFF_0FFF) | 0x0000_0000_0000_4000
     let lo: u64 = (h2 & 0x3FFF_FFFF_FFFF_FFFF) | 0x8000_0000_0000_0000
     std.Uuid { hi, lo }.text()
+}
+
+// -----------------------------------------------------------------------------
+// V2 Inline Linear Issue Editing: Snapshot, Patch, and Live-Read 409 Diff Engine
+// Shared by `engine` and both `screens.linear` and `screens.home` (S6).
+// -----------------------------------------------------------------------------
+
+/// Snapshot of a Linear issue's editable fields when the user opened the inline editor.
+@derive(std.Json, Eq) pub struct LinearEditSnapshot {
+    pub title: str = ""
+    pub description: str = ""
+    pub state_id: str = ""
+    @std.Json(omit_empty: true) pub state_name: str = ""
+    pub priority: u8 = 0
+    @std.Json(omit_empty: true) pub assignee_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub assignee_name: str = ""
+    @std.Json(omit_empty: true) pub label_ids: Vec<str> = []
+    @std.Json(omit_empty: true) pub label_names: Vec<str> = []
+    @std.Json(omit_empty: true) pub project_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub project_name: str = ""
+    @std.Json(omit_empty: true) pub cycle_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub cycle_name: str = ""
+    @std.Json(omit_empty: true) pub due: Option<str> = .None
+    @std.Json(omit_empty: true) pub milestone_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub milestone_name: str = ""
+}
+
+/// Partial edit patch submitted by the user. `.None` leaves a field untouched.
+/// For clearable fields (`assignee_id`, `project_id`, `cycle_id`, `due`, `milestone_id`), `.Some("")` clears the field to null.
+@derive(std.Json, Eq) pub struct LinearEditPatch {
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    @std.Json(omit_empty: true) pub state_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub state_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub state_type: Option<str> = .None
+    @std.Json(omit_empty: true) pub priority: Option<u8> = .None
+    @std.Json(omit_empty: true) pub assignee_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub assignee_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub label_ids: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub label_names: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub project_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub project_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub cycle_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub cycle_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub due: Option<str> = .None
+    @std.Json(omit_empty: true) pub milestone_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub milestone_name: Option<str> = .None
+}
+
+/// One field that drifted on Linear between `opened` and live read while being edited by the user.
+@derive(std.Json, Eq) pub struct LinearFieldConflict {
+    pub field: str
+    pub opened_label: str
+    pub live_label: str
+    pub mine_label: str
+}
+
+/// Structured 409 conflict payload encoded as JSON inside `Refused.quoted` when live Linear drifted.
+@derive(std.Json, Eq) pub struct LinearEditConflict {
+    pub conflicts: Vec<LinearFieldConflict> = []
+}
+
+/// Result of comparing `{opened, set}` against live Linear: the minimal `IssueChange`, any per-field conflicts, and no-op flag.
+@derive(std.Json, Eq) pub struct LinearEditPlan {
+    pub change: IssueChange = IssueChange {}
+    pub conflict: LinearEditConflict = LinearEditConflict {}
+    pub is_noop: bool = true
+}
+
+priv fn norm_opt_id(raw: Option<str>) -> Option<str> {
+    let text: str = raw?
+    let trimmed: str = std.text.lower(text.trim())
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+priv fn norm_opt_str(raw: Option<str>) -> Option<str> {
+    let text: str = raw?
+    let trimmed: str = text.trim().clone()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+priv fn norm_id_set(ids: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in ids {
+        let trimmed: str = std.text.lower(raw.trim())
+        if !trimmed.is_empty() && !out.contains(trimmed) { out.push(trimmed) }
+    }
+    out.sort_by { a, b => std.Ord.cmp(a, b) }
+    out
+}
+
+priv fn edit_label_or(preferred: str, fallback: str, empty_word: str) -> str {
+    let p: str = clean_linear_line(preferred, 160)
+    if !p.is_empty() { return p }
+    let f: str = clean_linear_line(fallback, 160)
+    if !f.is_empty() { return f }
+    empty_word.clone()
+}
+
+priv fn edit_opt_label(id: Option<str>, name: str, empty_word: str) -> str {
+    let .Some(val) = norm_opt_str(id) else { return empty_word.clone() }
+    edit_label_or(name, val, empty_word)
+}
+
+priv fn edit_labels_text(ids: [str], names: [str]) -> str {
+    let clean_names: Vec<str> = [clean_linear_line(n, 64) for n in names if !n.trim().is_empty()]
+    if !clean_names.is_empty() { return std.text.join(clean_names, ", ") }
+    let clean_ids: Vec<str> = [clean_linear_line(i, 64) for i in ids if !i.trim().is_empty()]
+    if !clean_ids.is_empty() { return std.text.join(clean_ids, ", ") }
+    "None"
+}
+
+priv fn edit_desc_preview(text: str) -> str {
+    let clean: str = clean_linear_line(text, 120)
+    if clean.is_empty() { "(empty)" } else { clean }
+}
+
+/// Builds a `LinearEditSnapshot` from a live `Issue` plus optional resolved display names.
+pub fn LinearEditSnapshot.from_issue(issue: Issue, state_name: str = "", project_name: str = "", milestone_name: str = "") -> LinearEditSnapshot {
+    let assignee_name: str = if issue.assignee is .Some(a) { a.name.clone() } else { "" }
+    LinearEditSnapshot {
+        title: issue.title.clone()
+        description: issue.description.clone()
+        state_id: issue.state.text.clone()
+        state_name: state_name.clone()
+        priority: issue.priority
+        assignee_id: norm_opt_str(issue.assignee_id)
+        assignee_name
+        label_ids: norm_id_set(issue.label_ids ?? [])
+        label_names: issue.labels.clone()
+        project_id: issue.project.clone().map({ move p => p.text }).filter({ s => !s.trim().is_empty() })
+        project_name: project_name.clone()
+        cycle_id: norm_opt_str(issue.cycle_id)
+        cycle_name: issue.cycle_name.clone()
+        due: norm_opt_str(issue.due)
+        milestone_id: issue.link.milestone_id.clone().map({ move m => m.text }).filter({ s => !s.trim().is_empty() })
+        milestone_name: milestone_name.clone()
+    }
+}
+
+/// Builds a `LinearEditSnapshot` from an `AssignedLinearIssue` (preserving resolved state/project display names).
+pub fn LinearEditSnapshot.from_assigned(a: AssignedLinearIssue) -> LinearEditSnapshot {
+    LinearEditSnapshot.from_issue(a.issue, a.state_name, a.project_name)
+}
+
+/// Builds a `LinearEditSnapshot` from a `LinearNotification` (for Home Power Inbox inline editing).
+pub fn LinearEditSnapshot.from_notification(n: LinearNotification) -> LinearEditSnapshot {
+    LinearEditSnapshot {
+        title: n.issue_title.clone()
+        description: n.issue_description.clone()
+        state_id: ""
+        state_name: n.issue_state.clone()
+        priority: n.issue_priority
+        project_id: norm_opt_str(n.project_id)
+        project_name: n.project_name.clone()
+    }
+}
+
+/// True when `p` specifies no editable field changes.
+pub fn LinearEditPatch.is_empty(p: LinearEditPatch) -> bool {
+    p.title.is_none() && p.description.is_none() && p.state_id.is_none() && p.priority.is_none()
+        && p.assignee_id.is_none() && p.label_ids.is_none() && p.project_id.is_none()
+        && p.cycle_id.is_none() && p.due.is_none() && p.milestone_id.is_none()
+}
+
+/// Computes the minimal `LinearEditPatch` containing only fields that changed from `opened` to `draft`.
+pub fn LinearEditPatch.diff_from(opened: LinearEditSnapshot, draft: LinearEditSnapshot) -> LinearEditPatch {
+    let out: LinearEditPatch = LinearEditPatch {}
+    if opened.title != draft.title { out.title = .Some(draft.title.clone()) }
+    if opened.description != draft.description { out.description = .Some(draft.description.clone()) }
+    if std.text.lower(opened.state_id.trim()) != std.text.lower(draft.state_id.trim()) {
+        out.state_id = .Some(draft.state_id.trim().clone())
+        if !draft.state_name.trim().is_empty() { out.state_name = .Some(draft.state_name.clone()) }
+    }
+    if opened.priority != draft.priority { out.priority = .Some(draft.priority) }
+    if norm_opt_id(opened.assignee_id) != norm_opt_id(draft.assignee_id) {
+        out.assignee_id = .Some(norm_opt_str(draft.assignee_id) ?? "")
+        out.assignee_name = .Some(draft.assignee_name.clone())
+    }
+    if norm_id_set(opened.label_ids) != norm_id_set(draft.label_ids) {
+        out.label_ids = .Some(norm_id_set(draft.label_ids))
+        out.label_names = .Some(draft.label_names.clone())
+    }
+    if norm_opt_id(opened.project_id) != norm_opt_id(draft.project_id) {
+        out.project_id = .Some(norm_opt_str(draft.project_id) ?? "")
+        out.project_name = .Some(draft.project_name.clone())
+    }
+    if norm_opt_id(opened.cycle_id) != norm_opt_id(draft.cycle_id) {
+        out.cycle_id = .Some(norm_opt_str(draft.cycle_id) ?? "")
+        out.cycle_name = .Some(draft.cycle_name.clone())
+    }
+    if norm_opt_str(opened.due) != norm_opt_str(draft.due) {
+        out.due = .Some(norm_opt_str(draft.due) ?? "")
+    }
+    if norm_opt_id(opened.milestone_id) != norm_opt_id(draft.milestone_id) {
+        out.milestone_id = .Some(norm_opt_str(draft.milestone_id) ?? "")
+        out.milestone_name = .Some(draft.milestone_name.clone())
+    }
+    out
+}
+
+/// Converts a `LinearEditPatch` directly into an `IssueChange`.
+pub fn LinearEditPatch.to_issue_change(p: LinearEditPatch) -> IssueChange {
+    IssueChange {
+        assignee_id: p.assignee_id.clone().map({ move s => s.trim().clone() })
+        cycle_id: p.cycle_id.clone().map({ move s => s.trim().clone() })
+        description: p.description.clone()
+        due: p.due.clone().map({ move s => s.trim().clone() })
+        label_ids: p.label_ids.clone()
+        milestone: p.milestone_id.clone().map({ move s => base.TextId<base.of.LinearMilestone> { text: s.trim().clone() } })
+        priority: p.priority
+        project: p.project_id.clone().map({ move s => base.TextId<base.of.LinearProject> { text: s.trim().clone() } })
+        state: p.state_id.clone().map({ move s => base.TextId<base.of.LinearState> { text: s.trim().clone() } })
+        title: p.title.clone()
+    }
+}
+
+pub fn LinearEditConflict.is_empty(c: LinearEditConflict) -> bool { c.conflicts.is_empty() }
+
+/// Human-readable one-line summary for `Refused.why`.
+pub fn LinearEditConflict.summary(c: LinearEditConflict) -> str {
+    if c.conflicts.is_empty() { return "This issue changed in Linear since you opened it." }
+    let names: Vec<str> = [one.field.clone() for one in c.conflicts]
+    "This issue changed in Linear since you opened it (${std.text.join(names, ", ")}). Review conflicts or save anyway."
+}
+
+/// Decodes a `LinearEditConflict` from `Refused.quoted` (returns `.None` if not a structured edit conflict).
+pub fn LinearEditConflict.decode_quoted(quoted: str) -> Option<LinearEditConflict> {
+    let trimmed: str = quoted.trim().clone()
+    if !trimmed.starts_with("{") { return .None }
+    let .Ok(decoded) = (try std.json.decode<LinearEditConflict>(trimmed)) else { return .None }
+    if decoded.conflicts.is_empty() { .None } else { .Some(decoded) }
+}
+
+/// Pure Sindri-style `{opened, set}` vs `live` diff & conflict planner.
+/// - Every field in `set` that already matches `live` is omitted from `change` (converged / no-op).
+/// - Every field in `set` that differs from `live` AND where `live` drifted from `opened` emits a `LinearFieldConflict`.
+/// - Fields not present in `set` are never flagged as conflicts even if they drifted on Linear.
+pub fn plan_linear_edit(opened: LinearEditSnapshot, live: LinearEditSnapshot, set: LinearEditPatch) -> LinearEditPlan {
+    let change: IssueChange = IssueChange {}
+    let conflicts: Vec<LinearFieldConflict> = []
+
+    if set.title is .Some(mine) {
+        if mine != live.title {
+            change.title = .Some(mine.clone())
+            if opened.title != live.title {
+                conflicts.push(LinearFieldConflict {
+                    field: "title"
+                    opened_label: edit_label_or(opened.title, "", "(empty)")
+                    live_label: edit_label_or(live.title, "", "(empty)")
+                    mine_label: edit_label_or(mine, "", "(empty)")
+                })
+            }
+        }
+    }
+
+    if set.description is .Some(mine) {
+        if mine != live.description {
+            change.description = .Some(mine.clone())
+            if opened.description != live.description {
+                conflicts.push(LinearFieldConflict {
+                    field: "description"
+                    opened_label: edit_desc_preview(opened.description)
+                    live_label: edit_desc_preview(live.description)
+                    mine_label: edit_desc_preview(mine)
+                })
+            }
+        }
+    }
+
+    if set.state_id is .Some(mine_raw) {
+        let mine: str = mine_raw.trim().clone()
+        let mine_norm: str = std.text.lower(mine)
+        let live_norm: str = std.text.lower(live.state_id.trim())
+        let open_norm: str = std.text.lower(opened.state_id.trim())
+        if mine_norm != live_norm {
+            change.state = .Some(base.TextId<base.of.LinearState> { text: mine.clone() })
+            if open_norm != live_norm {
+                conflicts.push(LinearFieldConflict {
+                    field: "state"
+                    opened_label: edit_label_or(opened.state_name, opened.state_id, "None")
+                    live_label: edit_label_or(live.state_name, live.state_id, "None")
+                    mine_label: edit_label_or(set.state_name ?? "", mine, "None")
+                })
+            }
+        }
+    }
+
+    if set.priority is .Some(mine) {
+        if mine != live.priority {
+            change.priority = .Some(mine)
+            if opened.priority != live.priority {
+                conflicts.push(LinearFieldConflict {
+                    field: "priority"
+                    opened_label: linear_priority_label(opened.priority)
+                    live_label: linear_priority_label(live.priority)
+                    mine_label: linear_priority_label(mine)
+                })
+            }
+        }
+    }
+
+    if set.assignee_id is .Some(mine_raw) {
+        let mine_trimmed: str = mine_raw.trim().clone()
+        let mine_opt: Option<str> = norm_opt_id(.Some(mine_trimmed.clone()))
+        let live_opt: Option<str> = norm_opt_id(live.assignee_id)
+        let open_opt: Option<str> = norm_opt_id(opened.assignee_id)
+        if mine_opt != live_opt {
+            change.assignee_id = .Some(mine_trimmed.clone())
+            if open_opt != live_opt {
+                conflicts.push(LinearFieldConflict {
+                    field: "assignee"
+                    opened_label: edit_opt_label(opened.assignee_id, opened.assignee_name, "Unassigned")
+                    live_label: edit_opt_label(live.assignee_id, live.assignee_name, "Unassigned")
+                    mine_label: edit_opt_label(.Some(mine_trimmed), set.assignee_name ?? "", "Unassigned")
+                })
+            }
+        }
+    }
+
+    if set.label_ids is .Some(mine_raw) {
+        let mine_set: Vec<str> = norm_id_set(mine_raw)
+        let live_set: Vec<str> = norm_id_set(live.label_ids)
+        let open_set: Vec<str> = norm_id_set(opened.label_ids)
+        if mine_set != live_set {
+            change.label_ids = .Some(mine_set.clone())
+            if open_set != live_set {
+                conflicts.push(LinearFieldConflict {
+                    field: "labels"
+                    opened_label: edit_labels_text(open_set, opened.label_names)
+                    live_label: edit_labels_text(live_set, live.label_names)
+                    mine_label: edit_labels_text(mine_set, set.label_names ?? [])
+                })
+            }
+        }
+    }
+
+    if set.project_id is .Some(mine_raw) {
+        let mine_trimmed: str = mine_raw.trim().clone()
+        let mine_opt: Option<str> = norm_opt_id(.Some(mine_trimmed.clone()))
+        let live_opt: Option<str> = norm_opt_id(live.project_id)
+        let open_opt: Option<str> = norm_opt_id(opened.project_id)
+        if mine_opt != live_opt {
+            change.project = .Some(base.TextId<base.of.LinearProject> { text: mine_trimmed.clone() })
+            if open_opt != live_opt {
+                conflicts.push(LinearFieldConflict {
+                    field: "project"
+                    opened_label: edit_opt_label(opened.project_id, opened.project_name, "No project")
+                    live_label: edit_opt_label(live.project_id, live.project_name, "No project")
+                    mine_label: edit_opt_label(.Some(mine_trimmed), set.project_name ?? "", "No project")
+                })
+            }
+        }
+    }
+
+    if set.cycle_id is .Some(mine_raw) {
+        let mine_trimmed: str = mine_raw.trim().clone()
+        let mine_opt: Option<str> = norm_opt_id(.Some(mine_trimmed.clone()))
+        let live_opt: Option<str> = norm_opt_id(live.cycle_id)
+        let open_opt: Option<str> = norm_opt_id(opened.cycle_id)
+        if mine_opt != live_opt {
+            change.cycle_id = .Some(mine_trimmed.clone())
+            if open_opt != live_opt {
+                conflicts.push(LinearFieldConflict {
+                    field: "cycle"
+                    opened_label: edit_opt_label(opened.cycle_id, opened.cycle_name, "No cycle")
+                    live_label: edit_opt_label(live.cycle_id, live.cycle_name, "No cycle")
+                    mine_label: edit_opt_label(.Some(mine_trimmed), set.cycle_name ?? "", "No cycle")
+                })
+            }
+        }
+    }
+
+    if set.due is .Some(mine_raw) {
+        let mine_trimmed: str = mine_raw.trim().clone()
+        let mine_opt: Option<str> = norm_opt_str(.Some(mine_trimmed.clone()))
+        let live_opt: Option<str> = norm_opt_str(live.due)
+        let open_opt: Option<str> = norm_opt_str(opened.due)
+        if mine_opt != live_opt {
+            change.due = .Some(mine_trimmed.clone())
+            if open_opt != live_opt {
+                conflicts.push(LinearFieldConflict {
+                    field: "due"
+                    opened_label: open_opt ?? "No due date"
+                    live_label: live_opt ?? "No due date"
+                    mine_label: mine_opt ?? "No due date"
+                })
+            }
+        }
+    }
+
+    if set.milestone_id is .Some(mine_raw) {
+        let mine_trimmed: str = mine_raw.trim().clone()
+        let mine_opt: Option<str> = norm_opt_id(.Some(mine_trimmed.clone()))
+        let live_opt: Option<str> = norm_opt_id(live.milestone_id)
+        let open_opt: Option<str> = norm_opt_id(opened.milestone_id)
+        if mine_opt != live_opt {
+            change.milestone = .Some(base.TextId<base.of.LinearMilestone> { text: mine_trimmed.clone() })
+            if open_opt != live_opt {
+                conflicts.push(LinearFieldConflict {
+                    field: "milestone"
+                    opened_label: edit_opt_label(opened.milestone_id, opened.milestone_name, "No milestone")
+                    live_label: edit_opt_label(live.milestone_id, live.milestone_name, "No milestone")
+                    mine_label: edit_opt_label(.Some(mine_trimmed), set.milestone_name ?? "", "No milestone")
+                })
+            }
+        }
+    }
+
+    let is_noop: bool = change == (IssueChange {})
+    LinearEditPlan { change, conflict: LinearEditConflict { conflicts }, is_noop }
+}
+
+/// Immediately applies an accepted `LinearEditPatch` onto a cached `AssignedLinearIssue`.
+pub fn apply_linear_edit_to_assigned(mut a: AssignedLinearIssue, set: LinearEditPatch) {
+    if set.title is .Some(t) { a.issue.title = clean_linear_line(t, MOST_LINEAR_TITLE) }
+    if set.description is .Some(d) { a.issue.description = clean_linear_prose(d) }
+    if set.state_id is .Some(sid) {
+        let trimmed: str = sid.trim().clone()
+        if !trimmed.is_empty() { a.issue.state = base.TextId<base.of.LinearState> { text: trimmed } }
+        if set.state_name is .Some(sn) { a.state_name = clean_linear_line(sn, 120) }
+        if set.state_type is .Some(st) { a.state_type = clean_linear_line(st, 40) }
+    }
+    if set.priority is .Some(p) { a.issue.priority = p }
+    if set.assignee_id is .Some(aid) {
+        let trimmed: str = aid.trim().clone()
+        if trimmed.is_empty() {
+            a.issue.assignee_id = .None
+            a.issue.assignee = .None
+            a.issue.link.assignee = .None
+        } else {
+            a.issue.assignee_id = .Some(trimmed)
+            if set.assignee_name is .Some(aname) {
+                let clean: str = clean_linear_line(aname, MOST_LINEAR_ACTOR)
+                if !clean.is_empty() {
+                    let was_you: bool = if a.issue.assignee is .Some(old) { old.is_you && old.name == clean } else { false }
+                    let next_person = Assignee { is_you: was_you, name: clean }
+                    a.issue.assignee = .Some(next_person.clone())
+                    a.issue.link.assignee = .Some(json.keep(next_person))
+                }
+            }
+        }
+    }
+    if set.label_ids is .Some(lids) {
+        let clean_ids: Vec<str> = norm_id_set(lids)
+        a.issue.label_ids = .Some(clean_ids.clone())
+        if set.label_names is .Some(lnames) {
+            a.issue.labels = [clean_linear_line(l, 64) for l in lnames if !l.trim().is_empty()]
+        } else if clean_ids.is_empty() {
+            a.issue.labels = []
+        }
+    }
+    if set.project_id is .Some(pid) {
+        let trimmed: str = pid.trim().clone()
+        if trimmed.is_empty() {
+            a.issue.project = .None
+            a.project_name = ""
+        } else {
+            a.issue.project = .Some(base.TextId<base.of.LinearProject> { text: trimmed })
+            if set.project_name is .Some(pn) { a.project_name = clean_linear_line(pn, 120) }
+        }
+    }
+    if set.cycle_id is .Some(cid) {
+        let trimmed: str = cid.trim().clone()
+        if trimmed.is_empty() {
+            a.issue.cycle_id = .None
+            a.issue.cycle_name = ""
+        } else {
+            a.issue.cycle_id = .Some(trimmed)
+            if set.cycle_name is .Some(cn) { a.issue.cycle_name = clean_linear_line(cn, 120) }
+        }
+    }
+    if set.due is .Some(d) {
+        let trimmed: str = d.trim().clone()
+        a.issue.due = if trimmed.is_empty() { .None } else { .Some(trimmed) }
+    }
+    if set.milestone_id is .Some(mid) {
+        let trimmed: str = mid.trim().clone()
+        a.issue.link.milestone_id = if trimmed.is_empty() { .None } else { .Some(base.TextId<base.of.LinearMilestone> { text: trimmed }) }
+    }
+}
+
+/// Immediately applies an accepted `LinearEditPatch` onto a cached `LinearNotification` for the same issue.
+pub fn apply_linear_edit_to_notification(mut n: LinearNotification, set: LinearEditPatch) {
+    if set.title is .Some(t) { n.issue_title = clean_linear_line(t, MOST_LINEAR_TITLE) }
+    if set.description is .Some(d) { n.issue_description = clean_linear_prose(d) }
+    if set.state_id.is_some() {
+        if set.state_name is .Some(sn) { n.issue_state = clean_linear_line(sn, 120) }
+        if set.state_type is .Some(st) { n.issue_state_type = clean_linear_line(st, 40) }
+    }
+    if set.priority is .Some(p) { n.issue_priority = p }
+    if set.project_id is .Some(pid) {
+        let trimmed: str = pid.trim().clone()
+        if trimmed.is_empty() {
+            n.project_id = .None
+            n.project_name = ""
+        } else {
+            n.project_id = .Some(trimmed)
+            if set.project_name is .Some(pn) { n.project_name = clean_linear_line(pn, 120) }
+        }
+    }
 }
