@@ -121,7 +121,7 @@ priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fail
 priv fn missions_on(boards: data.Workspace, board: base.Id<base.of.Board>) -> Vec<json.Kept<data.Mission>> { boards.missions.get_cloned_str(board.text()) ?? [] }
 
 fn site_of(boards: data.Workspace, board: u64, settings: data.Settings, seen: data.Seen) -> Site {
-    Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: data.stages_at_once(settings.missions.value.max_parallel_stages) }
+    Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, left_cards: seen.left_cards, most: data.stages_at_once(settings.missions.value.max_parallel_stages) }
 }
 
 /// Where a card is, and the mission it is in. A card may outlive its mission; then nothing holds it.
@@ -204,7 +204,12 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
 /// through, so a message that failed is sent again. Also expires overdue closing sweeps after 20 minutes without resending.
 priv fn Step.poll(mut step: Step, mut m: data.Mission) needs { outside.Hashes } {
     capture(mut m, step.site, step.now.seen.at)
-    for one in due(m, step.site) { step.owe_all(m, false, one.text, one.notes) }
+    let items: Vec<Due> = due(m, step.site)
+    for one in items {
+        let starts: Vec<data.Command> = one.starts.clone()
+        for start in starts { step.next.push(start.clone()) }
+        step.owe_all(m, false, one.text.clone(), one.notes.clone())
+    }
     if m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none() { step.ask_review(m) }
     if m.phase == .Checks {
         if m.check_requested_at.is_none() { step.ask_checks(mut m) }
@@ -482,7 +487,8 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             step.tell(m, approved(m, step.site.most))
         }
         .Continue { stage, .. } => {
-            let text: str = press_continue(mut m, step.site, stage, voice(step.by), step.now.seen.at)?
+            let (text, starts) = press_continue(mut m, step.site, stage, voice(step.by), step.now.seen.at)?
+            for start in starts { step.next.push(start.clone()) }
             step.tell(m, text)
         }
         .Prove { stage, card, proof, head, meets, .. } => {
@@ -555,9 +561,13 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             if !m.phase.is_open() { fail no("This mission is over.", m.title) }
             if autonomy == m.autonomy { return }
             // What waits for a Continue goes along: nobody asks for that one any more.
-            let goes: Option<str> = if autonomy == .RunToEnd && waiting_wave(m, step.site, step.site.stands(m)).is_some() { .Some(press_continue(mut m, step.site, .None, voice(step.by), step.now.seen.at)?) } else { .None }
+            let (goes, starts): (Option<str>, Vec<data.Command>) = if autonomy == .RunToEnd && waiting_wave(m, step.site, step.site.stands(m)).is_some() {
+                let (said, launch) = press_continue(mut m, step.site, .None, voice(step.by), step.now.seen.at)?
+                (.Some(said), launch)
+            } else { (.None, []) }
             m.autonomy = autonomy
             m.updated_at = step.now.seen.at
+            for start in starts { step.next.push(start.clone()) }
             if m.phase != .Proposed { step.tell(m, runs_so(m, goes)) }
         }
         .SetStackPrs { on, .. } => {

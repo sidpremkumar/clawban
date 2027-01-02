@@ -102,15 +102,18 @@ pub fn pull_news(old: Option<data.Pull>, now: data.Pull, is_old: bool, agent: da
     out
 }
 
-/// The first card that has it.
-fn has_pull(agents: Vec<OnCard>, url: str) -> Option<u64> {
+/// The first card that owns `url` (skipping stacked child cards that merely inherited a parent's PR).
+fn has_pull(agents: Vec<OnCard>, boards: data.Workspace, url: str, branch: Option<str> = .None) -> Option<u64> {
     let key: str = data.pull_key(url)
-    agents.find_index { on => on.agent.pull_requests.any { p => data.pull_key(p.value.url) == key } }
+    agents.find_index { on =>
+        if !on.agent.pull_requests.any({ p => data.pull_key(p.value.url) == key }) { return false }
+        if data.card_in(boards.cards, .Some(on.card)) is .Some(card) { boards.card_owns_pull(card, url, branch) } else { true }
+    }
 }
 
 /// Says which pull requests stayed ready for a review, and when the next has. One whose agent works on waits for it. A fix that turns the
 /// checks green again is the same news, until somebody asks for changes.
-fn Watcher.announce(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) -> Option<base.Moment> needs { data.Engine } fails { data.Gone } {
+fn Watcher.announce(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine } fails { data.Gone } {
     let next: Option<base.Moment> = .None
     let happened: Vec<data.Happened> = []
     w.reads.for_each_mut { key, mut read =>
@@ -120,7 +123,7 @@ fn Watcher.announce(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) -> Op
             next = sooner(next, .Some(due))
             return
         }
-        let i: u64 = has_pull(agents, key) ?? {
+        let i: u64 = has_pull(agents, boards, key, pull.branch) ?? {
             read.ready_since = .None
             return
         }

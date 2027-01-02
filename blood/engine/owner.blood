@@ -166,8 +166,9 @@ fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move 
     let folder: files.Folder = Keeper.folder(home, .Data)?
     // What the engine before this one didn't come to.
     if !is_quiet { remove_noted(mut boards, home) }
-    let sidebar: Option<data.Page> = data.BoardRules.page(boards.value, settings, .Boards, seen)
-    Owner { name: name.clone(), boards, settings: json.keep(settings), seen, home: home.clone(), folder, sidebar, is_quiet }
+    let seen_init: data.Seen = if seen.left_cards.is_empty() { data.Seen { left_cards: left_card_ids(boards), ..seen } } else { seen }
+    let sidebar: Option<data.Page> = data.BoardRules.page(boards.value, settings, .Boards, seen_init)
+    Owner { name: name.clone(), boards, settings: json.keep(settings), seen: seen_init, home: home.clone(), folder, sidebar, is_quiet }
 }
 
 /// What a batch came to. `answers` are in the order of the asks. `after` is for outside, and may happen now that all is saved.
@@ -311,7 +312,7 @@ fn Owner.act_with(mut o: Owner, ask: data.Ask, found: data.Seen, at: base.Moment
     let was: data.Seen = o.seen.clone()
     o.seen = data.Seen { issues: found.issues.clone(), due: found.due.clone(), states: found.states.clone(), threads: found.threads.clone(), projects: found.projects.clone(), files: found.files.clone(), ..was.clone() }
     let done: Done = o.act_all([ask.clone()], at)
-    o.seen = data.Seen { at: o.seen.at, pulls: o.seen.pulls.clone(), starting: o.seen.starting.clone(), ..was }
+    o.seen = data.Seen { at: o.seen.at, pulls: o.seen.pulls.clone(), starting: o.seen.starting.clone(), left_cards: o.seen.left_cards.clone(), ..was }
     // The sidebar was looked at with what was found for this one alone.
     o.revision += 1
     done
@@ -708,6 +709,7 @@ fn Owner.put_with_workflows(mut o: Owner, move next_opt: Option<json.Kept<data.W
     }
     if !next.value.outbox.is_empty() || !o.wf.letters.is_empty() { o.wf.outbox_dirty = true }
     o.boards = next
+    o.sync_left_cards()
     let is_forgotten: bool = o.forget_gone()
     if has_wf && !topics.contains(.Boards) { topics.push(.Boards) }
     match res.fate {

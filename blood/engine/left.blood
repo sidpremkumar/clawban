@@ -13,6 +13,52 @@ pub fn set_underway(mut boards: json.Kept<data.Workspace>, list: Vec<Underway>) 
 /// Whether an engine ended while somebody was starting there, and the user hasn't asked for another since.
 fn is_left(boards: json.Kept<data.Workspace>, board: base.Id<base.of.Board>, seat: data.Seat) -> bool { underway(boards).any({ u => u.is_left && u.what == .Seat { board, seat } }) }
 
+/// Cards whose start was interrupted by an engine exit and has not yet resolved.
+fn left_card_ids(boards: json.Kept<data.Workspace>) -> Vec<base.Id<base.of.Card>> {
+    let out: Vec<base.Id<base.of.Card>> = []
+    for u in underway(boards) {
+        if u.is_left && u.what is .Card(card) && !out.contains(card) { out.push(card) }
+    }
+    out
+}
+
+/// Keeps `o.seen.left_cards` synchronized with persisted `underway` entries.
+fn Owner.sync_left_cards(mut o: Owner) {
+    let next: Vec<base.Id<base.of.Card>> = left_card_ids(o.boards)
+    if next != o.seen.left_cards {
+        o.seen.left_cards = next
+        o.revision += 1
+    }
+}
+
+priv fn card_is_present(boards: data.Workspace, card: base.Id<base.of.Card>) -> bool {
+    boards.cards.any({ c => c.value.id == card && !c.value.pending_archive })
+}
+
+priv fn card_agent_attached(old: data.Workspace, new: data.Workspace, card: base.Id<base.of.Card>) -> bool {
+    let .Some(ni) = new.cards.find_index({ c => c.value.id == card && !c.value.pending_archive }) else { return false }
+    let .Some(na) = new.cards[ni].value.agent else { return false }
+    let .Some(oi) = old.cards.find_index({ c => c.value.id == card }) else { return true }
+    let .Some(oa) = old.cards[oi].value.agent else { return true }
+    !data.same_thread(oa.value.thread_id, na.value.thread_id)
+}
+
+priv fn cleared_left_card(old: data.Workspace, ask: data.Ask) -> Option<base.Id<base.of.Card>> {
+    match ask.command {
+        .Agent(.Detach { card } | .ResetLoop { card }) | .Noticed(.Detached { card, .. }) | .Card(.Delete { card }) => .Some(card)
+        .Inbox(.Dismiss { board, item, .. } | .Answer { board, item, .. }) => {
+            for b in old.boards {
+                if b.value.id != board { continue }
+                for one in b.value.inbox {
+                    if one.value.id == item && one.value.summary.starts_with(data.NOT_STARTED) { return one.value.card_id }
+                }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
 /// Whether somebody is there who began since, so that nobody has to look whether the start brought anybody. A chat of a board that isn't for
 /// reviews any more counts as there.
 priv fn has_come(boards: data.Workspace, u: Underway) -> bool {
@@ -32,12 +78,24 @@ priv fn Owner.is_begun(o: Owner, what: Starting) -> bool {
 /// never neither. Only a change that brought them takes it out. Whatever else ends a start does it by `Owner.start_over`.
 ///
 /// Before the save, so that nothing begins outside that isn't noted. Whoever takes a seat by hand ends what was left there, and so does the
-/// user who empties it; an agent that empties it doesn't.
+/// user who empties it; an agent that empties it doesn't. An interrupted card start clears once `has_come` succeeds, an agent attaches,
+/// the card is deleted, or the user/coordinator explicitly starts or clears it.
 fn Owner.note_starts(o: Owner, mut next: json.Kept<data.Workspace>, after: Vec<Errand>, asks: Vec<data.Ask>, answers: Vec<Result<data.Answer, data.Refused>>, at: base.Moment) {
     let list: Vec<Underway> = underway(next)
-    list.retain({ u => u.is_left || has_come(o.boards.value, u) || !has_come(next.value, u) })
+    list.retain({ u =>
+        if u.is_left {
+            match u.what {
+                .Card(card) => card_is_present(next.value, card) && !has_come(next.value, u) && !card_agent_attached(o.boards.value, next.value, card)
+                _ => true
+            }
+        } else {
+            has_come(o.boards.value, u) || !has_come(next.value, u)
+        }
+    })
     for i in 0..asks.len() {
-        if answers[i].is_ok() && asks[i].command is .Crew(.Seat { board, seat, thread }) && (thread.is_some() || asks[i].by == .User) { list.retain({ u => !u.is_left || u.what != .Seat { board, seat } }) }
+        if !answers[i].is_ok() { continue }
+        if asks[i].command is .Crew(.Seat { board, seat, thread }) && (thread.is_some() || asks[i].by == .User) { list.retain({ u => !u.is_left || u.what != .Seat { board, seat } }) }
+        if cleared_left_card(o.boards.value, asks[i]) is .Some(card) { list.retain({ u => !u.is_left || u.what != .Card(card) }) }
     }
     for errand in after {
         let what: Starting = if errand.command is .Agent(.Start { card, .. }) { .Card(card) } else if seat_for(errand.command) is .Some((board, seat)) { .Seat { board, seat } } else if chat_for(errand.command) is .Some((board, chat)) { .Chat { board, chat } } else { continue }
@@ -56,7 +114,7 @@ fn Owner.start_over(mut o: Owner, what: Starting, at: base.Moment) needs { Rules
     let _ = o.commit(next, at)
 }
 
-/// Before an engine does anything else: says of each start of the one before that brought nobody that it may be running. A seat stays noted until the user asks for it.
+/// Before an engine does anything else: says of each start of the one before that brought nobody that it may be running. A seat or card stays noted until resolved.
 pub fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rules, Saves } {
     if o.is_quiet { return [] }
     // A deckhand's run that was starting then may be running. None is started again by itself.
@@ -65,7 +123,11 @@ pub fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rule
     let (was, list, says): (Vec<Underway>, Vec<Underway>, Vec<data.Noticed>) = (underway(o.boards), [], [])
     for u in was {
         match u.what {
-            .Card(card) => if !has_come(o.boards.value, u) { says.push(.StartFailed { card, why: LEFT }) }
+            .Card(card) => {
+                if !card_is_present(o.boards.value, card) || has_come(o.boards.value, u) { continue }
+                list.push(Underway { is_left: true, ..u.clone() })
+                if !u.is_left { says.push(.StartFailed { card, why: LEFT }) }
+            }
             // Whoever looks at that board sees whether it is there. Nobody but the user starts one, so nothing has to wait for them.
             .Chat { .. } => if !has_come(o.boards.value, u) { o.failed(CHAT_LEFT, at) }
             .Seat { board, seat } => {
@@ -77,8 +139,15 @@ pub fn Owner.say_left(mut o: Owner, at: base.Moment) -> Vec<Errand> needs { Rule
             }
         }
     }
-    if list == was { return [] }
+    if list == was { o.sync_left_cards(); return [] }
     set_underway(mut o.boards, list)
-    if says.is_empty() { let _ = o.commit(o.boards.clone(), at) }
-    o.act_all([data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) } for what in says], at).after
+    o.sync_left_cards()
+    if says.is_empty() {
+        let _ = o.commit(o.boards.clone(), at)
+        return []
+    }
+    let before: u64 = o.last()
+    let done: Done = o.act_all([data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) } for what in says], at)
+    if o.last() == before { let _ = o.commit(o.boards.clone(), at) }
+    done.after
 }

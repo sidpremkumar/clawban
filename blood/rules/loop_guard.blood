@@ -41,23 +41,40 @@ priv fn count_run(mut agent: data.Agent, card: data.Card, mut board: data.Board,
     count(mut agent, card, mut board, Failure { attempt: "agent:${agent.thread_id.text}|$run", text, usual: .SteerLoop, summary }, at)
 }
 
-/// What a pull request's checks mean for the agent that opened it. `known` is what GitHub said of the others.
-priv fn after_checks(mut agent: data.Agent, card: data.Card, mut board: data.Board, pull: data.Pull, known: [data.Pull], at: base.Moment) {
+/// Whether another open pull request owned by `card` is currently failing checks.
+priv fn has_other_owned_failing(boards: data.Workspace, card: data.Card, agent: data.Agent, pull: data.Pull, known: [data.Pull]) -> bool {
+    let this_key: str = data.pull_key(pull.url)
+    for other in agent.pull_requests {
+        let key: str = data.pull_key(other.value.url)
+        if key == this_key { continue }
+        for p in known {
+            if data.pull_key(p.url) == key && p.state == .Open && p.checks == .Failing && boards.card_owns_pull(card, p.url, p.branch) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// What a pull request's checks mean for the agent that opened it. `other_failing` is true when another PR owned by this card is open and failing.
+priv fn after_checks(mut agent: data.Agent, card: data.Card, mut board: data.Board, pull: data.Pull, other_failing: bool, at: base.Moment) {
+    let own_branch: str = (agent.branch ?? "").trim().clone()
+    let pr_branch: str = (pull.branch ?? "").trim().clone()
+    if !own_branch.is_empty() && !pr_branch.is_empty() && own_branch != pr_branch { return }
     let of_checks: bool = if agent.loop_guard is .Some(guard) { guard.value.kind == .CiLoop } else { false }
     if pull.state == .Merged && of_checks { forgive(mut agent, mut board, "PR #${pull.number} merged", at); return }
     if pull.state != .Open { return }
     if pull.checks == .Passing {
-        for other in agent.pull_requests {
-            let key: str = data.pull_key(other.value.url)
-            if key != data.pull_key(pull.url) && known.any({ p => data.pull_key(p.url) == key && p.state == .Open && p.checks == .Failing }) { return }
-        }
+        if other_failing { return }
         forgive(mut agent, mut board, "PR #${pull.number} checks passing", at)
     } else if pull.checks == .Failing {
+        let pr_key: str = data.pull_key(pull.url)
         let commit: str = pull.head ?? ""
-        let head: str = if !commit.is_empty() { commit.clone() } else if pull.branch is .Some(branch) && !branch.is_empty() { branch.clone() } else { "pr-${pull.number}" }
+        let head: str = if !commit.is_empty() { commit.clone() } else if !pr_branch.is_empty() { pr_branch.clone() } else { "pr-${pull.number}" }
+        let scope: str = if !pr_branch.is_empty() { "$pr_key|$pr_branch" } else { pr_key }
         let short: str = if commit.is_empty() { "" } else { " (${base.first_chars(commit, 7)})" }
         count(mut agent, card, mut board, Failure {
-            attempt: "pr:${pull.url}|$head", text: "PR #${pull.number} CI checks failing: ${pull.title}", usual: .CiLoop
+            attempt: "pr:$scope|$head", text: "PR #${pull.number} CI checks failing: ${pull.title}", usual: .CiLoop
             summary: "PR #${pull.number} checks failing$short"
         }, at)
     }

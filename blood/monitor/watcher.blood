@@ -203,7 +203,7 @@ pub fn Watcher.round(mut w: Watcher, boards: data.Workspace, now: base.Moment) -
     if w.asks.contains(.GitHub) {
         w.find_new(all, boards)
         next = sooner(next, w.read(all, boards, now)?)
-        next = sooner(next, w.announce(all, now)?)
+        next = sooner(next, w.announce(all, boards, now)?)
         next = sooner(next, w.tell_watched(boards, now)?)
         next = sooner(next, w.label(all, boards, now)?)
     }
@@ -447,7 +447,7 @@ fn Watcher.look_after_acts(mut w: Watcher, boards: data.Workspace, now: base.Mom
     }
     let pulls: Vec<str> = [url.clone() for url in to_read(agents, boards) if acted.contains(data.pull_key(url)) && w.reads.contains(data.pull_key(url))]
     let is_held: bool = if w.github_held is .Some(until) { until.ms > now.ms } else { false }
-    if !pulls.is_empty() && !is_held { w.read_these(pulls, agents, now, .None)? }
+    if !pulls.is_empty() && !is_held { w.read_these(pulls, agents, boards, now, .None)? }
 }
 
 /// What their app says of each. Nothing when it doesn't answer.
@@ -557,7 +557,7 @@ fn Watcher.read(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, now
     }
     w.github_held = if w.github_held is .Some(until) && until.ms <= now.ms { .None } else { w.github_held }
     if w.pulls_then.is_none() { w.pulls_then = .Some(kept) }
-    if w.github_held.is_none() { w.read_due(wanted, at_work, agents, now)? }
+    if w.github_held.is_none() { w.read_due(wanted, at_work, agents, boards, now)? }
     let next: Option<base.Moment> = .None
     for url in wanted {
         let key: str = data.pull_key(url)
@@ -567,7 +567,7 @@ fn Watcher.read(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, now
     .Some(base.Moment { ms: std.num.max<i64>(at.ms, until.ms) })
 }
 
-fn Watcher.read_due(mut w: Watcher, wanted: Vec<str>, at_work: std.Set<str>, agents: Vec<OnCard>, now: base.Moment) needs { data.Engine, outside.GitHub } fails { data.Gone } {
+fn Watcher.read_due(mut w: Watcher, wanted: Vec<str>, at_work: std.Set<str>, agents: Vec<OnCard>, boards: data.Workspace, now: base.Moment) needs { data.Engine, outside.GitHub } fails { data.Gone } {
     let (due, early): (Vec<str>, Vec<str>) = ([], [])
     for url in wanted {
         let key: str = data.pull_key(url)
@@ -578,11 +578,11 @@ fn Watcher.read_due(mut w: Watcher, wanted: Vec<str>, at_work: std.Set<str>, age
     }
     if due.is_empty() { return }
     due.append_move(move early)
-    w.read_these(due, agents, now, .Some(now))?
+    w.read_these(due, agents, boards, now, .Some(now))?
 }
 
 /// Reads them all at once. `turn` is as in `take_in`.
-fn Watcher.read_these(mut w: Watcher, due: Vec<str>, agents: Vec<OnCard>, now: base.Moment, turn: Option<base.Moment>) needs { data.Engine, outside.GitHub } fails { data.Gone } {
+fn Watcher.read_these(mut w: Watcher, due: Vec<str>, agents: Vec<OnCard>, boards: data.Workspace, now: base.Moment, turn: Option<base.Moment>) needs { data.Engine, outside.GitHub } fails { data.Gone } {
     let found: Vec<data.Pull> = []
     try { found = outside.GitHub.look(due)? } catch { outside.Failed { fault, .. } => {
         // That holds everything back already, and says nothing about these.
@@ -598,7 +598,7 @@ fn Watcher.read_these(mut w: Watcher, due: Vec<str>, agents: Vec<OnCard>, now: b
         let changed: bool = false
         let old: Option<data.Pull> = .None
         let was_there: bool = if w.pulls_then is .Some(urls) { urls.contains(key) } else { false }
-        if there is .Some(pull) && has_pull(agents, url) is .Some(i) { was_there = was_there || agents[i].had_before(pull) }
+        if there is .Some(pull) && has_pull(agents, boards, url, pull.branch) is .Some(i) { was_there = was_there || agents[i].had_before(pull) }
         w.reads.modify(key, { mut read =>
             if there is .Some(pull) {
                 // Checks that nobody knew for a while haven't failed anew.
@@ -617,7 +617,7 @@ fn Watcher.read_these(mut w: Watcher, due: Vec<str>, agents: Vec<OnCard>, now: b
             } else if turn.is_some() { read.failed_at = turn }
         })
         if changed && there is .Some(pull) {
-            if has_pull(agents, url) is .Some(i) {
+            if has_pull(agents, boards, url, pull.branch) is .Some(i) {
                 for what in pull_news(old, pull, was_there, agents[i].agent) { happened.push(data.Happened { card: agents[i].card, what: what.clone() }) }
             }
             news.push(pull)

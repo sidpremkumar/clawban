@@ -846,3 +846,76 @@ test "the log says once told that a hands-off card in Done was left alone, and n
     let came: data.Outcome = says_at(mut w, 1, .SettledInDone { card: c(1), thread: text_of("t-1"), on: true })?
     assert came.log == ["Garden: “Water” suppressed auto-settle — hands-off"] && w == before
 }
+
+test "stacked ci_loop isolates parent PR failures from stacked child cards" {
+    let parent_agent: data.Agent = in_t3(.Completed, [.Open])
+    parent_agent.branch = .Some("clawban/s1-parent")
+    let w: data.Workspace = followed(parent_agent, 2)
+    let child_ix: u64 = with_card(mut w, 2, GARDEN, 1, "Child")
+    let child_agent: data.Agent = an_agent("t-2", .Completed)
+    child_agent.branch = .Some("clawban/s2-child")
+    // Child accidentally also lists parent PR #7 alongside its own PR #8, and is linked via parent_card_id.
+    child_agent.pull_requests = [a_pull(7, .Some(.Open)), a_pull(8, .Some(.Open))]
+    w.cards[child_ix].value.parent_card_id = .Some(c(1))
+    w.cards[child_ix].value.agent = .Some(json.keep(child_agent))
+
+    // Parent PR #7 fails across 4 distinct commits on branch clawban/s1-parent.
+    for head in ["111aaaa", "222bbbb", "333cccc", "444dddd"] {
+        let parent_pull: data.Pull = checked(.Failing, head)
+        parent_pull.branch = .Some("clawban/s1-parent")
+        let _ = says_at(mut w, 1, .Pulls { pulls: [parent_pull], happened: [] })?
+    }
+    // Parent card is paused at 4 bounces; stacked child card has 0 bounces and is NOT paused!
+    assert bounces(w) == 4 && is_paused(agent_in(w)) && asks_open(w) == 1
+    let .Some(child_after) = w.cards[child_ix].value.agent else { assert false; return }
+    assert child_after.value.loop_guard.is_none() && !is_paused(child_after.value)
+
+    // Child's own PR #8 failing 3x pauses only child; child's own PR #8 passing forgives child even while parent PR #7 is still failing.
+    for head in ["aaa1111", "bbb2222", "ccc3333"] {
+        let child_pull: data.Pull = data.Pull { branch: .Some("clawban/s2-child"), checks: .Failing, head: .Some(head.clone()), number: 8, review: .None, state: .Open, title: "Child PR", url: "$URL/8" }
+        let _ = says_at(mut w, 2, .Pulls { pulls: [child_pull], happened: [] })?
+    }
+    let .Some(child_paused) = w.cards[child_ix].value.agent else { assert false; return }
+    assert is_paused(child_paused.value) && asks_open(w) == 2
+
+    let parent_still_failing: data.Pull = checked(.Failing, "444dddd")
+    parent_still_failing.branch = .Some("clawban/s1-parent")
+    let child_passing: data.Pull = data.Pull { branch: .Some("clawban/s2-child"), checks: .Passing, head: .Some("ddd4444"), number: 8, review: .None, state: .Open, title: "Child PR", url: "$URL/8" }
+    let then: data.Now = now()
+    then.seen.at = at_minute(3)
+    then.seen.pulls = [parent_still_failing.clone()]
+    let _ = noticed(mut w, data.Settings {}, .Pulls { pulls: [child_passing], happened: [] }, then)?
+    // Parent stays paused; child is forgiven!
+    assert is_paused(agent_in(w))
+    let .Some(child_forgiven) = w.cards[child_ix].value.agent else { assert false; return }
+    assert child_forgiven.value.loop_guard.is_none() && asks_open(w) == 1
+
+    // Sibling PR consumers (Rex PR state sync, taken_in, new_of_pulls) also ignore inherited parent PRs (including via parent_identifier).
+    let rex_parent: data.Agent = pane_agent(.Completed)
+    rex_parent.branch = .Some("clawban/s1-parent")
+    rex_parent.pull_requests = [a_pull(7, .Some(.Open))]
+    let rw: data.Workspace = followed(rex_parent, 2)
+    rw.cards[0].value.linear = .Some(json.keep(data.IssueLink { identifier: "ENG-10", issue_id: base.TextId<base.of.LinearIssue> { text: "i-10" }, url: "" }))
+    let rc_ix: u64 = with_card(mut rw, 2, GARDEN, 1, "Rex Child")
+    let rex_child: data.Agent = pane_agent(.Completed)
+    rex_child.thread_id = text_of("t-2")
+    rex_child.branch = .None
+    rex_child.pull_requests = [a_pull(7, .Some(.Open))]
+    rw.cards[rc_ix].value.parent_identifier = .Some("ENG-10")
+    rw.cards[rc_ix].value.agent = .Some(json.keep(rex_child))
+    let merged_parent: data.Pull = checked(.Passing, "555eeee")
+    merged_parent.state = .Merged
+    merged_parent.branch = .Some("clawban/s1-parent")
+    // new_of_pulls rejects inherited PullMerged on child and accepts it on parent.
+    let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(rw, [
+        data.Happened { card: c(1), what: .PullMerged { pull: "$URL/7" } }
+        data.Happened { card: c(2), what: .PullMerged { pull: "$URL/7" } }
+    ], [merged_parent.clone()])
+    assert news.len() == 1 && news[0].0 == 0
+    // pulls_read updates parent's PR #7 to Merged (moving parent to Done) while leaving child's inherited entry untouched and in In Progress!
+    let _ = says_at(mut rw, 4, .Pulls { pulls: [merged_parent], happened: [] })?
+    assert column_in(rw) == 3
+    assert rw.cards[rc_ix].value.column_id == col(GARDEN, 1)
+    let .Some(rc_after) = rw.cards[rc_ix].value.agent else { assert false; return }
+    assert rc_after.value.pull_requests[0].value.state == .Some(.Open)
+}

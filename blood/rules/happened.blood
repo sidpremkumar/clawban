@@ -17,8 +17,8 @@ priv fn still_new(old: data.Agent, new: data.Agent, happened: Vec<data.Happening
 }
 
 /// The same for reads of pull requests, before they are taken: the place of each card in `boards`, and what is news there. A card that
-/// lost the pull request meanwhile hears nothing of it, and the others do.
-priv fn new_of_pulls(boards: data.Workspace, happened: Vec<data.Happened>) -> Vec<(u64, Vec<data.Happening>)> {
+/// lost the pull request meanwhile (or only inherited a stacked parent's PR) hears nothing of it, and the others do.
+priv fn new_of_pulls(boards: data.Workspace, happened: Vec<data.Happened>, pulls: Vec<data.Pull> = []) -> Vec<(u64, Vec<data.Happening>)> {
     let out: Vec<(u64, Vec<data.Happening>)> = []
     for one in happened {
         let i: u64 = card_at(boards, one.card) ?? { continue }
@@ -26,8 +26,8 @@ priv fn new_of_pulls(boards: data.Workspace, happened: Vec<data.Happened>) -> Ve
         let .Some(agent) = boards.cards[i].value.agent else { continue }
         let is_new: bool = match one.what {
             // T3 speaks for its own, and says it with a look at the agent.
-            .PullMerged { pull } => agent.value.runs_in() == .Rex && has_pull(boards.cards[i].value, pull) && state_on(agent.value, pull) != .Some(.Merged)
-            .PullReady { pull, .. } | .ChecksFail { pull, .. } | .PullChanged { pull, .. } => has_pull(boards.cards[i].value, pull)
+            .PullMerged { pull } => agent.value.runs_in() == .Rex && boards.card_owns_pull(boards.cards[i].value, pull, .None, pulls) && state_on(agent.value, pull) != .Some(.Merged)
+            .PullReady { pull, .. } | .ChecksFail { pull, .. } | .PullChanged { pull, .. } => boards.card_owns_pull(boards.cards[i].value, pull, .None, pulls)
             _ => false
         }
         if !is_new { continue }

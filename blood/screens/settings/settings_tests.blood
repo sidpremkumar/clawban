@@ -153,17 +153,17 @@ test "switches, steps and menus change a setting at once, and go back when it is
     let r = rig()
     r.go("captain")
     r.press("More stages at once")
-    assert r.outs() == "missions.maxParallelStages=3 " && r.a.s.stages() == 3
+    assert r.outs() == "missions.maxParallelStages=5 " && r.a.s.stages() == 5
     r.go("system")
     r.press("Record timings")
     assert r.outs() == "app.perfTimings=true " && r.a.s.is_on("app.perfTimings")
     // A page from before the answer says nothing of it.
     r.news(data.Settings {})
-    assert r.a.s.is_on("app.perfTimings") && r.a.s.stages() == 3
+    assert r.a.s.is_on("app.perfTimings") && r.a.s.stages() == 5
     r.a.s.answered("app.perfTimings", "The disk is full.")
     r.a.s.answered("missions.maxParallelStages", "")
     r.settle()
-    assert !r.a.s.is_on("app.perfTimings") && r.says().contains("The disk is full.") && r.a.s.stages() == 3
+    assert !r.a.s.is_on("app.perfTimings") && r.says().contains("The disk is full.") && r.a.s.stages() == 5
     r.go("links")
     r.press("Open agents in")
     r.press("In T3 Code / Rex")
