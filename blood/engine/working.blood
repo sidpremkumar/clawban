@@ -120,6 +120,8 @@ priv fn lane_of(command: data.Command) -> str {
             .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } | .Phones { .. } => "window"
         }
         .Mission(.ReviewSlice { mission, stage, .. }) => "review ${mission.text()}:${stage.text()}"
+        .Mission(.OpenCheckpointPr { mission, checkpoint, .. }) => "checkpoint-pr ${mission.text()}:$checkpoint"
+        .Mission(.SyncCheckpoint { mission, checkpoint, .. }) => "checkpoint-sync ${mission.text()}:$checkpoint"
         .Mission(_) | .Inbox(_) | .Journal(_) | .PaperCut(_) | .Workflow(_) | .Noticed(_) => "boards"
     }
 }

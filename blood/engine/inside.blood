@@ -230,6 +230,7 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
         n += 1
     }
     if !after.is_empty() { Outside.after(after) }
+    s.owner.sync_checkpoint_review_gates(s.now())
     s.owner.sync_trial_letters(clock_reading(), false)
     s.send_waiting()
     s.tell_all(mut hub)

@@ -254,6 +254,30 @@ pub shareable service Linear {
 /// `next_cursor` and `has_more` report when GitHub has additional pages past the requested chunk.
 pub struct FoundPulls { pub pulls: Vec<data.Pull> = [], pub why: Option<Failed> = .None, pub next_cursor: Option<str> = .None, pub has_more: bool = false }
 
+/// Parameters for opening a Checkpoint PR (`GitHub.open_pr`).
+/// `head` must strictly match `^mission/[a-z0-9][a-z0-9-]{0,80}$`.
+/// `body` is scrubbed and passed strictly via stdin (`gh api --input -`) so PR text never enters argv / `ps aux` or hits `ARG_MAX`.
+@derive(Eq) pub struct OpenPrRequest {
+    pub folder: str
+    pub head: str
+    pub base: str
+    pub title: str
+    pub body: str
+    pub draft: bool = false
+}
+
+/// Created pull request reference returned by `GitHub.open_pr`.
+@derive(Eq) pub struct OpenedPr {
+    pub url: str
+    pub number: u64
+}
+
+/// Parameters for retargeting an existing pull request's base branch (`GitHub.retarget_pr`).
+@derive(Eq) pub struct RetargetPrRequest {
+    pub pull: str
+    pub base: str
+}
+
 /// Pull requests go by their address.
 pub shareable service GitHub {
     /// One that can't be read isn't among them. Fails only when none was read, and at once while GitHub's limit is used up.
@@ -285,6 +309,10 @@ pub shareable service GitHub {
     /// Queries classic branch protection, GitHub Rulesets (`/rules/branches/{base}`), and GraphQL `mergeQueue`
     /// for D2 auto-merge verification. Never fails open on 403/404 or missing strict status checks.
     fn protection(pull: str, base_branch: str) -> data.BranchProtectionStatus fails { Failed };
+    /// Opens a Checkpoint PR for a validated `mission/...` head branch via stdin-only body (`reads: false`, `DryRun`-blocked).
+    fn open_pr(req: OpenPrRequest) -> OpenedPr fails { Failed };
+    /// Retargets an existing pull request's base branch via `gh api -X PATCH --input -` (`reads: false`, `DryRun`-blocked).
+    fn retarget_pr(req: RetargetPrRequest) fails { Failed };
 }
 
 /// Only read, never written.

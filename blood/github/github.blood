@@ -15,4 +15,6 @@ pub layer Gh(held: Shared<std.sync.Mutex<Held>>): outside.GitHub needs { outside
     fn raw_url(url: str) -> Option<str> fails { outside.Failed } { raw_url_for(held, url)? }
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { read_names(held, what)? }
     fn protection(pull: str, base_branch: str) -> data.BranchProtectionStatus fails { outside.Failed } { read_protection(held, pull, base_branch)? }
+    fn open_pr(req: outside.OpenPrRequest) -> outside.OpenedPr fails { outside.Failed } { open_checkpoint_pr(held, req)? }
+    fn retarget_pr(req: outside.RetargetPrRequest) fails { outside.Failed } { retarget_checkpoint_pr(held, req)? }
 }

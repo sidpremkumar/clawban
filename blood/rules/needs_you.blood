@@ -56,8 +56,22 @@ priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeR
     for row in paused {
         match row.what {
             .Gate { gate, .. } => {
+                if gate.kind == .CheckpointReview {
+                    let found_ri: Option<u64> = ranked.find_index({ one =>
+                        one.1.what is .CheckpointReview { mission, checkpoint, .. }
+                            && mission.text() == gate.execution
+                            && "cp-$checkpoint" == gate.target
+                    })
+                    if found_ri is .Some(ri) {
+                        let cur: data.Waits = ranked[ri].1.what.clone()
+                        if cur is .CheckpointReview { mission: mm, title: tt, checkpoint: cc, total: tot, branch: br, pr_url: pu, pr_number: pn, head_oid: ho, paused: pa, sync_status: ss, sync_error: se, sweeps_passed: sp, sweeps_total: st, findings_open: fo, findings_fixed: ff, .. } {
+                            ranked[ri].1.what = .CheckpointReview { mission: mm, title: tt, checkpoint: cc, total: tot, branch: br, pr_url: pu, pr_number: pn, head_oid: ho, paused: pa, sync_status: ss, sync_error: se, sweeps_passed: sp, sweeps_total: st, findings_open: fo, findings_fixed: ff, gate: .Some(gate.clone()) }
+                        }
+                        continue
+                    }
+                }
                 let one: data.ActionItem = data.ActionItem {
-                    id: data.ActionId { subject: "gate:${gate.gate_id()}", generation: gate.generation.clone() }, verb: .Decide, board_id: .Some(row.board), board_name: row.board_name.clone()
+                    id: data.ActionId { subject: "gate:${gate.gate_id()}", generation: gate.generation.clone() }, verb: if gate.kind == .CheckpointReview { .Review } else { .Decide }, board_id: .Some(row.board), board_name: row.board_name.clone()
                     subject_id: gate.gate_id(), blocking: true, waiting_since: row.since, what: row.what.clone()
                 }
                 ranked.push((1, one))
@@ -154,6 +168,44 @@ priv fn mission_asks(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Works
     if m.phase == .Build && m.is_budget_paused() {
         let reason: str = (m.budget_paused_reason ?? "Per-mission budget exhausted.").trim().clone()
         ranked.push((1, action(board, .Unblock, "budget", id, "${data.plain_hash(reason)}", true, .Some(m.updated_at), .BudgetPaused { mission: m.id, title: title.clone(), reason, budget: m.budget })))
+    }
+    if m.phase == .Build && m.mode() == .CheckpointBranch {
+        let total: u32 = std.num.max<u32>(m.checkpoints.len().to_u32(), 1u32)
+        for kept_cp in m.checkpoints {
+            let cp: view data.Checkpoint = kept_cp.value
+            if !(cp.status is .PrOpen | .Paused) || cp.pr_url.is_none() { continue }
+            let eff_sync: data.CheckpointSyncStatus = cp.sync_status
+            let eff_sync_err: Option<str> = cp.sync_error.clone()
+            if eff_sync == .Idle {
+                for other in m.checkpoints {
+                    if other.value.index != cp.index && other.value.base_branch == .Some(cp.branch.clone()) && (other.value.sync_status is .Syncing | .Conflict) {
+                        eff_sync = other.value.sync_status
+                        eff_sync_err = other.value.sync_error.clone()
+                        break
+                    }
+                }
+            }
+            let head: str = cp.head_oid.clone() ?? ""
+            let gen: str = if !head.is_empty() { base.first_chars(head, 12) } else { "${cp.pr_number ?? 0}" }
+            ranked.push((1, action(board, .Review, "cp", "$id:${cp.index}", gen, true, if cp.updated_at is .Some(t) { .Some(t) } else { .Some(m.updated_at) }, .CheckpointReview {
+                mission: m.id
+                title: title.clone()
+                checkpoint: cp.index
+                total: std.num.max<u32>(total, cp.index)
+                branch: cp.branch.clone()
+                pr_url: cp.pr_url.clone()
+                pr_number: cp.pr_number
+                head_oid: head
+                paused: cp.status == .Paused
+                sync_status: eff_sync
+                sync_error: eff_sync_err
+                sweeps_passed: cp.sweeps_passed_count()
+                sweeps_total: 3u32
+                findings_open: cp.findings_open.len().to_u32()
+                findings_fixed: cp.findings_fixed.len().to_u32()
+                gate: .None
+            })))
+        }
     }
     if m.phase == .Checks && m.check_requested_at.is_some() {
         let overdue: Vec<data.CheckKind> = [c.value.kind for c in m.checks if c.value.state == .Failed && c.value.timed_out == .Some(true)]

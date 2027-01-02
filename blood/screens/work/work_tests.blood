@@ -948,3 +948,20 @@ test "a budget-paused mission is flagged NeedsYou in the Work sidebar and task h
     let header_words = a.says()
     assert header_words.contains("Needs you") && header_words.contains("Budget paused")
 }
+
+test "Work result_pane renders CheckKind.Acceptance accurately alongside Performance and Bugs sweeps" {
+    let m = seated()
+    let ms = samples.flow().missions
+    ms.missions[0].mission.phase = .Checks
+    ms.missions[0].mission.checks = [
+        json.keep(data.Check { kind: .Performance, state: .Passed, summary: "No latency regression" })
+        json.keep(data.Check { kind: .Bugs, state: .Passed, summary: "Clean diff" })
+        json.keep(data.Check { kind: .Acceptance, state: .Failed, summary: "AC-12 missing proof" })
+    ]
+    m.s.take(.Missions(samples.beds_board()), .Missions(ms), 1)
+    m.s.opens(beds())
+    m.s.tab = .Result
+    m.s.relist()
+    let words = m.says()
+    assert words.contains("Closing check: acceptance") && words.contains("AC-12 missing proof")
+}

@@ -108,12 +108,17 @@ fn check_result(call: Call) -> Said needs { data.Engine } fails { data.Refused, 
     let page: data.BoardPage = call.judges_on()?
     let row: data.MissionRow = call.picked(page.board)?
     let title: str = row.mission.title.clone()
+    let in_cp_sweep: bool = row.mission.phase == .Build && row.mission.mode() == .CheckpointBranch && row.mission.has_active_checkpoint_sweep()
     if call.words("check")?.is_none() && call.words("result")?.is_none() {
-        if row.mission.phase != .Checks { fail refused("\"$title\" isn't in Checks (phase: ${row.mission.phase.label()}); the closing checks run once every stage is merged.") }
-        let words: str = "Mission \"$title\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call clawban_check_result once per check with check, round, request_id, result (pass or fail), summary and findings."
+        if row.mission.phase != .Checks && !in_cp_sweep { fail refused("\"$title\" isn't in Checks (phase: ${row.mission.phase.label()}); the closing checks run once every stage is merged.") }
+        let words: str = if in_cp_sweep {
+            "Mission \"$title\": pre-PR 3-sweeps (performance, bugs, acceptance) for the active Checkpoint branch. Run each sweep, then call clawban_check_result once per check with check, round, request_id, result (pass or fail), summary and findings."
+        } else {
+            "Mission \"$title\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call clawban_check_result once per check with check, round, request_id, result (pass or fail), summary and findings."
+        }
         return said(words, build_info(row, cards_on(page.board.id)?))?
     }
-    let kind: data.CheckKind = call.chosen("check", [data.CheckKind.Performance, .Bugs])?
+    let kind: data.CheckKind = call.chosen("check", [data.CheckKind.Performance, .Bugs, .Acceptance])?
     let passed: bool = match std.text.lower(call.needed("result")?) { "pass" => true, "fail" => false, _ => fail call.wrong("result", "one of pass, fail") }
     let round: Option<u32> = .None
     if call.number("round")? is .Some(number) {

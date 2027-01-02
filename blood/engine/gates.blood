@@ -23,6 +23,7 @@ priv fn kind_from_tag(tag: str) -> data.AttentionGateKind {
         "amendment_approval" => .AmendmentApproval
         "mission_question" => .MissionQuestion
         "continue_wave" => .ContinueWave
+        "checkpoint_review" => .CheckpointReview
         _ => .TrialDecision
     }
 }
@@ -351,5 +352,129 @@ fn Owner.expire_trial_gates(mut o: Owner, at: base.Moment) needs { Rules, Saves,
         o.tell_waits()
     } else {
         o.not_before = at.plus(base.Span.seconds(10))
+    }
+}
+
+/// Persists a restart-safe `AttentionGateKind.CheckpointReview` gate in `wf:gate:` when a Checkpoint PR opens,
+/// so the Checkpoint Review Packet survives engine crashes and restarts cleanly.
+pub fn Owner.open_checkpoint_review_gate(
+    mut o: Owner
+    board: base.Id<base.of.Board>
+    mission: base.Id<base.of.Mission>
+    checkpoint: u32
+    head_oid: str
+    title: str
+    summary: str
+    at: base.Moment
+) needs { Rules, Saves, outside.Hashes } {
+    if !o.wf_persistence_enabled() || o.is_durable_fenced_board(board) { return }
+    let gen: str = if head_oid.trim().is_empty() { "cp-$checkpoint" } else { base.first_chars(head_oid.trim(), 12) }
+    let gate_ref = data.AttentionGate {
+        board
+        execution: mission.text()
+        kind: .CheckpointReview
+        generation: gen
+        target: "cp-$checkpoint"
+    }
+    let gid = gate_ref.gate_id()
+    let opened = workflows.open_deferred(gate_ref, title, summary, at.ms, .None)
+    let batch = gate_persist_batch(opened, o.redactor, at, false)
+    if o.commit_workflows(batch, at).is_none() {
+        o.wf.gates.insert(gid, opened)
+        o.revision += 1
+        o.waits_at = .None
+    }
+}
+
+/// Marks a persisted `CheckpointReview` gate resolved when its Checkpoint PR merges or is sent back.
+pub fn Owner.close_checkpoint_review_gate(
+    mut o: Owner
+    board: base.Id<base.of.Board>
+    mission: base.Id<base.of.Mission>
+    checkpoint: u32
+    approved: bool
+    at: base.Moment
+) needs { Rules, Saves, outside.Hashes } {
+    if !o.wf_persistence_enabled() { return }
+    let probe = data.AttentionGate {
+        board
+        execution: mission.text()
+        kind: .CheckpointReview
+        generation: ""
+        target: "cp-$checkpoint"
+    }
+    let gid = probe.gate_id()
+    let .Some(cur) = o.wf.gates.lookup(gid) else { return }
+    if cur.status != .Open { return }
+    let closed = workflows.DeferredGate {
+        status: if approved { .Approved } else { .Rejected }
+        resolved_at_ms: .Some(at.ms)
+        ..cur
+    }
+    let batch = gate_persist_batch(closed, o.redactor, at, false)
+    if o.commit_workflows(batch, at).is_none() {
+        let _ = o.wf.gates.remove(gid)
+        o.revision += 1
+        o.waits_at = .None
+    }
+}
+
+/// Synchronizes restart-safe `AttentionGateKind.CheckpointReview` gates in `wf:gate:` against all live
+/// `CheckpointBranch` missions: opens a gate for each `.PrOpen` checkpoint and closes gates whose checkpoint
+/// has merged, closed, or been sent back.
+pub fn Owner.sync_checkpoint_review_gates(mut o: Owner, at: base.Moment) needs { Rules, Saves, outside.Hashes } {
+    if !o.wf_persistence_enabled() { return }
+    let wanted: std.Set<str> = std.Set.new()
+    let to_open: Vec<(base.Id<base.of.Board>, base.Id<base.of.Mission>, u32, str, str, str)> = []
+    for b in o.boards.value.boards {
+        let board_id: base.Id<base.of.Board> = b.value.id
+        if b.value.completed_at.is_some() || o.is_durable_fenced_board(board_id) { continue }
+        for kept_m in o.boards.value.missions.lookup(board_id.text()) ?? [] {
+            let m: view data.Mission = kept_m.value
+            if m.phase != .Build || m.mode() != .CheckpointBranch { continue }
+            for kept_cp in m.checkpoints {
+                let cp: view data.Checkpoint = kept_cp.value
+                if !(cp.status is .PrOpen | .Paused) || cp.pr_url.is_none() { continue }
+                let head: str = cp.head_oid.clone() ?? ""
+                let gen: str = if head.trim().is_empty() { "cp-${cp.index}" } else { base.first_chars(head.trim(), 12) }
+                let probe = data.AttentionGate {
+                    board: board_id
+                    execution: m.id.text()
+                    kind: .CheckpointReview
+                    generation: gen.clone()
+                    target: "cp-${cp.index}"
+                }
+                let gid = probe.gate_id()
+                let _ = wanted.insert(gid.clone())
+                let needs_write: bool = if o.wf.gates.get_view(gid) is .Some(existing) {
+                    existing.status != .Open || existing.gate.generation != gen
+                } else { true }
+                if needs_write {
+                    let pr_tag: str = if cp.pr_number is .Some(n) { "PR #$n · " } else { "" }
+                    to_open.push((
+                        board_id, m.id, cp.index, head
+                        "${m.title} · Checkpoint ${cp.index}"
+                        "${pr_tag}${cp.branch} · ${cp.sweep_pill()}"
+                    ))
+                }
+            }
+        }
+    }
+    for (bid, mid, cp_num, head, title, summary) in to_open {
+        o.open_checkpoint_review_gate(bid, mid, cp_num, head, title, summary, at)
+    }
+    let stale: Vec<(base.Id<base.of.Board>, base.Id<base.of.Mission>, u32)> = []
+    for g in o.wf.gates.values_view() {
+        if g.status != .Open || g.gate.kind != .CheckpointReview { continue }
+        let gid = g.gate.gate_id()
+        if wanted.contains(gid) { continue }
+        if base.Id.parse<base.of.Mission>(g.gate.execution) is .Some(mid) && g.gate.target.starts_with("cp-") {
+            if (try std.num.parse_u64(g.gate.target[3..])).ok() is .Some(n) && n >= 1 && n <= 4_294_967_295u64 {
+                stale.push((g.gate.board, mid, n.to_u32()))
+            }
+        }
+    }
+    for (bid, mid, cp_num) in stale {
+        o.close_checkpoint_review_gate(bid, mid, cp_num, true, at)
     }
 }

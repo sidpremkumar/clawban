@@ -220,7 +220,11 @@ fn Work.non_pr_checks(s: Work) -> Vec<Tested> {
         if tag == "" {
             for one in it.mission.checks {
                 out.push(Tested {
-                    name: if one.value.kind is .Performance { "Closing check: performance" } else { "Closing check: bugs" }
+                    name: match one.value.kind {
+                        .Performance => "Closing check: performance"
+                        .Bugs => "Closing check: bugs"
+                        .Acceptance => "Closing check: acceptance"
+                    }
                     proof: match one.value.state {
                         .Pending => .NotTested
                         .Running => .Running

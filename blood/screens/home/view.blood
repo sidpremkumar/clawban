@@ -416,6 +416,11 @@ fn Home.behind(s: Home, item: data.ActionItem) -> str {
             let cap: str = if budget is .Some(b) { " Current cap: ${b.summary()}." } else { "" }
             "$reason$cap Raise or clear the mission budget to resume self-launches (active slices keep running)."
         }
+        .CheckpointReview { checkpoint, total, branch, sweeps_passed, sweeps_total, findings_open, sync_status, sync_error, .. } => {
+            let pill: str = screens.sent.checkpoint_sweep_pill(sweeps_passed, sweeps_total, findings_open)
+            let sb: str = screens.sent.checkpoint_sync_banner(checkpoint, sync_status, sync_error)
+            if sb.is_empty() { "Checkpoint $checkpoint of $total on $branch · $pill" } else { "Checkpoint $checkpoint of $total on $branch · $pill · $sb" }
+        }
         .Review { url, .. } => if !s.is_split() && s.pull_of(url) is .Some(pp) { clean_pr_markdown(pp.text) } else { "" }
         .Linear { notification, .. } => if !notification.comment_body.is_empty() { notification.comment_body.clone() } else { notification.issue_description.clone() }
         _ => ""

@@ -393,10 +393,11 @@ fn left_alone(preview: data.CancelPreview) -> str {
     let parts: Vec<str> = []
     if agents > 0 { parts.push(if agents == 1 { "1 agent is running" } else { "$agents agents are running" }) }
     if prs > 0 { parts.push(if prs == 1 { "1 PR is open" } else { "$prs PRs are open" }) }
-    if parts.len() == 0 { return "" }
+    let branches_note: str = if preview.checkpoint_branches.is_empty() { "" } else { " Checkpoint branches left intact: ${std.text.join(preview.checkpoint_branches, ", ")}." }
+    if parts.len() == 0 { return branches_note.trim().clone() }
     let them = if agents + prs == 1 { "it" } else { "them" }
     let how = if agents == 0 { "close" } else if prs == 0 { "stop" } else { "stop or close" }
-    "${std.text.join(parts, " and ")} on its cards. Cancelling leaves $them alone; $how $them yourself."
+    "${std.text.join(parts, " and ")} on its cards. Cancelling leaves $them alone; $how $them yourself.$branches_note"
 }
 
 /// What the mission's coordinator is asked for. The title is somebody else's text, so the mission is named by its id alone.

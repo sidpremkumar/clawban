@@ -481,3 +481,217 @@ test "Cancel with delete_unstarted never classifies landed or landing-queued Che
     }
     assert deleted == [w.card_id(2)]
 }
+
+priv fn World.cp_sweep(w: World, kind: data.CheckKind, passed: bool, summary: str, findings: Vec<str> = []) -> data.MissionCommand {
+    let m: data.Mission = w.m()
+    let req: Option<str> = if m.checkpoints.find({ c => c.value.status == .Sweeping }) is .Some(cp) {
+        if cp.value.sweeps.find({ s => s.value.kind == kind }) is .Some(s) { s.value.request_id.clone() } else { .None }
+    } else { .None }
+    .Check { mission: mission_id(), check: data.CheckDraft { kind, passed, summary: summary.clone(), findings: findings.clone(), round: m.check_round, request_id: req } }
+}
+
+priv fn World.pass_pending_slice_review(mut w: World) {
+    let pending: Option<(base.Id<base.of.Stage>, base.Id<base.of.Card>, u32, str, str)> = .None
+    for cmd in w.last.next {
+        if cmd is .Mission(.ReviewSlice { stage, card, round, reviewed_head_oid, request_token, .. }) {
+            pending = .Some((stage, card, round, reviewed_head_oid.clone(), request_token.clone()))
+            break
+        }
+    }
+    if pending is .Some((stage, card, round, reviewed_head_oid, request_token)) {
+        let rev_by: data.Caller = if w.boards.boards[0].value.minion.is_some() { minion() } else if w.m().has_mate() { mate() } else { .Captain { board: board_id() } }
+        assert w.does(rev_by, .RecordSliceReview {
+            mission: mission_id(), stage, card, round, reviewed_head_oid, request_token
+            passed: true, summary: "Slice review passed", findings: []
+        }) == ""
+    }
+}
+
+test "S7 pre-PR 3-sweeps (Performance, Bugs, Acceptance) enforce <=2 auto-fix rounds cap and PauseEachStage pauses strictly once pre-PR" {
+    // 1. PauseEachStage + CheckpointBranch skips per-wave pauses and pauses strictly after pre-PR 3-sweeps pass, right before OpenCheckpointPr.
+    let w: World = World.building([staged(0, [], ["src/a/**"]), staged(1, [0], ["src/b/**"])], .PauseEachStage, [])?
+    let m0: data.Mission = w.m()
+    m0.execution_mode = .Some(.CheckpointBranch)
+    w.set(m0)
+
+    // Land S1 (small LOC, not final): Wave 2 (S2) launches autonomously with ZERO per-wave PauseEachStage pause!
+    let s1_id: base.Id<base.of.Stage> = w.m().stages[0].value.id
+    let s2_id: base.Id<base.of.Stage> = w.m().stages[1].value.id
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: s1_id, card: w.card_id(0)
+        landed_oid: "1".repeat(40), head_sha: "1".repeat(40), land_key: "k1", proof: "S1 done", loc_added: 200u32
+    }) == ""
+    assert w.last.next.any({ c => c is .Agent(.Start { card, .. }) && card == w.card_id(1) })
+    w.pass_pending_slice_review()
+    let seen1: data.Seen = w.seen()
+    let site1: Site = site_of(w.boards, 0, w.settings, seen1)
+    assert waiting_wave(w.m(), site1, site1.stands(w.m())).is_none()
+
+    // Land S2 (final slice): once slice review passes, cuts Checkpoint 1 and dispatches all 3 pre-PR sweeps (Performance, Bugs, Acceptance) with base.Fence!
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: s2_id, card: w.card_id(1)
+        landed_oid: "2".repeat(40), head_sha: "2".repeat(40), land_key: "k2", proof: "S2 untrusted proof", loc_added: 300u32
+    }) == ""
+    w.pass_pending_slice_review()
+    assert w.m().checkpoints.len() == 1 && w.m().checkpoints[0].value.status == .Sweeping
+    assert w.m().checkpoints[0].value.sweeps.map({ s => s.value.kind }) == [.Performance, .Bugs, .Acceptance]
+    assert w.told().contains("pre-PR 3-sweeps") && w.told().contains("acceptance") && w.told().contains("S2 untrusted proof")
+
+    // Report all 3 sweeps passing -> pauses strictly ONCE pre-PR (`.PausedPrePr`), emits NO OpenCheckpointPr yet, and puts a Continue row on Bridge!
+    assert w.does(mate(), w.cp_sweep(.Performance, true, "Fast")) == ""
+    assert w.does(mate(), w.cp_sweep(.Bugs, true, "Clean")) == ""
+    assert w.does(mate(), w.cp_sweep(.Acceptance, true, "All ACs verified")) == ""
+    assert w.m().checkpoints[0].value.status == .PausedPrePr
+    assert !w.last.next.any({ c => c is .Mission(.OpenCheckpointPr { .. }) })
+    let bridge_rows: Vec<data.BridgeRow> = waiting_rows(w.boards, w.settings, w.seen())
+    assert bridge_rows.any({ r => r.what is .Continue { stages, .. } && stages == ["Checkpoint 1"] })
+
+    // MissionCommand.Continue unpauses `.PausedPrePr` -> `.ReadyForPr` and emits `OpenCheckpointPr`!
+    assert w.does(.User, .Continue { mission: mission_id(), stage: .Some("Checkpoint 1") }) == ""
+    assert w.m().checkpoints[0].value.status == .ReadyForPr
+    assert w.last.next.any({ c => c is .Mission(.OpenCheckpointPr { checkpoint: 1u32, .. }) })
+
+    // 2. RunToEnd auto-fix rounds cap: <=2 automatic fix rounds, 3rd failure escalates directly to `.ReadyForPr` + `OpenCheckpointPr`!
+    let w2: World = World.building([staged(0, [], ["src/a/**"])], .RunToEnd, [])?
+    let m2: data.Mission = w2.m()
+    m2.execution_mode = .Some(.CheckpointBranch)
+    w2.set(m2)
+    let only_stage: base.Id<base.of.Stage> = w2.m().stages[0].value.id
+    assert w2.notices(.SliceLanded {
+        mission: mission_id(), stage: only_stage, card: w2.card_id(0)
+        landed_oid: "a".repeat(40), head_sha: "a".repeat(40), land_key: "ka", proof: "init", loc_added: 400u32
+    }) == ""
+    w2.pass_pending_slice_review()
+    assert w2.m().checkpoints[0].value.status == .Sweeping && w2.m().checkpoints[0].value.sweep_fix_round == 0u32
+
+    // Round 1 fail -> `.FixingSweeps` (sweep_fix_round == 1)
+    assert w2.does(mate(), w2.cp_sweep(.Performance, true, "ok")) == ""
+    assert w2.does(mate(), w2.cp_sweep(.Bugs, false, "null deref", ["S1: null deref"])) == ""
+    assert w2.does(mate(), w2.cp_sweep(.Acceptance, true, "ok")) == ""
+    assert w2.m().checkpoints[0].value.status == .FixingSweeps && w2.m().checkpoints[0].value.sweep_fix_round == 1u32
+
+    // Fix 1 lands -> re-sweeps automatically!
+    assert w2.notices(.SliceLanded {
+        mission: mission_id(), stage: only_stage, card: w2.card_id(0)
+        landed_oid: "b".repeat(40), head_sha: "b".repeat(40), land_key: "kb", proof: "fix 1", loc_added: 20u32
+    }) == ""
+    assert w2.m().checkpoints[0].value.status == .Sweeping
+
+    // Round 2 fail -> `.FixingSweeps` (sweep_fix_round == 2)
+    assert w2.does(mate(), w2.cp_sweep(.Performance, true, "ok")) == ""
+    assert w2.does(mate(), w2.cp_sweep(.Bugs, true, "ok")) == ""
+    assert w2.does(mate(), w2.cp_sweep(.Acceptance, false, "AC-1 still missing", ["AC-1 missing"])) == ""
+    assert w2.m().checkpoints[0].value.status == .FixingSweeps && w2.m().checkpoints[0].value.sweep_fix_round == 2u32
+
+    // Fix 2 lands -> re-sweeps automatically!
+    assert w2.notices(.SliceLanded {
+        mission: mission_id(), stage: only_stage, card: w2.card_id(0)
+        landed_oid: "c".repeat(40), head_sha: "c".repeat(40), land_key: "kc", proof: "fix 2", loc_added: 15u32
+    }) == ""
+    assert w2.m().checkpoints[0].value.status == .Sweeping
+
+    // Round 3 fail -> auto-fix cap (2) reached -> escalates to `.ReadyForPr` + `OpenCheckpointPr` instead of looping!
+    assert w2.does(mate(), w2.cp_sweep(.Performance, true, "ok")) == ""
+    assert w2.does(mate(), w2.cp_sweep(.Bugs, true, "ok")) == ""
+    assert w2.does(mate(), w2.cp_sweep(.Acceptance, false, "still failing", ["AC-1 still failing"])) == ""
+    assert w2.m().checkpoints[0].value.status == .ReadyForPr && w2.m().checkpoints[0].value.sweep_fix_round == 2u32
+    assert w2.last.next.any({ c => c is .Mission(.OpenCheckpointPr { checkpoint: 1u32, .. }) })
+}
+
+test "S7 cp1/cp2 distinct branches, max 2 ahead cap, SendBack sync, Pause/Resume, squash-merge Done gate, and cancel preview" {
+    let w: World = World.building([
+        staged(0, [], ["src/s1/**"])
+        staged(1, [0], ["src/s2/**"])
+        staged(2, [1], ["src/s3/**"])
+    ], .RunToEnd, [])?
+    let m: data.Mission = w.m()
+    m.execution_mode = .Some(.CheckpointBranch)
+    m.acceptance = [json.keep(data.Acceptance { id: "AC-11", stage_tag: "S1", text: "Checkpoint PRs", proof_signal: "tests", status: .Failing })]
+    w.set(m)
+
+    let (s1, s2, s3) = (w.m().stages[0].value.id, w.m().stages[1].value.id, w.m().stages[2].value.id)
+    // Land S1 with 1,600 LOC (>= soft-cut 1,500 LOC) -> once slice review passes, cuts cp1 (`-cp1`) for sweeps AND opens distinct cp2 (`-cp2`) stacked on cp1!
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: s1, card: w.card_id(0)
+        landed_oid: "1".repeat(40), head_sha: "1".repeat(40), land_key: "k1", proof: "S1 1600 LOC", loc_added: 1600u32
+    }) == ""
+    w.pass_pending_slice_review()
+    assert w.m().checkpoints.len() == 2
+    let cp1_branch: str = w.m().checkpoints[0].value.branch.clone()
+    let cp2_branch: str = w.m().checkpoints[1].value.branch.clone()
+    assert cp1_branch.ends_with("-cp1") && cp2_branch.ends_with("-cp2") && cp1_branch != cp2_branch
+    assert w.m().checkpoints[1].value.base_branch == .Some(cp1_branch.clone())
+
+    // Pass cp1's 3 sweeps -> opens PR #41 on cp1.
+    assert w.does(mate(), w.cp_sweep(.Performance, true, "ok")) == ""
+    assert w.does(mate(), w.cp_sweep(.Bugs, true, "ok")) == ""
+    assert w.does(mate(), w.cp_sweep(.Acceptance, true, "ok")) == ""
+    assert w.notices(.Checkpoint(.PrOpened { mission: mission_id(), checkpoint: 1u32, pr_url: "https://github.com/acme/repo/pull/41", pr_number: 41u64, head_oid: "1".repeat(40) })) == ""
+    assert w.m().checkpoints[0].value.status == .PrOpen && w.m().checkpoints[0].value.pr_number == .Some(41u64)
+
+    // Land S2 on cp2 with 3,100 LOC (hard split >= 3,000 LOC) -> once slice review passes, cp2 enters Sweeping, and NO cp3 is created because 2 unreviewed checkpoints are already in flight!
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: s2, card: w.card_id(1)
+        landed_oid: "2".repeat(40), head_sha: "2".repeat(40), land_key: "k2", proof: "S2 3100 LOC", loc_added: 3100u32
+    }) == ""
+    w.pass_pending_slice_review()
+    assert w.m().checkpoints.len() == 2 && w.m().checkpoints[1].value.status == .Sweeping
+    assert w.m().unreviewed_checkpoint_count() == 2u32
+    // S3 MUST NOT auto-launch while max 2 unreviewed checkpoints are in flight!
+    assert !w.launched.contains(w.card_id(2))
+
+    // Cancel preview counts open Checkpoint PRs and lists both `mission/<slug>-cp*` branches!
+    let seen_cancel: data.Seen = w.seen()
+    let (_, preview) = touched_by_cancel(w.m(), site_of(w.boards, 0, w.settings, seen_cancel))
+    assert preview.open_prs == 1u32 && preview.checkpoint_branches == [cp1_branch.clone(), cp2_branch.clone()]
+
+    // PauseCheckpoint & ResumeCheckpoint (.User-only) toggle cp1 status cleanly.
+    assert w.does(mate(), .PauseCheckpoint { mission: mission_id(), checkpoint: 1u32 }) != ""
+    assert w.does(.User, .PauseCheckpoint { mission: mission_id(), checkpoint: 1u32 }) == ""
+    assert w.m().checkpoints[0].value.status == .Paused
+    assert w.does(.User, .ResumeCheckpoint { mission: mission_id(), checkpoint: 1u32 }) == ""
+    assert w.m().checkpoints[0].value.status == .PrOpen
+
+    // SendBackCheckpoint requires a non-empty note and transitions cp1 -> `.SentBack`.
+    assert w.does(.User, .SendBackCheckpoint { mission: mission_id(), checkpoint: 1u32, note: "   " }) != ""
+    assert w.does(.User, .SendBackCheckpoint { mission: mission_id(), checkpoint: 1u32, note: "Fix error message copy" }) == ""
+    assert w.m().checkpoints[0].value.status == .SentBack && w.m().checkpoints[0].value.send_back_note == .Some("Fix error message copy")
+
+    // Landing the SendBack fix on cp1 triggers targeted re-sweep on cp1 AND emits `SyncCheckpoint` for stacked cp2!
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: s1, card: w.card_id(0)
+        landed_oid: "3".repeat(40), head_sha: "3".repeat(40), land_key: "k1-fix", proof: "Fixed error copy", loc_added: 10u32
+    }) == ""
+    assert w.m().checkpoints[0].value.status == .Sweeping
+    assert w.m().checkpoints[1].value.sync_status == .Syncing
+    assert w.last.next.any({ c => c is .Mission(.SyncCheckpoint { checkpoint: 2u32, old_base_oid, new_base_oid, retarget_base: .None, .. }) && old_base_oid == "1".repeat(40) && new_base_oid == "3".repeat(40) })
+
+    // Re-open cp1 PR & pass cp2 sweeps -> open PR #42 on cp2.
+    assert w.notices(.Checkpoint(.PrOpened { mission: mission_id(), checkpoint: 1u32, pr_url: "https://github.com/acme/repo/pull/41", pr_number: 41u64, head_oid: "3".repeat(40) })) == ""
+    assert w.notices(.Checkpoint(.Synced { mission: mission_id(), checkpoint: 2u32, pre_sync_oid: "2".repeat(40), new_base_oid: "3".repeat(40), new_head_oid: "4".repeat(40), new_base_branch: .None })) == ""
+    assert w.m().checkpoints[1].value.pre_sync_oid == .Some("2".repeat(40)) && w.m().checkpoints[1].value.sync_status == .Synced
+    assert w.notices(.Checkpoint(.PrOpened { mission: mission_id(), checkpoint: 2u32, pr_url: "https://github.com/acme/repo/pull/42", pr_number: 42u64, head_oid: "4".repeat(40) })) == ""
+
+    // Squash-merge cp1 -> emits `SyncCheckpoint` for cp2 onto `main` with `retarget_base: .Some("main")`!
+    assert w.notices(.Checkpoint(.PrMerged { mission: mission_id(), checkpoint: 1u32, new_base_oid: "5".repeat(40) })) == ""
+    assert w.m().checkpoints[0].value.status == .Merged
+    assert w.last.next.any({ c => c is .Mission(.SyncCheckpoint { checkpoint: 2u32, new_base_oid, retarget_base: .Some("main"), .. }) && new_base_oid == "5".repeat(40) })
+
+    // Land final S3, merge cp2 while AC-11 is still Failing -> MUST NOT transition to `.Done` yet!
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: s3, card: w.card_id(2)
+        landed_oid: "6".repeat(40), head_sha: "6".repeat(40), land_key: "k3", proof: "S3 done", loc_added: 50u32
+    }) == ""
+    assert w.notices(.Checkpoint(.PrMerged { mission: mission_id(), checkpoint: 2u32, new_base_oid: "7".repeat(40) })) == ""
+    assert w.m().phase == .Build
+
+    // Once AC-11 passes and the final checkpoint PR merges -> mission transitions cleanly to `.Done`!
+    let m_fin: data.Mission = w.m()
+    m_fin.acceptance[0].value.status = .Passing
+    m_fin.checkpoints[2].value.status = .PrOpen
+    m_fin.checkpoints[2].value.pr_url = .Some("https://github.com/acme/repo/pull/43")
+    m_fin.checkpoints[2].value.pr_number = .Some(43u64)
+    w.set(m_fin)
+    assert w.notices(.Checkpoint(.PrMerged { mission: mission_id(), checkpoint: 3u32, new_base_oid: "8".repeat(40) })) == ""
+    assert w.m().phase == .Done
+}

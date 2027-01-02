@@ -21,7 +21,13 @@ priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Pre
                 else if may { out.push(.ApproveAnyway) }
             }
         }
-        .Build => if next is .Some(wave) && !wave.pressed { out.push(wave.press()) }
+        .Build => {
+            if m.mode() == .CheckpointBranch && m.checkpoint_paused_pre_pr() is .Some(cp) {
+                out.push(.Continue { wave: cp.index, stages: ["Checkpoint ${cp.index}"], shared: false })
+            } else if next is .Some(wave) && !wave.pressed {
+                out.push(wave.press())
+            }
+        }
         .Checks => {
             if m.check_requested_at.is_some() { out.push(.Rerun) }
             if can_finish(m) { out.push(.FinishAnyway) }

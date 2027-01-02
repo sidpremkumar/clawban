@@ -561,6 +561,25 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
         summary: str
         findings: Vec<str> = []
     }
+    /// Strictly `.User`-only: sends an open Checkpoint PR back with inline feedback for targeted fixes + cp2 sync.
+    SendBackCheckpoint { mission: base.Id<base.of.Mission>, checkpoint: u32, note: str }
+    /// Strictly `.User`-only: pauses autonomous launches for a CheckpointBranch mission at the given checkpoint.
+    PauseCheckpoint { mission: base.Id<base.of.Mission>, checkpoint: u32 }
+    /// Strictly `.User`-only: resumes a paused CheckpointBranch checkpoint.
+    ResumeCheckpoint { mission: base.Id<base.of.Mission>, checkpoint: u32 }
+    /// Internal engine outside errand: pushes `mission/<slug>-cpN` via `--force-with-lease` and opens its Checkpoint PR via stdin body.
+    /// Never callable from `App` or `Server`.
+    OpenCheckpointPr { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission>, checkpoint: u32 }
+    /// Internal engine outside errand: syncs a stacked downstream checkpoint (`cp2`) via `sync_branch`, pushes it, and optionally retargets its PR.
+    /// Never callable from `App` or `Server`.
+    SyncCheckpoint {
+        board: base.Id<base.of.Board>
+        mission: base.Id<base.of.Mission>
+        checkpoint: u32
+        old_base_oid: str
+        new_base_oid: str
+        retarget_base: Option<str> = .None
+    }
 }
 
 /// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
@@ -573,6 +592,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)
         .ReviseDefault { mission, .. } | .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } | .Reslice { mission, .. } | .SliceDone { mission, .. } | .ReviewSlice { mission, .. } | .RecordSliceReview { mission, .. } => .Some(mission)
+        .SendBackCheckpoint { mission, .. } | .PauseCheckpoint { mission, .. } | .ResumeCheckpoint { mission, .. } | .OpenCheckpointPr { mission, .. } | .SyncCheckpoint { mission, .. } => .Some(mission)
     }
 }
 
@@ -966,6 +986,7 @@ pub struct BarReply {
         @std.Json(omit_empty: true) parent_oid: Option<str> = .None
         @std.Json(omit_empty: true) proof: str = ""
         @std.Json(omit_empty: true) meets: Vec<PassingDraft> = []
+        loc_added: u32 = 0u32
     }
     /// The landing worker bounced a slice (conflict, scope violation, disallowed mode, provenance mismatch, or check failure).
     SliceBounced {
@@ -981,6 +1002,47 @@ pub struct BarReply {
         mission: base.Id<base.of.Mission>
         stages: Vec<base.Id<base.of.Stage>>
         state: LandingState
+    }
+    /// Checkpoint PR & stacked branch sync lifecycle notifications from the engine landing/PR worker.
+    Checkpoint(CheckpointNotice)
+}
+
+/// Engine-internal notifications for CheckpointBranch PR creation, sync, and squash-merge transitions.
+@derive(std.Json, Eq) pub enum CheckpointNotice {
+    PrOpened {
+        mission: base.Id<base.of.Mission>
+        checkpoint: u32
+        pr_url: str
+        pr_number: u64
+        head_oid: str
+    }
+    SyncStarted {
+        mission: base.Id<base.of.Mission>
+        checkpoint: u32
+    }
+    Synced {
+        mission: base.Id<base.of.Mission>
+        checkpoint: u32
+        pre_sync_oid: str
+        new_base_oid: str
+        new_head_oid: str
+        @std.Json(omit_empty: true) new_base_branch: Option<str> = .None
+    }
+    SyncConflict {
+        mission: base.Id<base.of.Mission>
+        checkpoint: u32
+        error: str
+    }
+    PrMerged {
+        mission: base.Id<base.of.Mission>
+        checkpoint: u32
+        new_base_oid: str
+    }
+}
+
+pub fn CheckpointNotice.mission(n: CheckpointNotice) -> base.Id<base.of.Mission> {
+    match n {
+        .PrOpened { mission, .. } | .SyncStarted { mission, .. } | .Synced { mission, .. } | .SyncConflict { mission, .. } | .PrMerged { mission, .. } => mission
     }
 }
 

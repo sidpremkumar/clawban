@@ -581,6 +581,25 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
         reason: str
         @std.Json(omit_empty: true) budget: Option<TokenBudgetHook> = .None
     }
+    /// A CheckpointBranch Checkpoint PR ready for specialized human review (Open PR #N, Send back with note, Pause/Resume).
+    CheckpointReview {
+        mission: base.Id<base.of.Mission>
+        title: str
+        checkpoint: u32
+        total: u32
+        branch: str
+        @std.Json(omit_empty: true) pr_url: Option<str> = .None
+        @std.Json(omit_empty: true) pr_number: Option<u64> = .None
+        @std.Json(omit_empty: true) head_oid: str = ""
+        paused: bool = false
+        sync_status: CheckpointSyncStatus = .Idle
+        @std.Json(omit_empty: true) sync_error: Option<str> = .None
+        sweeps_passed: u32 = 0
+        sweeps_total: u32 = 3
+        findings_open: u32 = 0
+        findings_fixed: u32 = 0
+        @std.Json(omit_empty: true) gate: Option<AttentionGate> = .None
+    }
     /// A `DurableDeferred` attention gate resolved once by authenticated App+User press.
     Gate { gate: AttentionGate, title: str, summary: str }
     /// A teammate's pull request.
@@ -629,8 +648,10 @@ pub fn Waits.plan_mission_id(what: Waits) -> Option<base.Id<base.of.Mission>> {
 @derive(std.Json, Eq) pub struct CancelPreview {
     /// Its cards that nothing was ever started on, so they may be deleted, and how many of them have an issue in Linear.
     pub unstarted: Vec<base.Id<base.of.Card>> = [], pub in_linear: u32 = 0
-    /// The titles of the cards whose agent goes on, and how many pull requests stay open.
+    /// The titles of the cards whose agent goes on, and how many pull requests stay open (including Checkpoint PRs).
     pub running: Vec<str> = [], pub open_prs: u32 = 0
+    /// Active `mission/<slug>-cp*` branches created by this CheckpointBranch mission.
+    @std.Json(omit_empty: true) pub checkpoint_branches: Vec<str> = []
 }
 
 /// What the user can do for a mission now. Each is a `MissionCommand` of theirs.

@@ -84,11 +84,12 @@ pub struct LandingPlanner {
 }
 
 /// Selects queued submissions from `m.landing_queue` in deterministic mission stage order, skipping already-landed stages
-/// unless the stage is awaiting a Round 1 fixer re-land.
+/// unless the stage is awaiting a Round 1 fixer re-land or a Checkpoint `.SentBack` / `.FixingSweeps` fix.
 pub fn select_landing_batch(m: Mission) -> Vec<SliceSubmission> {
     let out: Vec<SliceSubmission> = []
     for kept_stage in m.stages {
-        if kept_stage.value.is_landed() && kept_stage.value.review_state != .Some(.Fixing) { continue }
+        let in_cp_fix: bool = kept_stage.value.checkpoint_index is .Some(cpn) && m.checkpoints.any({ c => c.value.index == cpn && (c.value.status is .SentBack | .FixingSweeps) })
+        if kept_stage.value.is_landed() && kept_stage.value.review_state != .Some(.Fixing) && !in_cp_fix { continue }
         if m.landing_queue.find({ q => q.value.stage_id == kept_stage.value.id }) is .Some(sub) {
             out.push(sub.value.clone())
         }

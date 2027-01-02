@@ -1461,3 +1461,52 @@ test "Home Linear notification row and inspector render live PR pill and active 
     assert words.contains("Open card")
     assert !hands.CanvasUse.of(scene).lost
 }
+
+test "Home CheckpointReview desk renders Checkpoint 1 of 2, 3-sweep pill, sync banner, exact-SHA ACs, agent_defaults, PR triage, Pause, and Send back" {
+    let a = triage()
+    let f = samples.flow()
+    let board = samples.beds_board()
+    let mid: base.Id<base.of.Mission> = samples.id(0xE3)
+    let pr_url = "https://github.com/acme/garden/pull/77"
+    f.missions.missions[0].mission.phase = .Build
+    f.missions.missions[0].mission.execution_mode = .Some(.CheckpointBranch)
+    f.missions.missions[0].mission.acceptance = [
+        json.keep(data.Acceptance { id: "AC-11", stage_tag: "S1", text: "Checkpoint PRs", proof_signal: "tests", status: .Passing, proof_head_sha: .Some("fedcba987654") })
+    ]
+    f.missions.missions[0].mission.agent_defaults = ["Cap pre-PR auto-fix rounds at 2"]
+    let cp_item = data.ActionItem {
+        id: data.ActionId { subject: "cp:${mid.text()}:1", generation: "fedcba987654" }, verb: .Review
+        board_id: .Some(board), board_name: "Garden", subject_id: "${mid.text()}:1", blocking: true
+        what: .CheckpointReview {
+            mission: mid, title: "Water the beds", checkpoint: 1u32, total: 2u32
+            branch: "mission/water-beds-cp1", pr_url: .Some(pr_url.clone()), pr_number: .Some(77u64), head_oid: "fedcba987654"
+            paused: false, sync_status: .Conflict, sync_error: .Some("Conflict on src/pump.blood")
+            sweeps_passed: 3u32, sweeps_total: 3u32, findings_open: 0u32, findings_fixed: 2u32
+        }
+    }
+    f.needs = data.NeedsYouPage.of([cp_item], NOW)
+    a.gets(f)
+    assert a.s.reads().contains(.Pull(pr_url.clone()))
+    a.s.take(.Pull(data.PullPage {
+        base: "main", changed: 5, merge: .Clean
+        checks: [data.PullCheck { end: .Passed, name: "blood-check", required: true }]
+        pull: data.Pull { number: 77u64, url: pr_url.clone(), title: "Water the beds · Checkpoint 1", state: .Open, checks: .Passing, review: .ReviewRequired, branch: .Some("mission/water-beds-cp1"), head: .Some("fedcba987654") }
+    }))
+    let words = a.says()
+    for want in [
+        "Checkpoint 1 of 2", "3/3 sweeps · 0 findings", "Conflict on src/pump.blood"
+        "AC-11", "fedcba9", "Cap pre-PR auto-fix rounds at 2", "Open PR #77 ↗", "Approve PR", "Pause", "Send back"
+    ] {
+        std.test.assert_eq("Home CP UI $want", words.contains(hands.spoken(want)) || words.contains(want), true)
+    }
+
+    let key = a.s.picked.clone()
+    let pause_outs = a.does(.Do { key: key.clone(), act: .PauseCheckpoint })
+    assert sent(pause_outs) == [.Mission(.PauseCheckpoint { mission: mid, checkpoint: 1u32 })]
+    let .Some(pn) = ordered(pause_outs) else { assert false; return }
+    let _ = a.s.went(pn, .Done)
+    // Empty Send back is guarded; typing feedback sends SendBackCheckpoint.
+    assert sent(a.does(.CheckpointSendBack { key: key.clone() })).is_empty()
+    let _ = a.does(.CheckpointSendBackField { key: key.clone(), what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Please add edge-case test" } } })
+    assert sent(a.does(.CheckpointSendBack { key })) == [.Mission(.SendBackCheckpoint { mission: mid, checkpoint: 1u32, note: "Please add edge-case test" })]
+}

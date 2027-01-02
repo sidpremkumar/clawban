@@ -652,3 +652,148 @@ test "startup reconciliation recovers landed trailer commits, resets stale spinn
         }
     }
 }
+
+test "S7 open_checkpoint_pr_now pushes before open_pr with redaction and DryRun guard, and sync_checkpoint_now tracks base_oid and retargets cp2 on squash-merge" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s7-cp-pr-sync")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo: str = dir.join("repo")?
+        let data_home: str = dir.join("boards")?
+        std.sys.Fs.make_dir_all(repo)?
+        std.sys.Fs.make_dir_all(data_home)?
+
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+        defer Shared.release_mutex<outside.Known>(move state)
+
+        let cp1_oid: str = "1".repeat(40)
+        let cp1_fix_oid: str = "2".repeat(40)
+        let cp2_old_oid: str = "3".repeat(40)
+        let cp2_synced_oid: str = "4".repeat(40)
+        let main_merged_oid: str = "5".repeat(40)
+        let cp2_main_oid: str = "6".repeat(40)
+
+        provide { files.NoNotes, rules.Rules, missions.Rules, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+            let (box, cp1_branch) = setup_diamond_box(repo, data_home)?
+            defer Shared.release_mutex<LandingBox>(move box)
+            let cp2_branch: str = cp1_branch.replace("-cp1", "-cp2")
+
+            // Seed cp1 (ReadyForPr with leaked canary in proof) and stacked cp2 (PrOpen on cp1).
+            Shared.with_mutex(box) { mut b =>
+                if b.owner.boards.value.missions.lookup(HOME.text()) is .Some(ms) {
+                    let m: data.Mission = ms[0].value.clone()
+                    m.stages[0].value.landed_oid = .Some(cp1_oid.clone())
+                    m.stages[0].value.landing_state = .Some(.Landed)
+                    m.stages[0].value.proof = .Some("Verified proof with $SECRET_CANARY")
+                    m.stages[0].value.checkpoint_index = .Some(1u32)
+                    m.stages[1].value.checkpoint_index = .Some(2u32)
+                    m.checkpoints = [
+                        json.keep(data.Checkpoint {
+                            index: 1u32, branch: cp1_branch.clone(), base_branch: .Some("main"), head_oid: .Some(cp1_oid.clone())
+                            stage_ids: [s_id(1)], loc_added: 1600u32, status: .ReadyForPr
+                            sweeps: [
+                                json.keep(data.Check { kind: .Performance, state: .Passed, summary: "fast" })
+                                json.keep(data.Check { kind: .Bugs, state: .Passed, summary: "clean" })
+                                json.keep(data.Check { kind: .Acceptance, state: .Passed, summary: "ACs pass" })
+                            ]
+                        })
+                        json.keep(data.Checkpoint {
+                            index: 2u32, branch: cp2_branch.clone(), base_branch: .Some(cp1_branch.clone()), base_oid: .Some(cp1_oid.clone()), head_oid: .Some(cp2_old_oid.clone())
+                            stage_ids: [s_id(2)], loc_added: 400u32, status: .PrOpen
+                            pr_url: .Some("https://github.com/acme/repo/pull/102"), pr_number: .Some(102u64)
+                        })
+                    ]
+                    b.owner.boards.value.missions.insert(HOME.text(), [json.keep(m)])
+                }
+            }
+            Shared.with_mutex(state) { mut k =>
+                k.refs.insert("$repo:refs/heads/$cp1_branch", cp1_oid.clone())
+                k.refs.insert("$repo:refs/heads/$cp2_branch", cp2_old_oid.clone())
+                k.refs.insert("$repo:refs/heads/main", main_merged_oid.clone())
+                k.opened_prs.push(outside.OpenedPr { url: "https://github.com/acme/repo/pull/101", number: 101u64 })
+                k.sync_results.push(.Synced { new_oid: cp2_synced_oid.clone(), replayed: 1u32 })
+                k.sync_results.push(.Synced { new_oid: cp2_main_oid.clone(), replayed: 1u32 })
+                k.sync_results.push(.Conflict { commit_oid: cp2_synced_oid.clone(), files: ["src/left/a.txt"], detail: "merge conflict" })
+            }
+
+            provide {
+                DirectEngine(box), DirectBoards(box), DirectChairs(box), DirectPasses(box)
+                outside.FakeRepos(state), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeLinear(state)
+                outside.FakeGitHub(state), Offline, Shows(state), NoPocket, NobodyWaits, Notes(state)
+            } {
+                // 1. open_checkpoint_pr_now: pushes cp1 BEFORE calling GitHub.open_pr, scrubs canary, and sets PrOpen!
+                open_checkpoint_pr_now(HOME, MISSION, 1u32, dir.path())?
+                let asked1: Vec<str> = Shared.with_mutex(state) { mut k => std.mem.replace(mut k.asked, []) }
+                let push_i: Option<u64> = asked1.find_index({ s => s.starts_with("repos.push_branch $repo origin $cp1_branch") })
+                let open_i: Option<u64> = asked1.find_index({ s => s.starts_with("github.open_pr $repo $cp1_branch main") })
+                assert push_i is .Some(pi) && open_i is .Some(oi) && pi < oi
+                let body_check: str = Shared.with_mutex(box) { mut b =>
+                    let .Some(ms) = b.owner.boards.value.missions.lookup(HOME.text()) else { return "" }
+                    let m: data.Mission = ms[0].value.clone()
+                    let cp1 = m.checkpoints[0].value.clone()
+                    assert cp1.status == .PrOpen && cp1.pr_number == .Some(101u64)
+                    build_checkpoint_pr_body(m, cp1)
+                }
+                assert body_check.contains("Pre-PR 3-Sweeps") && body_check.contains("Acceptance sweep")
+                assert !Shared.with_mutex(box) { mut b => b.redactor.clean(body_check) }.contains(SECRET_CANARY)
+
+                // 2. DryRun fail-closed: push_branch fails with DryRun and never calls GitHub.open_pr.
+                Shared.with_mutex(state) { mut k =>
+                    k.fails.push(("repos.push_branch", outside.Failed { fault: .DryRun, why: "DryRun blocked push" }))
+                }
+                let dry_res = open_checkpoint_pr_now(HOME, MISSION, 1u32, dir.path())?
+                assert dry_res is .Err(e) && e.fault == .DryRun
+                let asked_dry: Vec<str> = Shared.with_mutex(state) { mut k =>
+                    k.fails = []
+                    std.mem.replace(mut k.asked, [])
+                }
+                assert !asked_dry.any({ s => s.starts_with("github.open_pr") })
+
+                // 3. Send back sync: sync_checkpoint_now runs sync_branch + push_branch (no retarget), and records pre_sync_oid!
+                sync_checkpoint_now(HOME, MISSION, 2u32, cp1_oid.clone(), cp1_fix_oid.clone(), .None, dir.path())?
+                let asked_sync: Vec<str> = Shared.with_mutex(state) { mut k => std.mem.replace(mut k.asked, []) }
+                let sb_i = asked_sync.find_index({ s => s.starts_with("repos.sync_branch $repo $cp2_branch $cp1_oid $cp1_fix_oid") })
+                let pb_i = asked_sync.find_index({ s => s.starts_with("repos.push_branch $repo origin $cp2_branch") })
+                assert sb_i is .Some(si) && pb_i is .Some(pi2) && si < pi2
+                assert !asked_sync.any({ s => s.starts_with("github.retarget_pr") })
+                let cp2_after_sync: data.Checkpoint = Shared.with_mutex(box) { mut b =>
+                    let .Some(ms) = b.owner.boards.value.missions.lookup(HOME.text()) else { return data.Checkpoint { index: 0u32, branch: "" } }
+                    ms[0].value.checkpoints[1].value.clone()
+                }
+                assert cp2_after_sync.pre_sync_oid == .Some(cp2_old_oid.clone()) && cp2_after_sync.head_oid == .Some(cp2_synced_oid.clone())
+
+                // 4. Subsequent in-flight slice landing on cp2 passes `LandRequest.base_oid = Some(pre_sync_oid)`!
+                Shared.with_mutex(state) { mut k => k.refs.insert("$repo:refs/heads/$cp2_branch", cp2_synced_oid.clone()) }
+                Shared.with_mutex(box) { mut b =>
+                    if b.owner.boards.value.missions.lookup(HOME.text()) is .Some(ms) {
+                        let m: data.Mission = ms[0].value.clone()
+                        m.checkpoint_number = .Some(2u32)
+                        m.stages[2].value.checkpoint_index = .Some(2u32)
+                        m.stages[2].value.base_oid = .Some(cp2_old_oid.clone())
+                        b.owner.boards.value.missions.insert(HOME.text(), [json.keep(m)])
+                    }
+                }
+                set_card_agent(box, c_id(3), .Some("/tmp/wt-s3"), .Some("slice/s3"))
+                submit_slice(box, c_id(3), "9".repeat(40), "S3 proof", "s3")
+                let _ = land_mission_once(HOME, MISSION, Homes { home: dir.path() })?
+                let asked_land: Vec<str> = Shared.with_mutex(state) { mut k => std.mem.replace(mut k.asked, []) }
+                assert asked_land.any({ s => s.starts_with("repos.try_land") && s.contains("base=$cp2_old_oid") })
+
+                // 5. Squash-merge sync: sync_checkpoint_now with `retarget_base: .Some("main")` syncs cp2 onto main, pushes, AND calls `GitHub.retarget_pr`!
+                Shared.with_mutex(state) { mut k => k.refs.insert("$repo:refs/heads/$cp2_branch", cp2_synced_oid.clone()) }
+                sync_checkpoint_now(HOME, MISSION, 2u32, cp1_fix_oid.clone(), "", .Some("main"), dir.path())?
+                let asked_merge: Vec<str> = Shared.with_mutex(state) { mut k => std.mem.replace(mut k.asked, []) }
+                assert asked_merge.any({ s => s.starts_with("repos.sync_branch $repo $cp2_branch $cp1_fix_oid $main_merged_oid") })
+                assert asked_merge.any({ s => s.starts_with("repos.push_branch $repo origin $cp2_branch") })
+                assert asked_merge.any({ s => s == "github.retarget_pr https://github.com/acme/repo/pull/102 main" })
+
+                // 6. Conflict during sync emits `.SyncConflict` with clear banner message!
+                sync_checkpoint_now(HOME, MISSION, 2u32, cp1_fix_oid.clone(), main_merged_oid.clone(), .None, dir.path())?
+                let cp2_conflict: data.Checkpoint = Shared.with_mutex(box) { mut b =>
+                    let .Some(ms) = b.owner.boards.value.missions.lookup(HOME.text()) else { return data.Checkpoint { index: 0u32, branch: "" } }
+                    ms[0].value.checkpoints[1].value.clone()
+                }
+                assert cp2_conflict.sync_status == .Conflict && cp2_conflict.sync_error is .Some(err) && err.contains("src/left/a.txt")
+            }
+        }
+    }
+}

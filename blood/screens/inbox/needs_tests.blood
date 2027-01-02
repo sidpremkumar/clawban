@@ -176,3 +176,21 @@ test "a scoped mission question shows its hold badge in the Inbox and tray acros
     r.press("Inbox: 4 to settle")
     assert r.says().split(hands.spoken("Holds S4, S5 · 3 others keep going")).len() == 3
 }
+
+test "Inbox renders CheckpointReview with Open PR, Pause/Resume, 3-sweep pill, sync banner, and Open Mission" {
+    let r = rig([])
+    let pr_url = "https://github.com/harbour/boats/pull/42"
+    let cp_item = need(1, "cp:m-61:1", .Review, .CheckpointReview {
+        mission: id(61), title: "Repaint the pier", checkpoint: 1u32, total: 2u32
+        branch: "mission/repaint-cp1", pr_url: .Some(pr_url.clone()), pr_number: .Some(42u64), head_oid: "abc1234"
+        paused: false, sync_status: .Syncing, sync_error: .None
+        sweeps_passed: 3u32, sweeps_total: 3u32, findings_open: 0u32, findings_fixed: 0u32
+    })
+    r.needs([cp_item])
+    let words = r.says()
+    assert words.contains("Checkpoint 1 of 2") && words.contains(hands.spoken("3/3 sweeps · 0 findings")) && words.contains("Syncing Checkpoint 2…")
+    r.press("Pause")
+    assert r.sent() == [(.Mission(.PauseCheckpoint { mission: id(61), checkpoint: 1u32 }), false)]
+    r.press("Open PR #42")
+    assert r.shown() == [.Pull { url: pr_url }]
+}

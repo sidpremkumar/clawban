@@ -370,3 +370,28 @@ test "landing_check_command, SetExecutionMode, SetBudget, and ReviewSlice obey s
     assert !asks(.User, record_review).may_come_from(.Some(.Server))
     assert !asks(.Clawban, record_review).may_come_from(.Some(.Server))
 }
+
+test "CheckpointReview commands (SendBackCheckpoint, PauseCheckpoint, ResumeCheckpoint) are strictly User-only and internal checkpoint errands are refused directly" {
+    let send_back: Command = .Mission(.SendBackCheckpoint { mission: mission(), checkpoint: 1, note: "Fix error copy" })
+    let pause_cp: Command = .Mission(.PauseCheckpoint { mission: mission(), checkpoint: 1 })
+    let resume_cp: Command = .Mission(.ResumeCheckpoint { mission: mission(), checkpoint: 1 })
+    let others: Vec<Caller> = [.Agent, .Captain { board: board() }, .MissionMate { board: board(), mission: mission() }, .Minion { board: board() }, .CardAgent { board: board(), card: card() }, .Clawban]
+    for command in [send_back, pause_cp, resume_cp] {
+        assert !command.has_tool()
+        assert asks(.User, command).may_come_from(.Some(.App))
+        assert !asks(.User, command).may_come_from(.Some(.Server))
+        assert !asks(.User, command).may_come_from(.None)
+        for by in others {
+            for peer in [Program.App, .Server] { assert !asks(by, command).may_come_from(.Some(peer)) }
+        }
+    }
+    let open_pr: Command = .Mission(.OpenCheckpointPr { board: board(), mission: mission(), checkpoint: 1 })
+    let sync_cp: Command = .Mission(.SyncCheckpoint { board: board(), mission: mission(), checkpoint: 2, old_base_oid: "a".repeat(40), new_base_oid: "b".repeat(40) })
+    for internal_cmd in [open_pr, sync_cp] {
+        assert !internal_cmd.has_tool()
+        assert !asks(.User, internal_cmd).may_come_from(.Some(.App))
+        assert !asks(.Agent, internal_cmd).may_come_from(.Some(.Server))
+    }
+    assert AttentionGateKind.CheckpointReview.tag() == "checkpoint_review"
+    assert CheckKind.Acceptance.label() == "Acceptance sweep" && CheckKind.Acceptance.word() == "acceptance"
+}

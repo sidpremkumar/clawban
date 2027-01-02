@@ -201,3 +201,25 @@ test "an answer typed under a message stays over the keyboard, and is there agai
     q.settle()
     assert q.says("A sheet, but higher")
 }
+
+test "ios live attaches CheckpointReview packet under a captain message linking to a CheckpointBranch mission" {
+    let r = captains()
+    let mid = ios.made_up.mission_id(0)
+    r.made.missions[0].1.mission.phase = .Build
+    r.made.missions[0].1.mission.execution_mode = .Some(.CheckpointBranch)
+    r.made.missions[0].1.mission.checkpoints = [
+        json.keep(data.Checkpoint {
+            index: 1u32, branch: "mission/review-cp1", base_branch: .Some("main"), head_oid: .Some("a".repeat(40))
+            pr_url: .Some("https://example.com/clawban/pull/201"), pr_number: .Some(201u64), status: .PrOpen
+            sweeps: [
+                json.keep(data.Check { kind: .Performance, state: .Passed, summary: "ok" })
+                json.keep(data.Check { kind: .Bugs, state: .Passed, summary: "ok" })
+                json.keep(data.Check { kind: .Acceptance, state: .Passed, summary: "ok" })
+            ]
+        })
+    ]
+    r.made.changed(.Missions(ios.made_up.board_id(0)))
+    r.captain_says("cp-msg", "Checkpoint 1 PR is ready: ${url_to(.Mission, mid.text())}")
+    assert r.live().any({ one => one.starts_with("cp-msg: asks ") })
+    assert r.says("Checkpoint 1 of 1") && r.says("3/3 sweeps · 0 findings") && r.says("Open PR #201")
+}

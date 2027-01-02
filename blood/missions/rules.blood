@@ -120,6 +120,13 @@ priv fn waiting_rows(boards: data.Workspace, settings: data.Settings, seen: data
         let site: Site = site_of(boards, b, settings, seen)
         for kept in missions_on(boards, board.id) {
             let m: view data.Mission = kept.value
+            if m.phase == .Build && m.mode() == .CheckpointBranch {
+                if m.checkpoint_paused_pre_pr() is .Some(cp) {
+                    let what: data.Waits = .Continue { mission: m.id, title: m.title.clone(), wave: cp.index, stages: ["Checkpoint ${cp.index}"] }
+                    rows.push(data.BridgeRow { blocking: true, board: board.id, board_name: board.name.clone(), since: cp.updated_at, what })
+                }
+                continue
+            }
             let .Some(next) = waiting_wave(m, site, site.stands(m)) else { continue }
             let what: data.Waits = .Continue { mission: m.id, title: m.title.clone(), wave: next.number.to_u32(), stages: next.stages.map { i => tag(i) } }
             rows.push(data.BridgeRow { blocking: true, board: board.id, board_name: board.name.clone(), what })
@@ -166,6 +173,7 @@ priv fn may_leave(boards: data.Workspace, card: base.Id<base.of.Card>, to: Optio
 priv fn about(what: data.Noticed) -> Option<base.Id<base.of.Mission>> {
     match what {
         .NoteTold { mission, .. } | .MateFailed { mission, .. } | .MilestoneSaved { mission, .. } | .MilestoneGone { mission, .. } | .SliceLanded { mission, .. } | .SliceBounced { mission, .. } | .SliceLandingState { mission, .. } => .Some(mission)
+        .Checkpoint(cn) => .Some(cn.mission())
         .Crew { seat: .MissionMate(mission), .. } => .Some(mission)
         _ => .None
     }
@@ -203,9 +211,19 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                     .MateFailed { why, .. } => step.mate_failed(kept.value, why)
                     .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, step.board, linear) { out.log.push(line.clone()) } }
                     .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)
-                    .SliceLanded { stage, card, landed_oid, head_sha, land_key, parent_oid, proof, meets, .. } => {
-                        record_slice_landed(mut kept.value, LandedSliceInput { stage, card, landed_oid: landed_oid.clone(), head_sha: head_sha.clone(), land_key: land_key.clone(), proof: proof.clone(), meets: meets.clone() }, now.seen.at)?
-                        if begin_slice_review(mut kept.value, step.board, step.site, step.settings, stage, card, landed_oid, parent_oid, proof, step.now) is .Some(rev_cmd) {
+                    .SliceLanded { stage, card, landed_oid, head_sha, land_key, parent_oid, proof, meets, loc_added, .. } => {
+                        record_slice_landed(mut kept.value, LandedSliceInput { stage, card, landed_oid: landed_oid.clone(), head_sha: head_sha.clone(), land_key: land_key.clone(), proof: proof.clone(), meets: meets.clone(), loc_added }, now.seen.at)?
+                        let stage_ix_opt: Option<u64> = kept.value.stages.find_index({ s => s.value.id == stage })
+                        let norm_oid: str = std.text.lower(trimmed(landed_oid))
+                        let (cp_num, prev_head): (u32, Option<str>) = if stage_ix_opt is .Some(six) {
+                            assign_stage_to_checkpoint(mut kept.value, step.board, six, norm_oid.clone(), loc_added, now.seen.at)
+                        } else { (1u32, .None) }
+                        let cp_is_fixing: bool = kept.value.checkpoints.any({ c => c.value.index == cp_num && (c.value.status is .SentBack | .FixingSweeps) })
+                        if cp_is_fixing {
+                            for cmd in on_checkpoint_fix_landed(mut kept.value, step.site, step.board, cp_num, prev_head, norm_oid, step.now) {
+                                step.next.push(cmd.clone())
+                            }
+                        } else if begin_slice_review(mut kept.value, step.board, step.site, step.settings, stage, card, landed_oid, parent_oid, proof, step.now) is .Some(rev_cmd) {
                             step.next.push(rev_cmd)
                         }
                         step.poll(mut kept.value)
@@ -217,6 +235,12 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                     }
                     .SliceLandingState { stages, state, .. } => {
                         record_slice_landing_state(mut kept.value, stages, state, now.seen.at)
+                    }
+                    .Checkpoint(cn) => {
+                        for cmd in apply_checkpoint_notice(mut kept.value, step.board, cn, now.seen.at) {
+                            step.next.push(cmd.clone())
+                        }
+                        if kept.value.phase == .Build { step.poll(mut kept.value) }
                     }
                     _ => step.poll(mut kept.value)
                 }
@@ -233,6 +257,11 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
 /// through, so a message that failed is sent again. Also expires overdue closing sweeps after 20 minutes without resending.
 priv fn Step.poll(mut step: Step, mut m: data.Mission) needs { outside.Hashes } {
     capture(mut m, step.site, step.now.seen.at)
+    if m.phase == .Build && m.mode() == .CheckpointBranch {
+        for cmd in advance_checkpoints(mut m, step.site, step.board, step.now) {
+            step.next.push(cmd.clone())
+        }
+    }
     let items: Vec<Due> = due(m, step.site)
     for one in items {
         let starts: Vec<data.Command> = one.starts.clone()
@@ -557,9 +586,17 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
         }
         .Check { check, .. } => {
             let by: data.RunBy = if step.by is .Minion { .. } { .Minion } else { .Mate }
-            let result: data.Check = report(mut m, step.site, check, by, step.now.seen.at)?
-            // A coordinator that reports knows it already.
-            if by == .Minion { step.tell(m, reported(m, result)) }
+            if m.phase == .Build && m.mode() == .CheckpointBranch {
+                let (result, next_cmds) = report_checkpoint_sweep(mut m, step.site, step.board, check, by, step.now)?
+                for cmd in next_cmds { step.next.push(cmd.clone()) }
+                if by == .Minion && m.checkpoints.any({ c => c.value.status == .Sweeping }) {
+                    step.tell(m, reported(m, result))
+                }
+            } else {
+                let result: data.Check = report(mut m, step.site, check, by, step.now.seen.at)?
+                // A coordinator that reports knows it already.
+                if by == .Minion { step.tell(m, reported(m, result)) }
+            }
         }
         .Rerun { .. } => {
             need(m, .Checks)?
@@ -658,9 +695,23 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             let (note, next_cmds) = record_slice_review(mut m, step.site, SliceReviewInput { stage, card, round, reviewed_head_oid: reviewed_head_oid.clone(), request_token: request_token.clone(), passed, summary: summary.clone(), findings: findings.clone() }, step.by, step.now)?
             step.answer.notes.push(note)
             for one in next_cmds { step.next.push(one.clone()) }
+            for one in advance_checkpoints(mut m, step.site, step.board, step.now) { step.next.push(one.clone()) }
         }
-        .ReviewSlice { .. } => {
-            fail no("Only Clawban's internal review dispatcher runs ReviewSlice.", m.title)
+        .SendBackCheckpoint { checkpoint, note, .. } => {
+            let msg: str = send_back_checkpoint(mut m, step.board, checkpoint, note, step.now)?
+            step.tell(m, msg)
+        }
+        .PauseCheckpoint { checkpoint, .. } => {
+            let msg: str = pause_checkpoint(mut m, checkpoint, step.now.seen.at)?
+            step.tell(m, msg)
+        }
+        .ResumeCheckpoint { checkpoint, .. } => {
+            let msg: str = resume_checkpoint(mut m, checkpoint, step.now.seen.at)?
+            step.tell(m, msg)
+            step.poll(mut m)
+        }
+        .ReviewSlice { .. } | .OpenCheckpointPr { .. } | .SyncCheckpoint { .. } => {
+            fail no("Only Clawban's internal mission worker runs that command.", m.title)
         }
         .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) | .RecordCapsuleVerdict { .. } => {}
     }

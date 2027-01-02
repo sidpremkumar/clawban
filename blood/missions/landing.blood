@@ -102,7 +102,8 @@ fn queue_slice_done(
     let _ = validate_slice_meets(m, at, head, proof, meets)?
     let norm_head: str = std.text.lower(trimmed(head))
     let stage_id: base.Id<base.of.Stage> = m.stages[at].value.id
-    if m.stages[at].value.is_landed() && m.stages[at].value.review_state != .Some(.Fixing) {
+    let in_cp_fix: bool = m.stages[at].value.checkpoint_index is .Some(cpn) && m.checkpoints.any({ c => c.value.index == cpn && (c.value.status is .SentBack | .FixingSweeps) })
+    if m.stages[at].value.is_landed() && m.stages[at].value.review_state != .Some(.Fixing) && !in_cp_fix {
         let oid: str = m.stages[at].value.landed_oid ?? ""
         if m.stages[at].value.proof_head_sha == .Some(norm_head.clone()) {
             return "${tag(at)} (${first(norm_head, 7)}) already landed at ${first(oid, 7)}."
@@ -143,6 +144,7 @@ struct LandedSliceInput {
     land_key: str
     proof: str
     meets: Vec<data.PassingDraft>
+    loc_added: u32 = 0u32
 }
 
 struct BouncedSliceInput {

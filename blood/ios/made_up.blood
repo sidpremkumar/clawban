@@ -408,6 +408,37 @@ priv fn MadeUp.waits(m: MadeUp) -> Vec<data.BridgeRow> {
             let reason: str = (row.mission.budget_paused_reason ?? "Per-mission budget exhausted.").trim().clone()
             out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .BudgetPaused { mission: row.mission.id, title: row.mission.title.clone(), reason, budget: row.mission.budget } })
         }
+        if row.mission.phase == .Build && row.mission.mode() == .CheckpointBranch {
+            let total: u32 = std.num.max<u32>(row.mission.checkpoints.len().to_u32(), 1u32)
+            for kept_cp in row.mission.checkpoints {
+                let cp: view data.Checkpoint = kept_cp.value
+                if !(cp.status is .PrOpen | .Paused) || cp.pr_url.is_none() { continue }
+                out.push(data.BridgeRow {
+                    blocking: true
+                    board
+                    board_name: m.name_of(board)
+                    since: if cp.updated_at is .Some(t) { .Some(t) } else { m.since }
+                    what: .CheckpointReview {
+                        mission: row.mission.id
+                        title: row.mission.title.clone()
+                        checkpoint: cp.index
+                        total: std.num.max<u32>(total, cp.index)
+                        branch: cp.branch.clone()
+                        pr_url: cp.pr_url.clone()
+                        pr_number: cp.pr_number
+                        head_oid: cp.head_oid.clone() ?? ""
+                        paused: cp.status == .Paused
+                        sync_status: cp.sync_status
+                        sync_error: cp.sync_error.clone()
+                        sweeps_passed: cp.sweeps_passed_count()
+                        sweeps_total: 3u32
+                        findings_open: cp.findings_open.len().to_u32()
+                        findings_fixed: cp.findings_fixed.len().to_u32()
+                        gate: .None
+                    }
+                })
+            }
+        }
     }
     for want in [data.Needs.Answer, .Review] {
         for p in m.boards {
@@ -431,9 +462,10 @@ priv fn MadeUp.needs(m: MadeUp) -> data.NeedsYouPage {
             .Inbox { item, .. } => ("inbox", item.id.text.clone(), "1")
             .Approve { mission, revision, .. } => ("plan", mission.text(), "$revision")
             .BudgetPaused { mission, .. } => ("budget", mission.text(), "1")
+            .CheckpointReview { mission, checkpoint, head_oid, .. } => ("cp", "${mission.text()}:$checkpoint", if head_oid.is_empty() { "1" } else { base.first_chars(head_oid, 12) })
             _ => ("", "", "")
         }
-        let verb: data.ActionVerb = match row.what { .Question { .. } => .Decide, .Card { row: card, .. } => if card.needs == .Some(.Review) { .Review } else { .Unblock }, _ => .Unblock }
+        let verb: data.ActionVerb = match row.what { .Question { .. } => .Decide, .CheckpointReview { .. } => .Review, .Card { row: card, .. } => if card.needs == .Some(.Review) { .Review } else { .Unblock }, _ => .Unblock }
         data.ActionItem { id: data.ActionId { subject: "$subject:$id", generation }, verb, board_id: .Some(row.board), board_name: row.board_name.clone(), subject_id: id, blocking: row.blocking, waiting_since: row.since, what: row.what.clone() }
     } for row in m.waits()], m.now)
 }
