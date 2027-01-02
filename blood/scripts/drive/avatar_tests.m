@@ -145,7 +145,8 @@ static void moves(void) {
         shell_slots_lay(window.contentView, &at, 1);
         ShellAvatar *one = shown(window);
         was = one;
-        see([one isKindOfClass:ShellAvatar.class] && shell_avatar_moves() == 1 && shell_avatar_frames() == 1 && ((CAMetalLayer *)one.layer).drawableSize.width == 104, @"it moves in its slot, and is there with the first frame");
+        CGFloat scale = window.backingScaleFactor ?: 2;
+        see([one isKindOfClass:ShellAvatar.class] && shell_avatar_moves() == 1 && shell_avatar_frames() == 1 && ((CAMetalLayer *)one.layer).drawableSize.width == ceil(52 * scale), @"it moves in its slot, and is there with the first frame");
         see(![[window.contentView hitTest:NSMakePoint(40, 260)] isKindOfClass:ShellAvatar.class] && !one.accessibilityElement, @"it takes no click, and VoiceOver doesn't stop at it");
         double took = until_rest(one, 8);
         see(took > 3 && took < 3.4, [NSString stringWithFormat:@"when ready it sways for %.1f s, and then draws nothing until the next time", took]);
