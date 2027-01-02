@@ -1404,3 +1404,39 @@ test "Home summary mission wording uses landed for CheckpointBranch and merged f
     assert hm_cp.status == "2 of 3 stages landed" && hm_cp.progress == "2/3 stages"
     assert hm_pr.status == "2 of 3 stages merged" && hm_pr.progress == "2/3 stages"
 }
+
+test "Home Linear notification row and inspector render live PR pill and active agent indicator with zero canvas loss" {
+    let a = triage()
+    let f = samples.flow()
+    let pr_url: str = "https://github.com/acme/clawban/pull/1009"
+    let notif = data.LinearNotification {
+        id: "lin-pr-1", kind: "issueCommentMention", created_at: NOW, actor: "Maya"
+        comment_body: "@you PR is up for review"
+        issue_id: "iss-1009", issue_identifier: "ENG-401", issue_title: "Moor the ferry before low tide"
+        issue_url: "https://linear.app/acme/issue/ENG-401", issue_state: "In Progress", issue_priority: 2
+        team_name: "Core Platform", team_key: "ENG", project_name: "Harbour"
+        agent_state: .Some("working")
+        linked_pr_number: .Some(1009u32)
+        linked_pr_state: "Open"
+        linked_pr_url: pr_url
+    }
+    let item = data.ActionItem {
+        id: data.ActionId { subject: "linear:lin-pr-1", generation: "1" }, verb: .Decide
+        board_id: .None, board_name: "Linear", subject_id: "lin-pr-1", blocking: true
+        what: .Linear { notification: notif, card: .Some(samples.id<base.of.Card>(0x72)), card_board: .Some(samples.pier()) }
+    }
+    f.needs = data.NeedsYouPage.of([item], NOW)
+    a.gets(f)
+    let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 900.0), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        a.s.prepare(kit.Theme.new(.Dark), { text, font => text.len().to_f32() * font.effective_pt() * 0.5 })
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    let words = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert words.contains("PR #1009 · Open")
+    assert words.contains("Agent working")
+    assert words.contains("Open card")
+    assert !hands.CanvasUse.of(scene).lost
+}

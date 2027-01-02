@@ -367,3 +367,45 @@ test "reconcile_replace and reconcile_commit keep DB frozen and return Reconcile
         assert d.is_frozen && d.is_doubtful
     }
 }
+
+test "AppDb.copy_to strips all linear-cache/* keys from both backup and diagnostic export copies before payload fetch while keeping board linearSync rows" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        assert AppKey.LinearInboxCache.as_str() == LINEAR_INBOX_CACHE
+        assert AppKey.parse(LINEAR_INBOX_CACHE) == .Some(.LinearInboxCache)
+        assert !is_of_boards(LINEAR_INBOX_CACHE)
+        let d = db_at(AT)?
+        defer d.close()
+        d.replace([
+            put_text("settings", "{\"theme\":\"dark\"}")
+            put_text("linear/board-sync-1", "{}")
+            Change.put_text(.LinearInboxCache, "{\"version\":1,\"prose\":\"LINEAR_CACHE_LEAK_CANARY\"}")
+            put_text("${LINEAR_PREFIX}extra-cache", "LINEAR_EXTRA_LEAK_CANARY")
+        ], About { schema: DB_SCHEMA })?
+
+        // Inject a malformed raw BloodDB row under `linear-cache/poison` so `d.get` would fail with ERR_VALUE
+        // if copy_to/export_to attempted to fetch it before skipping LINEAR_PREFIX.
+        let poison = std.bytes.Bytes.new()
+        poison.push_str("{\"not_wrapped\":true}")
+        let .Some(h_raw) = std.mem.replace(mut d.handle, .None) else { assert false; return }
+        let raw_ok: Option<u64> = try blooddb.commit_batch(mut h_raw, [.PutJson { id: "${LINEAR_PREFIX}poison", doc: poison }], "")
+        d.takes(move h_raw)
+        assert raw_ok.is_some()
+
+        d.copy_to(APP_BACKUP, "journal/", .Backup)?
+        d.export_to("clawban.export.bdb")?
+
+        for copy_name in [APP_BACKUP, "clawban.export.bdb"] {
+            let raw_copy = bytes_at("$AT/$copy_name")?
+            assert !raw_copy.contains("LINEAR_CACHE_LEAK_CANARY")
+            assert !raw_copy.contains("LINEAR_EXTRA_LEAK_CANARY")
+            assert !raw_copy.contains(LINEAR_INBOX_CACHE)
+            assert !raw_copy.contains("${LINEAR_PREFIX}poison")
+            let opened_copy = AppDb.closed(files.Folder.open(AT)?, copy_name)
+            defer opened_copy.close()
+            opened_copy.open()?
+            assert opened_copy.keys(LINEAR_PREFIX)?.is_empty()
+            assert is_text(opened_copy, "settings", "{\"theme\":\"dark\"}")?
+            assert is_text(opened_copy, "linear/board-sync-1", "{}")?
+        }
+    }
+}

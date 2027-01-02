@@ -279,3 +279,42 @@ test "clean_memory uses the live redactor on evidence and clean_text leaves zero
         }
     }
 }
+
+test "strip_signed_urls strips AWS, GCP, Azure SAS, and generic token/signature params while keeping host, path, fragment, and safe query params" {
+    let aws = "See ![shot](https://uploads.linear.app/team/shot.png?w=800&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAFAKETOKEN%2F20270101%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20270101T000000Z&X-Amz-Expires=300&X-Amz-Security-Token=IQoJb3JpZ2luX2VjSecret&X-Amz-Signature=deadbeefcafebabe0123456789&fmt=webp#top)."
+    let aws_clean = strip_signed_urls(aws)
+    assert aws_clean == "See ![shot](https://uploads.linear.app/team/shot.png?w=800&fmt=webp#top)."
+    for leak in ["X-Amz-Signature", "deadbeefcafebabe", "AKIAFAKETOKEN", "X-Amz-Credential", "X-Amz-Security-Token", "IQoJb3JpZ2lu"] {
+        assert !aws_clean.contains(leak)
+    }
+
+    let gcp = "Download https://storage.googleapis.com/bucket/report.pdf?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%40proj.iam.gserviceaccount.com&X-Goog-Signature=gcpSigSecret999&page=2"
+    let gcp_clean = strip_signed_urls(gcp)
+    assert gcp_clean == "Download https://storage.googleapis.com/bucket/report.pdf?page=2"
+    for leak in ["X-Goog-Signature", "gcpSigSecret999", "X-Goog-Credential", "gserviceaccount"] {
+        assert !gcp_clean.contains(leak)
+    }
+
+    let azure = "Blob https://acct.blob.core.windows.net/c/file.bin?sv=2022-11-02&se=2027-02-01T00%3A00%3A00Z&sp=r&sr=b&st=2027-01-01T00%3A00%3A00Z&sig=AzureSasSecret%3D%3D"
+    let azure_clean = strip_signed_urls(azure)
+    assert azure_clean == "Blob https://acct.blob.core.windows.net/c/file.bin"
+    for leak in ["AzureSasSecret", "sv=", "se=", "sp=", "sr=", "st=", "sig="] {
+        assert !azure_clean.contains(leak)
+    }
+
+    let generic = "Link https://files.example.com/a/b?token=secretTok123&signature=sigVal456&tab=diff"
+    assert strip_signed_urls(generic) == "Link https://files.example.com/a/b?tab=diff"
+
+    // Works seamlessly AFTER strip_secrets_and_pii (even when [REDACTED] replaced a query value).
+    let redactor = keys.Redactor.new()
+    let after_pii = strip_signed_urls(strip_secrets_and_pii("https://s3.example.com/img.png?X-Amz-Security-Token=tok999&X-Amz-Signature=sig888&w=400", redactor))
+    assert after_pii == "https://s3.example.com/img.png?w=400"
+
+    // HTML-escaped &amp; query delimiters are handled too.
+    let html_url = "<a href=\"https://s3.example.com/doc.pdf?w=200&amp;X-Amz-Signature=htmlSig777&amp;page=3\">doc</a>"
+    assert strip_signed_urls(html_url) == "<a href=\"https://s3.example.com/doc.pdf?w=200&amp;page=3\">doc</a>"
+
+    // Plain URLs without signed params stay untouched.
+    let safe = "https://github.com/acme/clawban/pull/1009?w=1&diff=unified#files"
+    assert strip_signed_urls(safe) == safe
+}

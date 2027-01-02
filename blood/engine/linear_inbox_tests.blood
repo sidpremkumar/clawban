@@ -195,3 +195,191 @@ test "bulk Linear actions tombstone and clear all folded notification IDs and ca
         assert seen.asked.any({ a => a == "linear.archive_notification $id" })
     }
 }
+
+test "LINEAR_INBOX_CACHE scrubs secrets/PII/signed URLs before truncation, omits comments, enforces <= 512 KB cap, and skips writes when is_quiet" {
+    provide { Lists } { provide { rules.Rules } {
+        let o: Owner = opened("one")?
+        let reg_secret: str = "super-secret-linear-cache-canary-987"
+        o.redactor.register(reg_secret)
+        o.ready.insert(data.LINEAR_KEY.clone(), true)
+
+        // Plant registered secret, PII, and AWS/GCP/Azure signed URLs straddling the 2000-char truncation cut!
+        let pad1980: str = "w ".repeat(990)
+        let poisoned_desc: str = "${pad1980}$reg_secret https://uploads.linear.app/a/b.png?X-Amz-Signature=amzSigLeak99&X-Amz-Credential=AKIASECRET99&w=640 alice@clinic.example 123-45-6789"
+        let poisoned_comment: str = "See https://storage.googleapis.com/b/c.png?X-Goog-Signature=gcpLeak88&page=1 and https://acct.blob.core.windows.net/c/d?sv=2022-11-02&sig=azLeak77 and DB_PASSWORD=hunter2secret"
+        let issue_with_comments = data.AssignedLinearIssue {
+            issue: data.Issue {
+                link: data.IssueLink { issue_id: base.TextId { text: "iss-scrub" }, identifier: "CLW-88", url: "https://linear.app/acme/issue/CLW-88?token=urlTokLeak66" }
+                state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-1" }
+                title: "Scrub $reg_secret title", description: poisoned_desc.clone(), priority: 1
+                comments: [data.IssueComment { id: .Some("c-hist-1"), by: .Some("Maya"), text: "FULL_COMMENT_HISTORY_MUST_NOT_PERSIST" }]
+            }
+            state_name: "In Progress", state_type: "started", team_key: "CLW", team_name: "Clawban"
+        }
+        let notif_scrub = data.LinearNotification {
+            comment_body: poisoned_comment, issue_description: poisoned_desc
+            issue_url: "https://linear.app/acme/issue/CLW-88?signature=notifSigLeak55"
+            ..sample_notif("n-scrub", "issueCommentMention", "iss-scrub", "CLW-88")
+        }
+
+        o.heard_linear_inbox(LinearInboxSnapshot {
+            connected: true
+            notifications: .Some([notif_scrub])
+            assigned: .Some([issue_with_comments])
+            started_at: AT
+        }, AT)
+
+        let .Some(raw_bytes) = Keeper.doc(o.home, .LinearInboxCache)? else { assert false; return }
+        let raw_json: str = std.text.from_utf8_lossy(raw_bytes)
+        assert raw_bytes.len() <= LINEAR_CACHE_MAX_BYTES
+        for canary in [
+            "super-secret-linear-cache", "canary-987", "amzSigLeak99", "AKIASECRET99",
+            "gcpLeak88", "azLeak77", "hunter2secret", "alice@clinic.example", "123-45-6789",
+            "urlTokLeak66", "notifSigLeak55", "FULL_COMMENT_HISTORY_MUST_NOT_PERSIST"
+        ] {
+            assert !raw_json.contains(canary)
+        }
+        // Safe host/path and non-sensitive query params survive.
+        assert raw_json.contains("https://storage.googleapis.com/b/c.png?page=1")
+        assert raw_json.contains("https://acct.blob.core.windows.net/c/d")
+
+        // Enforce <= 512 KB cap even with 120 notifications + 220 large issues (trims oldest entries).
+        let big_body: str = "x".repeat(2_400)
+        let many_notifs: Vec<data.LinearNotification> = [
+            data.LinearNotification {
+                created_at: AT.plus(base.Span.seconds(i.to_i64()))
+                comment_body: big_body.clone(), issue_description: big_body.clone()
+                ..sample_notif("n-big-$i", "issueCommentMention", "iss-big-$i", "CLW-$i")
+            }
+            for i in 0..120u64
+        ]
+        let many_issues: Vec<data.AssignedLinearIssue> = [
+            data.AssignedLinearIssue {
+                issue: data.Issue {
+                    link: data.IssueLink { issue_id: base.TextId { text: "iss-big-$i" }, identifier: "CLW-$i", url: "https://linear.app/acme/issue/CLW-$i" }
+                    state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-1" }
+                    title: "Big issue $i", description: big_body.clone()
+                    created_at: .Some(AT.plus(base.Span.seconds(i.to_i64())))
+                }
+                state_name: "In Progress", state_type: "started", team_key: "CLW", team_name: "Clawban"
+            }
+            for i in 0..220u64
+        ]
+        o.heard_linear_inbox(LinearInboxSnapshot {
+            connected: true
+            notifications: .Some(many_notifs)
+            assigned: .Some(many_issues)
+            started_at: AT.plus(base.Span.seconds(500))
+        }, AT.plus(base.Span.seconds(500)))
+        let .Some(capped_bytes) = Keeper.doc(o.home, .LinearInboxCache)? else { assert false; return }
+        assert capped_bytes.len() <= LINEAR_CACHE_MAX_BYTES
+        let decoded = std.json.decode<data.CachedLinearInbox>(std.text.from_utf8_lossy(capped_bytes))?
+        assert decoded.notifications.len() <= LINEAR_CACHE_MAX_NOTIFS && decoded.issues.len() <= LINEAR_CACHE_MAX_ISSUES
+        // Newest issue (iss-big-219) is retained while oldest entries were trimmed.
+        assert decoded.issues[0].issue_id == "iss-big-219"
+
+        // Quiet engine skips ALL cache writes (both heard_linear_inbox and linear_acted).
+        let q: Owner = Owner.new("quiet", "$FOLDER/quiet-check", std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 }, true)?
+        q.heard_linear_inbox(LinearInboxSnapshot {
+            connected: true
+            notifications: .Some([sample_notif("n-q", "issueMention", "iss-q", "CLW-Q")])
+            assigned: .Some([sample_assigned("iss-q", "CLW-Q")])
+            started_at: AT
+        }, AT)
+        q.linear_acted(.MarkNotificationRead { id: "n-q" }, AT.plus(base.Span.seconds(5)))
+        assert Keeper.doc(q.home, .LinearInboxCache)?.is_none()
+    } }
+}
+
+test "cold boot via Owner.start hydrates LINEAR_INBOX_CACHE with from_cache=true, joins local PR/agent status, clears from_cache on live poll, and reports debug status" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, std.sys.Clock.Test, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+        provide { rules.Rules, NoMissions, Syncs } {
+            let dir: str = "/home/linear-boot"
+            std.sys.Fs.make_dir_all(dir)?
+            let place = store.Place.new(dir)?
+            let pr_url: str = "https://github.com/acme/clawban/pull/1009"
+            let w0 = std.json.decode<json.Kept<data.Workspace>>(START)?.value
+            w0.cards.push(json.keep(data.Card {
+                id: lin_id<base.of.Card>(909), board_id: HOME, column_id: w0.cards[0].value.column_id
+                title: "PR tracked card", sort_order: json.Order { value: 2.0 }, created_at: AT, updated_at: AT
+                linear: .Some(json.keep(data.IssueLink { issue_id: base.TextId { text: "iss-1009" }, identifier: "CLW-1009", url: "https://linear.app/acme/issue/CLW-1009" }))
+                agent: .Some(json.keep(data.Agent {
+                    started_at: AT, status: .Running, thread_id: base.TextId { text: "thr-1009" }
+                    pull_requests: [json.keep(data.PullRequest { number: 1009, state: .Some(.Open), url: pr_url.clone() })]
+                }))
+            }))
+            {
+                let held_a: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+                defer Shared.release_mutex_with<store.Held>(move held_a) { move h => h.release() }
+                provide { InStore(place, held_a) } {
+                    let o1: Owner = Owner.start("boot-1", place, held_a, data.Seen { at: AT, zone_minutes: 0 }, w0)?
+                    o1.ready.insert(data.LINEAR_KEY.clone(), true)
+                    o1.heard_linear_inbox(LinearInboxSnapshot {
+                        connected: true
+                        notifications: .Some([sample_notif("n-1009", "issueCommentMention", "iss-1009", "CLW-1009")])
+                        assigned: .Some([sample_assigned("iss-1009", "CLW-1009", "started")])
+                        started_at: AT
+                    }, AT)
+                    assert !o1.linear_from_cache
+                    let dbg1: str = o1.debug(HOME)?
+                    assert dbg1.contains("linear cache: 1 assigned, 1 notifications · live · synced")
+                    // Subsequent board save MUST NOT delete LINEAR_INBOX_CACHE (regression check against split.blood linear/* overlap).
+                    let next_w = o1.boards.clone()
+                    next_w.value.cards[0].value.title = "Saved after cache"
+                    assert o1.commit(next_w, AT.plus(base.Span.seconds(10))).is_none()
+                    assert Keeper.doc(o1.home, .LinearInboxCache)?.is_some()
+                }
+            }
+
+            // Cold boot into a fresh Owner: immediately hydrates from clawban.bdb with from_cache=true and joins local PR & agent state!
+            {
+                let held_b: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+                defer Shared.release_mutex_with<store.Held>(move held_b) { move h => h.release() }
+                provide { InStore(place, held_b) } {
+                    let boot_at: base.Moment = AT.plus(base.Span.minutes(3))
+                    let o2: Owner = Owner.start("boot-2", place, held_b, data.Seen {
+                        at: boot_at, zone_minutes: 0
+                        pulls: [data.Pull { checks: .Passing, number: 1009, review: .None, state: .Open, title: "S4 PR", url: pr_url.clone() }]
+                    })?
+                    assert o2.linear_from_cache && o2.has_linear_inbox && o2.linear_synced_at == .Some(AT)
+                    let .Own(.MyLinear(cached_page)) = o2.read(.MyLinear)? else { assert false; return }
+                    assert cached_page.connected && cached_page.from_cache && cached_page.synced_at == .Some(AT)
+                    assert cached_page.issues.len() == 1
+                    assert cached_page.issues[0].agent_state == .Some("working")
+                    assert cached_page.issues[0].linked_pr_number == .Some(1009u32)
+                    assert cached_page.issues[0].linked_pr_state == "Open"
+                    assert cached_page.issues[0].linked_pr_url == pr_url
+                    assert cached_page.notifications.len() == 1
+                    assert cached_page.notifications[0].agent_state == .Some("working")
+                    assert cached_page.notifications[0].linked_pr_number == .Some(1009u32)
+                    assert cached_page.notifications[0].linked_pr_state == "Open"
+                    let dbg_cached: str = o2.debug(HOME)?
+                    assert dbg_cached.contains("linear cache: 1 assigned, 1 notifications · cached · synced")
+
+                    // First live poll clears from_cache -> false.
+                    o2.heard_linear_inbox(LinearInboxSnapshot {
+                        connected: true
+                        notifications: .Some([sample_notif("n-1009", "issueCommentMention", "iss-1009", "CLW-1009")])
+                        assigned: .Some([sample_assigned("iss-1009", "CLW-1009", "started")])
+                        started_at: boot_at
+                    }, boot_at)
+                    let .Own(.MyLinear(live_page)) = o2.read(.MyLinear)? else { assert false; return }
+                    assert !live_page.from_cache
+
+                    // Corrupt cache entry falls back gracefully to empty state on startup.
+                    Keeper.keep(o2.home, [store.Change.put_text(.LinearInboxCache, "{not valid json")])?
+                }
+            }
+
+            {
+                let held_c: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+                defer Shared.release_mutex_with<store.Held>(move held_c) { move h => h.release() }
+                provide { InStore(place, held_c) } {
+                    let o3: Owner = Owner.start("boot-3", place, held_c, data.Seen { at: AT.plus(base.Span.minutes(5)), zone_minutes: 0 })?
+                    assert !o3.linear_from_cache && !o3.has_linear_inbox && o3.linear_assigned.is_empty() && o3.linear_notifications.is_empty()
+                    assert o3.debug(HOME)?.contains("linear cache: 0 assigned, 0 notifications · empty · synced never")
+                }
+            }
+        }
+    }
+}

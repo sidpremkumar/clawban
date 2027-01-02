@@ -56,6 +56,7 @@ pub enum AppKey {
     Restarts
     Spent
     PaperCuts
+    LinearInboxCache
     UiState
     Board(base.Id<base.of.Board>)
     Canvas(base.TextId<base.of.Canvas>)
@@ -71,6 +72,7 @@ pub fn AppKey.as_str(k: AppKey) -> str {
         .Restarts => RESTARTS.clone()
         .Spent => SPENT.clone()
         .PaperCuts => PAPERCUTS.clone()
+        .LinearInboxCache => LINEAR_INBOX_CACHE.clone()
         .UiState => UI_STATE.clone()
         .Board(id) => "boards/${id.text()}"
         .Canvas(id) => "canvases/${std.text.lower(id.text)}.html"
@@ -90,6 +92,7 @@ pub fn AppKey.parse(raw: str) -> Option<AppKey> {
         "restarts/threads" => .Some(.Restarts)
         "spent/threads" => .Some(.Spent)
         "papercuts" => .Some(.PaperCuts)
+        "linear-cache/inbox" => .Some(.LinearInboxCache)
         "ui-state" => .Some(.UiState)
         _ => {
             if raw.starts_with("canvases/") {
@@ -533,13 +536,13 @@ fn AppDb.rebuild_outcome(mut d: AppDb, changes: [Change], wf_batch: redact.Clean
 }
 
 /// Copies this file to `name` for backup or export/diagnostic use.
-/// Preserves source `About.schema` and strips `journal/` + ALL `wf:` keys + `without` prefixes BEFORE payload fetch.
+/// Preserves source `About.schema` and strips `journal/` + ALL `wf:` keys + ALL `linear-cache/` keys + `without` prefixes BEFORE payload fetch.
 fn AppDb.copy_to(d: AppDb, name: str, without: str, kind: CopyKind = .Backup) needs { std.sys.Fs, std.sys.Random } fails { NoDb } {
     let all: Vec<Change> = []
     let used: u64 = 0
     for key in d.keys("")? {
         if key == ABOUT { continue }
-        if is_wf_key(key) || key.starts_with("journal/") || (!without.is_empty() && key.starts_with(without)) { continue }
+        if is_wf_key(key) || key.starts_with("journal/") || key.starts_with(LINEAR_PREFIX) || (!without.is_empty() && key.starts_with(without)) { continue }
         let val = d.get(key)?
         if val is .Some(bytes) { used += bytes.len() }
         all.push(Change { key: key.clone(), value: val })

@@ -56,6 +56,11 @@ pub fn is_actionable_linear_type(kind: str) -> bool {
     pub team_key: str = ""
     @std.Json(omit_empty: true) pub project_id: Option<str> = .None
     pub project_name: str = ""
+    /// Local workspace join fields (never trusted from Linear; populated from active Clawban cards & seen PRs).
+    @std.Json(omit_empty: true) pub agent_state: Option<str> = .None
+    @std.Json(omit_empty: true) pub linked_pr_number: Option<u32> = .None
+    @std.Json(omit_empty: true) pub linked_pr_state: str = ""
+    @std.Json(omit_empty: true) pub linked_pr_url: str = ""
 }
 
 /// Whether this notification is actionable and currently awake (unread, not snoozed past `at`, and passes the noise guard).
@@ -159,6 +164,11 @@ pub fn LinearNotification.sanitized(n: LinearNotification) -> LinearNotification
     /// Suggested target board for 1-click Dive in (matching project/team board, Misc, or first active board).
     @std.Json(omit_empty: true) pub suggested_board: Option<base.Id<base.of.Board>> = .None
     pub suggested_board_name: str = ""
+    /// Local workspace join fields populated from the tracked card's agent and linked PRs.
+    @std.Json(omit_empty: true) pub agent_state: Option<str> = .None
+    @std.Json(omit_empty: true) pub linked_pr_number: Option<u32> = .None
+    @std.Json(omit_empty: true) pub linked_pr_state: str = ""
+    @std.Json(omit_empty: true) pub linked_pr_url: str = ""
 }
 
 pub fn AssignedLinearIssue.is_on_board(a: AssignedLinearIssue) -> bool { a.on_card.is_some() }
@@ -232,6 +242,170 @@ pub fn linear_priority_rank(priority: u8) -> u8 { if priority == 0 { 5 } else { 
     pub unboarded_count: u32 = 0
     /// True when signed in via Linear OAuth only (no personal API key), so unread notifications are unavailable.
     pub notifications_via_mcp_unavailable: bool = false
+    /// True while showing locally persisted cache metadata before the first live Linear poll completes.
+    pub from_cache: bool = false
+}
+
+/// Cache schema version for `store.LINEAR_INBOX_CACHE` in `clawban.bdb`.
+pub const LINEAR_CACHE_VERSION: u32 = 1
+
+/// Comment-free assigned Linear issue metadata persisted in `LINEAR_INBOX_CACHE`.
+/// Intentionally omits `comments` so full Linear comment histories are never persisted to disk (`threads.blood:183`).
+@derive(std.Json, Eq) pub struct CachedAssignedIssue {
+    pub issue_id: str
+    pub identifier: str = ""
+    pub url: str = ""
+    pub state_id: str = ""
+    pub team_id: str = ""
+    @std.Json(omit_empty: true) pub project_id: Option<str> = .None
+    pub title: str = ""
+    pub description: str = ""
+    pub priority: u8 = 0
+    @std.Json(omit_empty: true) pub due: Option<str> = .None
+    @std.Json(omit_empty: true) pub labels: Vec<str> = []
+    pub more_comments: bool = false
+    @std.Json(omit_empty: true) pub created_at: Option<base.Moment> = .None
+    pub state_name: str = ""
+    pub state_type: str = ""
+    pub team_name: str = ""
+    pub team_key: str = ""
+    pub project_name: str = ""
+}
+
+/// Hydrates a cached assigned issue back into an `AssignedLinearIssue` with an empty `comments` list.
+pub fn CachedAssignedIssue.to_assigned_issue(c: CachedAssignedIssue) -> AssignedLinearIssue {
+    AssignedLinearIssue {
+        issue: Issue {
+            link: IssueLink {
+                issue_id: base.TextId<base.of.LinearIssue> { text: c.issue_id.clone() }
+                identifier: c.identifier.clone()
+                url: c.url.clone()
+            }
+            state: base.TextId<base.of.LinearState> { text: c.state_id.clone() }
+            team: base.TextId<base.of.LinearTeam> { text: c.team_id.clone() }
+            project: c.project_id.clone().map({ move pid => base.TextId<base.of.LinearProject> { text: pid } })
+            title: c.title.clone()
+            description: c.description.clone()
+            priority: c.priority
+            due: c.due.clone()
+            labels: c.labels.clone()
+            comments: []
+            more_comments: c.more_comments
+            created_at: c.created_at
+        }
+        state_name: c.state_name.clone()
+        state_type: c.state_type.clone()
+        team_name: c.team_name.clone()
+        team_key: c.team_key.clone()
+        project_name: c.project_name.clone()
+    }
+}
+
+/// Bounded, secret/PII/signed-URL-scrubbed Linear inbox snapshot stored in `clawban.bdb` for instant cold boot.
+@derive(std.Json, Eq) pub struct CachedLinearInbox {
+    pub version: u32 = LINEAR_CACHE_VERSION
+    @std.Json(omit_empty: true) pub synced_at: Option<base.Moment> = .None
+    pub notifications: Vec<LinearNotification> = []
+    pub issues: Vec<CachedAssignedIssue> = []
+}
+
+/// Result of a pure local join against `Workspace` cards and live `Pull`s for a Linear `issue_id`.
+@derive(Eq) pub struct LinearCardStatus {
+    pub card_id: base.Id<base.of.Card>
+    pub board_id: base.Id<base.of.Board>
+    pub board_name: str = ""
+    pub agent_state: Option<str> = .None
+    pub linked_pr_number: Option<u32> = .None
+    pub linked_pr_state: str = ""
+    pub linked_pr_url: str = ""
+}
+
+/// Compact pill text for a linked PR (`"PR #1009 · Open"` or `"PR #1009"`), or `""` when no PR is linked.
+pub fn linear_pr_pill_label(number: Option<u32>, state: str) -> str {
+    let .Some(n) = number else { return "" }
+    if n == 0 { return "" }
+    let st: str = state.trim().clone()
+    if st.is_empty() { "PR #$n" } else { "PR #$n · $st" }
+}
+
+/// Compact local-join agent indicator (`"working"` / `"waiting"` / `"idle"`).
+pub fn linear_agent_state_of(agent: Agent) -> str {
+    if agent.status == .Waiting || agent.needs_input() { return "waiting" }
+    if agent.status.is_active() || agent.background_work.is_some() { return "working" }
+    "idle"
+}
+
+priv fn linear_pr_state_label(state: Option<PrState>, live: Option<Pull>) -> str {
+    let eff: Option<PrState> = if live is .Some(lp) { .Some(lp.state) } else { state }
+    match eff {
+        .Some(.Merged) => "Merged"
+        .Some(.Closed) => "Closed"
+        .Some(.Open) => if live is .Some(lp) && lp.draft { "Draft" } else if live is .Some(lp) && lp.queued { "Queued" } else { "Open" }
+        .None => ""
+    }
+}
+
+/// Builds a normalized lookup table of live GitHub pulls by `pull_key(url)`.
+pub fn known_pulls_map(pulls: [Pull]) -> Map<str, Pull> {
+    let out: Map<str, Pull> = Map.new()
+    for p in pulls { let _ = out.ensure(pull_key(p.url), p.clone()) }
+    out
+}
+
+/// Pure local join against `boards` + pre-indexed `known_pulls` for `issue_id`:
+/// returns the active board's card id/name, compact `agent_state`, and newest linked PR (preferring open).
+pub fn board_status_for_issue_with(boards: Workspace, known: Map<str, Pull>, issue_id: str) -> Option<LinearCardStatus> {
+    if issue_id.trim().is_empty() { return .None }
+    for kept_card in boards.cards {
+        let card: view Card = kept_card.value
+        if card.pending_archive { continue }
+        let .Some(link) = issue_of(card) else { continue }
+        if link.value.issue_id.text != issue_id { continue }
+        for kept_board in boards.boards {
+            if kept_board.value.id != card.board_id || kept_board.value.completed_at.is_some() { continue }
+            let agent_state: Option<str> = .None
+            let pr_num: Option<u32> = .None
+            let pr_state: str = ""
+            let pr_url: str = ""
+            if card.agent is .Some(kept_agent) {
+                let agent: view Agent = kept_agent.value
+                agent_state = .Some(linear_agent_state_of(agent))
+                let chosen: Option<(PullRequest, Option<Pull>)> = .None
+                for kept_pr in agent.pull_requests {
+                    let pr: PullRequest = kept_pr.value.clone()
+                    let live: Option<Pull> = known.lookup(pull_key(pr.url))
+                    let eff: Option<PrState> = if live is .Some(lp) { .Some(lp.state) } else { pr.state }
+                    let chosen_is_open: bool = if chosen is .Some((prev, prev_live)) {
+                        let prev_eff: Option<PrState> = if prev_live is .Some(pl) { .Some(pl.state) } else { prev.state }
+                        prev_eff == .Some(.Open)
+                    } else { false }
+                    if eff == .Some(.Open) || !chosen_is_open {
+                        chosen = .Some((pr, live))
+                    }
+                }
+                if chosen is .Some((pr, live)) {
+                    if pr.number > 0 { pr_num = .Some(pr.number.to_u32()) }
+                    pr_state = linear_pr_state_label(pr.state, live)
+                    pr_url = if base.is_web(pr.url) { pr.url.clone() } else { "" }
+                }
+            }
+            return .Some(LinearCardStatus {
+                card_id: card.id
+                board_id: kept_board.value.id
+                board_name: kept_board.value.name.clone()
+                agent_state
+                linked_pr_number: pr_num
+                linked_pr_state: pr_state
+                linked_pr_url: pr_url
+            })
+        }
+    }
+    .None
+}
+
+/// Convenience wrapper for `board_status_for_issue_with`.
+pub fn board_status_for_issue(boards: Workspace, pulls: [Pull], issue_id: str) -> Option<LinearCardStatus> {
+    board_status_for_issue_with(boards, known_pulls_map(pulls), issue_id)
 }
 
 /// Open assigned issues that are not yet tracked on any active Clawban board.

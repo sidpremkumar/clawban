@@ -2,10 +2,10 @@
 namespace scenes
 
 /// What the Linear menu picks (downstream stages add modes here without overwriting earlier fixtures).
-@derive(Copy, Eq) pub enum LinearMode { Default, OAuthNotice, Threads }
+@derive(Copy, Eq) pub enum LinearMode { Default, OAuthNotice, Threads, CachedPr }
 
-priv const LINEAR_MODES: [(LinearMode, str); 3] = [
-    (.Default, "Default"), (.OAuthNotice, "OAuth Notice"), (.Threads, "Threads"),
+priv const LINEAR_MODES: [(LinearMode, str); 4] = [
+    (.Default, "Default"), (.OAuthNotice, "OAuth Notice"), (.Threads, "Threads"), (.CachedPr, "Cached + PR"),
 ]
 
 pub struct LinearScene {
@@ -93,16 +93,26 @@ fn LinearScene.new(mode: LinearMode = .Default) -> LinearScene {
             state_name: "In Progress", state_type: "started", team_name: "Core Platform", team_key: "ENG", project_name: "Harbour"
             on_card: .Some(samples.id<base.of.Card>(0x72)), on_board: .Some(pier), on_board_name: "Harbour"
             suggested_board: .Some(pier), suggested_board_name: "Harbour"
+            agent_state: if mode == .CachedPr { .Some("working") } else { .None }
+            linked_pr_number: if mode == .CachedPr { .Some(1009u32) } else { .None }
+            linked_pr_state: if mode == .CachedPr { "Open" } else { "" }
+            linked_pr_url: if mode == .CachedPr { "https://github.com/acme/clawban/pull/1009" } else { "" }
         }
     ]
     let page = data.MyLinearPage {
         connected: true, synced_at: .Some(now.minus(base.Span.minutes(2))), unboarded_count: 3, issues
         notifications_via_mcp_unavailable: mode == .OAuthNotice
+        from_cache: mode == .CachedPr
     }
     let s = screens.linear.Screen.new(ui.key("window").child("linear_scene").child("rest").child("screen"))
     s.look(now)
     s.take(.Boards(boards.clone()))
     s.take(.Own(.MyLinear(page)))
+    if mode == .CachedPr {
+        let mut_cmds = ui.Cmds.new<screens.linear.In>()
+        s.on(.ToggleBoarded, mut mut_cmds)
+        s.on(.Select { issue_id: "lin-104" }, mut mut_cmds)
+    }
 
     let side = sidebar.Sidebar.new(ui.key("window").child("linear_scene").child("left").child("sidebar"), ui.key("window").child("linear_over"))
     side.on = .MyLinear

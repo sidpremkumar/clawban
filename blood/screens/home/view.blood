@@ -313,7 +313,17 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
         border: .Some(if chosen { t.color(.SelectionBorder) } else { clear })
         bg: .Some(rest), hover_bg: .Some(over), pressed_bg: .Some(over), focus_for: v.scope_id().child("whole").child("row").child("press")
     }
-    let a11y_label = "$title, $under${if wait == "" { "" } else { ", waiting $wait" }}"
+    let linear_extra: str = if item.what is .Linear { notification, .. } {
+        let bits: Vec<str> = []
+        if notification.agent_state is .Some(st) {
+            let albl: str = linear_agent_label(st)
+            if !albl.is_empty() { bits.push(albl) }
+        }
+        let plbl: str = data.linear_pr_pill_label(notification.linked_pr_number, notification.linked_pr_state)
+        if !plbl.is_empty() { bits.push(plbl) }
+        if bits.is_empty() { "" } else { ", ${std.text.join(bits, ", ")}" }
+    } else { "" }
+    let a11y_label = "$title, $under$linear_extra${if wait == "" { "" } else { ", waiting $wait" }}"
 
     v.col("whole", ui.Box { w: .Fill }) { mut v =>
         v.stack("row", ui.Box { w: .Fill, h: kit.pt(t.scaled(36.0) + 16.0) }) { mut v =>
@@ -351,6 +361,13 @@ priv fn draw_queue_row(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: ki
                             let st_tone: kit.Tone = if guard.paused_at.is_some() { .Red } else { .Amber }
                             kit.badge(mut v, "loop", guard.badge(), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(st_tone)) }, t)
                         } else if item.what is .Linear { notification, .. } {
+                            if notification.agent_state is .Some(st) && (st == "working" || st == "waiting") {
+                                kit.dot(mut v, "agent-dot", 6.5, linear_agent_dot_color(st, t))
+                            }
+                            let pr_label: str = data.linear_pr_pill_label(notification.linked_pr_number, notification.linked_pr_state)
+                            if !pr_label.is_empty() {
+                                kit.badge(mut v, "pr", pr_label, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(linear_pr_tone(notification.linked_pr_state))) }, t)
+                            }
                             if notification.folded_count > 1 {
                                 kit.badge(mut v, "folded", "${notification.folded_count} updates", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
                             }
@@ -452,9 +469,21 @@ priv fn draw_need(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.The
     let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || (stuck is .Some(g) && g.paused_at.is_some())
     draw_card(mut v, s, title, t) { mut v =>
         draw_about(mut v, s, title, item.board_id, "${if item.board_id.is_some() { item.board_name.clone() } else if item.what is .Linear { .. } { "Linear" } else { "Reviews" }} · ${sort_words(item)}", item.waiting_since, if failed { .Red } else if item.what is .Linear { .. } { .Purple } else if item.blocking { t.asking_tone() } else { .Blue }, t)
-        if item.what is .Linear { notification, .. } && notification.folded_count > 1 {
-            v.row("folded-row", ui.Box { align: .Center }) { mut v =>
-                kit.badge(mut v, "folded", "${notification.folded_count} updates", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
+        if item.what is .Linear { notification, .. } {
+            let pr_label: str = data.linear_pr_pill_label(notification.linked_pr_number, notification.linked_pr_state)
+            let has_active_agent: bool = notification.agent_state is .Some(st) && (st == "working" || st == "waiting")
+            if notification.folded_count > 1 || has_active_agent || !pr_label.is_empty() {
+                v.row("folded-row", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    if notification.agent_state is .Some(st) && (st == "working" || st == "waiting") {
+                        kit.dot(mut v, "agent-dot", 6.5, linear_agent_dot_color(st, t))
+                    }
+                    if !pr_label.is_empty() {
+                        kit.badge(mut v, "pr", pr_label, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(linear_pr_tone(notification.linked_pr_state))) }, t)
+                    }
+                    if notification.folded_count > 1 {
+                        kit.badge(mut v, "folded", "${notification.folded_count} updates", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
+                    }
+                }
             }
         }
         let q_hold = screens.sent.hold_badge(item.what, s.mission_of_item(item))

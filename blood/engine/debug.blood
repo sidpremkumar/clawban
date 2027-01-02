@@ -82,6 +82,8 @@ fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused
         out.push("Rex's hooks: ${if hooks.is_empty() { "nobody looked yet" } else { std.text.join(hooks, ", ") }}")
     }
     for row in o.services() { out.push("${std.json.encode(row.service).replace("\"", "")}: ${std.json.encode(row.state).replace("\"", "")}${if row.says.is_empty() { "" } else { " · ${o.short(row.says, 140)}" }}") }
+    let linear_source: str = if o.linear_from_cache { "cached" } else if o.has_linear_inbox { "live" } else { "empty" }
+    out.push("linear cache: ${o.linear_assigned.len()} assigned, ${o.linear_notifications.len()} notifications · $linear_source · synced ${ago(now, o.linear_synced_at)}")
     for trouble in o.troubles(.Some(id)) { out.push("trouble since ${ago(now, .Some(trouble.since))}: ${o.short(trouble.text, 220)}") }
 
     let working: Vec<(data.Agent, str)> = [(agent.value.clone(), if c.value.linear is .Some(link) { link.value.identifier.clone() } else { o.short(c.value.title, 60) }) for c in o.boards.value.cards if c.value.board_id == id && c.value.agent is .Some(agent)]

@@ -96,7 +96,7 @@ priv fn needs_you(boards: data.Workspace, seen: data.Seen, paused: [data.BridgeR
         }
     }
     asked_reviews(mut ranked, boards, pulls)
-    asked_linear(mut ranked, boards, seen)
+    asked_linear(mut ranked, boards, seen, known)
     ranked.sort_by { a, b => if a.0 == b.0 { since_ms(a.1).cmp(since_ms(b.1)) } else { a.0.cmp(b.0) } }
     data.NeedsYouPage.of([one.1.clone() for one in ranked], seen.at)
 }
@@ -245,7 +245,7 @@ priv fn asked_reviews(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Work
 /// Actionable unread Linear notifications (`@mentions`, comment replies, direct assignments, triage pings),
 /// folded per `issue_id` so multiple unread updates on the same issue collapse into a single Home & Bridge row.
 /// Firehose status-change chatter is filtered out by `LinearNotification.is_actionable`.
-priv fn asked_linear(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Workspace, seen: data.Seen) {
+priv fn asked_linear(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Workspace, seen: data.Seen, known: Map<str, data.Pull>) {
     if seen.linear_notifications.is_empty() { return }
     let seen_ids: std.Set<str> = std.Set.new()
     let buckets: Vec<Vec<data.LinearNotification>> = []
@@ -284,7 +284,19 @@ priv fn asked_linear(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Works
         n.folded_ids = folded_ids.clone()
         n.folded_count = std.num.max<u32>(folded_ids.len().to_u32(), 1u32)
         let (card, card_board): (Option<base.Id<base.of.Card>>, Option<base.Id<base.of.Board>>) =
-            if data.board_card_for_issue(boards, n.issue_id) is .Some((cid, bid, _)) { (.Some(cid), .Some(bid)) } else { (.None, .None) }
+            if data.board_status_for_issue_with(boards, known, n.issue_id) is .Some(st) {
+                n.agent_state = st.agent_state
+                n.linked_pr_number = st.linked_pr_number
+                n.linked_pr_state = st.linked_pr_state
+                n.linked_pr_url = st.linked_pr_url
+                (.Some(st.card_id), .Some(st.board_id))
+            } else {
+                n.agent_state = .None
+                n.linked_pr_number = .None
+                n.linked_pr_state = ""
+                n.linked_pr_url = ""
+                (.None, .None)
+            }
         let (suggested_board, suggested_board_name): (Option<base.Id<base.of.Board>>, str) =
             if data.suggest_board_for_linear(boards, n.team_id, n.project_id) is .Some((bid, name)) { (.Some(bid), name) } else { (.None, "") }
         let rank: u32 = if high_signal { 4 } else { 5 }

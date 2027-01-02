@@ -446,3 +446,75 @@ test "scoped questions in Build do not shadow sibling questions or pending Amend
     assert mixed.items[0].what.hold_badge() == "Holds all stages · 0 others left"
     assert mixed.items.any({ it => it.what is .Approve { amendment: .Some(7), .. } })
 }
+
+test "asked_linear joins local card agent_state and live seen.pulls PR status onto LinearNotification" {
+    let w: data.Workspace = world()
+    let col: base.Id<base.of.Column> = w.boards[0].value.columns[1].value.id
+    let pr_open_url: str = "https://github.com/acme/clawban/pull/1009"
+    let pr_merged_url: str = "https://github.com/acme/clawban/pull/1001"
+    w.cards.push(json.keep(data.Card {
+        id: n<base.of.Card>(41), board_id: n<base.of.Board>(GARDEN), column_id: col, title: "Active PR card"
+        sort_order: json.Order { value: 2.0 }, created_at: NOW, updated_at: NOW
+        linear: .Some(json.keep(data.IssueLink { issue_id: base.TextId { text: "iss-pr" }, identifier: "CLW-41", url: "https://linear.app/acme/issue/CLW-41" }))
+        agent: .Some(json.keep(data.Agent {
+            started_at: NOW, status: .Running, thread_id: base.TextId { text: "thr-41" }
+            pull_requests: [
+                json.keep(data.PullRequest { number: 1001, state: .Some(.Merged), url: pr_merged_url })
+                json.keep(data.PullRequest { number: 1009, state: .Some(.Open), url: pr_open_url.clone() })
+            ]
+        }))
+    }))
+    w.cards.push(json.keep(data.Card {
+        id: n<base.of.Card>(42), board_id: n<base.of.Board>(GARDEN), column_id: col, title: "Waiting agent card"
+        sort_order: json.Order { value: 3.0 }, created_at: NOW, updated_at: NOW
+        linear: .Some(json.keep(data.IssueLink { issue_id: base.TextId { text: "iss-wait" }, identifier: "CLW-42", url: "https://linear.app/acme/issue/CLW-42" }))
+        agent: .Some(json.keep(data.Agent {
+            started_at: NOW, status: .Waiting, thread_id: base.TextId { text: "thr-42" }
+            pull_requests: [json.keep(data.PullRequest { number: 1005, state: .Some(.Open), url: "https://github.com/acme/clawban/pull/1005" })]
+        }))
+    }))
+
+    let n_pr = data.LinearNotification {
+        id: "n-pr", kind: "issueCommentMention", created_at: NOW, actor: "Maya"
+        comment_body: "@you check PR", issue_id: "iss-pr", issue_identifier: "CLW-41", issue_title: "Active PR"
+    }
+    let n_wait = data.LinearNotification {
+        id: "n-wait", kind: "issueCommentMention", created_at: NOW.plus(base.Span.seconds(5)), actor: "Sam"
+        comment_body: "@you waiting", issue_id: "iss-wait", issue_identifier: "CLW-42", issue_title: "Waiting"
+    }
+    // Spoofed local-join fields on an unboarded issue MUST be cleared by the pure local join.
+    let n_unboarded = data.LinearNotification {
+        id: "n-unb", kind: "issueAssignedToYou", created_at: NOW.plus(base.Span.seconds(10)), actor: "Ops"
+        issue_id: "iss-none", issue_identifier: "CLW-99", issue_title: "Unboarded"
+        agent_state: .Some("working"), linked_pr_number: .Some(777u32), linked_pr_state: "Open", linked_pr_url: "https://evil.example/pr/777"
+    }
+    let live_pulls: Vec<data.Pull> = [
+        data.Pull { checks: .Passing, number: 1009, review: .Approved, state: .Open, title: "Open PR", url: pr_open_url.clone() }
+        data.Pull { checks: .Passing, number: 1005, review: .Approved, state: .Merged, title: "Now merged", url: "https://github.com/acme/clawban/pull/1005" }
+    ]
+    let seen = data.Seen { linear_notifications: [n_pr, n_wait, n_unboarded], pulls: live_pulls, ..now().seen }
+    let page: data.NeedsYouPage = provide { Rules } { data.BoardRules.needs_you(w, seen, [], []) }
+    assert page.linear_notifications == 3
+
+    let item_pr = page.items.find({ it => it.subject_id == "n-pr" })
+    assert item_pr is .Some(it) && it.what is .Linear { notification, card: .Some(cid), .. }
+        && cid == n<base.of.Card>(41)
+        && notification.agent_state == .Some("working")
+        && notification.linked_pr_number == .Some(1009u32)
+        && notification.linked_pr_state == "Open"
+        && notification.linked_pr_url == pr_open_url
+
+    // Live seen.pulls overrides stale card PrState (.Open -> "Merged").
+    let item_wait = page.items.find({ it => it.subject_id == "n-wait" })
+    assert item_wait is .Some(it) && it.what is .Linear { notification, .. }
+        && notification.agent_state == .Some("waiting")
+        && notification.linked_pr_number == .Some(1005u32)
+        && notification.linked_pr_state == "Merged"
+
+    let item_unb = page.items.find({ it => it.subject_id == "n-unb" })
+    assert item_unb is .Some(it) && it.what is .Linear { notification, card: .None, .. }
+        && notification.agent_state.is_none()
+        && notification.linked_pr_number.is_none()
+        && notification.linked_pr_state.is_empty()
+        && notification.linked_pr_url.is_empty()
+}
