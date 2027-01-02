@@ -211,13 +211,18 @@ pub fn queued_label(pulls: [Pull]) -> Option<str> {
 @derive(std.Json, Eq) pub struct Issue {
     /// Gone to Linear's archive.
     pub archived: bool = false, pub assignee: Option<Assignee> = .None
+    @std.Json(omit_empty: true) pub assignee_id: Option<str> = .None
     /// Only of an issue asked for by itself: at most 50, each at most 20,000 bytes. Never saved with a board, nor logged.
     pub comments: Vec<IssueComment> = []
     /// Linear has more comments than these. Whoever shows them says so.
     pub more_comments: bool = false
     /// `.None` when the answer didn't say; so is `sort_order`.
     pub created_at: Option<base.Moment> = .None
-    pub description: str = "", pub due: Option<str> = .None, pub labels: Vec<str> = [], pub link: IssueLink
+    @std.Json(omit_empty: true) pub cycle_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub cycle_name: str = ""
+    pub description: str = "", pub due: Option<str> = .None, pub labels: Vec<str> = []
+    @std.Json(omit_empty: true) pub label_ids: Option<Vec<str>> = .None
+    pub link: IssueLink
     /// False when the answer left the milestone out. Then `link.milestone_id` is `.None` and says nothing.
     pub milestone_known: bool = true
     pub parent: Option<str> = .None, pub priority: u8 = 0
@@ -234,15 +239,18 @@ pub fn Issue.to_link(issue: Issue) -> json.Kept<IssueLink> {
     json.keep(link)
 }
 
-/// What to change of an issue, or what a new one says; `.None` leaves it. An empty `milestone` or `project` takes the issue out
+/// What to change of an issue, or what a new one says; `.None` leaves it. An empty `milestone`, `project`, `assignee_id` or `cycle_id` takes the issue out
 /// of the one it is in.
 @derive(std.Json, Eq) pub struct IssueChange {
+    @std.Json(omit_empty: true) pub assignee_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub cycle_id: Option<str> = .None
     pub description: Option<str> = .None
     /// An empty text takes the date away.
     pub due: Option<str> = .None
     /// Only of a new issue: a UUID made up here, so that asking twice makes one issue. Linear's server for a sign-in can't take
     /// one, and the issue gets another id there.
     pub id: Option<base.TextId<base.of.LinearIssue>> = .None
+    @std.Json(omit_empty: true) pub label_ids: Option<Vec<str>> = .None
     pub milestone: Option<base.TextId<base.of.LinearMilestone>> = .None, pub priority: Option<u8> = .None
     pub project: Option<base.TextId<base.of.LinearProject>> = .None, pub state: Option<base.TextId<base.of.LinearState>> = .None
     pub team: Option<base.TextId<base.of.LinearTeam>> = .None, pub title: Option<str> = .None

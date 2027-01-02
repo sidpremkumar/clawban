@@ -84,8 +84,8 @@ pub fn Command.takes_long(command: Command) -> bool {
         .Board(what) => what is .Sweep { .. } || what.asks_first()
         // The user's words stay in their box until GitHub has them.
         .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
-        // Linear inbox comment/read/snooze/archive mutations answer once Linear has them.
-        .Linear(what) => match what { .ReplyComment { .. } | .MarkNotificationRead { .. } | .SnoozeNotification { .. } | .ArchiveNotification { .. } => true, .DiveInIssue { .. } | .Refresh => false }
+        // Linear inbox comment/read/snooze/archive/edit mutations answer once Linear has them.
+        .Linear(what) => match what { .ReplyComment { .. } | .MarkNotificationRead { .. } | .SnoozeNotification { .. } | .ArchiveNotification { .. } | .EditIssue { .. } => true, .DiveInIssue { .. } | .Refresh => false }
         // The sync makes a ticket later, and the card shows it.
         .Card(_) | .Mission(_) | .Inbox(_) | .Journal(_) | .PaperCut(_) | .Workflow(_) | .Noticed(_) => false
     }
@@ -656,8 +656,37 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
         @std.Json(omit_empty: true) mark_read: Option<str> = .None
         @std.Json(omit_empty: true) extra_ids: Vec<str> = []
     }
+    /// Edits a Linear issue inline with Sindri-style `{opened, set}` live-read 409 conflict detection.
+    /// When `force` is false and any field in `set` drifted on Linear since `opened`, refuses with `RefusedKind.Stale`
+    /// and a JSON-encoded `LinearEditConflict` in `Refused.quoted` without writing to Linear.
+    EditIssue {
+        issue_id: str
+        team_id: str
+        opened: LinearEditSnapshot
+        set: LinearEditPatch
+        force: bool = false
+    }
     /// Triggers an immediate poll of unread Linear notifications and assigned issues.
     Refresh
+}
+
+/// Deduplicated, trimmed notification IDs targeted by a `LinearCommand` (primary ID plus any folded `extra_ids`).
+pub fn LinearCommand.notification_ids(cmd: LinearCommand) -> Vec<str> {
+    let out: Vec<str> = []
+    let (primary, extras): (Option<str>, Vec<str>) = match cmd {
+        .MarkNotificationRead { id, extra_ids } | .SnoozeNotification { id, extra_ids, .. } | .ArchiveNotification { id, extra_ids } => (.Some(id.clone()), extra_ids.clone())
+        .ReplyComment { mark_read, extra_ids, .. } | .DiveInIssue { mark_read, extra_ids, .. } => (mark_read.clone(), extra_ids.clone())
+        .EditIssue { .. } | .Refresh => (.None, [])
+    }
+    if primary is .Some(id) {
+        let trimmed: str = id.trim().clone()
+        if !trimmed.is_empty() { out.push(trimmed) }
+    }
+    for eid in extras {
+        let trimmed: str = eid.trim().clone()
+        if !trimmed.is_empty() && !out.contains(trimmed) { out.push(trimmed) }
+    }
+    out
 }
 
 /// `pull` is a pull request's address.

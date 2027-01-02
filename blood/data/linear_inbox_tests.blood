@@ -85,3 +85,74 @@ test "AssignedLinearIssue.sanitized preserves comment id and parent_id while cle
     assert clean.issue.comments[0].id == .Some("c-1") && clean.issue.comments[0].parent_id == .Some("c-0")
     assert clean.issue.comments[0].by == .Some("Maya") && clean.issue.comments[0].text == "Hello **world**"
 }
+
+test "plan_linear_edit and LinearEditPatch.diff_from handle clean diffs, order-independent labels, convergence, and per-field conflicts" {
+    let opened = LinearEditSnapshot {
+        title: "Old title"
+        description: "Old desc"
+        state_id: "st-1"
+        state_name: "In Progress"
+        priority: 2
+        assignee_id: .Some("u-1")
+        assignee_name: "Tanner"
+        label_ids: ["l-2", "l-1"]
+        label_names: ["UI", "Bug"]
+        project_id: .Some("p-1")
+        project_name: "Inbox"
+        cycle_id: .Some("c-1")
+        cycle_name: "Sprint 14"
+        due: .Some("2027-01-10")
+        milestone_id: .Some("m-1")
+        milestone_name: "V2"
+    }
+    // Reordered labels produce an empty diff.
+    let same_reordered = LinearEditSnapshot { label_ids: ["l-1", "l-2"], ..opened.clone() }
+    assert LinearEditPatch.diff_from(opened, same_reordered).is_empty()
+
+    // Draft changing priority + clearing cycle + adding a label produces minimal patch.
+    let draft = LinearEditSnapshot {
+        priority: 1
+        cycle_id: .None
+        cycle_name: ""
+        label_ids: ["l-1", "l-2", "l-3"]
+        label_names: ["Bug", "UI", "Urgent"]
+        ..opened.clone()
+    }
+    let patch = LinearEditPatch.diff_from(opened, draft)
+    assert !patch.is_empty() && patch.priority == .Some(1) && patch.cycle_id == .Some("")
+    assert patch.label_ids == .Some(["l-1", "l-2", "l-3"]) && patch.title.is_none() && patch.state_id.is_none()
+
+    // Clean live Linear -> minimal IssueChange, 0 conflicts, !is_noop.
+    let clean_plan = plan_linear_edit(opened, same_reordered, patch)
+    assert !clean_plan.is_noop && clean_plan.conflict.is_empty()
+    assert clean_plan.change.priority == .Some(1) && clean_plan.change.cycle_id == .Some("") && clean_plan.change.label_ids == .Some(["l-1", "l-2", "l-3"])
+    assert clean_plan.change.title.is_none() && clean_plan.change.state.is_none()
+
+    // Live Linear drifted on cycle (someone moved it to Sprint 15) while priority already converged to 1.
+    let drifted = LinearEditSnapshot { priority: 1, cycle_id: .Some("c-2"), cycle_name: "Sprint 15", ..opened.clone() }
+    let drifted_plan = plan_linear_edit(opened, drifted, patch)
+    assert !drifted_plan.is_noop && drifted_plan.change.priority.is_none()
+    assert drifted_plan.conflict.conflicts == [LinearFieldConflict {
+        field: "cycle", opened_label: "Sprint 14", live_label: "Sprint 15", mine_label: "No cycle"
+    }]
+    let encoded: str = std.json.encode<LinearEditConflict>(drifted_plan.conflict)
+    assert LinearEditConflict.decode_quoted(encoded) == .Some(drifted_plan.conflict.clone())
+    assert LinearEditConflict.decode_quoted("plain text").is_none()
+    assert drifted_plan.conflict.summary().contains("cycle")
+
+    // Notification snapshot helper preserves state_id and all editable issue metadata so Home edits avoid false 409 conflicts.
+    let n = LinearNotification {
+        id: "n-1", kind: "issueMention", created_at: base.Moment { ms: 1_000 }
+        issue_id: "iss-1", issue_title: "T", issue_description: "D", issue_state_id: "st-todo", issue_state: "Todo", issue_priority: 3
+        issue_assignee_id: .Some("u-1"), issue_assignee_name: "Tanner"
+        issue_label_ids: ["l-1"], issue_labels: ["Bug"]
+        issue_cycle_id: .Some("c-1"), issue_cycle_name: "Sprint 14"
+        issue_due: .Some("2027-01-12"), issue_milestone_id: .Some("m-1")
+        project_id: .Some("p-1"), project_name: "Inbox"
+    }
+    let ns = LinearEditSnapshot.from_notification(n)
+    assert ns.title == "T" && ns.description == "D" && ns.state_id == "st-todo" && ns.state_name == "Todo" && ns.priority == 3
+    assert ns.assignee_id == .Some("u-1") && ns.label_ids == ["l-1"] && ns.cycle_id == .Some("c-1") && ns.due == .Some("2027-01-12") && ns.project_id == .Some("p-1")
+    let home_state_plan = plan_linear_edit(ns, ns, LinearEditPatch { state_id: .Some("st-done"), state_name: .Some("Done") })
+    assert !home_state_plan.is_noop && home_state_plan.conflict.is_empty() && home_state_plan.change.state == .Some(base.TextId { text: "st-done" })
+}

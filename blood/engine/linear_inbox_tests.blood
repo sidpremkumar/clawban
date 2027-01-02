@@ -383,3 +383,244 @@ test "cold boot via Owner.start hydrates LINEAR_INBOX_CACHE with from_cache=true
         }
     }
 }
+
+test "EditIssue performs live-read 409 conflict detection, no-op short-circuit, force override, UUID validation, and DryRun refusal" {
+    let iss_id: str = "11111111-1111-4111-8111-111111111111"
+    let team_id: str = "22222222-2222-4222-8222-222222222222"
+    let st_prog: str = "33333333-3333-4333-8333-333333333333"
+    let st_review: str = "44444444-4444-4444-8444-444444444444"
+    let st_done: str = "55555555-5555-4555-8555-555555555555"
+    let u_me: str = "66666666-6666-4666-8666-666666666666"
+    let u_maya: str = "77777777-7777-4777-8777-777777777777"
+    let l_bug: str = "88888888-8888-4888-8888-888888888888"
+    let l_ui: str = "99999999-9999-4999-8999-999999999999"
+    let cyc_14: str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    let cyc_15: str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+    let base_issue = data.Issue {
+        assignee: .Some(data.Assignee { is_you: true, name: "Tanner" })
+        assignee_id: .Some(u_me)
+        cycle_id: .Some(cyc_14)
+        cycle_name: "Sprint 14"
+        description: "Initial body"
+        due: .Some("2027-01-10")
+        labels: ["Bug"]
+        label_ids: .Some([l_bug.clone()])
+        link: data.IssueLink { issue_id: base.TextId { text: iss_id.clone() }, identifier: "CLW-501", url: "https://linear.app/acme/issue/CLW-501" }
+        priority: 2
+        state: base.TextId { text: st_prog }
+        team: base.TextId { text: team_id.clone() }
+        title: "Inline edit backend"
+    }
+    let opened = data.LinearEditSnapshot.from_issue(base_issue, "In Progress")
+    let saved_ok = data.SavedIssue { link: base_issue.link.clone(), title: .Some("Inline edit backend"), text: .Some("Initial body") }
+
+    // 1. Clean edit: live Linear matches `opened` -> fetches `.One`, calls `save` with minimal diff, notifies `chairs.linear_acted`.
+    let clean_patch = data.LinearEditPatch {
+        state_id: .Some(st_done.clone())
+        state_name: .Some("Done")
+        state_type: .Some("completed")
+        priority: .Some(1)
+        label_ids: .Some([l_ui.clone(), l_bug.clone()])
+        label_names: .Some(["UI", "Bug"])
+        cycle_id: .Some(cyc_15.clone())
+        cycle_name: .Some("Sprint 15")
+    }
+    let clean_cmd: data.Command = .Linear(.EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: clean_patch })
+    let seen_clean: Seen = does([Errand { command: clean_cmd, by_user: true, change: "ed-clean" }], false, outside.Known {
+        issues: [base_issue.clone()], saved: [saved_ok.clone()]
+    })?
+    let ask_one: str = "linear.issues ${std.json.encode<outside.IssueQuery>(.One(iss_id.clone()))}"
+    assert seen_clean.failed.is_empty()
+    assert seen_clean.asked.any({ a => a == ask_one })
+    assert seen_clean.asked.any({ a => a.starts_with("linear.save $iss_id ") && a.contains(st_done) && a.contains(cyc_15) && a.contains(l_ui) })
+    assert seen_clean.asked.any({ a => a.starts_with("chairs.linear_acted") })
+    assert seen_clean.asked.any({ a => a.starts_with("lates.over ed-clean {\"Did\"") })
+
+    // 2. No-op short-circuit: every field in `set` already matches live Linear -> succeeds with 0 calls to `linear.save`!
+    let converged_live = data.Issue { priority: 1, state: base.TextId { text: st_done.clone() }, ..base_issue.clone() }
+    let noop_patch = data.LinearEditPatch { state_id: .Some(st_done.clone()), state_name: .Some("Done"), priority: .Some(1) }
+    let seen_noop: Seen = does([Errand { command: .Linear(.EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: noop_patch }), by_user: true, change: "ed-noop" }], false, outside.Known {
+        issues: [converged_live]
+    })?
+    assert seen_noop.failed.is_empty()
+    assert seen_noop.asked.any({ a => a == ask_one })
+    assert !seen_noop.asked.any({ a => a.starts_with("linear.save") })
+    assert seen_noop.asked.any({ a => a.starts_with("lates.over ed-noop {\"Did\"") })
+
+    // 3. Unrelated field drifted on Linear (`description` changed), while user only edits `priority` -> clean save, 0 conflicts!
+    let unrelated_live = data.Issue { description: "Edited by teammate", ..base_issue.clone() }
+    let seen_unrel: Seen = does([Errand { command: .Linear(.EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { priority: .Some(1) } }), by_user: true, change: "ed-unrel" }], false, outside.Known {
+        issues: [unrelated_live], saved: [saved_ok.clone()]
+    })?
+    assert seen_unrel.failed.is_empty() && seen_unrel.asked.any({ a => a.starts_with("linear.save $iss_id ") })
+
+    // 4. Concurrent edit conflict (`force: false`): live Linear changed `state` and `assignee` since `opened` -> 409 Stale refusal with structured JSON in `quoted` and 0 writes!
+    let drifted_live = data.Issue {
+        state: base.TextId { text: st_review.clone() }
+        assignee: .Some(data.Assignee { is_you: false, name: "Maya" })
+        assignee_id: .Some(u_maya)
+        ..base_issue.clone()
+    }
+    let conflict_patch = data.LinearEditPatch {
+        state_id: .Some(st_done.clone())
+        state_name: .Some("Done")
+        assignee_id: .Some("")
+    }
+    let seen_conflict: Seen = does([Errand { command: .Linear(.EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: conflict_patch.clone(), force: false }), by_user: true, change: "ed-409" }], false, outside.Known {
+        issues: [drifted_live.clone()], saved: [saved_ok.clone()]
+    })?
+    assert seen_conflict.failed.len() == 1
+    let why_409: outside.Failed = seen_conflict.failed[0].1.clone()
+    assert why_409.fault == .Refused && why_409.kind == .Stale
+    assert why_409.why.contains("state") && why_409.why.contains("assignee")
+    let .Some(decoded_409) = data.LinearEditConflict.decode_quoted(why_409.quoted) else { assert false; return }
+    assert decoded_409.conflicts.len() == 2
+    assert decoded_409.conflicts[0] == data.LinearFieldConflict { field: "state", opened_label: "In Progress", live_label: st_review.clone(), mine_label: "Done" }
+    assert decoded_409.conflicts[1] == data.LinearFieldConflict { field: "assignee", opened_label: "Tanner", live_label: "Maya", mine_label: "Unassigned" }
+    assert !seen_conflict.asked.any({ a => a.starts_with("linear.save") })
+    assert !seen_conflict.asked.any({ a => a.starts_with("chairs.linear_acted") })
+    assert seen_conflict.asked.any({ a => a.starts_with("lates.over ed-409 {\"Refused\"") && a.contains("\"Stale\"") })
+
+    // 5. Force override (`force: true`): writes despite concurrent drift!
+    let seen_force: Seen = does([Errand { command: .Linear(.EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: conflict_patch.clone(), force: true }), by_user: true, change: "ed-force" }], false, outside.Known {
+        issues: [drifted_live], saved: [saved_ok.clone()]
+    })?
+    assert seen_force.failed.is_empty()
+    assert seen_force.asked.any({ a => a.starts_with("linear.save $iss_id ") })
+    assert seen_force.asked.any({ a => a.starts_with("chairs.linear_acted") })
+
+    // 6. UUID & input validation rejects bad inputs BEFORE any Linear read or write!
+    for bad_cmd in [
+        data.LinearCommand.EditIssue { issue_id: "not-a-uuid", team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { priority: .Some(1) } }
+        .EditIssue { issue_id: iss_id.clone(), team_id: "bad-team", opened: opened.clone(), set: data.LinearEditPatch { priority: .Some(1) } }
+        .EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { state_id: .Some("bad-state") } }
+        .EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { assignee_id: .Some("bad-user") } }
+        .EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { label_ids: .Some(["bad-label"]) } }
+        .EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { cycle_id: .Some("bad-cycle") } }
+        .EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { title: .Some("   ") } }
+        .EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { priority: .Some(9) } }
+        .EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { due: .Some("2027-99-99") } }
+    ] {
+        let seen_bad: Seen = does([Errand { command: .Linear(bad_cmd.clone()), by_user: true, change: "ed-bad" }], false, outside.Known { issues: [base_issue.clone()], saved: [saved_ok.clone()] })?
+        assert seen_bad.failed.len() == 1 && seen_bad.failed[0].1.fault == .Refused
+        assert !seen_bad.asked.any({ a => a.starts_with("linear.") })
+    }
+
+    // 7. DryRun refusal: live read runs, save refuses with Fault.DryRun, caller gets dry-run message, cache untouched.
+    let seen_dry: Seen = does([Errand { command: .Linear(.EditIssue { issue_id: iss_id.clone(), team_id: team_id.clone(), opened: opened.clone(), set: data.LinearEditPatch { priority: .Some(1) } }), by_user: true, change: "ed-dry" }], false, outside.Known {
+        issues: [base_issue.clone()]
+        fails: [("linear.save", outside.failed(.DryRun, "Dry run."))]
+    })?
+    assert seen_dry.failed.len() == 1 && seen_dry.failed[0].1.fault == .DryRun
+    assert !seen_dry.asked.any({ a => a.starts_with("chairs.linear_acted") })
+    assert seen_dry.asked.any({ a => a.starts_with("lates.over ed-dry {\"Refused\"") && a.contains("dry run") })
+}
+
+test "Owner.linear_acted on EditIssue updates linear_assigned, linear_notifications, and scrubbed clawban.bdb cache immediately, and rules block non-user/voice calls" {
+    let iss_id: str = "11111111-1111-4111-8111-111111111111"
+    let team_id: str = "22222222-2222-4222-8222-222222222222"
+    let st_done: str = "55555555-5555-4555-8555-555555555555"
+    let u_maya: str = "77777777-7777-4777-8777-777777777777"
+    let l_ui: str = "99999999-9999-4999-8999-999999999999"
+    let cyc_15: str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+    provide { Lists } { provide { rules.Rules } {
+        let o: Owner = opened("one")?
+        o.ready.insert(data.LINEAR_KEY.clone(), true)
+        o.redactor.register("secret-edit-canary-409")
+
+        let a0 = sample_assigned(iss_id, "CLW-501", "started")
+        let n0 = sample_notif("n-501", "issueCommentMention", iss_id, "CLW-501")
+        o.heard_linear_inbox(LinearInboxSnapshot {
+            connected: true
+            notifications: .Some([n0])
+            assigned: .Some([a0.clone()])
+            started_at: AT
+        }, AT)
+
+        let opened_snap = data.LinearEditSnapshot.from_assigned(a0)
+        let edit_cmd = data.LinearCommand.EditIssue {
+            issue_id: iss_id.clone()
+            team_id: team_id
+            opened: opened_snap
+            set: data.LinearEditPatch {
+                title: .Some("Renamed secret-edit-canary-409")
+                state_id: .Some(st_done.clone())
+                state_name: .Some("Done")
+                state_type: .Some("completed")
+                priority: .Some(1)
+                assignee_id: .Some(u_maya.clone())
+                assignee_name: .Some("Maya")
+                label_ids: .Some([l_ui.clone()])
+                label_names: .Some(["UI"])
+                cycle_id: .Some(cyc_15.clone())
+                cycle_name: .Some("Sprint 15")
+            }
+        }
+
+        // VoiceProposed and non-User callers are refused by Owner/Rules.
+        let voice_refused = o.refuses(data.Ask { change: "v1", by: .User, origin: .VoiceProposed, command: .Linear(edit_cmd.clone()) }, AT)
+        assert voice_refused is .Some(why) && why.why.contains("Only your own press")
+        let agent_refused = o.refuses(data.Ask { change: "a1", by: .Agent, command: .Linear(edit_cmd.clone()) }, AT)
+        assert agent_refused.is_some()
+        assert o.refuses(data.Ask { change: "u1", by: .User, command: .Linear(edit_cmd.clone()) }, AT).is_none()
+
+        // linear_acted updates linear_assigned, linear_notifications, and persists scrubbed cache immediately.
+        let before_ev: u64 = o.last()
+        o.linear_acted(edit_cmd, AT.plus(base.Span.seconds(5)))
+        assert o.news("one", before_ev).events.contains(.Changed(.MyLinear))
+
+        let .Own(.MyLinear(page)) = o.read(.MyLinear)? else { assert false; return }
+        assert page.issues.len() == 1
+        let updated = page.issues[0].clone()
+        assert updated.issue.state.text == st_done && updated.state_name == "Done" && updated.state_type == "completed"
+        assert updated.issue.priority == 1 && updated.issue.assignee_id == .Some(u_maya.clone())
+        assert updated.issue.assignee is .Some(p) && p.name == "Maya"
+        assert updated.issue.label_ids == .Some([l_ui.clone()]) && updated.issue.labels == ["UI"]
+        assert updated.issue.cycle_id == .Some(cyc_15.clone()) && updated.issue.cycle_name == "Sprint 15"
+        assert page.notifications.len() == 1 && page.notifications[0].issue_state == "Done" && page.notifications[0].issue_priority == 1
+
+        // Persisted LINEAR_INBOX_CACHE carries the updated edit metadata AND scrubs the registered secret.
+        let .Some(raw_bytes) = Keeper.doc(o.home, .LinearInboxCache)? else { assert false; return }
+        let raw_json: str = std.text.from_utf8_lossy(raw_bytes)
+        assert !raw_json.contains("secret-edit-canary-409")
+        assert raw_json.contains(cyc_15) && raw_json.contains("Sprint 15") && raw_json.contains(l_ui) && raw_json.contains(u_maya)
+        assert page.notifications[0].issue_state_id == st_done
+    } }
+}
+
+test "Home state edit built from LinearEditSnapshot.from_notification succeeds without a false 409 conflict" {
+    let iss_id: str = "11111111-1111-4111-8111-111111111111"
+    let team_id: str = "22222222-2222-4222-8222-222222222222"
+    let st_prog: str = "33333333-3333-4333-8333-333333333333"
+    let st_done: str = "55555555-5555-4555-8555-555555555555"
+
+    let notif = data.LinearNotification {
+        issue_state_id: st_prog.clone()
+        issue_state: "In Progress"
+        issue_state_type: "started"
+        team_id: team_id.clone()
+        ..sample_notif("n-home-edit", "issueCommentMention", iss_id, "CLW-502")
+    }
+    let live_issue = data.Issue {
+        link: data.IssueLink { issue_id: base.TextId { text: iss_id.clone() }, identifier: "CLW-502", url: "https://linear.app/acme/issue/CLW-502" }
+        state: base.TextId { text: st_prog }
+        team: base.TextId { text: team_id.clone() }
+        title: "Issue CLW-502"
+    }
+    let saved_ok = data.SavedIssue { link: live_issue.link.clone(), title: .Some("Issue CLW-502"), text: .Some("") }
+    let home_opened = data.LinearEditSnapshot.from_notification(notif)
+    let home_cmd: data.Command = .Linear(.EditIssue {
+        issue_id: iss_id.clone()
+        team_id
+        opened: home_opened
+        set: data.LinearEditPatch { state_id: .Some(st_done.clone()), state_name: .Some("Done"), state_type: .Some("completed") }
+    })
+    let seen: Seen = does([Errand { command: home_cmd, by_user: true, change: "ed-home-state" }], false, outside.Known {
+        issues: [live_issue], saved: [saved_ok]
+    })?
+    assert seen.failed.is_empty()
+    assert seen.asked.any({ a => a.starts_with("linear.save $iss_id ") && a.contains(st_done) })
+    assert seen.asked.any({ a => a.starts_with("lates.over ed-home-state {\"Did\"") })
+}

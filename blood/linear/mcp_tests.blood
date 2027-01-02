@@ -241,3 +241,62 @@ test "after any change whose answer was lost nobody knows, and one that never go
         } }
     }
 }
+
+test "by the tools: LinearLabels reads list_issue_labels, members/cycles return NotReady, and save validates UUIDs under DryRun" {
+    let u_maya: str = "22222222-2222-4222-8222-222222222222"
+    let l_bug: str = "33333333-3333-4333-8333-333333333333"
+    let c_act: str = "55555555-5555-4555-8555-555555555555"
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_mcp())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        says(state, "list_issue_labels", "{\"labels\":[{\"id\":\"$l_bug\",\"name\":\"Bug\",\"color\":\"#eb5757\"},{\"id\":\"grp\",\"name\":\"Group\",\"isGroup\":true},{\"id\":\"l-api\",\"name\":\"API\",\"color\":\"#2f80ed\"}]}")
+        let labels: Vec<data.Named> = outside.Linear.names(.LinearLabels { team: ENG })?
+        assert labels == [
+            data.Named { id: "l-api", name: "API", color: .Some("#2F80ED") }
+            data.Named { id: l_bug.clone(), name: "Bug", color: .Some("#EB5757") }
+        ]
+        assert asked_of(state, "list_issue_labels") == "{\"team\":\"$ENG\"}"
+
+        // Members and cycles fail gracefully with NotReady and 0 HTTP calls when OAuth-only (no API key).
+        Shared.with_mutex(state) { mut s => s.bodies = [] }
+        let m_err = (try outside.Linear.names(.LinearMembers { team: ENG })).error()?
+        let c_err = (try outside.Linear.names(.LinearCycles { team: ENG })).error()?
+        assert m_err.fault == .NotReady && m_err.why.contains("API key")
+        assert c_err.fault == .NotReady && c_err.why.contains("API key")
+        assert Shared.with_mutex(state) { mut s => s.bodies.is_empty() }
+
+        // save_issue validates UUIDs for assignee/labels/cycle and sends reads: false.
+        says(state, "save_issue", "{\"issue\":${tool_issue("")}}")
+        Shared.with_mutex(state) { mut s => s.reads = [] }
+        let _ = outside.Linear.save(an_id("i"), data.IssueChange {
+            assignee_id: .Some(u_maya.clone())
+            label_ids: .Some([l_bug.clone()])
+            cycle_id: .Some(c_act.clone())
+        })?
+        assert asked_of(state, "save_issue") == "{\"id\":\"i\",\"assignee\":\"$u_maya\",\"labels\":[\"$l_bug\"],\"cycle\":\"$c_act\"}"
+        assert Shared.with_mutex(state) { mut s => s.reads == [false] }
+
+        Shared.with_mutex(state) { mut s => s.bodies = [] }
+        let bad = (try outside.Linear.save(an_id("i"), data.IssueChange { assignee_id: .Some("bad-id") })).error()?
+        assert bad.fault == .Refused && Shared.with_mutex(state) { mut s => s.bodies.is_empty() }
+    } }
+
+    // Hybrid OAuth + API key: LinearMembers and LinearCycles route to GraphQL via api_key_if_set() instead of MCP.
+    let hybrid: Server = signed_in("fresh", HOUR)
+    hybrid.tools = Map.new()
+    hybrid.secrets.insert("linear-api-key", "lin_api_hybrid")
+    let h_state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(hybrid)
+    defer Shared.release_mutex<Server>(move h_state)
+    provide { Made(h_state), std.sys.Clock.Test } { provide { Live } {
+        set(h_state, 200, "{\"data\":{\"team\":{\"members\":{\"nodes\":[{\"id\":\"$u_maya\",\"name\":\"Maya\",\"displayName\":\"maya\",\"active\":true,\"isMe\":false}]}}}}")
+        let hybrid_members: Vec<data.Named> = outside.Linear.names(.LinearMembers { team: ENG })?
+        assert hybrid_members == [data.Named { id: u_maya, name: "Maya", more: "maya" }]
+        assert Shared.with_mutex(h_state) { mut s => s.urls == ["POST https://api.linear.app/graphql"] && s.keys == ["lin_api_hybrid"] }
+
+        Shared.with_mutex(h_state) { mut s => s.urls = []; s.keys = [] }
+        set(h_state, 200, "{\"data\":{\"team\":{\"cycles\":{\"nodes\":[{\"id\":\"$c_act\",\"name\":\"Sprint 14\",\"number\":14,\"isActive\":true,\"isNext\":false}]}}}}")
+        let hybrid_cycles: Vec<data.Named> = outside.Linear.names(.LinearCycles { team: ENG })?
+        assert hybrid_cycles == [data.Named { id: c_act, name: "Sprint 14", more: "active" }]
+        assert Shared.with_mutex(h_state) { mut s => s.urls == ["POST https://api.linear.app/graphql"] && s.keys == ["lin_api_hybrid"] }
+    } }
+}

@@ -4,9 +4,9 @@
 namespace linear
 
 const API: str = "https://api.linear.app/graphql"
-const ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id } team { id } project { id } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl }"
-const RICH_ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id name type } team { id name key } project { id name } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl } comments(last: 25) { nodes { id body createdAt parent { id } user { name } } $COMMENTS_PAGE }"
-const NOTIF_ISSUE: str = "id identifier title description priority url state { id name type } team { id name key } project { id name }"
+const ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id } team { id } project { id } projectMilestone { id } labels { nodes { id name color } } parent { identifier } assignee { id name isMe avatarUrl } cycle { id name number }"
+const RICH_ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id name type } team { id name key } project { id name } projectMilestone { id } labels { nodes { id name color } } parent { identifier } assignee { id name isMe avatarUrl } cycle { id name number } comments(last: 25) { nodes { id body createdAt parent { id } user { name } } $COMMENTS_PAGE }"
+const NOTIF_ISSUE: str = "id identifier title description priority url dueDate state { id name type } team { id name key } project { id name } projectMilestone { id } assignee { id name isMe avatarUrl } labels { nodes { id name color } } cycle { id name number }"
 const COMMENTS: str = "comments(last: 50) { nodes { id body createdAt parent { id } user { name } } $COMMENTS_PAGE }"
 const SAVED: str = "success issue { id identifier url updatedAt title description }"
 const MILESTONE: str = "success projectMilestone { id name description }"
@@ -17,18 +17,27 @@ const MOST_PAGES: u64 = 60
 const MOST_NOTIF_PAGES: u64 = 3
 const MOST_ASSIGNED_PAGES: u64 = 10
 const MOST_HITS: u64 = 25
-const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
+const INPUT: [str; 7] = ["teamId", "stateId", "projectId", "projectMilestoneId", "assigneeId", "labelIds", "cycleId"]
 
 @derive(std.Json) struct Rows<T> { nodes: Vec<T> }
 @derive(std.Json) struct Ref { id: str }
 @derive(std.Json) struct NameRow { name: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct LabelRow { id: Option<str> = .None, name: str, color: Option<str> = .None, is_group: Option<bool> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct CycleRow {
+    id: str, name: Option<str> = .None, number: Option<f64> = .None
+    is_active: Option<bool> = .None, is_next: Option<bool> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct MemberRow {
+    id: str, name: str, display_name: Option<str> = .None, active: Option<bool> = .None, is_me: Option<bool> = .None
+}
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct CommentRow { id: Option<str> = .None, body: str, created_at: Option<str> = .None, parent: Option<Ref> = .None, user: Option<NameRow> = .None }
 @derive(std.Json) struct StateMeta { id: str = "", name: Option<str> = .None, @std.Json(rename: "type") kind: Option<str> = .None }
 @derive(std.Json) struct TeamMeta { id: str, name: Option<str> = .None, key: Option<str> = .None }
 @derive(std.Json) struct ProjectMeta { id: str, name: Option<str> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct NotifIssueRow {
-    description: Option<str> = .None, id: str, identifier: str, priority: f64 = 0.0, project: Option<ProjectMeta> = .None
-    state: Option<StateMeta> = .None, team: Option<TeamMeta> = .None, title: str, url: Option<str> = .None
+    assignee: Option<Person> = .None, cycle: Option<CycleRow> = .None, description: Option<str> = .None, due_date: Option<str> = .None
+    id: str, identifier: str, labels: Option<Rows<LabelRow>> = .None, priority: f64 = 0.0, project: Option<ProjectMeta> = .None
+    project_milestone: Option<Ref> = .None, state: Option<StateMeta> = .None, team: Option<TeamMeta> = .None, title: str, url: Option<str> = .None
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct NotificationRow {
     actor: Option<NameRow> = .None, comment: Option<CommentRow> = .None, created_at: str, id: str, issue: Option<NotifIssueRow> = .None
@@ -39,10 +48,10 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
     name: Option<str> = .None
 }
 @derive(std.Json) struct ParentRow { identifier: str }
-@derive(std.Json) @std.Json(rename_all: "camelCase") struct Person { avatar_url: Option<str> = .None, is_me: Option<bool> = .None, name: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Person { id: Option<str> = .None, avatar_url: Option<str> = .None, is_me: Option<bool> = .None, name: str }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct IssueRow {
-    archived_at: Option<str> = .None, assignee: Option<Person> = .None, comments: Option<Page<CommentRow>> = .None, created_at: Option<str> = .None, description: Option<str> = .None, due_date: Option<str> = .None
-    id: str, identifier: str, labels: Option<Rows<NameRow>> = .None, parent: Option<ParentRow> = .None, priority: f64, project: Option<ProjectMeta> = .None
+    archived_at: Option<str> = .None, assignee: Option<Person> = .None, comments: Option<Page<CommentRow>> = .None, created_at: Option<str> = .None, cycle: Option<CycleRow> = .None, description: Option<str> = .None, due_date: Option<str> = .None
+    id: str, identifier: str, labels: Option<Rows<LabelRow>> = .None, parent: Option<ParentRow> = .None, priority: f64, project: Option<ProjectMeta> = .None
     project_milestone: Option<Ref> = .None, sort_order: Option<f64> = .None, state: StateMeta, team: TeamMeta, title: str, updated_at: str, url: str
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct PageInfo { end_cursor: Option<str> = .None, has_next_page: bool = false, has_previous_page: bool = false }
@@ -52,7 +61,10 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
     color: Option<str> = .None, description: Option<str> = .None, id: str, key: Option<str> = .None, name: str, position: Option<f64> = .None
     state: Option<str> = .None, teams: Option<Rows<NamedRow>> = .None, @std.Json(rename: "type") kind: Option<str> = .None, url: Option<str> = .None
 }
-@derive(std.Json) struct TeamRow { projects: Option<Rows<NamedRow>> = .None, states: Option<Rows<NamedRow>> = .None }
+@derive(std.Json) struct TeamRow {
+    cycles: Option<Rows<CycleRow>> = .None, labels: Option<Rows<LabelRow>> = .None, members: Option<Rows<MemberRow>> = .None
+    projects: Option<Rows<NamedRow>> = .None, states: Option<Rows<NamedRow>> = .None
+}
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct ProjectRow { project_milestones: Page<NamedRow>, url: Option<str> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct SavedRow {
     description: Option<str> = .None, id: str, identifier: str, title: Option<str> = .None, updated_at: Option<str> = .None, url: str
@@ -62,7 +74,7 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
 }
 /// One field for each request, named as in Linear; `done` is what every change answers.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Answered {
-    done: Option<Written> = .None, issue: Option<IssueRow> = .None, issues: Option<Page<IssueRow>> = .None, notifications: Option<Page<NotificationRow>> = .None, project: Option<ProjectRow> = .None
+    done: Option<Written> = .None, issue: Option<IssueRow> = .None, issue_labels: Option<Rows<LabelRow>> = .None, issues: Option<Page<IssueRow>> = .None, notifications: Option<Page<NotificationRow>> = .None, project: Option<ProjectRow> = .None
     projects: Option<Page<NamedRow>> = .None, search_issues: Option<Rows<IssueRow>> = .None, team: Option<TeamRow> = .None, teams: Option<Rows<NamedRow>> = .None, viewer: Option<ViewerRow> = .None
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Extension { code: Option<str> = .None, user_presentable_message: Option<str> = .None }
@@ -116,14 +128,44 @@ priv fn priority_of(number: f64) -> u8 {
     0
 }
 
+priv fn cycle_label(name: Option<str>, number: Option<f64>) -> str {
+    if name is .Some(n) && !n.trim().is_empty() { return n.trim().clone() }
+    if number is .Some(num) && num > 0.0 { return "Cycle ${num.to_u64()}" }
+    ""
+}
+
+priv fn cycle_rank(row: CycleRow) -> u8 {
+    if row.is_active == .Some(true) { 0 } else if row.is_next == .Some(true) { 1 } else { 2 }
+}
+
 priv fn issue_of(row: IssueRow) -> data.Issue {
     let assignee: Option<data.Assignee> = .None
+    let assignee_id: Option<str> = .None
     if row.assignee is .Some(who) {
+        if who.id is .Some(aid) && !aid.trim().is_empty() { assignee_id = .Some(aid.trim().clone()) }
         if !who.name.is_empty() { assignee = .Some(data.Assignee { avatar_url: who.avatar_url.clone(), is_you: who.is_me ?? false, name: who.name.clone() }) }
     }
+    let labels: Vec<str> = []
+    let label_ids: Option<Vec<str>> = .None
+    if row.labels is .Some(l) {
+        let ids: Vec<str> = []
+        let saw_id: bool = false
+        for n in l.nodes {
+            labels.push(n.name.clone())
+            if n.id is .Some(lid) && !lid.trim().is_empty() {
+                saw_id = true
+                let trimmed: str = lid.trim().clone()
+                if !ids.contains(trimmed) { ids.push(trimmed) }
+            }
+        }
+        if l.nodes.is_empty() || saw_id { label_ids = .Some(ids) }
+    }
+    let (cycle_id, cycle_name): (Option<str>, str) = if row.cycle is .Some(c) && !c.id.trim().is_empty() {
+        (.Some(c.id.trim().clone()), cycle_label(c.name, c.number))
+    } else { (.None, "") }
     data.Issue {
-        archived: row.archived_at.is_some(), created_at: moment(row.created_at), description: row.description.clone() ?? ""
-        due: row.due_date.clone().filter({ day => is_day(day) }), labels: if row.labels is .Some(l) { [n.name.clone() for n in l.nodes] } else { [] }
+        archived: row.archived_at.is_some(), assignee_id, created_at: moment(row.created_at), cycle_id, cycle_name, description: row.description.clone() ?? ""
+        due: row.due_date.clone().filter({ day => is_day(day) }), labels, label_ids
         link: data.IssueLink {
             assignee: assignee.clone().map({ move a => json.keep(a) }), identifier: row.identifier.clone(), issue_id: base.TextId<base.of.LinearIssue> { text: row.id.clone() }
             milestone_id: row.project_milestone.clone().map({ move m => base.TextId<base.of.LinearMilestone> { text: m.id.clone() } }), remote_updated_at: moment(.Some(row.updated_at.clone())), url: row.url.clone()
@@ -213,6 +255,58 @@ priv fn gql_names(key: outside.Secret, what: data.Source) -> Vec<data.Named> nee
             }
             fail too_many_milestones()
         }
+        .LinearMembers { team } => {
+            let query: str = "query($$id: String!) { team(id: $$id) { members(first: 100) { nodes { id name displayName active isMe } } } }"
+            let row: TeamRow = ask(key, query, id_only(team), true)?.team ?? { fail unreadable() }
+            let rows: Vec<MemberRow> = (row.members.clone() ?? { fail unreadable() }).nodes.filter({ m => m.active ?? true })
+            rows.sort_by({ a, b =>
+                let ma: u8 = if a.is_me == .Some(true) { 0 } else { 1 }
+                let mb: u8 = if b.is_me == .Some(true) { 0 } else { 1 }
+                if ma != mb { std.Ord.cmp(ma, mb) } else { std.Ord.cmp(std.text.lower(a.name), std.text.lower(b.name)) }
+            })
+            [data.Named {
+                id: m.id.clone()
+                name: if !m.name.trim().is_empty() { m.name.trim().clone() } else { m.display_name.clone() ?? m.id.clone() }
+                more: if m.is_me == .Some(true) { "me" } else { m.display_name.clone() ?? "" }
+            } for m in rows]
+        }
+        .LinearLabels { team } => {
+            let query: str = "query($$id: String!) { team(id: $$id) { labels(first: 100) { nodes { id name color isGroup } } } issueLabels(first: 100, filter: { team: { null: true } }) { nodes { id name color isGroup } } }"
+            let ans: Answered = ask(key, query, id_only(team), true)?
+            let team_row: TeamRow = ans.team ?? { fail unreadable() }
+            let combined: Vec<LabelRow> = (team_row.labels.clone() ?? { fail unreadable() }).nodes
+            if ans.issue_labels is .Some(ws) {
+                for lbl in ws.nodes { combined.push(lbl.clone()) }
+            }
+            let out: Vec<data.Named> = []
+            for lbl in combined {
+                if lbl.is_group == .Some(true) { continue }
+                let .Some(lid) = lbl.id.clone().filter({ s => !s.trim().is_empty() }) else { continue }
+                if out.any({ existing => existing.id == lid }) { continue }
+                out.push(data.Named {
+                    color: if lbl.color is .Some(c) { base.hex_color(c) } else { .None }
+                    id: lid
+                    name: lbl.name.clone()
+                })
+            }
+            out.sort_by({ a, b => std.Ord.cmp(std.text.lower(a.name), std.text.lower(b.name)) })
+            out
+        }
+        .LinearCycles { team } => {
+            let query: str = "query($$id: String!) { team(id: $$id) { cycles(first: 50, filter: { isPast: { eq: false } }) { nodes { id name number isActive isNext } } } }"
+            let row: TeamRow = ask(key, query, id_only(team), true)?.team ?? { fail unreadable() }
+            let rows: Vec<CycleRow> = (row.cycles.clone() ?? { fail unreadable() }).nodes
+            rows.sort_by({ a, b =>
+                let ra: u8 = cycle_rank(a)
+                let rb: u8 = cycle_rank(b)
+                if ra != rb { std.Ord.cmp(ra, rb) } else { std.Ord.cmp(a.number ?? 0.0, b.number ?? 0.0) }
+            })
+            [data.Named {
+                id: c.id.clone()
+                name: { let label: str = cycle_label(c.name, c.number); if label.is_empty() { c.id.clone() } else { label } }
+                more: if c.is_active == .Some(true) { "active" } else if c.is_next == .Some(true) { "next" } else { "" }
+            } for c in rows]
+        }
         _ => fail outside.failed(.Refused, "Linear has no such list.")
     }
 }
@@ -250,9 +344,20 @@ priv fn saved_of(row: SavedRow) -> data.SavedIssue {
     }
 }
 
+priv fn parse_uuid(raw: str, what: str) -> str fails { outside.Failed } {
+    let parsed: std.Uuid = std.Uuid.parse(raw.trim()) catch { _ => fail outside.failed(.Refused, "Invalid $what.") }
+    parsed.text()
+}
+
+priv fn parse_opt_uuid(raw: Option<str>, what: str) -> Option<str> fails { outside.Failed } {
+    let .Some(text) = raw else { return .None }
+    let trimmed: str = text.trim().clone()
+    if trimmed.is_empty() { .Some("") } else { .Some(parse_uuid(trimmed, what)?) }
+}
+
 /// What a change says to Linear. A new issue leaves out what is empty; of another one, empty takes the thing away. `names` are what
-/// the team, the state, the project and the milestone are called there.
-priv fn input_of(change: data.IssueChange, is_new: bool, names: [str; 4], mut f: Fields) -> str {
+/// the team, the state, the project, the milestone, the assignee, the labels and the cycle are called there.
+priv fn input_of(change: data.IssueChange, is_new: bool, names: [str; 7], mut f: Fields) -> str fails { outside.Failed } {
     f.say(names[0], change.team.clone().map({ move i => i.text }))
     f.say("title", change.title)
     if is_new { f.say_kept(is_new, "description", change.description) } else { f.say("description", change.description) }
@@ -261,21 +366,33 @@ priv fn input_of(change: data.IssueChange, is_new: bool, names: [str; 4], mut f:
     f.say_kept(is_new, "dueDate", change.due)
     f.say_kept(is_new, names[2], change.project.clone().map({ move i => i.text }))
     f.say_kept(is_new, names[3], change.milestone.clone().map({ move i => i.text }))
+    f.say_kept(is_new, names[4], parse_opt_uuid(change.assignee_id, "Linear assignee id")?)
+    if change.label_ids is .Some(raw_ids) {
+        let clean: Vec<str> = []
+        for raw in raw_ids {
+            let id_text: str = parse_uuid(raw, "Linear label id")?
+            if !clean.contains(id_text) { clean.push(id_text) }
+        }
+        if !is_new || !clean.is_empty() { f.put(names[5], std.json.encode<Vec<str>>(clean)) }
+    }
+    f.say_kept(is_new, names[6], parse_opt_uuid(change.cycle_id, "Linear cycle id")?)
     f.object()
 }
 
 priv fn gql_save(key: outside.Secret, issue: Option<str>, what: data.IssueChange) -> data.SavedIssue needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
     if issue is .Some(id) {
         let change_of: Fields = Fields { text: "" }
+        let input_json: str = input_of(what, false, INPUT, mut change_of)?
         let query: str = "mutation($$id: String!, $$input: IssueUpdateInput!) { done: issueUpdate(id: $$id, input: $$input) { $SAVED } }"
-        let done: Written = change(key, query, "{\"id\":${quote(id)},\"input\":${input_of(what, false, INPUT, mut change_of)}}", "update the issue")?
+        let done: Written = change(key, query, "{\"id\":${quote(id)},\"input\":$input_json}", "update the issue")?
         return saved_of(done.issue ?? { fail unreadable() })
     }
     let input: Fields = Fields { text: "" }
     // Ours, so that a second try finds it taken.
     input.say("id", what.id.clone().map({ move i => i.text }))
+    let input_json: str = input_of(what, true, INPUT, mut input)?
     let query: str = "mutation($$input: IssueCreateInput!) { done: issueCreate(input: $$input) { $SAVED } }"
-    let done: Written = change(key, query, "{\"input\":${input_of(what, true, INPUT, mut input)}}", "create the issue") catch { why => {
+    let done: Written = change(key, query, "{\"input\":$input_json}", "create the issue") catch { why => {
         let .Some(id) = what.id.clone() else { fail why }
         if why.fault != .Refused { fail why }
         // Perhaps it was made by an earlier try whose answer got lost: then the id is taken, by this very issue.
@@ -334,9 +451,27 @@ priv fn notification_of(row: NotificationRow) -> Option<data.LinearNotification>
     let actor: str = if row.actor is .Some(a) && !a.name.trim().is_empty() { a.name.clone() }
         else if row.comment is .Some(c) && c.user is .Some(u) { u.name.clone() }
         else { "" }
-    let (state_name, state_type): (str, str) = if issue.state is .Some(s) { (s.name.clone() ?? "", s.kind.clone() ?? "") } else { ("", "") }
+    let (state_id, state_name, state_type): (str, str, str) = if issue.state is .Some(s) { (s.id.clone(), s.name.clone() ?? "", s.kind.clone() ?? "") } else { ("", "", "") }
     let (team_id, team_name, team_key): (str, str, str) = if issue.team is .Some(tm) { (tm.id.clone(), tm.name.clone() ?? "", tm.key.clone() ?? "") } else { ("", "", "") }
     let (project_id, project_name): (Option<str>, str) = if issue.project is .Some(pr) { (.Some(pr.id.clone()), pr.name.clone() ?? "") } else { (.None, "") }
+    let (issue_assignee_id, issue_assignee_name): (Option<str>, str) = if issue.assignee is .Some(who) {
+        (who.id.clone().filter({ s => !s.trim().is_empty() }), who.name.clone())
+    } else { (.None, "") }
+    let (issue_label_ids, issue_labels): (Vec<str>, Vec<str>) = ([], [])
+    if issue.labels is .Some(l) {
+        for n in l.nodes {
+            issue_labels.push(n.name.clone())
+            if n.id is .Some(lid) && !lid.trim().is_empty() {
+                let trimmed: str = lid.trim().clone()
+                if !issue_label_ids.contains(trimmed) { issue_label_ids.push(trimmed) }
+            }
+        }
+    }
+    let (issue_cycle_id, issue_cycle_name): (Option<str>, str) = if issue.cycle is .Some(c) && !c.id.trim().is_empty() {
+        (.Some(c.id.trim().clone()), cycle_label(c.name, c.number))
+    } else { (.None, "") }
+    let issue_due: Option<str> = issue.due_date.clone().filter({ day => is_day(day) })
+    let issue_milestone_id: Option<str> = issue.project_milestone.clone().map({ move m => m.id.trim().clone() }).filter({ s => !s.is_empty() })
     .Some(data.LinearNotification {
         id: row.id.clone()
         kind: row.kind.clone()
@@ -352,9 +487,18 @@ priv fn notification_of(row: NotificationRow) -> Option<data.LinearNotification>
         issue_title: issue.title.clone()
         issue_url: issue.url.clone() ?? ""
         issue_description: issue.description.clone() ?? ""
+        issue_state_id: state_id
         issue_state: state_name
         issue_state_type: state_type
         issue_priority: priority_of(issue.priority)
+        issue_assignee_id
+        issue_assignee_name
+        issue_label_ids
+        issue_labels
+        issue_cycle_id
+        issue_cycle_name
+        issue_due
+        issue_milestone_id
         team_id
         team_name
         team_key
@@ -408,12 +552,8 @@ priv fn gql_assigned_issues(key: outside.Secret) -> Vec<data.AssignedLinearIssue
 
 priv fn gql_comment(key: outside.Secret, issue_id: str, body: str, parent_id: Option<str>, client_id: Option<str>) -> str needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
     let input: Fields = Fields { text: "" }
-    if client_id is .Some(cid) {
-        let trimmed: str = cid.trim().clone()
-        if !trimmed.is_empty() {
-            let parsed: std.Uuid = std.Uuid.parse(trimmed) catch { _ => fail outside.failed(.Refused, "Invalid comment client id.") }
-            input.say("id", .Some(parsed.text()))
-        }
+    if client_id is .Some(cid) && !cid.trim().is_empty() {
+        input.say("id", .Some(parse_uuid(cid, "comment client id")?))
     }
     input.say("issueId", .Some(issue_id.clone()))
     input.say("body", .Some(body.clone()))
