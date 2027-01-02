@@ -1,0 +1,55 @@
+/// `clawban_slice_done`: card-scoped submission of a finished mission stage slice for CheckpointBranch landing.
+namespace mcp.tools
+
+@derive(std.Json) struct SliceDoneInfo {
+    mission: str
+    card: str
+    head: str
+    queued: bool
+}
+
+fn slice_done(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let raw_head: str = call.needed("head")?
+    if !data.is_hex_40(raw_head) {
+        fail refused("ERR_SHA_NOT_40HEX: `head` must be an exact 40-hex commit SHA.")
+    }
+    let head: str = std.text.lower(raw_head)
+    let proof: str = call.needed("proof")?
+    let meets: Vec<data.PassingDraft> = call.passing("meets", true)?
+
+    let target: data.Card = match call.by {
+        // Card agents bind directly to their own (board, card), ignoring any `board` or `card` args.
+        .CardAgent { board, card } => {
+            let found: data.Card = card_by_id(card)? ?? { fail refused("Your bound card no longer exists.") }
+            if found.board_id != board { fail refused("Access denied: this card caller is scoped to its own board.") }
+            found
+        }
+        .Captain { .. } | .MissionMate { .. } | .Agent => {
+            let found: data.Card = call.card()?
+            if call.by is .MissionMate { mission: own_mission, .. } && found.mission_id != .Some(own_mission) {
+                fail refused("You are the mate for another mission; you cannot submit slices for this card.")
+            }
+            found
+        }
+        _ => fail refused("clawban_slice_done is for a stage card's agent, the mission's mate, or the board's captain.")
+    }
+
+    let .Some(mission_id) = target.mission_id else {
+        fail refused("Card \"${target.title}\" does not belong to a mission.")
+    }
+
+    let answer: data.Answer = call.act("slice_done", .Mission(.SliceDone {
+        mission: mission_id
+        card: target.id
+        head: head.clone()
+        proof
+        meets
+    }))?
+
+    let words: str = if answer.notes.is_empty() {
+        "Submitted slice ${base.first_chars(head, 7)} for landing."
+    } else {
+        std.text.join(answer.notes, " ")
+    }
+    said(words, SliceDoneInfo { mission: mission_id.text(), card: target.id.text(), head, queued: true })?
+}

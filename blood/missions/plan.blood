@@ -272,10 +272,10 @@ fn send_back(mut m: data.Mission, now: base.Moment) {
     m.updated_at = now
 }
 
-/// Whether stage `i` has not started at all (no agent attached, starting, left, PR open, merged, or hands-off).
+/// Whether stage `i` has not started at all (no agent attached, starting, left, landed, queued, PR open, merged, or hands-off).
 priv fn is_unstarted_stage(m: data.Mission, site: Site, i: u64) -> bool {
     let stage: view data.Stage = m.stages[i].value
-    if site.stand(m, site.card(stage.card_id)) != .NotStarted { return false }
+    if site.stage_stand(m, stage) != .NotStarted || stage.landing_state.is_some() { return false }
     let .Some(card_id) = stage.card_id else { return true }
     if site.starting.contains(card_id) || site.left_cards.contains(card_id) { return false }
     if site.card(.Some(card_id)) is .Some(card) {

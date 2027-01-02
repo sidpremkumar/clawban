@@ -700,3 +700,29 @@ test "card_capture_recipe stays None for ordinary non-UI open PRs on Durable boa
     let .Some(.Card(p_ready)) = page_for(w, .Card(c(1)), seen) else { assert false; return }
     assert p_ready.capture_recipe == .Some(.Ready)
 }
+
+test "sidebar BoardMission.merged counts CheckpointBranch stages with a valid 40-hex landed_oid" {
+    let w: data.Workspace = world()
+    let mid = n<base.of.Mission>(20)
+    let c1 = with_card(mut w, 1, GARDEN, 1, "Slice 1 landed")
+    w.cards[c1].value.mission_id = .Some(mid)
+    let c2 = with_card(mut w, 2, GARDEN, 1, "Slice 2 landed")
+    w.cards[c2].value.mission_id = .Some(mid)
+    let c3 = with_card(mut w, 3, GARDEN, 0, "Slice 3 queued")
+    w.cards[c3].value.mission_id = .Some(mid)
+    let m = data.Mission {
+        execution_mode: .Some(.CheckpointBranch)
+        goal: "Land slices", id: mid, phase: .Build, title: "Fast lane"
+        stages: [
+            json.keep(data.Stage { id: n<base.of.Stage>(1), title: "S1", brief: "b1", card_id: .Some(c(1)), landed_oid: .Some("1111111111111111111111111111111111111111"), landing_state: .Some(.Landed) })
+            json.keep(data.Stage { id: n<base.of.Stage>(2), title: "S2", brief: "b2", card_id: .Some(c(2)), landed_oid: .Some("2222222222222222222222222222222222222222"), landing_state: .Some(.Landed) })
+            json.keep(data.Stage { id: n<base.of.Stage>(3), title: "S3", brief: "b3", card_id: .Some(c(3)), landing_state: .Some(.Queued) })
+        ]
+    }
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [json.keep(m)])
+    let .Some(.Boards(page)) = page_for(w, .Boards, now().seen) else { assert false; return }
+    let .Some(garden) = page.boards.find({ b => b.id == n<base.of.Board>(GARDEN) }) else { assert false; return }
+    assert garden.missions.len() == 1
+    assert garden.missions[0].stages == 3 && garden.missions[0].merged == 2 && garden.missions[0].done == 0
+    assert garden.missions[0].execution_mode == .Some(.CheckpointBranch)
+}

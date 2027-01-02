@@ -1,7 +1,7 @@
 /// The build: where each stage stands, what may start now, which wave a Continue lets go, and what the coordinator is owed.
 namespace missions
 
-fn stand_name(stand: data.Stand) -> str { match stand { .NotStarted => "Not started", .Working => "Agent working", .PrOpen => "PR open", .Merged => "Merged" } }
+fn stand_name(stand: data.Stand) -> str { match stand { .NotStarted => "Not started", .Working => "Agent working", .PrOpen => "PR open", .Landed => "Landed", .Merged => "Merged" } }
 
 /// What a mission is looked at with: its board, the cards, and what was last read about their pull requests.
 @derive(Copy) struct Site {
@@ -35,18 +35,23 @@ fn shown_pull(card: Option<data.Card>) -> Option<data.PullRequest> {
 }
 
 /// Merged when the card is in a Done column, or when an owned pull request merged and none is open or unknown.
-fn Site.stand(s: Site, m: data.Mission, card: Option<data.Card>) -> data.Stand {
+/// Landed when `stage.is_landed()` is set (CheckpointBranch landing) before final merge.
+fn Site.stage_stand(s: Site, m: data.Mission, stage: data.Stage) -> data.Stand {
+    let card: Option<data.Card> = s.card(stage.card_id)
+    let pulls: Vec<data.PullRequest> = if card.is_some() { data.card_owned_pulls(s.cards, .Some(m.clone()), s.pulls, card) } else { [] }
+    if card is .Some(there) {
+        let over: bool = pulls.all { p => p.state == .Some(.Merged) || p.state == .Some(.Closed) }
+        if s.is_done(there) || (over && pulls.any({ p => p.state == .Some(.Merged) })) { return .Merged }
+    }
+    if stage.is_landed() { return .Landed }
     let .Some(there) = card else { return .NotStarted }
-    let pulls: Vec<data.PullRequest> = data.card_owned_pulls(s.cards, .Some(m.clone()), s.pulls, card)
-    let over: bool = pulls.all { p => p.state == .Some(.Merged) || p.state == .Some(.Closed) }
-    if s.is_done(there) || (over && pulls.any({ p => p.state == .Some(.Merged) })) { return .Merged }
     if there.agent.is_none() { .NotStarted } else if pulls.any({ p => p.state == .Some(.Open) }) { .PrOpen } else { .Working }
 }
 
-fn Site.stands(s: Site, m: data.Mission) -> Vec<data.Stand> { m.stages.map { stage => s.stand(m, s.card(stage.value.card_id)) } }
+fn Site.stands(s: Site, m: data.Mission) -> Vec<data.Stand> { m.stages.map { stage => s.stage_stand(m, stage.value) } }
 
-/// Its pull request is up, or merged already.
-fn has_delivered(stand: data.Stand) -> bool { stand == .PrOpen || stand == .Merged }
+/// Its pull request is up, landed on the checkpoint branch, or merged already.
+fn has_delivered(stand: data.Stand) -> bool { stand is .PrOpen | .Landed | .Merged }
 
 /// The stages with an agent at work, with one being started, or with an interrupted start from an engine exit.
 fn Site.active(s: Site, m: data.Mission) -> Vec<u64> {
@@ -94,7 +99,7 @@ priv fn Site.can_auto_launch(s: Site, m: data.Mission, i: u64) -> bool {
 /// `base_branch` stays unset so `crew.card_launch` resolves stacked bases automatically via `Workspace.stack_base_for`.
 priv fn start_command(m: data.Mission, site: Site, k: u64, parallel: bool) -> Option<data.Command> {
     let card: base.Id<base.of.Card> = m.stages[k].value.card_id?
-    let needs_wt: bool = parallel || site.readiness(m, k) is .Stacked(_)
+    let needs_wt: bool = parallel || m.mode() == .CheckpointBranch || site.readiness(m, k) is .Stacked(_)
     let how: data.Start = data.Start { worktree: if needs_wt { .Some(true) } else { .None } }
     .Some(.Agent(.Start { card, how }))
 }
@@ -314,16 +319,16 @@ fn due(m: data.Mission, site: Site) -> Vec<Due> {
         let stage: view data.Stage = m.stages[i].value
         if emitted.contains(i) || stage.checkpoint_at.is_some() || !has_delivered(stands[i]) { continue }
         let card: Option<data.Card> = site.card(stage.card_id)
-        let is_merged: bool = stands[i] == .Merged
-        if !is_merged && card is .Some(there) && there.agent is .Some(agent) && agent.value.status.is_active() { continue }
+        let is_done_stage: bool = stands[i] is .Landed | .Merged
+        if !is_done_stage && card is .Some(there) && there.agent is .Some(agent) && agent.value.status.is_active() { continue }
         let matches_next: bool = next is .Some(wave) && wave.number > numbers[i] && (!m.stacks_prs() || wave.before.is_empty() || wave.before.contains(i))
         let asked: Option<Next> = if matches_next { next.clone() } else { .None }
-        // One that is merged when it is found only matters when the user has to press Continue.
-        if is_merged && asked.is_none() { continue }
-        let head: Option<str> = if is_merged { .None } else { site.open_head(stage) }
+        // One that is landed or merged when it is found only matters when the user has to press Continue.
+        if is_done_stage && asked.is_none() { continue }
+        let head: Option<str> = if is_done_stage { .None } else { site.open_head(stage) }
         out.push(Due {
             notes: [.Checkpoint(stage.id)], text: checkpoint(m, site, i, stands, asked, data.card_shown_pull(site.cards, mission, site.pulls, card), head)
-            for_user: if asked is .Some(wave) { .Some(continue_note(m, i, wave, is_merged)) } else { .None }
+            for_user: if asked is .Some(wave) { .Some(continue_note(m, i, wave, stands[i])) } else { .None }
         })
         if asked.is_some() { next = .None }
     }

@@ -50,7 +50,7 @@ priv fn done(command: data.Command, answer: data.Answer) -> str {
         .Agent(.Start { .. }) => "an agent is starting on the card", .Agent(.Send { .. }) => "the message was sent to the agent", .Agent(.Import { thread, .. }) => "${thread.text} was imported"
         .Crew(.Start { seat, .. }) => if seat == .Minion { "a minion is starting" } else { "a captain is starting" }, .Crew(.Seat { thread, .. }) => if thread.is_some() { "the captain was set" } else { "the captain was removed" }
         .Crew(.Post { .. }) => "the message was posted to the board"
-        .Mission(.Propose { .. }) => "the mission was proposed", .Mission(.Ask { .. }) => "the user was asked", .Mission(_) => "the mission was changed"
+        .Mission(.Propose { .. }) => "the mission was proposed", .Mission(.Ask { .. }) => "the user was asked", .Mission(.SliceDone { .. }) => "the slice was submitted for landing", .Mission(_) => "the mission was changed"
         .Inbox(.Add { item, .. }) => "${item.id.text} was added to the user's inbox", .Inbox(.Discuss { item, .. }) => "${item.text} was taken out of the user's inbox count"
         .Inbox(.Withdraw { item, .. } | .Answer { item, .. } | .Dismiss { item, .. }) => "${item.text} was settled"
         .Canvas(.Publish { .. }) => "the canvas was published", .Canvas(.Delete { canvas, .. }) => "the canvas ${canvas.text} was deleted", .Canvas(.Draw { .. }) => "the canvas was drawn", .Canvas(_) => "the canvas was linked or unlinked"
@@ -140,6 +140,7 @@ priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data
         "update_mission" => update_mission(call)?
         "submit_plan" => submit_plan(call)?
         "stage_proof" => stage_proof(call)?
+        "slice_done" => slice_done(call)?
         "review_plan" => review_plan(call)?
         "check_result" => check_result(call)?
         "tell_mate" => tell_mate(call)?

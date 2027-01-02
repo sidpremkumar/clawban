@@ -59,8 +59,21 @@ priv fn parse_scoped_target(raw: str) -> Option<ScopedTarget> {
     .Some(.Named)
 }
 
+/// Strict check for a paper cut id (`pc-<digits>`) so `clawban_resolve_papercut` can still pass its own id while
+/// every other `.Named` target on `id` fails closed.
+priv fn is_papercut_id(raw: str) -> bool {
+    let clean = raw.trim()
+    if clean.len() < 4 { return false }
+    if !std.text.lower(clean).starts_with("pc-") { return false }
+    for b in std.bytes.of_str(clean[3..]) {
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
 /// Enforces S4 single-card, single-board scoped MCP bearer token isolation on top of `may_use`.
-/// Rejects cross-board reads/writes, cross-card reads/writes, and unconfined/coordinator callers.
+/// Rejects cross-board reads/writes, cross-card reads/writes, named board/card/id targets, foreign UUIDs on `id`,
+/// and unconfined/coordinator callers.
 pub fn may_use_card_scoped(
     known: data.Known
     has_pane_token: bool
@@ -76,7 +89,6 @@ pub fn may_use_card_scoped(
     if !caller.is_confined || board != bound_board || card != bound_card {
         fail Denied { reason: "card_scope_mismatch", why: "Access denied: MCP bearer token is pinned to a different board or card.", status: .Unauthorized }
     }
-    let has_named_board: bool = false
     for key in ["board", "board_id"] {
         if json.text_in(asked.args, key) is .Some(raw) {
             match parse_scoped_target(raw) {
@@ -90,7 +102,9 @@ pub fn may_use_card_scoped(
                         fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
                     }
                 }
-                .Some(.Named) => { has_named_board = true }
+                .Some(.Named) => {
+                    fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Named board targets are not allowed; omit `board` or pass your bound board UUID." }
+                }
                 .None => ()
             }
         }
@@ -107,25 +121,38 @@ pub fn may_use_card_scoped(
                     fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own card. Cross-card access refused." }
                 }
             }
-            _ => ()
+            .Some(.BareUuid(req_id)) => {
+                let matches_board = std.text.eq_ignore_ascii_case(req_id, bound_board.text())
+                let matches_card = std.text.eq_ignore_ascii_case(req_id, bound_card.text())
+                if !matches_board && !matches_card {
+                    fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own board or card. Cross-target access refused." }
+                }
+            }
+            .Some(.Named) => {
+                if !(asked.tool == "clawban_resolve_papercut" && is_papercut_id(raw)) {
+                    fail Denied { reason: "cross_card", why: "Access denied: a card agent cannot target named ids; use your bound board or card UUID." }
+                }
+            }
+            .None => ()
         }
     }
-    if !has_named_board {
-        for key in ["card", "card_id"] {
-            if json.text_in(asked.args, key) is .Some(raw) {
-                match parse_scoped_target(raw) {
-                    .Some(.Card(req_card)) | .Some(.BareUuid(req_card)) => {
-                        if !std.text.eq_ignore_ascii_case(req_card, bound_card.text()) {
-                            fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own card. Cross-card access refused." }
-                        }
+    for key in ["card", "card_id"] {
+        if json.text_in(asked.args, key) is .Some(raw) {
+            match parse_scoped_target(raw) {
+                .Some(.Card(req_card)) | .Some(.BareUuid(req_card)) => {
+                    if !std.text.eq_ignore_ascii_case(req_card, bound_card.text()) {
+                        fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own card. Cross-card access refused." }
                     }
-                    .Some(.Board(req_board)) => {
-                        if !std.text.eq_ignore_ascii_case(req_board, bound_board.text()) {
-                            fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
-                        }
-                    }
-                    _ => ()
                 }
+                .Some(.Board(req_board)) => {
+                    if !std.text.eq_ignore_ascii_case(req_board, bound_board.text()) {
+                        fail Denied { reason: "cross_board", why: "Access denied: this card caller is scoped to its own board. Cross-board access refused." }
+                    }
+                }
+                .Some(.Named) => {
+                    fail Denied { reason: "cross_card", why: "Access denied: a card agent can only access its own card. Named card targets are not allowed; omit `card` or pass your bound card UUID." }
+                }
+                .None => ()
             }
         }
     }

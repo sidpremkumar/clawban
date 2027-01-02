@@ -216,12 +216,15 @@ pub fn stage_readiness(
     board: view Board, cards: view Vec<json.Kept<Card>>, pulls: view Vec<Pull>, starting: view Vec<base.Id<base.of.Card>>, left_cards: view Vec<base.Id<base.of.Card>>, m: view Mission, at: u64
 ) -> StageReady {
     let owned_mission: Option<Mission> = .Some(m.to_owned())
+    let mode: ExecutionMode = m.mode()
     let unmerged: Vec<u64> = []
     for k in stage_prereqs(m.stages, at) {
-        if !card_is_merged(board, cards, owned_mission, pulls, card_in(cards, m.stages[k].value.card_id)) { unmerged.push(k) }
+        let prereq_done: bool = card_is_merged(board, cards, owned_mission, pulls, card_in(cards, m.stages[k].value.card_id))
+            || (mode == .CheckpointBranch && m.stages[k].value.is_landed())
+        if !prereq_done { unmerged.push(k) }
     }
     if unmerged.is_empty() { return .Merged }
-    if !m.stacks_prs() { return .Blocked { unmerged, too_many_open: false } }
+    if mode != .StackedPrs { return .Blocked { unmerged, too_many_open: false } }
     let bases: Vec<(u64, StackBase)> = []
     for k in unmerged {
         let .Some(sb) = card_stack_base(cards, owned_mission, pulls, starting, left_cards, card_in(cards, m.stages[k].value.card_id), k) else {
