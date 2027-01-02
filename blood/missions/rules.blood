@@ -154,7 +154,7 @@ priv fn may_leave(boards: data.Workspace, card: base.Id<base.of.Card>, to: Optio
 /// The mission that something is about.
 priv fn about(what: data.Noticed) -> Option<base.Id<base.of.Mission>> {
     match what {
-        .NoteTold { mission, .. } | .MateFailed { mission, .. } | .MilestoneSaved { mission, .. } | .MilestoneGone { mission, .. } | .SliceLanded { mission, .. } | .SliceBounced { mission, .. } => .Some(mission)
+        .NoteTold { mission, .. } | .MateFailed { mission, .. } | .MilestoneSaved { mission, .. } | .MilestoneGone { mission, .. } | .SliceLanded { mission, .. } | .SliceBounced { mission, .. } | .SliceLandingState { mission, .. } => .Some(mission)
         .Crew { seat: .MissionMate(mission), .. } => .Some(mission)
         _ => .None
     }
@@ -200,6 +200,9 @@ priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.N
                         if record_slice_bounced(mut kept.value, step.site, BouncedSliceInput { stage, card, land_key: land_key.clone(), reason: reason.clone(), detail: detail.clone() }, now.seen.at)? is .Some(cmd) {
                             step.next.push(cmd)
                         }
+                    }
+                    .SliceLandingState { stages, state, .. } => {
+                        record_slice_landing_state(mut kept.value, stages, state, now.seen.at)
                     }
                     _ => step.poll(mut kept.value)
                 }
@@ -590,6 +593,15 @@ priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand
             m.updated_at = step.now.seen.at
             if m.phase != .Proposed { step.tell(m, stacking_so(m)) }
             if m.phase == .Build && on { step.poll(mut m) }
+        }
+        .SetExecutionMode { mode, .. } => {
+            if !m.phase.is_open() { fail no("This mission is over.", m.title) }
+            if mode == m.mode() { return }
+            m.execution_mode = .Some(mode)
+            m.stack_prs = match mode { .StackedPrs => .Some(true), .MergeGated => .Some(false), .CheckpointBranch => .None }
+            m.updated_at = step.now.seen.at
+            if m.phase != .Proposed { step.tell(m, execution_mode_so(m)) }
+            if m.phase == .Build && (mode == .StackedPrs || mode == .CheckpointBranch) { step.poll(mut m) }
         }
         .MarkDone { .. } => {
             if !m.phase.is_started() { fail no(if m.phase == .Done { "This mission is done already." } else { "Only a mission that was started can be done." }, m.title) }

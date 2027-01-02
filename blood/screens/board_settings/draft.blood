@@ -20,6 +20,9 @@ struct Draft {
     tells_captain: bool
     /// What a new mission starts with.
     missions: data.MissionDefaults
+    /// Per-board `landing_check_command` argv tokens edited in Board Settings.
+    landing_tokens: Vec<str> = []
+    landing_input: ui.TextField = ui.TextField {}
     /// What agents' pull requests get.
     labels: Vec<str>
     columns: Vec<ColumnEdit> = []
@@ -45,7 +48,7 @@ fn Draft.of(board: data.Board) -> Draft {
     } else { (.Symbol, "") }
     let d = Draft {
         was: board.clone(), name: field_of(board.name), icon, symbol: board.symbol.clone(), emoji: field_of(emoji)
-        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board), labels: board.pr_labels.clone(), missions: missions_of(board), hooks: HooksDraft.of(board)
+        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board), labels: board.pr_labels.clone(), missions: missions_of(board), landing_tokens: board.landing_check_command.clone() ?? [], hooks: HooksDraft.of(board)
     }
     for column in board.columns { d.add(.Some(column.value.clone())) }
     for one in board.deckhands {
@@ -133,6 +136,15 @@ fn last_emoji(text: str) -> Option<str> {
     .None
 }
 
+/// Inline validation error for `landing_tokens` against effective `trust`, or `""`.
+fn Draft.landing_wrong(d: Draft, trust: data.RepoTrust) -> str {
+    if d.landing_tokens.is_empty() { return "" }
+    match (try data.validate_landing_check_command(d.landing_tokens, trust)) {
+        .Ok(_) => ""
+        .Err(why) => why.why
+    }
+}
+
 /// Why it can't be saved as it is, or nothing. `given`: its columns come from Linear.
 fn Draft.wrong(d: Draft, given: bool, trust: data.RepoTrust = .Untrusted) -> str {
     let address = d.address.value.trim()
@@ -144,6 +156,8 @@ fn Draft.wrong(d: Draft, given: bool, trust: data.RepoTrust = .Untrusted) -> str
     if hands != "" { return hands }
     let agents_err = d.agents.wrong()
     if agents_err != "" { return agents_err }
+    let landing_err = d.landing_wrong(trust)
+    if landing_err != "" { return landing_err }
     d.hooks.wrong(trust)
 }
 
@@ -174,6 +188,8 @@ fn Draft.changes(d: Draft, instructions: str, settings: data.Settings, effective
     if d.is_review != (was.review is .Some(_)) { edits.push(.Review(d.is_review)) }
     let hook_trust = d.hooks.active_trust(effective_hooks, settings, was)
     if d.hooks.edit(was, hook_trust) is .Some(edit) { edits.push(edit) }
+    let now_landing: Option<Vec<str>> = if d.landing_tokens.is_empty() { .None } else { .Some(d.landing_tokens.clone()) }
+    if now_landing != was.landing_check_command { edits.push(.LandingCheckCommand(now_landing)) }
     for edit in d.hooks.d2_edits(was) { edits.push(edit.clone()) }
     if d.hands_edit() is .Some(edit) { edits.push(edit) }
     let out: Vec<data.BoardCommand> = []

@@ -44,10 +44,11 @@ pub fn card_launch(
     let place: Place = place_of(card, board, settings, how, persona, runtime)?
     let in_worktree: bool = how.worktree ?? !place.in_folder
     let explicit_base: Option<str> = filled(how.base_branch)
+    let checkpoint_branch: Option<str> = mission_checkpoint_branch(boards, card)
     let stack: Option<data.StackBase> = boards.stack_base_for(seen, card)
     let stacked_branch: Option<str> = if stack is .Some(sb) { .Some(sb.branch.clone()) } else { .None }
     let usual_base: str = place.base_branch.trim().clone()
-    let base_branch: str = (explicit_base.clone() ?? stacked_branch ?? filled(mission_branch(boards, card)) ?? usual_base).clone()
+    let base_branch: str = (explicit_base.clone() ?? checkpoint_branch.clone() ?? stacked_branch ?? filled(mission_branch(boards, card)) ?? usual_base).clone()
     if in_worktree && base_branch.is_empty() {
         let (whose, what, choose): (str, str, str) = match (place.of_card, place.works_in is .Rex { .. }) {
             (false, _) => ("board", "", "Choose a \"Base branch\" in Board Settings.")
@@ -56,10 +57,10 @@ pub fn card_launch(
         }
         fail no("This $whose$what has no base branch, so the agent can't get its own worktree. $choose Nothing was started.")
     }
-    let prompt_stack: Option<data.StackBase> = if explicit_base.is_none() { stack } else { .None }
+    let prompt_stack: Option<data.StackBase> = if explicit_base.is_none() && checkpoint_branch.is_none() { stack } else { .None }
     let prompt_base: Option<str> = if explicit_base is .Some(b) && b != usual_base { .Some(b) } else { .None }
     outside.Launch {
-        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", if how.from_ticket { ticket.clone() } else { .None }, place.works_in, in_worktree, fence, persona, prompt_stack, prompt_base)
+        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", if how.from_ticket { ticket.clone() } else { .None }, place.works_in, in_worktree, fence, persona, prompt_stack, prompt_base, checkpoint_branch)
         works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
         options: if place.works_in is .T3 { .. } { how.options.clone() } else { [] }
         branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
@@ -129,6 +130,15 @@ priv fn filled(text: Option<str>) -> Option<str> {
 /// The branch that all of a mission's stages start from, if it has one of its own.
 priv fn mission_branch(boards: data.Workspace, card: data.Card) -> Option<str> {
     boards.mission(card.board_id, card.mission_id?)?.base_branch
+}
+
+/// The active checkpoint branch (`mission/<kebab-slug>-<short>-cp<n>`) when `card` is a stage of a
+/// `CheckpointBranch` mission.
+priv fn mission_checkpoint_branch(boards: data.Workspace, card: data.Card) -> Option<str> {
+    let m: data.Mission = boards.mission(card.board_id, card.mission_id?)?
+    if m.mode() != .CheckpointBranch { return .None }
+    if !m.stages.any({ s => s.value.card_id == .Some(card.id) }) { return .None }
+    .Some(m.checkpoint_branch())
 }
 
 /// The owner's id and token file are left empty for the engine.

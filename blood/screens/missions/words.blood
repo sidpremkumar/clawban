@@ -73,10 +73,10 @@ fn decision_tag(m: data.Mission, q: data.Question) -> str {
     "DECISION${if m.questions.len() == 1 { " D${m.next_decision_number()}" } else { "" }}${if blocks != "" { " · blocks $blocks" } else { "" }}"
 }
 
-/// "Pause after each stage · Beta 2 · merging stays your call".
+/// "Pause after each stage · Stacked PRs · Beta 2 · merging stays your call".
 fn how_it_runs(m: data.Mission) -> str {
     let named = if m.milestone is .Some(milestone) { " · $milestone" } else { "" }
-    "${m.autonomy.label()}$named · merging stays your call"
+    "${m.autonomy.label()} · ${m.mode().label()}$named · merging stays your call"
 }
 
 /// Whether the plan says something of order, files or size, and whether some stages run side by side.
@@ -91,8 +91,10 @@ fn waves(row: data.MissionRow) -> Vec<Vec<u64>> {
     out
 }
 
-fn stages_title(waves: Vec<Vec<u64>>, most: u64) -> str {
-    if waves.any({ w => w.len() > 1 }) { "STAGES · ${waves.len()} WAVES · UP TO $most IN PARALLEL" } else { "STAGES · ONE CARD AND ONE PR EACH" }
+fn stages_title(waves: Vec<Vec<u64>>, most: u64, mode: data.ExecutionMode = .StackedPrs) -> str {
+    if waves.any({ w => w.len() > 1 }) { "STAGES · ${waves.len()} WAVES · UP TO $most IN PARALLEL" }
+    else if mode == .CheckpointBranch { "STAGES · ONE CARD EACH · LANDS ON CHECKPOINT BRANCH" }
+    else { "STAGES · ONE CARD AND ONE PR EACH" }
 }
 
 /// The stages that it names as those it builds on, merged or not. A plan without an order names none.
@@ -203,6 +205,30 @@ fn Screen.pull_of(s: Screen, one: data.StageRow) -> Option<data.Pull> {
 }
 
 fn stand_words(stand: data.Stand) -> (str, kit.Tone) { match stand { .NotStarted => ("Not started", .TextFaint), .Working => ("Agent working", .Amber), .PrOpen => ("PR open", .Accent), .Landed => ("Landed", .Green), .Merged => ("Merged", .Green) } }
+
+/// Inline pill text, tone, and busy spinner flag for a stage row in Build (Mac & iOS).
+/// Renders `Landing…`, `Bisecting…`, `Bounced`, and `Landed (<sha>)` for CheckpointBranch stages.
+fn stage_pill_words(one: data.StageRow) -> (str, kit.Tone, bool) {
+    if one.stands == .Merged { return ("Merged", .Green, false) }
+    if one.stands == .Landed {
+        let sha: str = base.first_chars(one.stage.landed_oid ?? "", 7)
+        return (if sha.is_empty() { "Landed" } else { "Landed ($sha)" }, .Green, false)
+    }
+    if one.stage.landing_state is .Some(state) {
+        match state {
+            .Queued => return ("Queued", .Accent, false)
+            .Landing => return ("Landing…", .Accent, true)
+            .Bisecting => return ("Bisecting…", .Amber, true)
+            .Bounced(_) => return ("Bounced", .Red, false)
+            .Landed => {
+                let sha: str = base.first_chars(one.stage.landed_oid ?? "", 7)
+                return (if sha.is_empty() { "Landed" } else { "Landed ($sha)" }, .Green, false)
+            }
+        }
+    }
+    let (label, tone) = stand_words(one.stands)
+    (label, tone, false)
+}
 fn check_words(state: data.CheckState) -> (str, kit.Tone) { match state { .Pending => ("Starting…", .TextFaint), .Running => ("Running…", .Amber), .Passed => ("PASS", .Green), .Failed => ("FAIL", .Red) } }
 fn check_words_of(check: data.Check) -> (str, kit.Tone) { if check.state == .Failed && check.timed_out == .Some(true) { ("TIMED OUT", .Amber) } else { check_words(check.state) } }
 
@@ -247,15 +273,22 @@ priv fn Go.stacks(go: Go, row: data.MissionRow) -> Vec<str> {
 fn Go.starts(go: Go, row: data.MissionRow) -> str {
     let (before, ready, rest) = go.waits(row)
     let stacks: Vec<str> = go.stacks(row)
+    let is_cp: bool = row.mission.mode() == .CheckpointBranch
     if before.len() == 0 {
         if stacks.is_empty() { return "" }
         let on: str = if stacks.len() == 1 { "${stacks[0]}'s open PR" } else { std.text.join(stacks, ", ") }
         return "Starts immediately stacked on $on."
     }
-    let (on, merge) = (std.text.join(before, ", "), if before.len() > 1 { "merge" } else { "merges" })
-    let wait_phrase: str = if row.mission.stacks_prs() && before.len() > 1 { "at most one of $on remains unmerged" } else { "$on $merge" }
+    let on: str = std.text.join(before, ", ")
+    let verb: str = if is_cp {
+        if before.len() > 1 { "land" } else { "lands" }
+    } else {
+        if before.len() > 1 { "merge" } else { "merges" }
+    }
+    let wait_phrase: str = if row.mission.stacks_prs() && before.len() > 1 { "at most one of $on remains unmerged" } else { "$on $verb" }
     if !go.shared {
         if row.mission.stacks_prs() && before.len() > 1 { "${go.name()} builds on $on, so it starts once at most one remains unmerged." }
+        else if is_cp { "${go.name()} builds on $on, so it starts once ${if before.len() > 1 { "those slices land on the checkpoint branch" } else { "that slice lands on the checkpoint branch" }}." }
         else { "${go.name()} builds on $on, so it starts once ${if before.len() > 1 { "those PRs merge" } else { "that PR is merged" }}." }
     }
     else if ready.len() == 0 { "One Continue authorizes all of ${go.name()}; starts once $wait_phrase." }
@@ -266,23 +299,30 @@ fn Go.starts(go: Go, row: data.MissionRow) -> str {
 fn Go.goes_on(go: Go, row: data.MissionRow, most: u64) -> str {
     let (before, ready, _) = go.waits(row)
     let stacks: Vec<str> = go.stacks(row)
-    let (on, merge) = (std.text.join(before, ", "), if before.len() > 1 { "merge" } else { "merges" })
+    let is_cp: bool = row.mission.mode() == .CheckpointBranch
+    let on: str = std.text.join(before, ", ")
+    let verb: str = if is_cp {
+        if before.len() > 1 { "land" } else { "lands" }
+    } else {
+        if before.len() > 1 { "merge" } else { "merges" }
+    }
     if !go.shared {
         if before.len() == 0 {
             if stacks.len() == 1 { return "Asked the mate to start ${go.name()} stacked on ${stacks[0]}'s open PR." }
             return "Asked the mate to start ${go.name()}."
         }
         return if row.mission.stacks_prs() && before.len() > 1 { "Asked the mate to start ${go.name()}; it starts once at most one of $on remains unmerged." }
-            else { "Asked the mate to start ${go.name()}; it starts after $on $merge." }
+            else { "Asked the mate to start ${go.name()}; it starts after $on $verb." }
     }
     if before.len() == 0 {
-        let refill: str = if row.mission.stacks_prs() { "as a slot opens" } else { "as each merges" }
+        let refill: str = if row.mission.stacks_prs() || is_cp { "as a slot opens" } else { "as each merges" }
         let stacked: str = if stacks.is_empty() { "" } else { " (stacked on ${std.text.join(stacks, ", ")})" }
         return "Authorized ${go.name()}: up to $most run in parallel$stacked, and the next one starts $refill."
     }
-    let after_phrase: str = if row.mission.stacks_prs() && before.len() > 1 { "once at most one of $on remains unmerged" } else { "after $on $merge" }
+    let after_phrase: str = if row.mission.stacks_prs() && before.len() > 1 { "once at most one of $on remains unmerged" } else { "after $on $verb" }
     if ready.len() == 0 { "Authorized ${go.name()}; starts $after_phrase." }
     else if row.mission.stacks_prs() && before.len() > 1 { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others start once at most one of $on remains unmerged." }
+    else if is_cp { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others wait on $on to land." }
     else { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others wait on $on to merge." }
 }
 

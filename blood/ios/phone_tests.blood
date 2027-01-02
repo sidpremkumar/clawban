@@ -1414,3 +1414,28 @@ test "paired iPhone Bridge receives BoardsPage and now, keeps Linear cards compa
     r.lay()
     assert r.p.trouble == "" && r.says(ios.far.ONLY_LOOKS) && !hands.CanvasUse.of(r.w).lost
 }
+
+test "iOS renders CheckpointBranch Landing, Bisecting, Bounced, and Landed pills with proof section" {
+    let r = rig(.Captain, 0, 393.0, 2400.0)
+    r.made.missions[0].1.mission.execution_mode = .Some(.CheckpointBranch)
+    r.made.missions[0].1.stages[0].stands = .Landed
+    r.made.missions[0].1.stages[0].stage.landing_state = .Some(.Landed)
+    r.made.missions[0].1.stages[0].stage.landed_oid = .Some("1234567890abcdef1234567890abcdef12345678")
+    r.made.missions[0].1.stages[0].stage.proof = .Some("iOS proof verified cleanly.")
+    r.made.missions[0].1.stages[1].stands = .Working
+    r.made.missions[0].1.stages[1].stage.landing_state = .Some(.Landing)
+    r.made.missions[0].1.stages[2].stands = .Working
+    r.made.missions[0].1.stages[2].stage.landing_state = .Some(.Bisecting)
+    r.made.missions[0].1.stages[3].stands = .Working
+    r.made.missions[0].1.stages[3].stage.landing_state = .Some(.Bounced("Check failed on iOS."))
+    r.made.changed(.Missions(ios.made_up.board_id(0)))
+    r.settle()
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(0) })
+    r.settle()
+    r.tap("4 stages")
+    for words in ["Landed (1234567)", "Landing…", "Bisecting…", "Bounced", "Check failed on iOS.", "iOS proof verified cleanly."] {
+        if !r.says(words) { std.test.assert_eq("iOS CheckpointBranch", "missing", words.clone()) }
+    }
+    r.tap("S1 proof")
+    assert r.says("landed on checkpoint branch") && r.says("1234567") && r.says("iOS proof verified cleanly.")
+}

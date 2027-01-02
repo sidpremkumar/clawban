@@ -29,6 +29,7 @@ pub struct Known {
     pub land_results: Vec<LandResult> = [], pub check_results: Vec<LandingCheckResult> = []
     pub move_results: Vec<MoveBranchResult> = [], pub sync_results: Vec<SyncBranchResult> = []
     pub landed_slices: Vec<LandedSlice> = []
+    pub refs: Map<str, str> = Map.new()
     /// What stirs in Rex, and when, in order.
     pub stirs: Vec<(base.Moment, Stirs)> = []
     /// What fails, by how its line in `asked` begins, and why.
@@ -287,6 +288,10 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
     }
     fn landed(folder: str, branch: str, base_ref: str) -> Vec<LandedSlice> fails { Failed } {
         told(state, "repos.landed $folder $branch $base_ref")?.landed_slices
+    }
+    fn rev_parse(folder: str, rev: str) -> Option<str> fails { Failed } {
+        let k = told(state, "repos.rev_parse $folder $rev")?
+        if k.refs.lookup("$folder:$rev") is .Some(v) { .Some(v.clone()) } else if k.refs.lookup(rev) is .Some(v) { .Some(v.clone()) } else { .None }
     }
 }
 

@@ -212,7 +212,7 @@ fn draw_stages(mut v: ui.View<In>, s: Screen, row: data.MissionRow, room: f32, t
     let has_details = row.stages.any({ st => !st.stage.brief.trim().is_empty() || (st.stage.write_scopes ?? []).len() > 0 })
     v.col("stages", ui.Box { gap: 5.0 }) { mut v =>
         v.row("head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-            label(mut v, "label", stages_title(waves, s.most()), t)
+            label(mut v, "label", stages_title(waves, s.most(), row.mission.mode()), t)
             v.space()
             if has_details {
                 kit.button(mut v, "stage-details", if show_details { "Hide details" } else { "Briefs & files" }, kit.ButtonLook { kind: .Bare }, t, .StageDetails { mission: row.mission.id })

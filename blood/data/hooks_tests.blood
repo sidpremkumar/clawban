@@ -216,3 +216,61 @@ test "verify_frozen_base_hooks pins and checks --config=, -c=, and quoted checke
     }
 }
 
+test "validate_landing_check_command blocks extended wrappers and eval flags, and verify_frozen_base_hooks pins scripts without hooks.json" {
+    // Untrusted repo is refused fail-closed.
+    assert (try validate_landing_check_command(["cargo", "test"], .Untrusted)).is_err()
+
+    // Empty argv, empty token, control chars, traversal and shell metacharacters in executable are refused.
+    assert (try validate_landing_check_command([], .Trusted)).is_err()
+    assert (try validate_landing_check_command(["cargo", "  "], .Trusted)).is_err()
+    assert (try validate_landing_check_command(["cargo", "test\nwhoami"], .Trusted)).is_err()
+    assert (try validate_landing_check_command(["cargo;whoami", "test"], .Trusted)).is_err()
+    assert (try validate_landing_check_command(["../cargo", "test"], .Trusted)).is_err()
+
+    // Extended blocked wrappers & inline eval/config flags MUST be refused fail-closed.
+    let blocked: Vec<Vec<str>> = [
+        ["env", "cargo", "test"]
+        ["/usr/bin/env", "python3", "scripts/check.py"]
+        ["xargs", "echo"]
+        ["find", ".", "-exec", "sh", "{}", ";"]
+        ["osascript", "-e", "beep"]
+        ["python3", "-m", "http.server"]
+        ["python3", "-Bm", "pytest"]
+        ["python", "-c", "print(1)"]
+        ["node", "-p", "process.env"]
+        ["node", "--print", "1+1"]
+        ["node", "-e", "console.log(1)"]
+        ["node", "--eval", "console.log(1)"]
+        ["git", "-c", "core.fsmonitor=evil", "status"]
+        ["git", "--config", "core.sshCommand=evil", "status"]
+        ["git", "--exec-path=/tmp", "status"]
+        ["sh", "-c", "echo hi"]
+        ["/bin/bash", "-c", "echo hi"]
+        ["sudo", "cargo", "test"]
+    ]
+    for argv in blocked {
+        assert (try validate_landing_check_command(argv, .Trusted)).is_err()
+    }
+
+    // Valid argv passes when trusted.
+    let ok_argv = validate_landing_check_command(["python3", "scripts/check.py", "--strict"], .Trusted)?
+    assert ok_argv == ["python3", "scripts/check.py", "--strict"]
+
+    // Hookless repo (`frozen.hooks == .None`) STILL enforces script pinning for `extra_check_argv`!
+    let base_sha = "1".repeat(40)
+    let script_sha = "c".repeat(64)
+    let unpinned_hookless = FrozenBaseHooks { base_sha: base_sha.clone(), repo_trust: .Trusted, hooks: .None, pinned_scripts: [] }
+    assert (try verify_frozen_base_hooks(unpinned_hookless, ["src/lib.rs"], ok_argv)) is .Err(why) && why.why.contains("ERR_UNPINNED_CHECKER_SCRIPT")
+
+    let pinned_hookless = FrozenBaseHooks {
+        base_sha
+        repo_trust: .Trusted
+        hooks: .None
+        pinned_scripts: [HookScriptPin { path: "scripts/check.py", sha256: script_sha }]
+    }
+    assert (try verify_frozen_base_hooks(pinned_hookless, ["src/lib.rs"], ok_argv)).is_ok()
+    for tampered in ["scripts/check.py", "Scripts/Check.py", "././scripts//check.py"] {
+        assert (try verify_frozen_base_hooks(pinned_hookless, [tampered.clone()], ok_argv)) is .Err(why) && why.why.contains("ERR_BRANCH_EDITED_CHECKER")
+    }
+}
+

@@ -49,6 +49,15 @@ pub enum AgentsIn {
     WorkflowMode { pick: kit.Pick }, StopDurable, RearmDurable
 }
 
+/// Actions for the Board Settings `landing_check_command` argv token editor.
+pub enum LandingCmdIn {
+    Input { what: kit.FieldIn }
+    Add
+    Move { ix: u64, up: bool }
+    Remove { ix: u64 }
+    Clear
+}
+
 /// Pending Schema-2 cutover or rollback confirmation shown in a `kit.question` dialog before saving.
 @derive(Copy, Eq) enum WorkflowConfirm { OptInDurable, RollbackToLegacy }
 
@@ -67,9 +76,10 @@ pub enum In {
     ChooseImage, FetchImage
     Review
     TellsCaptain
-    /// How a new mission runs, whether it stacks PRs, and whether it is a milestone in Linear.
+    /// How a new mission runs, its 3-way execution mode, landing check command argv, and Linear sync.
     Autonomy { pick: kit.Pick }
-    StacksMissions
+    ExecutionMode { pick: kit.Pick }
+    LandingCmd { what: LandingCmdIn }
     SyncsMissions
     /// What was done in the native box of the captain's instructions, and that Tab came to it.
     Typed { heard: kit.composer.Heard }
@@ -500,7 +510,13 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
             if pick.focus is .Some(id) { cmds.focus(id) }
             s.draft.missions.autonomy = if pick.ix == 1 { .RunToEnd } else { .PauseEachStage }
         }
-        .StacksMissions => s.draft.missions.stack_prs = .Some(!s.draft.missions.stacks_prs())
+        .ExecutionMode { pick } => {
+            if pick.focus is .Some(id) { cmds.focus(id) }
+            let chosen: data.ExecutionMode = match pick.ix { 0 => .CheckpointBranch, 2 => .MergeGated, _ => .StackedPrs }
+            s.draft.missions.execution_mode = .Some(chosen)
+            s.draft.missions.stack_prs = match chosen { .StackedPrs => .None, .MergeGated => .Some(false), .CheckpointBranch => .None }
+        }
+        .LandingCmd { what } => s.on_landing_cmd(move what)
         .SyncsMissions => s.draft.missions.sync_to_linear = !s.draft.missions.sync_to_linear
         .Typed { heard } => { let _ = s.text.hear(move heard, false) }
         .Focus => s.text.focus()
@@ -562,6 +578,31 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
 }
 
 /// Where its agents work, and their models.
+priv fn Screen.on_landing_cmd(mut s: Screen, move what: LandingCmdIn) {
+    match move what {
+        .Input { what: .Change { change } } => { let _ = s.draft.landing_input.apply_change(change) }
+        .Input { what: .Submit } | .Add => {
+            let tok: str = s.draft.landing_input.value.trim().clone()
+            if !tok.is_empty() {
+                s.draft.landing_tokens.push(tok)
+                s.draft.landing_input = ui.TextField {}
+            }
+        }
+        .Input { .. } => ()
+        .Move { ix, up } => {
+            if up && ix > 0 && ix < s.draft.landing_tokens.len() { s.draft.landing_tokens.swap(ix, ix - 1) }
+            else if !up && ix + 1 < s.draft.landing_tokens.len() { s.draft.landing_tokens.swap(ix, ix + 1) }
+        }
+        .Remove { ix } => {
+            if ix < s.draft.landing_tokens.len() { let _ = s.draft.landing_tokens.try_remove(ix) }
+        }
+        .Clear => {
+            s.draft.landing_tokens = []
+            s.draft.landing_input = ui.TextField {}
+        }
+    }
+}
+
 priv fn Screen.on_agents(mut s: Screen, move what: AgentsIn, mut cmds: ui.Cmds<In>) {
     match move what {
         .On => s.draft.agents.on = !s.draft.agents.on

@@ -327,3 +327,31 @@ test "a mission stage automatically stacks its worktree and prompt onto a single
     let same_base: outside.Launch = start_of(plain_w, data.Settings {}, data.Start { base_branch: .Some("main") })?
     assert same_base.base_branch == "main" && !same_base.prompt.contains("gh pr create --base")
 }
+
+test "a CheckpointBranch mission stage cuts its worktree from the checkpoint branch and instructs clawban_slice_done without per-slice PRs" {
+    let w: data.Workspace = world(false)
+    let mid: base.Id<base.of.Mission> = id_of<base.of.Mission>(12)
+    let c1: data.Card = a_card("Stage 1", "First")
+    c1.id = id_of<base.of.Card>(1)
+    c1.mission_id = .Some(mid)
+    w.cards = [json.keep(c1)]
+    let s1: data.Stage = data.Stage { brief: "First", card_id: .Some(id_of<base.of.Card>(1)), id: id_of<base.of.Stage>(1), title: "Stage 1" }
+    let m: data.Mission = data.Mission {
+        execution_mode: .Some(.CheckpointBranch)
+        goal: "Ship fast"
+        id: mid
+        phase: .Build
+        stages: [json.keep(s1)]
+        title: "Diamond Core"
+    }
+    let cp_branch: str = m.checkpoint_branch()
+    assert cp_branch.starts_with("mission/diamond-core-") && cp_branch.ends_with("-cp1")
+    w.missions.insert(w.boards[0].value.id.text(), [json.keep(m)])
+
+    let launch: outside.Launch = card_launch(w, data.Settings {}, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(1), usual(), .None, fence(), true)?
+    assert launch.base_branch == cp_branch
+    assert launch.prompt.contains("CheckpointBranch")
+    assert launch.prompt.contains("clawban_slice_done")
+    assert launch.prompt.contains("Do NOT open a per-slice GitHub pull request")
+    assert !launch.prompt.contains("gh pr create --base")
+}

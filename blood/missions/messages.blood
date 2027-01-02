@@ -11,8 +11,11 @@ fn planning_started(m: data.Mission) -> str {
 /// `goes` is what else there is to say when a wave that waited may go.
 fn runs_so(m: data.Mission, goes: Option<str>) -> str {
     let how: str = if m.autonomy == .RunToEnd {
-        if m.stacks_prs() { "Clawban starts each stage once what it builds on has an open PR to stack on or has merged, and nobody presses Continue any more." }
-        else { "Clawban starts each stage once what it builds on has merged, and nobody presses Continue any more." }
+        match m.mode() {
+            .CheckpointBranch => "Clawban starts each stage once what it builds on has landed on checkpoint branch `${m.checkpoint_branch()}`, and nobody presses Continue any more."
+            .StackedPrs => "Clawban starts each stage once what it builds on has an open PR to stack on or has merged, and nobody presses Continue any more."
+            .MergeGated => "Clawban starts each stage once what it builds on has merged, and nobody presses Continue any more."
+        }
     } else { "From here on it stops after each stage until the user presses Continue. What runs already goes on." }
     "[Clawban] The user changed how mission \"${base.noted(m.title)}\" runs: ${std.text.lower(m.autonomy.label())}. $how${if goes is .Some(text) { "\n$text" } else { "" }}"
 }
@@ -24,6 +27,15 @@ fn stacking_so(m: data.Mission) -> str {
         "Dependent stages now wait for their prerequisites to merge before starting. Stages already running keep going."
     }
     "[Clawban] The user turned PR stacking ${if m.stacks_prs() { "on" } else { "off" }} for mission \"${base.noted(m.title)}\". $how"
+}
+
+fn execution_mode_so(m: data.Mission) -> str {
+    let how: str = match m.mode() {
+        .CheckpointBranch => "Stage slices now land onto checkpoint branch `${m.checkpoint_branch()}` via `clawban_slice_done` instead of per-slice GitHub PRs."
+        .StackedPrs => "Dependent stages may now stack on a single unmerged open prerequisite PR (Clawban cuts their worktree from that PR's branch automatically) instead of waiting for merges."
+        .MergeGated => "Dependent stages now wait for their prerequisites to merge before starting. Stages already running keep going."
+    }
+    "[Clawban] The user changed execution mode for mission \"${base.noted(m.title)}\" to ${m.mode().label()}. $how"
 }
 
 fn declined(m: data.Mission) -> str {
@@ -90,7 +102,8 @@ fn vet_request(m: data.Mission) -> str {
     if filled(m.plan) is .Some(plan) { s.push(" Plan: $plan") }
     if !m.decisions.is_empty() { s.push(" The user's decisions (binding): ${decisions(m)}.") }
     if !m.agent_defaults.is_empty() { s.push(" Assumed, not decided: ${noted_all(m.agent_defaults, "; ")}.") }
-    s.push(" Stages (one card and one PR each): ${stage_list(m)}.")
+    let stage_mode: str = if m.mode() == .CheckpointBranch { "one card each, landing on checkpoint branch `${m.checkpoint_branch()}`" } else { "one card and one PR each" }
+    s.push(" Stages ($stage_mode): ${stage_list(m)}.")
     s.push(" Read every stage's brief, deps, write_scopes, scoping, acceptance criteria, and `plan_revision` by calling `clawban_review_plan` with only `mission`. Vet all 5 lenses (you may fan out to parallel read-only subagents, one per lens, then synthesize): `product` (goal fit, scope, acceptance criteria), `architecture` (stage DAG order, dependencies, write_scopes, failure modes), `design` (UX clarity, empty/error/loading states, hierarchy), `devex` (testability, debuggability, verification commands, maintainability), and `security` (auth, trust boundaries, input/prose fencing, secrets, abuse cases).")
     s.push(" Then call `clawban_review_plan` once with `plan_revision: $revision`, overall `verdict` (`pass`, `needs_work`, or `blocked`), a one-line `summary`, `lenses` (all 5 unique lenses, each `{lens, verdict, summary, findings}`), and `disagreements` (any tradeoffs or conflicts between lenses, e.g. \"Security vs DevEx: ...\"). The effective verdict takes the max severity across overall `verdict` and every lens (`blocked > needs_work > pass`). `blocked` is for a plan that would build the wrong thing or break something; don't edit the plan yourself.")
     s

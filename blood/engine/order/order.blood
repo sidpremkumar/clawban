@@ -17,6 +17,12 @@ pub fn reconcile_workshop_on_start(mut owner: engine.Owner, held: Shared<std.syn
     owner.restore_applied_capsule_ops(held)
 }
 
+/// Resets stale transient `.Landing` / `.Bisecting` stage states left by an interrupted engine process
+/// so startup landing reconciliation cleanly resumes from persisted `landing_queue` and git trailers.
+pub fn reconcile_landing_on_start(mut owner: engine.Owner) {
+    engine.reconcile_landing_on_start(mut owner)
+}
+
 /// The moment of the first start on an older Clawban's folder. What is there from up to then only the user ends or takes away. Nobody can say
 /// that there was none: only `since` makes one, and it asks the boards.
 /// A quiet engine ends and clears nothing.
@@ -109,6 +115,7 @@ pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
         let first: data.Workspace = if is_quiet { data.Workspace {} } else { first_boards(seen)? }
         let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, seen, first, is_quiet, trial_wf, if is_quiet { .Off } else { .AutoPromote })?
         reconcile_workshop_on_start(mut owner, held)
+        reconcile_landing_on_start(mut owner)
         if !is_quiet { engine.clear_renders(place.path(), today(), owner.since()) }
         let listener: std.os.Fd = engine.listen(place, owner.folder)?
         errdefer std.sys.Net.close_quiet(move listener)
@@ -194,6 +201,7 @@ pub fn run(
         let gate = fork { if sidecars.gate { engine.keep_gate(place, homes.home) } }
         let watchers = fork { if !is_quiet { monitor.watch() } }
         let workers = fork { engine.work_off(homes) }
+        let landing = fork { if !is_quiet { engine.keep_landing(homes) } }
         let crew = fork { if !is_quiet { tend() } }
         let live_chats = fork { if !is_quiet { engine.keep_live_chats() } }
         let quotas = fork { if !is_quiet { engine.keep_usage() } }
@@ -211,6 +219,7 @@ pub fn run(
         std.tasks.Task.join_ok(move gate)
         std.tasks.Task.join_ok(move watchers)
         std.tasks.Task.join_ok(move workers)
+        std.tasks.Task.join_ok(move landing)
         std.tasks.Task.join_ok(move crew)
         std.tasks.Task.join_ok(move live_chats)
         std.tasks.Task.join_ok(move quotas)

@@ -123,7 +123,7 @@ priv fn lane_of(command: data.Command) -> str {
     }
 }
 
-/// The first that nothing before it holds up. Pull-list reads have their own cap so slow GitHub searches cannot starve other reads.
+/// The first that nothing before it holds up. Pull-list reads have their own cap so slow reads cannot starve other lanes.
 fn Todo.begin(mut t: Todo) -> Option<Job> {
     let reads_full: bool = t.busy.filter({ lane => lane.starts_with(READS) }).len() >= MOST_READS
     let pulls_full: bool = t.busy.filter({ lane => lane.starts_with(PULL_READS) }).len() >= MOST_PULL_READS

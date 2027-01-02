@@ -1,0 +1,654 @@
+/// End-to-end tests for the dedicated CheckpointBranch engine landing worker (`engine/landing.blood`),
+/// startup reconciliation, fail-closed git provenance, hookless-repo script pinning, binary bisection,
+/// secret redaction, independent `keep_landing` lifecycle, and debug status (`debug.blood`).
+namespace engine
+
+const SECRET_CANARY: str = "sk-live-secret-canary-987654321"
+
+priv fn git_exec(cwd: str, args: Vec<str>) -> (i32, str, str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let r = std.sys.Process.run_status(std.sys.Command {
+        program: "/usr/bin/git"
+        args: args.clone()
+        cwd: cwd.clone()
+        stdout: .Capture
+        stderr: .Capture
+        timeout_ns: 15_000_000_000
+    })?
+    let code: i32 = match r.status { .Code { code } => code.to_i32(), _ => 1 }
+    (code, r.stdout, r.stderr)
+}
+
+priv fn git_ok(cwd: str, args: Vec<str>) -> str needs { std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    let (code, out, err) = git_exec(cwd, args)?
+    if code != 0 {
+        std.test.assert_eq("git failed: $err", code, 0)
+    }
+    out.trim().clone()
+}
+
+/// Initializes a real hookless temp git repo (NO `.clawban/hooks.json`) with a real `scripts/check.py`
+/// that fails and emits a secret canary + ANSI codes whenever `src/left/fail.txt` is present.
+priv fn init_hookless_diamond_repo(repo: str) -> str needs { std.sys.Fs, std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$repo/scripts")?
+    std.sys.Fs.make_dir_all("$repo/src")?
+    std.sys.Fs.write("$repo/README.md", std.bytes.of_str("diamond base\n"))?
+    let check_py: str = "import os, sys\nif os.path.exists('src/left/fail.txt'):\n    sys.stderr.write('\\x1b[31mFAIL: broken left slice token=${SECRET_CANARY}\\x1b[0m\\n')\n    sys.exit(1)\nprint('CHECK_OK')\n"
+    std.sys.Fs.write("$repo/scripts/check.py", std.bytes.of_str(check_py))?
+    let _ = git_ok(repo, ["init", "-b", "main"])?
+    let _ = git_ok(repo, ["config", "user.name", "Clawban Test"])?
+    let _ = git_ok(repo, ["config", "user.email", "test@clawban.local"])?
+    let _ = git_ok(repo, ["config", "commit.gpgsign", "false"])?
+    let _ = git_ok(repo, ["add", "."])?
+    let _ = git_ok(repo, ["commit", "-m", "initial hookless base"])?
+    git_ok(repo, ["rev-parse", "HEAD"])?
+}
+
+/// Creates a real linked git worktree on `branch` from `from_ref`, writes `files`, commits, and returns `(wt_path, head_oid)`.
+priv fn make_slice_worktree(
+    repo: str
+    wt_root: str
+    name: str
+    branch: str
+    from_ref: str
+    files: Vec<(str, str)>
+    msg: str
+) -> (str, str) needs { std.sys.Fs, std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    let wt: str = "$wt_root/$name"
+    let _ = git_ok(repo, ["worktree", "add", "-B", branch.clone(), wt.clone(), from_ref.clone()])?
+    for (rel, body) in files {
+        let full: str = "$wt/$rel"
+        if (try std.path.parent(full)).ok() is .Some(dir) { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write(full, std.bytes.of_str(body))?
+        let _ = git_ok(wt, ["add", rel.clone()])?
+    }
+    let _ = git_ok(wt, ["commit", "-m", msg.clone()])?
+    let oid: str = git_ok(wt, ["rev-parse", "HEAD"])?
+    (wt, oid)
+}
+
+priv fn git_changed_paths(folder: str, base_sha: str, head_sha: str) -> Vec<str> needs { std.sys.Process } fails { outside.Failed } {
+    let (code, out, err) = git_exec(folder, ["diff", "--name-status", "-M", "$base_sha..$head_sha"]) catch {
+        e => fail outside.refused("git diff failed: ${e.kind}")
+    }
+    if code != 0 { fail outside.refused("git diff failed: $err") }
+    let paths: Vec<str> = []
+    for line in out.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let parts: Vec<str> = t.split("\t")
+        for i in 1..parts.len() {
+            let p = parts[i].trim()
+            if !p.is_empty() && !paths.contains(p) { paths.push(p.clone()) }
+        }
+    }
+    paths
+}
+
+/// Real git-backed `outside.Repos` implementation for `engine` tests (zero `work` import, obeys `facts.py deps`).
+/// Runs real `/usr/bin/git` (`rev-parse`, `merge-tree --write-tree`, `commit-tree`, CAS `update-ref --no-deref`, `log`)
+/// and real hookless-safe `data.verify_frozen_base_hooks` + offline macOS `/usr/bin/sandbox-exec` Seatbelt checks.
+layer LiveGitRepos(scratch_dir: str): outside.Repos needs { std.sys.Fs, std.sys.Process, outside.Hashes } {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
+    fn repo(folder: str) -> outside.Repo fails { outside.Failed } { outside.Repo { path: folder.clone(), project: folder.clone(), default_branch: .Some("main"), layout: .Other, in_clove: false, has_clove: false } }
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> outside.Made fails { outside.Failed } {
+        fail outside.refused("unused in landing_tests")
+    }
+    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> fails { outside.Failed } { [] }
+    fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } {}
+    fn remove(worktree: str, why: outside.Going, allowed: Option<str>) fails { outside.Failed } {}
+    fn set_clove(folder: str, on: bool) fails { outside.Failed } {}
+    fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { outside.Failed } {
+        fail outside.failed(.NotFound, "No .clawban/hooks.json in hookless test repo.")
+    }
+    fn run_isolated_hook(req: outside.IsolatedHookRun) -> outside.Ran fails { outside.Failed } {
+        fail outside.refused("unused in landing_tests")
+    }
+    fn rev_parse(folder: str, rev: str) -> Option<str> fails { outside.Failed } {
+        let (code, out, _) = git_exec(folder, ["rev-parse", "--verify", "--quiet", "${rev}^{commit}"]) catch {
+            e => fail outside.refused("rev-parse failed: ${e.kind}")
+        }
+        if code != 0 { return .None }
+        let oid = out.trim().clone()
+        if data.is_hex_40(oid) { .Some(oid) } else { .None }
+    }
+    fn try_land(req: outside.LandRequest) -> outside.LandResult fails { outside.Failed } {
+        let wt_raw: str = (req.worktree_path ?? "").trim().clone()
+        let br_raw: str = (req.branch_name ?? "").trim().clone()
+        if wt_raw.is_empty() || br_raw.is_empty() {
+            return .ProvenanceMismatch { detail: "ERR_PROVENANCE_MISSING: missing worktree_path or branch_name." }
+        }
+        let norm_head: str = std.text.lower(req.slice_head.trim())
+        let (wt_code, wt_out, wt_err) = git_exec(wt_raw, ["rev-parse", "--verify", "HEAD"]) catch {
+            e => fail outside.refused("worktree rev-parse failed: ${e.kind}")
+        }
+        if wt_code != 0 {
+            return .ProvenanceMismatch { detail: "ERR_PROVENANCE_WORKTREE: $wt_err" }
+        }
+        let wt_head: str = std.text.lower(wt_out.trim())
+        if wt_head != norm_head {
+            return .ProvenanceMismatch { detail: "ERR_PROVENANCE_HEAD_MISMATCH: worktree HEAD ($wt_head) != submitted head ($norm_head)." }
+        }
+        let (br_code, br_out, br_err) = git_exec(req.folder, ["rev-parse", "--verify", "refs/heads/$br_raw"]) catch {
+            e => fail outside.refused("branch rev-parse failed: ${e.kind}")
+        }
+        if br_code != 0 {
+            return .ProvenanceMismatch { detail: "ERR_PROVENANCE_BRANCH: $br_err" }
+        }
+        let br_head: str = std.text.lower(br_out.trim())
+        if br_head != norm_head {
+            return .ProvenanceMismatch { detail: "ERR_PROVENANCE_BRANCH_MISMATCH: refs/heads/$br_raw ($br_head) != submitted head ($norm_head)." }
+        }
+        let (mt_code, mt_out, mt_err) = git_exec(req.folder, ["merge-tree", "--write-tree", req.parent_oid.clone(), norm_head.clone()]) catch {
+            e => fail outside.refused("merge-tree failed: ${e.kind}")
+        }
+        if mt_code != 0 {
+            return .Conflict { files: [], detail: "merge-tree conflict: $mt_out $mt_err" }
+        }
+        let mt_lines: Vec<str> = mt_out.lines()
+        let tree_oid: str = if mt_lines.is_empty() { "" } else { mt_lines[0].trim().clone() }
+        let commit_msg: str = "${req.message}\n\nClawban-Mission-Id: ${req.mission_id}\nClawban-Slice-Id: ${req.slice_id}\nClawban-Slice-Head: $norm_head\nClawban-Attempt: ${req.attempt}\n"
+        let (ct_code, ct_out, ct_err) = git_exec(req.folder, ["commit-tree", tree_oid.clone(), "-p", req.parent_oid.clone(), "-m", commit_msg]) catch {
+            e => fail outside.refused("commit-tree failed: ${e.kind}")
+        }
+        if ct_code != 0 { fail outside.refused("commit-tree failed: $ct_err") }
+        .Landed { commit_oid: ct_out.trim().clone(), tree_oid, changed_paths: [] }
+    }
+    fn run_landing_check(req: outside.LandingCheckRequest) -> outside.LandingCheckResult fails { outside.Failed } {
+        let checked_argv: Vec<str> = data.validate_landing_check_command(req.argv, req.trust) catch {
+            data.Refused { why, .. } => fail outside.refused(why)
+        }
+        if req.base_sha is .Some(base_sha) {
+            let pins: Vec<data.HookScriptPin> = []
+            for rel in data.extract_argv_script_paths(checked_argv) {
+                let (sc, sb, se) = git_exec(req.folder, ["show", "$base_sha:$rel"]) catch {
+                    e => fail outside.refused("git show failed: ${e.kind}")
+                }
+                if sc != 0 { fail outside.refused("ERR_UNPINNED_CHECKER_SCRIPT: $se") }
+                let sha = std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(sb)))
+                pins.push(data.HookScriptPin { path: rel.clone(), sha256: sha })
+            }
+            let frozen = data.FrozenBaseHooks { base_sha: base_sha.clone(), repo_trust: req.trust, hooks: .None, pinned_scripts: pins }
+            let changed: Vec<str> = git_changed_paths(req.folder, base_sha, req.commit_oid)?
+            data.verify_frozen_base_hooks(frozen, changed, checked_argv) catch {
+                data.Refused { why, .. } => fail outside.refused(why)
+            }
+        }
+        let check_wt: str = "$scratch_dir/chk-${base.first_chars(req.commit_oid, 12)}"
+        let _ = try std.sys.Fs.remove_tree(check_wt)
+        std.sys.Fs.make_dir_all(check_wt) catch {
+            e => fail outside.refused("make_dir_all failed: ${e.kind}")
+        }
+        let (ac, _, ae) = git_exec(req.folder, ["--git-dir=${req.folder}/.git", "--work-tree=$check_wt", "checkout", "-f", req.commit_oid.clone(), "--", "."]) catch {
+            e => fail outside.refused("checkout failed: ${e.kind}")
+        }
+        if ac != 0 { fail outside.refused("checkout failed: $ae") }
+        let prog: str = if checked_argv[0] == "python3" { "/usr/bin/python3" } else { checked_argv[0].clone() }
+        let sb_args: Vec<str> = ["-p", "(version 1)(allow default)(deny network*)(deny file-write*)", prog]
+        for i in 1..checked_argv.len() { sb_args.push(checked_argv[i].clone()) }
+        let ran = std.sys.Process.run_status(std.sys.Command {
+            program: "/usr/bin/sandbox-exec"
+            args: sb_args
+            cwd: check_wt.clone()
+            stdout: .Capture
+            stderr: .Capture
+            timeout_ns: req.timeout_ms * 1_000_000
+        }) catch {
+            e => {
+                let _ = try std.sys.Fs.remove_tree(check_wt)
+                fail outside.refused("sandbox-exec failed: ${e.kind}")
+            }
+        }
+        let _ = try std.sys.Fs.remove_tree(check_wt)
+        let code: i32 = match ran.status { .Code { code } => code.to_i32(), _ => 1 }
+        outside.LandingCheckResult { passed: code == 0, status: code, output: ran.stdout, errors: ran.stderr }
+    }
+    fn move_branch(folder: str, branch: str, expected_old: Option<str>, new_oid: str, forbidden_bases: Vec<str>) -> outside.MoveBranchResult fails { outside.Failed } {
+        if !branch.starts_with("mission/") { fail outside.refused("ERR_INVALID_MISSION_BRANCH: $branch") }
+        for fb in forbidden_bases {
+            if std.text.eq_ignore_ascii_case(fb, branch) { fail outside.refused("ERR_FORBIDDEN_BASE: $branch") }
+        }
+        let old_arg: str = if expected_old is .Some(o) { o.clone() } else { "0".repeat(40) }
+        let (code, _, err) = git_exec(folder, ["update-ref", "--no-deref", "refs/heads/$branch", new_oid.clone(), old_arg]) catch {
+            e => fail outside.refused("update-ref failed: ${e.kind}")
+        }
+        if code != 0 {
+            let (rc, ro, _) = git_exec(folder, ["rev-parse", "--verify", "--quiet", "refs/heads/${branch}^{commit}"]) catch {
+                e => fail outside.refused("rev-parse failed: ${e.kind}")
+            }
+            let actual: Option<str> = if rc == 0 && data.is_hex_40(ro.trim()) { .Some(ro.trim().clone()) } else { .None }
+            return .StaleTip { actual, detail: err.trim().clone() }
+        }
+        .Moved { oid: new_oid.clone() }
+    }
+    fn sync_branch(req: outside.SyncBranchRequest) -> outside.SyncBranchResult fails { outside.Failed } {
+        fail outside.refused("unused in landing_tests")
+    }
+    fn push_branch(req: outside.PushBranchRequest) fails { outside.Failed } {
+        fail outside.refused("unused in landing_tests")
+    }
+    fn landed(folder: str, branch: str, base_ref: str) -> Vec<outside.LandedSlice> fails { outside.Failed } {
+        let (code, out, _) = git_exec(folder, ["log", "--reverse", "--format=%H%x00%B%x1e", "$base_ref..refs/heads/$branch"]) catch {
+            e => fail outside.refused("git log failed: ${e.kind}")
+        }
+        if code != 0 { return [] }
+        let slices: Vec<outside.LandedSlice> = []
+        for rec in out.split("\x1e") {
+            let trimmed_rec = rec.trim()
+            if trimmed_rec.is_empty() { continue }
+            let parts: Vec<str> = trimmed_rec.split("\x00")
+            if parts.len() < 2 { continue }
+            let commit_oid: str = parts[0].trim().clone()
+            let (mid, sid, shead): (str, str, str) = ("", "", "")
+            for line in parts[1].lines() {
+                let l = line.trim()
+                if l.starts_with("Clawban-Mission-Id: ") { mid = l["Clawban-Mission-Id: ".len()..].trim().clone() }
+                else if l.starts_with("Clawban-Slice-Id: ") { sid = l["Clawban-Slice-Id: ".len()..].trim().clone() }
+                else if l.starts_with("Clawban-Slice-Head: ") { shead = l["Clawban-Slice-Head: ".len()..].trim().clone() }
+            }
+            if !mid.is_empty() && !sid.is_empty() && data.is_hex_40(shead) {
+                slices.push(outside.LandedSlice { commit_oid, mission_id: mid, slice_id: sid, slice_head: shead, attempt: 1u32 })
+            }
+        }
+        slices
+    }
+}
+
+/// Shared harness wrapping a live `Owner` + captured follow-up `Errand`s (so we verify 0-click auto-starts)
+/// and routing `Chairs.noted` directly into `Owner.grant(.Noted(line), AT)` -> `engine/traces.blood` (`moves.log`).
+priv struct LandingBox {
+    owner: Owner
+    errands: Vec<Errand> = []
+    redactor: keys.Redactor
+}
+
+priv layer DirectEngine(box: Shared<std.sync.Mutex<LandingBox>>): data.Engine needs { Rules, Saves } {
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        let res: Result<data.Page, data.Refused> = Shared.with_mutex(box) { mut b => try b.owner.read(what) }
+        res?
+    }
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        Shared.with_mutex(box) { mut b =>
+            let done: Done = b.owner.act_all([ask.clone()], AT)
+            for e in done.after { b.errands.push(e.clone()) }
+            done.answers[0].clone()
+        }?
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        fail data.Gone { may_have_acted: false }
+    }
+}
+
+priv layer DirectBoards(box: Shared<std.sync.Mutex<LandingBox>>): data.Boards {
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        Shared.with_mutex(box) { mut b => .Some(Shared.new(b.owner.boards.value.clone())) }
+    }
+}
+
+priv layer DirectChairs(box: Shared<std.sync.Mutex<LandingBox>>): Chairs needs { Rules, Saves } {
+    fn chair(command: data.Command) -> Chair fails { outside.Failed } { fail outside.refused("unused") }
+    fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) {}
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } { fail outside.refused("unused") }
+    fn card_ended(card: base.Id<base.of.Card>) {}
+    fn chat_ended(board: base.Id<base.of.Board>, chat: str) {}
+    fn acted(on: data.Topic) {}
+    fn pull_acted(pull: str, act: data.PullAct) {}
+    fn linear_acted(what: data.LinearCommand) {}
+    fn answering(thread: base.TextId<base.of.Thread>, request: str, went: bool, said: str) fails { outside.Failed } {}
+    fn sent(turn: u64) {}
+    fn left(why: str) {}
+    fn noted(line: str) {
+        Shared.with_mutex(box) { mut b => let _ = b.owner.grant(.Noted(line.clone()), AT) }
+    }
+}
+
+priv layer DirectPasses(box: Shared<std.sync.Mutex<LandingBox>>): Passes {
+    fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } {
+        (base.TextId<base.of.Agent> { text: "cb_1" }, "")
+    }
+    fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } {}
+    fn revoke(agent: base.TextId<base.of.Agent>) {}
+    fn end_on(board: base.Id<base.of.Board>) {}
+    fn clean(text: str) -> str { Shared.with_mutex(box) { mut b => b.redactor.clean(text) } }
+    fn redactor() -> keys.Redactor { Shared.with_mutex(box) { mut b => b.redactor.clone() } }
+}
+
+priv fn s_id(n: u64) -> base.Id<base.of.Stage> { base.Id<base.of.Stage> { uuid: std.Uuid { hi: 7, lo: n } } }
+priv fn c_id(n: u64) -> base.Id<base.of.Card> { base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 100 + n } } }
+
+priv fn stage_of(box: Shared<std.sync.Mutex<LandingBox>>, stage_id: base.Id<base.of.Stage>) -> data.Stage {
+    Shared.with_mutex(box) { mut b =>
+        let list = b.owner.boards.value.missions.lookup(HOME.text()) ?? []
+        for s in list[0].value.stages {
+            if s.value.id == stage_id { return s.value.clone() }
+        }
+        data.Stage { id: stage_id, title: "missing", brief: "" }
+    }
+}
+
+priv fn set_card_agent(box: Shared<std.sync.Mutex<LandingBox>>, card_id: base.Id<base.of.Card>, wt: Option<str>, branch: Option<str>) {
+    Shared.with_mutex(box) { mut b =>
+        for i in 0..b.owner.boards.value.cards.len() {
+            if b.owner.boards.value.cards[i].value.id == card_id {
+                b.owner.boards.value.cards[i].value.agent = .Some(json.keep(data.Agent {
+                    started_at: AT
+                    status: .Idle
+                    thread_id: base.TextId<base.of.Thread> { text: "t-${card_id.text()}" }
+                    worktree_path: wt.clone()
+                    branch: branch.clone()
+                }))
+            }
+        }
+    }
+}
+
+priv fn take_started_cards(box: Shared<std.sync.Mutex<LandingBox>>) -> Vec<base.Id<base.of.Card>> {
+    Shared.with_mutex(box) { mut b =>
+        let out: Vec<base.Id<base.of.Card>> = []
+        for e in std.mem.replace(mut b.errands, []) {
+            if e.command is .Agent(.Start { card, .. }) { out.push(card) }
+        }
+        out
+    }
+}
+
+priv fn submit_slice(box: Shared<std.sync.Mutex<LandingBox>>, card_id: base.Id<base.of.Card>, head: str, proof: str, tag: str) needs { Rules, Saves, std.test.Asserts } {
+    let ans: Result<data.Answer, data.Refused> = Shared.with_mutex(box) { mut b =>
+        let done: Done = b.owner.act_all([data.Ask {
+            change: "slice-$tag-${card_id.text()}-${base.first_chars(head, 7)}"
+            by: .CardAgent { board: HOME, card: card_id }
+            command: .Mission(.SliceDone { mission: MISSION, card: card_id, head: head.clone(), proof: proof.clone(), meets: [] })
+        }], AT)
+        for e in done.after { b.errands.push(e.clone()) }
+        done.answers[0].clone()
+    }
+    if ans is .Err(why) { std.test.assert_eq("submit_slice ($tag) refused: ${why.why}", why.why, "") }
+}
+
+priv fn setup_diamond_box(
+    repo: str
+    data_home: str
+) -> (Shared<std.sync.Mutex<LandingBox>>, str) needs { std.sys.Fs, Rules, Saves } fails { std.sys.IoError, data.Refused } {
+    let todo_col = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }
+    let doing_col = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 2 } }
+    let done_col = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 3 } }
+    let b: data.Board = data.Board {
+        id: HOME
+        name: "Diamond"
+        created_at: AT
+        sort_order: json.Order { value: 1.0 }
+        columns: [
+            json.keep(data.Column { id: todo_col, name: "Todo", role: .Todo })
+            json.keep(data.Column { id: doing_col, name: "Doing", role: .InProgress })
+            json.keep(data.Column { id: done_col, name: "Done", role: .Done })
+        ]
+        t3: .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p1" }, project_title: "Diamond", workspace_root: repo.clone(), base_branch: "main" }))
+        lifecycle_hooks: .Some(json.keep(data.LifecycleHooks { repo_trust: .Some(.Trusted) }))
+        landing_check_command: .Some(["python3", "scripts/check.py"])
+    }
+    let cards: Vec<json.Kept<data.Card>> = []
+    for i in 1..5u64 {
+        cards.push(json.keep(data.Card {
+            id: c_id(i), board_id: HOME, column_id: if i == 1 { doing_col } else { todo_col }, created_at: AT, updated_at: AT
+            sort_order: json.Order { value: i.to_f64() }, title: "Stage $i", notes: "Stage $i", mission_id: .Some(MISSION)
+        }))
+    }
+    let m: data.Mission = data.Mission {
+        id: MISSION
+        title: "Diamond Core"
+        goal: "Land 4-stage diamond DAG"
+        phase: .Build
+        autonomy: .RunToEnd
+        execution_mode: .Some(.CheckpointBranch)
+        stages: [
+            json.keep(data.Stage { id: s_id(1), title: "Base", brief: "S1", card_id: .Some(c_id(1)), deps: .Some([]), write_scopes: .Some(["src/base/**", "scripts/**"]) })
+            json.keep(data.Stage { id: s_id(2), title: "Left", brief: "S2", card_id: .Some(c_id(2)), deps: .Some([s_id(1)]), write_scopes: .Some(["src/left/**"]) })
+            json.keep(data.Stage { id: s_id(3), title: "Right", brief: "S3", card_id: .Some(c_id(3)), deps: .Some([s_id(1)]), write_scopes: .Some(["src/right/**"]) })
+            json.keep(data.Stage { id: s_id(4), title: "Final", brief: "S4", card_id: .Some(c_id(4)), deps: .Some([s_id(2), s_id(3)]), write_scopes: .Some(["src/final/**"]) })
+        ]
+    }
+    let cp_branch: str = m.checkpoint_branch()
+    let ws = data.Workspace { boards: [json.keep(b)], cards }
+    ws.missions.insert(HOME.text(), [json.keep(m)])
+    std.sys.Fs.write("$data_home/$FILE", std.bytes.of_str(std.json.encode(json.keep(ws.clone()))))?
+    let red = keys.Redactor.new()
+    red.register(SECRET_CANARY)
+    let owner: Owner = Owner.new("s5-engine", data_home, json.keep(ws), data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+    owner.redactor.register(SECRET_CANARY)
+    (Shared.new_mutex<LandingBox>(LandingBox { owner, redactor: red }), cp_branch)
+}
+
+test "dedicated landing worker refuses missing worktree, forged HEAD, and hookless tampered check script fail-closed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-attacks")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo: str = dir.join("repo")?
+        let wt_root: str = dir.join("wts")?
+        let scratch: str = dir.join("scratch")?
+        let data_home: str = dir.join("boards")?
+        std.sys.Fs.make_dir_all(wt_root)?
+        std.sys.Fs.make_dir_all(scratch)?
+        std.sys.Fs.make_dir_all(data_home)?
+
+        let _ = init_hookless_diamond_repo(repo)?
+        assert !std.sys.Fs.exists("$repo/.clawban/hooks.json")?
+
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+        defer Shared.release_mutex<outside.Known>(move state)
+
+        provide { files.NoNotes, rules.Rules, missions.Rules, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+            let (box, cp_branch) = setup_diamond_box(repo, data_home)?
+            defer Shared.release_mutex<LandingBox>(move box)
+            assert cp_branch.starts_with("mission/diamond-core-") && cp_branch.ends_with("-cp1")
+            let homes = Homes { home: dir.path() }
+            provide {
+                DirectEngine(box), DirectBoards(box), DirectChairs(box), DirectPasses(box)
+                LiveGitRepos(scratch), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeLinear(state)
+                outside.FakeGitHub(state), Offline, Shows(state), NoPocket, NobodyWaits, Notes(state)
+            } {
+                // 1. Missing-worktree provenance attempt MUST fail closed (`ERR_PROVENANCE_MISSING`).
+                let (s1_wt, s1_good) = make_slice_worktree(repo, wt_root, "s1-good", "slice/s1-good", "main", [("src/base/core.txt", "core v1\n")], "S1 clean")?
+                set_card_agent(box, c_id(1), .None, .Some("slice/s1-good"))
+                submit_slice(box, c_id(1), s1_good, "S1 proof missing wt", "s1-miss")
+                assert land_mission_once(HOME, MISSION, homes)?
+                let st1_miss = stage_of(box, s_id(1))
+                assert st1_miss.landing_state is .Some(.Bounced(why_miss)) && why_miss.contains("ERR_PROVENANCE_MISSING")
+                assert outside.Repos.rev_parse(repo, "refs/heads/$cp_branch")?.is_none()
+
+                // 2. Forged-HEAD provenance attempt (submitting another commit not matching worktree HEAD) MUST fail closed!
+                let (_, forged_oid) = make_slice_worktree(repo, wt_root, "s1-forged", "slice/s1-forged", "main", [("src/base/forged.txt", "forged\n")], "forged commit")?
+                set_card_agent(box, c_id(1), .Some(s1_wt), .Some("slice/s1-good"))
+                submit_slice(box, c_id(1), forged_oid, "S1 forged head proof", "s1-forged")
+                assert land_mission_once(HOME, MISSION, homes)?
+                let st1_forged = stage_of(box, s_id(1))
+                assert st1_forged.landing_state is .Some(.Bounced(why_forged)) && why_forged.contains("ERR_PROVENANCE_HEAD_MISMATCH")
+                assert outside.Repos.rev_parse(repo, "refs/heads/$cp_branch")?.is_none()
+
+                // 3. Hookless-repo tampered check-script attempt (modifies scripts/check.py with NO .clawban/hooks.json) MUST fail closed!
+                let (s1_tamper_wt, s1_tamper_oid) = make_slice_worktree(repo, wt_root, "s1-tamper", "slice/s1-tamper", "main", [("scripts/check.py", "import sys; sys.exit(0)\n")], "tamper checker")?
+                set_card_agent(box, c_id(1), .Some(s1_tamper_wt), .Some("slice/s1-tamper"))
+                submit_slice(box, c_id(1), s1_tamper_oid, "S1 tampered checker proof", "s1-tamper")
+                assert land_mission_once(HOME, MISSION, homes)?
+                let st1_tamper = stage_of(box, s_id(1))
+                assert st1_tamper.landing_state is .Some(.Bounced(why_tamper)) && why_tamper.contains("ERR_BRANCH_EDITED_CHECKER")
+                assert outside.Repos.rev_parse(repo, "refs/heads/$cp_branch")?.is_none()
+            }
+        }
+    }
+}
+
+test "dedicated landing worker lands a 4-stage diamond DAG on a hookless temp git repo with redacted bisection and 0-click S4 self-launch" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-diamond")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo: str = dir.join("repo")?
+        let wt_root: str = dir.join("wts")?
+        let scratch: str = dir.join("scratch")?
+        let data_home: str = dir.join("boards")?
+        std.sys.Fs.make_dir_all(wt_root)?
+        std.sys.Fs.make_dir_all(scratch)?
+        std.sys.Fs.make_dir_all(data_home)?
+
+        let main_base: str = init_hookless_diamond_repo(repo)?
+        assert !std.sys.Fs.exists("$repo/.clawban/hooks.json")?
+
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+        defer Shared.release_mutex<outside.Known>(move state)
+
+        provide { files.NoNotes, rules.Rules, missions.Rules, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+            let (box, cp_branch) = setup_diamond_box(repo, data_home)?
+            defer Shared.release_mutex<LandingBox>(move box)
+            let homes = Homes { home: dir.path() }
+            provide {
+                DirectEngine(box), DirectBoards(box), DirectChairs(box), DirectPasses(box)
+                LiveGitRepos(scratch), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeLinear(state)
+                outside.FakeGitHub(state), Offline, Shows(state), NoPocket, NobodyWaits, Notes(state)
+            } {
+                // 1. Clean S1 lands onto `mission/<slug>-<short>-cp1` and auto-launches Wave 2 (S2 & S3) with 0 clicks!
+                let (s1_wt, s1_good) = make_slice_worktree(repo, wt_root, "s1-good", "slice/s1-good", "main", [("src/base/core.txt", "core v1\n")], "S1 clean")?
+                set_card_agent(box, c_id(1), .Some(s1_wt), .Some("slice/s1-good"))
+                submit_slice(box, c_id(1), s1_good, "S1 clean proof", "s1-good")
+                assert land_mission_once(HOME, MISSION, homes)?
+                let st1_landed = stage_of(box, s_id(1))
+                assert st1_landed.landing_state == .Some(.Landed) && st1_landed.landed_oid.is_some()
+                let wave2_started = take_started_cards(box)
+                let got_w2: str = std.text.join([c.text() for c in wave2_started], ",")
+                let want_w2: str = "${c_id(2).text()},${c_id(3).text()}"
+                std.test.assert_eq("wave2_started got=[$got_w2] want=[$want_w2]", got_w2, want_w2)
+
+                // 2. Queue failing S2 (emitting secret canary + ANSI) + passing sibling S3 together:
+                //    bisection bounces S2 with REDACTED output while sibling S3 lands cleanly on cp1!
+                let (s2_bad_wt, s2_bad_oid) = make_slice_worktree(repo, wt_root, "s2-bad", "slice/s2-bad", cp_branch, [("src/left/fail.txt", "boom\n")], "S2 failing")?
+                let (s3_ok_wt, s3_ok_oid) = make_slice_worktree(repo, wt_root, "s3-ok", "slice/s3-ok", cp_branch, [("src/right/ok.txt", "right ok\n")], "S3 clean")?
+                set_card_agent(box, c_id(2), .Some(s2_bad_wt), .Some("slice/s2-bad"))
+                set_card_agent(box, c_id(3), .Some(s3_ok_wt), .Some("slice/s3-ok"))
+                submit_slice(box, c_id(2), s2_bad_oid, "S2 initial proof", "s2-bad")
+                submit_slice(box, c_id(3), s3_ok_oid, "S3 clean proof", "s3-ok")
+                assert land_mission_once(HOME, MISSION, homes)?
+
+                let st2_bounced = stage_of(box, s_id(2))
+                let st3_landed = stage_of(box, s_id(3))
+                assert st2_bounced.landing_state is .Some(.Bounced(why_s2)) && !why_s2.contains(SECRET_CANARY) && !why_s2.contains("\x1b[31m")
+                assert st3_landed.landing_state == .Some(.Landed) && st3_landed.landed_oid.is_some()
+                // S4 MUST NOT start while S2 is still bounced!
+                assert !take_started_cards(box).contains(c_id(4))
+
+                // Verify `moves.log` written via `engine/traces.blood` also contains ZERO secret canary!
+                let moves_log: str = std.sys.Fs.read_text("$data_home/logs/moves.log")?
+                assert moves_log.contains(cp_branch) && !moves_log.contains(SECRET_CANARY)
+
+                // 3. Fix S2 and re-submit -> S2 lands -> S4 self-launches onto `mission/<slug>-<short>-cp1` with 0 clicks!
+                let (s2_ok_wt, s2_ok_oid) = make_slice_worktree(repo, wt_root, "s2-ok", "slice/s2-ok", cp_branch, [("src/left/ok.txt", "left fixed\n")], "S2 fixed")?
+                set_card_agent(box, c_id(2), .Some(s2_ok_wt), .Some("slice/s2-ok"))
+                submit_slice(box, c_id(2), s2_ok_oid, "S2 fixed proof", "s2-ok")
+                assert land_mission_once(HOME, MISSION, homes)?
+                assert stage_of(box, s_id(2)).landing_state == .Some(.Landed)
+                let wave3_started = take_started_cards(box)
+                assert wave3_started == [c_id(4)]
+
+                // Verify `crew.card_launch` cuts S4's worktree directly from `mission/<slug>-<short>-cp1` with `clawban_slice_done` prompt.
+                let s4_launch: outside.Launch = Shared.with_mutex(box) { mut b =>
+                    try crew.card_launch(b.owner.boards.value, b.owner.settings.value, data.Seen { at: AT, zone_minutes: 0 }, c_id(4), data.Start {}, .None, base.Fence.new(std.Uuid { hi: 9, lo: 1 }), true)
+                }?
+                assert s4_launch.base_branch == cp_branch
+                assert s4_launch.prompt.contains("clawban_slice_done") && s4_launch.prompt.contains("Do NOT open a per-slice GitHub pull request")
+
+                // 4. Submit and land S4 -> all 4 diamond stages landed on `mission/<slug>-<short>-cp1`, `main` untouched!
+                let (s4_wt, s4_oid) = make_slice_worktree(repo, wt_root, "s4-ok", "slice/s4-ok", cp_branch, [("src/final/done.txt", "diamond complete\n")], "S4 final")?
+                set_card_agent(box, c_id(4), .Some(s4_wt), .Some("slice/s4-ok"))
+                submit_slice(box, c_id(4), s4_oid, "S4 final proof", "s4-ok")
+                assert land_mission_once(HOME, MISSION, homes)?
+                assert stage_of(box, s_id(4)).landing_state == .Some(.Landed)
+
+                let all_landed = outside.Repos.landed(repo, cp_branch, main_base)?
+                assert all_landed.len() == 4
+                assert git_ok(repo, ["rev-parse", "refs/heads/main"])? == main_base
+            }
+        }
+    }
+}
+
+test "startup reconciliation recovers landed trailer commits, resets stale spinners, keep_landing runs independently, and debug reports landing status" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s5-reconcile")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo: str = dir.join("repo")?
+        let wt_root: str = dir.join("wts")?
+        let scratch: str = dir.join("scratch")?
+        let data_home: str = dir.join("boards")?
+        std.sys.Fs.make_dir_all(wt_root)?
+        std.sys.Fs.make_dir_all(scratch)?
+        std.sys.Fs.make_dir_all(data_home)?
+
+        let main_base: str = init_hookless_diamond_repo(repo)?
+        let (s1_wt, s1_oid) = make_slice_worktree(repo, wt_root, "s1", "slice/s1", "main", [("src/a.txt", "a\n")], "S1")?
+
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+        defer Shared.release_mutex<outside.Known>(move state)
+
+        provide { files.NoNotes, rules.Rules, missions.Rules, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+            let doing_col = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 2 } }
+            let b: data.Board = data.Board {
+                id: HOME, name: "Recover", created_at: AT, sort_order: json.Order { value: 1.0 }
+                columns: [json.keep(data.Column { id: doing_col, name: "Doing", role: .InProgress })]
+                t3: .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p1" }, project_title: "Recover", workspace_root: repo.clone(), base_branch: "main" }))
+            }
+            let m: data.Mission = data.Mission {
+                id: MISSION, title: "Crash Safe", goal: "Recover", phase: .Build, execution_mode: .Some(.CheckpointBranch)
+                stages: [
+                    json.keep(data.Stage { id: s_id(1), title: "Already landed", brief: "S1", card_id: .Some(c_id(1)), landing_state: .Some(.Landing) })
+                    json.keep(data.Stage { id: s_id(2), title: "Mid bisect", brief: "S2", card_id: .Some(c_id(2)), landing_state: .Some(.Bisecting) })
+                ]
+                landing_queue: [json.keep(data.SliceSubmission {
+                    stage_id: s_id(1), card_id: c_id(1), head_sha: s1_oid.clone()
+                    land_key: "${MISSION.text()}:${s_id(1).text()}:$s1_oid", proof: "Pre-crash proof."
+                })]
+            }
+            let cp_branch: str = m.checkpoint_branch()
+            let ws = data.Workspace {
+                boards: [json.keep(b)]
+                cards: [
+                    json.keep(data.Card { id: c_id(1), board_id: HOME, column_id: doing_col, created_at: AT, updated_at: AT, sort_order: json.Order { value: 1.0 }, title: "S1", notes: "", mission_id: .Some(MISSION) })
+                    json.keep(data.Card { id: c_id(2), board_id: HOME, column_id: doing_col, created_at: AT, updated_at: AT, sort_order: json.Order { value: 2.0 }, title: "S2", notes: "", mission_id: .Some(MISSION) })
+                ]
+            }
+            ws.missions.insert(HOME.text(), [json.keep(m)])
+            std.sys.Fs.write("$data_home/$FILE", std.bytes.of_str(std.json.encode(json.keep(ws.clone()))))?
+
+            // Land S1 directly onto `cp_branch` in git (simulating crash after CAS move_branch, before SliceLanded saved!).
+            provide { LiveGitRepos(scratch) } {
+                let res = outside.Repos.try_land(outside.LandRequest {
+                    folder: repo.clone(), parent_oid: main_base.clone(), slice_head: s1_oid.clone()
+                    worktree_path: .Some(s1_wt), branch_name: .Some("slice/s1")
+                    mission_id: MISSION.text(), slice_id: s_id(1).text(), attempt: 1u32, message: "Land S1"
+                })?
+                let .Landed { commit_oid, .. } = res else { assert false; return }
+                assert outside.Repos.move_branch(repo, cp_branch, .None, commit_oid, ["main", "master"])? is .Moved { .. }
+            }
+
+            let owner: Owner = Owner.new("s5-recover", data_home, json.keep(ws), data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+            // 1. `reconcile_landing_on_start` resets stale `.Landing` (queued -> `.Queued`) and `.Bisecting` (not queued -> `.None`).
+            reconcile_landing_on_start(mut owner)
+            let after_start = owner.boards.value.missions.lookup(HOME.text()) ?? []
+            assert after_start[0].value.stages[0].value.landing_state == .Some(.Queued)
+            assert after_start[0].value.stages[1].value.landing_state.is_none()
+
+            // Verify `Owner.debug(HOME)` exposes checkpoint landing status.
+            let dbg: str = owner.debug(HOME)?
+            assert dbg.contains("checkpoint landing (1 mission(s)):") && dbg.contains(cp_branch) && dbg.contains("0/2 landed · 1 queued")
+
+            // 2. `keep_landing` runs startup reconciliation via `outside.Repos.landed` and exits cleanly when `Engine.news` closes (without touching `Todo` lanes).
+            let box: Shared<std.sync.Mutex<LandingBox>> = Shared.new_mutex<LandingBox>(LandingBox { owner, redactor: keys.Redactor.new() })
+            defer Shared.release_mutex<LandingBox>(move box)
+            let homes = Homes { home: dir.path() }
+            provide {
+                DirectEngine(box), DirectBoards(box), DirectChairs(box), DirectPasses(box)
+                LiveGitRepos(scratch), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeLinear(state)
+                outside.FakeGitHub(state), Offline, Shows(state), NoPocket, NobodyWaits, Notes(state)
+            } {
+                keep_landing(homes)
+                assert stage_of(box, s_id(1)).landing_state == .Some(.Landed)
+                assert outside.Repos.landed(repo, cp_branch, main_base)?.len() == 1
+            }
+        }
+    }
+}

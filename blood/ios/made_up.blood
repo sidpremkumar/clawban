@@ -252,9 +252,14 @@ priv fn MadeUp.as_it_stands(m: MadeUp, row: data.MissionRow) -> data.MissionRow 
         let card = m.boards[b].cards[at].clone()
         out.stages[i].stage.title = card.title.clone()
         let col = place_of(card.column)
-        out.stages[i].stands = match col { DONE => .Merged, BACKLOG => .NotStarted, NEEDS_YOU | WORKING => .Working, _ => if card.pulls.is_empty() { .Working } else { .PrOpen } }
-        if col == DONE { out.done += 1 }
-        if !card.pulls.is_empty() { out.stages[i].stage.proof = .Some("Its checks pass.") }
+        if out.stages[i].stage.is_landed() {
+            out.stages[i].stands = .Landed
+            out.done += 1
+        } else {
+            out.stages[i].stands = match col { DONE => .Merged, BACKLOG => .NotStarted, NEEDS_YOU | WORKING => .Working, _ => if card.pulls.is_empty() { .Working } else { .PrOpen } }
+            if col == DONE { out.done += 1 }
+            if !card.pulls.is_empty() && out.stages[i].stage.proof.is_none() { out.stages[i].stage.proof = .Some("Its checks pass.") }
+        }
     }
     out
 }

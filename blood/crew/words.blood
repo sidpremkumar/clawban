@@ -6,7 +6,7 @@ const COMMENTS: u64 = 8
 
 /// The card's own words or, of a `ticket`, the issue's, then `extra`, then what every agent hears. A quick task that is a slash command goes as the user typed
 /// it. For one that starts in Rex, or on a board that is there, what others may have written is marked as such.
-fn card_prompt(card: data.Card, board: data.Board, extra: str, ticket: Option<data.Issue>, works_in: outside.Works, in_worktree: bool, fence: base.Fence, persona: Option<data.AgentPersona> = .None, stack: Option<data.StackBase> = .None, explicit_base: Option<str> = .None) -> str {
+fn card_prompt(card: data.Card, board: data.Board, extra: str, ticket: Option<data.Issue>, works_in: outside.Works, in_worktree: bool, fence: base.Fence, persona: Option<data.AgentPersona> = .None, stack: Option<data.StackBase> = .None, explicit_base: Option<str> = .None, checkpoint_branch: Option<str> = .None) -> str {
     let notes: str = card.notes.trim()
     if ticket.is_none() && (card.allow_slash_passthrough ?? false) && notes.starts_with("/") {
         let out: str = if extra.trim().is_empty() { notes } else { "$notes\n\n${extra.trim()}" }
@@ -25,22 +25,31 @@ fn card_prompt(card: data.Card, board: data.Board, extra: str, ticket: Option<da
         if !card.notes.is_empty() { parts.push(marked_by(mark, card.notes)) }
     }
     if !extra.trim().is_empty() { parts.push(extra.clone()) }
-    // A stage's proof is read from its pull request, so its agent has to put it there.
-    if card.mission_id.is_some() { parts.push(prompts.PROOF_IN_PR.clone()) }
-    if in_worktree {
-        if stack is .Some(sb) {
-            let pr_ref: str = if sb.pr_number is .Some(n) { "PR #$n (${sb.stage_tag}, branch `${sb.branch}`)" } else { "${sb.stage_tag} (branch `${sb.branch}`)" }
-            let stacks_ref: str = if sb.pr_number is .Some(n) { "#$n" } else { sb.stage_tag.clone() }
-            parts.push("This stage is stacked on unmerged $pr_ref. Your worktree is already branched from `${sb.branch}`. Open your pull request targeting `${sb.branch}` as its base branch (e.g. `gh pr create --base ${sb.branch}`) and note in the PR description that it stacks on $stacks_ref.")
-        } else if explicit_base is .Some(b) {
-            parts.push("Your worktree is branched from `$b`. Open your pull request targeting `$b` as its base branch (e.g. `gh pr create --base $b`).")
+    // CheckpointBranch slices land locally via `clawban_slice_done` (no per-slice GitHub PR).
+    if checkpoint_branch is .Some(cp_branch) {
+        parts.push("This mission uses CheckpointBranch mode on `$cp_branch`. Your worktree is branched from `$cp_branch`. Run narrow local tests covering your changes, commit cleanly on your branch, and call `clawban_slice_done` with your exact 40-hex commit `head`, concrete `proof` (verification steps and observed output), and `meets` acceptance criteria. Do NOT open a per-slice GitHub pull request.")
+    } else {
+        // A stage's proof is read from its pull request, so its agent has to put it there.
+        if card.mission_id.is_some() { parts.push(prompts.PROOF_IN_PR.clone()) }
+        if in_worktree {
+            if stack is .Some(sb) {
+                let pr_ref: str = if sb.pr_number is .Some(n) { "PR #$n (${sb.stage_tag}, branch `${sb.branch}`)" } else { "${sb.stage_tag} (branch `${sb.branch}`)" }
+                let stacks_ref: str = if sb.pr_number is .Some(n) { "#$n" } else { sb.stage_tag.clone() }
+                parts.push("This stage is stacked on unmerged $pr_ref. Your worktree is already branched from `${sb.branch}`. Open your pull request targeting `${sb.branch}` as its base branch (e.g. `gh pr create --base ${sb.branch}`) and note in the PR description that it stacks on $stacks_ref.")
+            } else if explicit_base is .Some(b) {
+                parts.push("Your worktree is branched from `$b`. Open your pull request targeting `$b` as its base branch (e.g. `gh pr create --base $b`).")
+            }
         }
     }
     if !board.linked_canvases.is_empty() { parts.push(canvases(board)) }
     let mentions: str = if issue is .Some(link) { " whose title or description mentions ${link.identifier}" } else { "" }
     let (place, push): (str, str) = if in_worktree { ("your own git worktree on a fresh branch", "push the branch") } else { ("the project's own folder", "push") }
     let ends: str = if works_in is .T3 { .. } { data.CARD_ENDS_T3 } else { data.CARD_ENDS }
-    parts.push("${data.CARD_PLACE}$place. Make the change, run the relevant checks, commit, $push and open a pull request$mentions.$ends")
+    if checkpoint_branch.is_some() {
+        parts.push("${data.CARD_PLACE}$place. Make the change, run narrow local tests, commit cleanly, and call `clawban_slice_done` (do not open a per-slice PR).$ends")
+    } else {
+        parts.push("${data.CARD_PLACE}$place. Make the change, run the relevant checks, commit, $push and open a pull request$mentions.$ends")
+    }
     std.text.join(parts, "\n\n")
 }
 

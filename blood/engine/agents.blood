@@ -2,7 +2,7 @@
 namespace engine
 
 /// A start as the boards are when it is its turn. `allowed` as in `start`. `hooks` carries the board/repo hook inputs resolved on the worker thread.
-pub struct Ready { launch: outside.Launch, was: Option<data.Agent>, allowed: Option<str>, hooks: HookInput = HookInput {}, persona_id: Option<str> = .None, persona_lifecycle: Option<data.PersonaLifecycle> = .None }
+pub struct Ready { launch: outside.Launch, was: Option<data.Agent>, allowed: Option<str>, hooks: HookInput = HookInput {}, persona_id: Option<str> = .None, persona_lifecycle: Option<data.PersonaLifecycle> = .None, checkpoint_target_base: Option<str> = .None }
 
 /// Notes that the card's agent is being started. False when it is already.
 fn Owner.begin_card(mut o: Owner, card: base.Id<base.of.Card>) -> bool {
@@ -48,11 +48,17 @@ fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: 
     for b in o.boards.value.boards { if b.value.id == there.board_id { place = crew.rex_of(there, b.value) } }
     let hooks: HookInput = hook_input_for(o.boards.value, o.settings.value, there.board_id, .Some(card)) ?? HookInput {}
     let persona: Option<data.AgentPersona> = if how.persona_id is .Some(pid) && !pid.trim().is_empty() { o.settings.value.persona_by_id(pid) } else { .None }
+    let checkpoint_target_base: Option<str> = if launch.base_branch.starts_with("mission/") && there.mission_id is .Some(mid) {
+        if o.boards.value.board(there.board_id) is .Some(b) && o.boards.value.mission(there.board_id, mid) is .Some(m) {
+            .Some(mission_target_base(m, b))
+        } else { .Some("main") }
+    } else { .None }
     Ready {
         launch, hooks, was: if there.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }
         allowed: if by_user && place is .Some(rex) { rex.value.allowed() } else { .None }
         persona_id: if persona is .Some(p) { .Some(p.id.clone()) } else { .None }
         persona_lifecycle: if persona is .Some(p) { .Some(p.lifecycle) } else { .None }
+        checkpoint_target_base
     }
 }
 
@@ -65,6 +71,11 @@ fn start_card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Re
     }
     let effective: data.EffectiveHooks = resolve_hooks_for(ready.hooks, "")
     let launch: outside.Launch = crew.with_hooks(ready.launch, effective)
+    if launch.base_branch.starts_with("mission/") && ready.hooks.repo is .Some(repo) {
+        if (try ensure_checkpoint_branch(repo, launch.base_branch, ready.checkpoint_target_base ?? "main")) is .Err(why) {
+            return not_started(card, how, why)?
+        }
+    }
     let agent: data.Agent = match (try start(launch, ready.allowed)) {
         .Ok(agent) => agent
         .Err(why) => return not_started(card, how, why)?

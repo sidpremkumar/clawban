@@ -96,7 +96,7 @@ test "CheckpointBranch diamond DAG: SliceDone -> SliceLanded unblocks diamond jo
             mission: mission_id(), card: cid, head: sha.clone(), proof: "- [x] $ac: verified", meets: [data.PassingDraft { id: ac.clone() }]
         }) == ""
     }
-    assert select_landing_batch(w.m()).len() == 3
+    assert data.select_landing_batch(w.m()).len() == 3
 
     // Land S2 and S3: S5 is still blocked on S4.
     assert w.notices(.SliceLanded {
@@ -235,7 +235,7 @@ test "Noticed.SliceBounced marks stage .Bounced and emits .Agent(.Send) with red
 
 test "LandingPlanner Phase A pins Conflict and ScopeViolation culprits directly without bisecting" {
     let batch: Vec<data.SliceSubmission> = [sub_for(0, SHA_1), sub_for(1, SHA_2), sub_for(2, SHA_3), sub_for(3, SHA_4)]
-    let p: LandingPlanner = LandingPlanner.new(BASE_OID, batch)
+    let p: data.LandingPlanner = data.LandingPlanner.new(BASE_OID, batch)
 
     // S0 merges cleanly onto BASE_OID -> OID_1.
     assert p.next_action() == .TryLand { parent_oid: BASE_OID, submission: sub_for(0, SHA_1) }
@@ -271,7 +271,7 @@ test "LandingPlanner Phase A pins Conflict and ScopeViolation culprits directly 
 test "LandingPlanner Phase B bisects N-slice check failure, lands passing prefix immediately, bounces culprit, and re-chains suffix" {
     // 4 slices: S0, S1 pass; S2 fails checks; S3 passes once re-chained without S2.
     let batch: Vec<data.SliceSubmission> = [sub_for(0, SHA_1), sub_for(1, SHA_2), sub_for(2, SHA_3), sub_for(3, SHA_4)]
-    let p: LandingPlanner = LandingPlanner.new(BASE_OID, batch)
+    let p: data.LandingPlanner = data.LandingPlanner.new(BASE_OID, batch)
 
     // Phase A chains all 4 cleanly.
     for oid in [OID_1, OID_2, OID_3, OID_4] {
@@ -314,7 +314,7 @@ test "LandingPlanner Phase B bisects N-slice check failure, lands passing prefix
 
 test "LandingPlanner Phase B handles culprit at index 0 cleanly and re-chains remaining suffix onto original base" {
     let batch: Vec<data.SliceSubmission> = [sub_for(0, SHA_1), sub_for(1, SHA_2), sub_for(2, SHA_3)]
-    let p: LandingPlanner = LandingPlanner.new(BASE_OID, batch)
+    let p: data.LandingPlanner = data.LandingPlanner.new(BASE_OID, batch)
     for oid in [OID_1, OID_2, OID_3] { p.on_try_land(.Merged { commit_oid: oid.clone() }) }
 
     // Full check fails -> bisect mid=1 fails -> bisect mid=0 fails -> bounce S0, re-queue [S1, S2] on BASE_OID.
@@ -357,6 +357,25 @@ test "building checkpoint, continue_note, and continued_batch use landed wording
         "user: Continue \"Offline mode\"?: S1 \"Stage 1\" is landed. Continue to Wave 2 (S2, S3, S4) when you're ready."
     ]) == []
     assert !sent.contains("has its PR up") && !sent.contains("to review and merge")
+
+    // CheckpointBranch copy across approved, runs_so, what_next, and mate brief never claims per-slice PRs or "PR stacking: off".
+    let cp_m: data.Mission = w.m()
+    let cp_branch: str = cp_m.checkpoint_branch()
+    let approved_msg: str = approved(cp_m, 4)
+    assert approved_msg.contains("checkpoint branch `$cp_branch`") && approved_msg.contains("clawban_slice_done")
+    assert !approved_msg.contains("one PR per card") && !approved_msg.contains("once its prerequisites merge")
+
+    let run_m: data.Mission = data.Mission { autonomy: .RunToEnd, ..cp_m.clone() }
+    let runs_msg: str = runs_so(run_m, .None)
+    assert runs_msg.contains("has landed on checkpoint branch `$cp_branch`") && !runs_msg.contains("has merged")
+
+    let seen: data.Seen = w.seen()
+    let s: Site = site_of(w.boards, 0, w.settings, seen)
+    let brief_msg: str = brief(cp_m, s)
+    assert brief_msg.contains("Execution mode: Checkpoint branch (`$cp_branch`).") && !brief_msg.contains("PR stacking: off")
+
+    let next_msg: str = what_next(run_m, s, 1, [.Landed, .Landed, .Working, .NotStarted], .None)
+    assert next_msg.contains("land on `$cp_branch`") && !next_msg.contains("PR is ready for them to merge") && !next_msg.contains("prerequisites merge")
 
     // 2. continued_batch in CheckpointBranch: S2 landed, S3 & S4 still working -> Wave 3 (S5) waits ONLY on S3, S4 to land first.
     let m2: data.Mission = w.m()

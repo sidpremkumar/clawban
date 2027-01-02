@@ -22,9 +22,9 @@ namespace screens.missions
 
 /// What a press does to a mission. Each is one command of the user's.
 @derive(Copy, Eq) pub enum Act {
-    Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Rerun, FinishAnyway, MarkDone, Canvas, Sync, StackPrs
-    /// How it runs from now on, and the branch its agents start from as the user wrote it.
-    Run(data.Autonomy), Branch
+    Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Rerun, FinishAnyway, MarkDone, Canvas, Sync
+    /// How it runs from now on, its 3-way execution mode, and the branch its agents start from as the user wrote it.
+    Run(data.Autonomy), Mode(data.ExecutionMode), Branch
     /// A change to the approved plan, by its number.
     Amend { seq: u32, approved: bool }
     Answer { question: base.Id<base.of.Question> }
@@ -49,6 +49,7 @@ pub enum In {
     Peek { what: Peek, from: ui.Id }
     Layer { what: kit.LayerIn }
     Autonomy { mission: base.Id<base.of.Mission>, pick: kit.Pick }
+    Mode { mission: base.Id<base.of.Mission>, pick: kit.Pick }
     Note { mission: base.Id<base.of.Mission>, what: kit.FieldIn }
     Answer { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, what: kit.FormIn }
     Background { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question> }
@@ -371,7 +372,7 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
         // The workbench offers to have it drawn again.
         .Canvas => return is_started(m) && (s.is_at_bench || s.canvas_of(m).is_none()) && s.runs(m).is_some()
         .Sync => return s.has_project()
-        .StackPrs => return m.phase.is_open()
+        .Mode(mode) => return m.phase.is_open() && mode != m.mode()
         .Run(how) => return m.phase.is_open() && how != m.autonomy
         .Branch => return m.phase.is_open() && s.own[o].branch.value.trim() != (m.base_branch ?? "")
         .Answer { question } => return s.asked_at(o, question) is .Some(a) && !s.own[o].asked[a].done
@@ -437,7 +438,7 @@ priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act, words:
         .FinishAnyway => .Mission(.FinishAnyway { mission: id })
         .MarkDone => .Mission(.MarkDone { mission: id })
         .Run(how) => .Mission(.SetAutonomy { mission: id, autonomy: how })
-        .StackPrs => .Mission(.SetStackPrs { mission: id, on: !m.stacks_prs() })
+        .Mode(mode) => .Mission(.SetExecutionMode { mission: id, mode })
         .Branch => .Mission(.Edit { mission: id, edits: [.BaseBranch(s.own[o].branch.value.trim())] })
         .Amend { seq, approved } => .Mission(.ResolveAmendment { mission: id, seq, approved })
         .Sync => .Mission(.SyncToLinear { mission: id, on: !m.sync_to_linear })
@@ -698,6 +699,11 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             let how: data.Autonomy = if pick.ix == 1 { .RunToEnd } else { .PauseEachStage }
             // A proposal goes with it once it is planned. A mission that runs is changed at once.
             if s.has_tab(mission) { s.act(mission, .Run(how)) } else if s.own_at(mission) is .Some(i) { s.own[i].autonomy = .Some(how) }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Mode { mission, pick } => {
+            let mode: data.ExecutionMode = match pick.ix { 0 => .CheckpointBranch, 2 => .MergeGated, _ => .StackedPrs }
+            s.act(mission, .Mode(mode))
             if pick.focus is .Some(id) { cmds.focus(id) }
         }
         .Note { mission, what: .Change { change } } => if s.own_at(mission) is .Some(i) { let _ = s.own[i].note.apply_change(change) }

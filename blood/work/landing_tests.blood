@@ -454,10 +454,12 @@ test "run_landing_check uses hardened ephemeral checkout and Seatbelt denies all
         std.sys.Fs.write("$sibling_wt/secret.txt", std.bytes.of_str("sibling-canary"))?
 
         // Add .gitattributes with filter=lfs to prove hardened checkout flags don't invoke LFS or submodules
+        let probe_script = "import sys, socket\nfor p in sys.argv[1:]:\n    try:\n        open(p, 'rb').read()\n        sys.exit('READ_ALLOWED:' + p)\n    except PermissionError:\n        pass\ntry:\n    s = socket.socket(); s.settimeout(1); s.connect(('1.1.1.1', 443))\n    sys.exit('NET_ALLOWED')\nexcept OSError:\n    pass\nprint('ALL_DENIED')\n"
         let s1_head = make_slice_commit(repo, base_oid, "slice-check", [
             (".gitattributes", "*.dat filter=lfs diff=lfs merge=lfs -text\n")
             ("src/api/sample.dat", "raw-lfs-pointer-text\n")
             ("src/api/check_ok.py", "import pathlib; assert pathlib.Path('src/api/sample.dat').read_text().strip() == 'raw-lfs-pointer-text'; print('CHECK_OK')\n")
+            ("src/api/probe.py", probe_script)
         ], "slice with lfs attr and python check")?
 
         // Seed a malicious .git/hooks/post-checkout canary AFTER test setup checkouts; it must NEVER run during ephemeral checkout!
@@ -482,12 +484,11 @@ test "run_landing_check uses hardened ephemeral checkout and Seatbelt denies all
             assert !(std.sys.Fs.exists(hook_marker) ?? false)
 
             // 2. Seatbelt MUST deny reading EVERY credential file, sibling worktree, and parent .git/HEAD, plus network!
-            let probe = "import sys, socket\nfor p in sys.argv[1:]:\n    try:\n        open(p, 'rb').read()\n        sys.exit('READ_ALLOWED:' + p)\n    except PermissionError:\n        pass\ntry:\n    s = socket.socket(); s.settimeout(1); s.connect(('1.1.1.1', 443))\n    sys.exit('NET_ALLOWED')\nexcept OSError:\n    pass\nprint('ALL_DENIED')\n"
             let probe_res = outside.Repos.run_landing_check(outside.LandingCheckRequest {
                 folder: repo.clone()
                 commit_oid: s1_head.clone()
                 argv: [
-                    "python3", "-c", probe.clone()
+                    "python3", "src/api/probe.py"
                     "$fake_home/.config/gh/hosts.yml"
                     "$fake_home/.git-credentials"
                     "$fake_home/.netrc"
@@ -518,7 +519,7 @@ test "run_landing_check uses hardened ephemeral checkout and Seatbelt denies all
             let wt_probe = outside.Repos.run_landing_check(outside.LandingCheckRequest {
                 folder: linked_wt
                 commit_oid: s1_head.clone()
-                argv: ["python3", "-c", probe, "$wt_git_dir/HEAD", "$repo/.git/HEAD"]
+                argv: ["python3", "src/api/probe.py", "$wt_git_dir/HEAD", "$repo/.git/HEAD"]
                 denied_worktrees: [sibling_wt.clone()]
             })?
             assert wt_probe.passed && wt_probe.output.contains("ALL_DENIED")
@@ -526,10 +527,29 @@ test "run_landing_check uses hardened ephemeral checkout and Seatbelt denies all
             // 5. Blocked shell binary in argv[0] is refused BEFORE sandbox-exec
             let bad_bin = try outside.Repos.run_landing_check(outside.LandingCheckRequest {
                 folder: repo.clone()
-                commit_oid: s1_head
+                commit_oid: s1_head.clone()
                 argv: ["/bin/sh", "-c", "echo nope"]
             })
             assert bad_bin is .Err(e) && e.fault == .Refused && e.why.contains("ERR_UNTRUSTED_CHECK_BINARY")
+
+            // 6. Eval/module/config override flags are refused UNCONDITIONALLY even when `base_sha` is `.None`!
+            let bad_argvs: Vec<Vec<str>> = [
+                ["python3", "-c", "print(1)"]
+                ["python3", "-m", "http.server"]
+                ["node", "-p", "1"]
+                ["node", "--print", "1"]
+                ["git", "-c", "core.fsmonitor=evil", "status"]
+                ["git", "--exec-path=/tmp", "status"]
+            ]
+            for bad_argv in bad_argvs {
+                let refused = try outside.Repos.run_landing_check(outside.LandingCheckRequest {
+                    folder: repo.clone()
+                    commit_oid: s1_head.clone()
+                    argv: bad_argv.clone()
+                    base_sha: .None
+                })
+                assert refused is .Err(e) && e.fault == .Refused
+            }
         } }
     }
 }

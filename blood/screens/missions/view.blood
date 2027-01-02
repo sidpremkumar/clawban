@@ -341,7 +341,7 @@ priv fn draw_proposal(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.The
             label(mut v, "label", "LINEAR", t)
             v.text_box("words", milestone, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
         } }
-        small(mut v, "steps", "Plan › Approve › Build › Checks · merging stays your call", .TextDim, t)
+        small(mut v, "steps", "Plan › Approve › Build › Checks · ${m.mode().label()} · merging stays your call", .TextDim, t)
         label(mut v, "how", "AUTONOMY", t)
         kit.segmented(mut v, "autonomy", "Autonomy", [data.Autonomy.PauseEachStage.label(), data.Autonomy.RunToEnd.label()], if s.autonomy(m) == .RunToEnd { 1 } else { 0 }, t, { pick => In.Autonomy { mission: id, pick } }, s.inside())
         draw_refused(mut v, s, id, t)

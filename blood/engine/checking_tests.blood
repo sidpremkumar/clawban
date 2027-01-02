@@ -68,6 +68,7 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     fn sync_branch(_req: outside.SyncBranchRequest) -> outside.SyncBranchResult fails { outside.Failed } { fail not_that("Not here.") }
     fn push_branch(_req: outside.PushBranchRequest) fails { outside.Failed } { fail not_that("Not here.") }
     fn landed(_folder: str, _branch: str, _base_ref: str) -> Vec<outside.LandedSlice> fails { outside.Failed } { [] }
+    fn rev_parse(_folder: str, _rev: str) -> Option<str> fails { outside.Failed } { .None }
     fn needs() -> outside.Needs {
         Shared.with_mutex(ring) { mut d => d.asked.push("look at what Rex needs") }
         outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works }, rows: [data.NeedRow { name: "Rex CLI", state: .Works, says: "v1" }] }
