@@ -467,7 +467,7 @@ priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act, words:
         }
         .RaiseBudget => {
             s.own[o].budget_error = ""
-            .Mission(.SetBudget { mission: id, budget: .Some(raise_mission_budget(m.budget)) })
+            .Mission(.SetBudget { mission: id, budget: .Some(data.TokenBudgetHook.raised(m.budget)) })
         }
         .ClearBudget => {
             s.own[o].budget_error = ""
@@ -616,11 +616,7 @@ priv fn Screen.peek(mut s: Screen, what: Peek, from: ui.Id, mut cmds: ui.Cmds<In
     if what is .Settings && s.row(mission) is .Some(r) && s.own_at(mission) is .Some(o) {
         s.own[o].branch.set(s.rows[r].mission.base_branch.clone() ?? "")
         let b_tok: str = if s.rows[r].mission.budget is .Some(b) && b.max_tokens is .Some(n) { "$n" } else { "" }
-        let b_cost: str = if s.rows[r].mission.budget is .Some(b) && b.max_cost_cents is .Some(c) {
-            let d = c / 100
-            let rem = c % 100
-            "$d.${if rem < 10 { "0$rem" } else { "$rem" }}"
-        } else { "" }
+        let b_cost: str = if s.rows[r].mission.budget is .Some(b) && b.max_cost_cents is .Some(c) { data.format_cost_dollars(c) } else { "" }
         s.own[o].budget_tokens.set(b_tok)
         s.own[o].budget_cost.set(b_cost)
         s.own[o].budget_error = ""

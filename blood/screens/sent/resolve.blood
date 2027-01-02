@@ -10,21 +10,7 @@ pub const STALE_COPY: str = data.STALE_GATE_COPY
 @derive(Copy, Eq) pub enum Act { Approve, Reject, KeepPlanning, Continue, Rerun, Dismiss, ResetLoop, RaiseBudget, ClearBudget }
 
 /// Computes a raised per-mission budget (2x existing limits, clamped to valid bounds).
-pub fn raised_budget(budget: Option<data.TokenBudgetHook>) -> data.TokenBudgetHook {
-    let Some(cur) = budget else { return data.TokenBudgetHook { max_tokens: .Some(500_000u64) } }
-    let next_tokens: Option<u64> = if cur.max_tokens is .Some(t) {
-        let doubled: u64 = if t >= data.HOOK_MAX_TOKENS / 2 { data.HOOK_MAX_TOKENS } else { t * 2 }
-        .Some(std.num.max(doubled, data.HOOK_MIN_TOKENS))
-    } else { .None }
-    let next_cost: Option<u64> = if cur.max_cost_cents is .Some(c) {
-        let doubled: u64 = if c >= data.HOOK_MAX_COST_CENTS / 2 { data.HOOK_MAX_COST_CENTS } else { c * 2 }
-        .Some(std.num.max(doubled, data.HOOK_MIN_COST_CENTS))
-    } else { .None }
-    if next_tokens.is_none() && next_cost.is_none() {
-        return data.TokenBudgetHook { max_tokens: .Some(500_000u64), warn_at_pct: cur.warn_at_pct }
-    }
-    data.TokenBudgetHook { max_tokens: next_tokens, max_cost_cents: next_cost, warn_at_pct: cur.warn_at_pct }
-}
+pub fn raised_budget(budget: Option<data.TokenBudgetHook>) -> data.TokenBudgetHook { data.TokenBudgetHook.raised(budget) }
 
 /// "Wave 2 (S2, S3)", or the one stage that is left of it.
 pub fn wave_name(wave: u32, stages: Vec<str>) -> str { if stages.len() == 1 { stages[0].clone() } else { "Wave $wave (${std.text.join(stages, ", ")})" } }

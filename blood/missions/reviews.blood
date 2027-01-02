@@ -32,13 +32,7 @@ pub fn caller_matches_reviewer_seat(
     mission_id: base.Id<base.of.Mission>
     bound_seat: Option<str>
 ) -> bool {
-    let want: str = std.text.lower((bound_seat ?? "minion").trim())
-    match (by, want) {
-        (.Minion { board }, "minion") => board == board_id
-        (.MissionMate { board, mission }, "mate") => board == board_id && mission == mission_id
-        (.Captain { board }, "captain") => board == board_id
-        _ => false
-    }
+    data.caller_matches_reviewer_seat(by, board_id, mission_id, bound_seat)
 }
 
 /// Determines the model that wrote this stage slice without importing `crew`.
@@ -57,23 +51,9 @@ pub fn stage_writer_model(stage: data.Stage, card: Option<data.Card>, board: dat
     "anthropic/claude-sonnet"
 }
 
-/// Deterministically selects a reviewer model strictly different from `writer_model` (cross-model review).
+/// Deterministically selects a reviewer model strictly different from `writer_model` (shared with `crew` via `data`).
 pub fn cross_reviewer_model(writer_model: str) -> str {
-    let lo: str = std.text.lower(writer_model.trim())
-    let candidate: str = if lo.contains("claude") || lo.contains("anthropic") {
-        "openai/gpt-5.4"
-    } else if lo.contains("gpt") || lo.contains("codex") || lo.contains("openai") || lo.contains("o1") || lo.contains("o3") || lo.contains("o4") {
-        "anthropic/claude-opus-4-6"
-    } else if lo.contains("gemini") || lo.contains("google") || lo.contains("agy") {
-        "anthropic/claude-opus-4-6"
-    } else {
-        "openai/gpt-5.4"
-    }
-    if std.text.eq_ignore_ascii_case(candidate, writer_model.trim()) {
-        "anthropic/claude-opus-4-6"
-    } else {
-        candidate
-    }
+    data.cross_reviewer_model(writer_model)
 }
 
 /// Triggers post-land Round 1 (on initial land) or Round 2 (when fixer lands after Round 1 findings).

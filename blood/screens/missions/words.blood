@@ -266,23 +266,6 @@ fn parse_mission_budget(tokens_raw: str, cost_raw: str) -> Result<Option<data.To
         .Err(why) => .Err(why.why)
     }
 }
-
-/// Computes a 2x raised per-mission budget, clamped to valid `TokenBudgetHook` bounds.
-fn raise_mission_budget(budget: Option<data.TokenBudgetHook>) -> data.TokenBudgetHook {
-    let Some(cur) = budget else { return data.TokenBudgetHook { max_tokens: .Some(500_000u64) } }
-    let next_tokens: Option<u64> = if cur.max_tokens is .Some(t) {
-        let doubled: u64 = if t >= data.HOOK_MAX_TOKENS / 2 { data.HOOK_MAX_TOKENS } else { t * 2 }
-        .Some(std.num.max(doubled, data.HOOK_MIN_TOKENS))
-    } else { .None }
-    let next_cost: Option<u64> = if cur.max_cost_cents is .Some(c) {
-        let doubled: u64 = if c >= data.HOOK_MAX_COST_CENTS / 2 { data.HOOK_MAX_COST_CENTS } else { c * 2 }
-        .Some(std.num.max(doubled, data.HOOK_MIN_COST_CENTS))
-    } else { .None }
-    if next_tokens.is_none() && next_cost.is_none() {
-        return data.TokenBudgetHook { max_tokens: .Some(500_000u64), warn_at_pct: cur.warn_at_pct }
-    }
-    data.TokenBudgetHook { max_tokens: next_tokens, max_cost_cents: next_cost, warn_at_pct: cur.warn_at_pct }
-}
 fn check_words(state: data.CheckState) -> (str, kit.Tone) { match state { .Pending => ("Starting…", .TextFaint), .Running => ("Running…", .Amber), .Passed => ("PASS", .Green), .Failed => ("FAIL", .Red) } }
 fn check_words_of(check: data.Check) -> (str, kit.Tone) { if check.state == .Failed && check.timed_out == .Some(true) { ("TIMED OUT", .Amber) } else { check_words(check.state) } }
 

@@ -526,3 +526,94 @@ pub fn is_thin(brief: str) -> bool {
     let words: str = std.text.lower(brief)
     std.text.char_count(words) < 280 || !["done when", "acceptance", "- [ ]"].any({ sign => words.contains(sign) })
 }
+
+/// Whether `by` matches the bound reviewer seat for `(board_id, mission_id)`.
+/// Shared by `missions` and `mcp.tools` so seat-binding rules stay identical across layers.
+pub fn caller_matches_reviewer_seat(
+    by: Caller
+    board_id: base.Id<base.of.Board>
+    mission_id: base.Id<base.of.Mission>
+    bound_seat: Option<str>
+) -> bool {
+    let want: str = std.text.lower((bound_seat ?? "minion").trim())
+    match (by, want) {
+        (.Minion { board }, "minion") => board == board_id
+        (.MissionMate { board, mission }, "mate") => board == board_id && mission == mission_id
+        (.Captain { board }, "captain") => board == board_id
+        _ => false
+    }
+}
+
+priv fn api_provider_from_usage(canonical: str) -> str {
+    match canonical {
+        "Claude" => "anthropic"
+        "Codex" => "openai"
+        "Gemini" => "google"
+        "Cursor" => "cursor"
+        _ => ""
+    }
+}
+
+/// Maps a model/provider spec (e.g. `"anthropic/claude-opus-4-6"`, `"claude"`, `"gpt-5.4"`, `"google/gemini-2.5-pro"`)
+/// to its API provider slug reusing `data.usage_provider`, or `""` when unknown.
+priv fn model_provider_slug(spec: str) -> str {
+    let trimmed: str = spec.trim()
+    if trimmed.is_empty() { return "" }
+    if usage_provider(trimmed) is .Some(canon) { return api_provider_from_usage(canon) }
+    let parts: Vec<str> = trimmed.split("/")
+    if parts.len() >= 2 {
+        let head: str = parts[0].trim()
+        if usage_provider(head) is .Some(canon) { return api_provider_from_usage(canon) }
+        if !head.is_empty() { return std.text.lower(head) }
+    }
+    let lo: str = std.text.lower(trimmed)
+    if lo.contains("claude") || lo.contains("anthropic") { "anthropic" }
+    else if lo.contains("gpt") || lo.contains("codex") || lo.contains("openai") || lo.starts_with("o1") || lo.starts_with("o3") || lo.starts_with("o4") { "openai" }
+    else if lo.contains("gemini") || lo.contains("google") || lo.contains("agy") { "google" }
+    else if lo.contains("cursor") { "cursor" }
+    else { "" }
+}
+
+/// Splits a model spec into `(provider, model)` using `model_provider_slug`.
+priv fn split_model_choice(spec: str) -> (str, str) {
+    let clean: str = spec.trim()
+    let parts: Vec<str> = clean.split("/")
+    if parts.len() >= 2 && !parts[0].trim().is_empty() {
+        let prov_raw: str = parts[0].trim()
+        let prov: str = if usage_provider(prov_raw) is .Some(canon) { api_provider_from_usage(canon) } else { std.text.lower(prov_raw) }
+        let model: str = std.text.join(parts[1..].to_vec(), "/").trim()
+        if !model.is_empty() { return (prov, model) }
+    }
+    let slug: str = model_provider_slug(clean)
+    (if slug.is_empty() { "openai" } else { slug }, clean.clone())
+}
+
+/// Canonical cross-model reviewer `(provider, model)` guaranteed strictly different from `writer_model`.
+/// Single source of truth shared by `missions` and `crew` (reusing `data.usage_provider`).
+pub fn cross_reviewer_choice(writer_model: str, requested_reviewer: str = "") -> (str, str) {
+    let w_clean: str = writer_model.trim()
+    let req_clean: str = requested_reviewer.trim()
+    if !req_clean.is_empty() && !std.text.eq_ignore_ascii_case(req_clean, w_clean) {
+        let (r_prov, r_model) = split_model_choice(req_clean)
+        if !std.text.eq_ignore_ascii_case(r_model, w_clean) && !std.text.eq_ignore_ascii_case("$r_prov/$r_model", w_clean) {
+            return (r_prov, r_model)
+        }
+    }
+    let writer_prov: str = model_provider_slug(w_clean)
+    let (prov, model): (str, str) = if writer_prov == "anthropic" {
+        ("openai", "gpt-5.4")
+    } else {
+        ("anthropic", "claude-opus-4-6")
+    }
+    if std.text.eq_ignore_ascii_case(model, w_clean) || std.text.eq_ignore_ascii_case("$prov/$model", w_clean) {
+        if prov == "openai" { ("anthropic", "claude-opus-4-6") } else { ("openai", "gpt-5.4") }
+    } else {
+        (prov, model)
+    }
+}
+
+/// Canonical `"provider/model"` string for the cross-model reviewer chosen for `writer_model`.
+pub fn cross_reviewer_model(writer_model: str) -> str {
+    let (prov, model) = cross_reviewer_choice(writer_model, "")
+    "$prov/$model"
+}

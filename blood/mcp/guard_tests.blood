@@ -189,32 +189,18 @@ test "single-card scoped MCP bearer token refuses cross-board reads, cross-card 
     assert (try may_use(is_by(.Minion { board: b1 }, true), true, minion_slice, tables.all_tools())) is .Err(d) && d.reason == "role_allowlist"
 }
 
-test "may_use_slice_review allows only the bound reviewer seat with matching SHA-256 request_token" {
-    provide { outside.AppleHashes } {
-        let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 10, lo: 1 } }
-        let b2 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 10, lo: 2 } }
-        let m1 = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 30, lo: 1 } }
-        let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 20, lo: 1 } }
-        let token = "sr-one-time-token-42"
-        let token_hash = std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(token)))
-        let ok_req = Request { args: json.parsed("{\"request_token\":\"$token\"}"), tool: "clawban_slice_review", block: pane_id("b-1"), thread: .None }
+test "may_use allows only reviewer-eligible roles (minion/mate/captain) for clawban_slice_review and refuses CardAgent and Harbour" {
+    let b1 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 10, lo: 1 } }
+    let m1 = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 30, lo: 1 } }
+    let c1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 20, lo: 1 } }
+    let req = Request { args: json.parsed("{\"request_token\":\"sr-one-time-token-42\"}"), tool: "clawban_slice_review", block: pane_id("b-1"), thread: .None }
 
-        // Bound minion with matching token succeeds.
-        assert (try may_use_slice_review(is_by(.Minion { board: b1 }, true), true, ok_req, tables.all_tools(), b1, m1, "minion", token_hash)).is_ok()
-
-        // Wrong token fails closed.
-        let bad_tok = Request { args: json.parsed("{\"request_token\":\"sr-wrong\"}"), tool: "clawban_slice_review", block: pane_id("b-1"), thread: .None }
-        assert (try may_use_slice_review(is_by(.Minion { board: b1 }, true), true, bad_tok, tables.all_tools(), b1, m1, "minion", token_hash)) is .Err(d) && d.reason == "slice_review_token"
-
-        // Passing the hash itself as the token fails closed.
-        let hash_as_tok = Request { args: json.parsed("{\"request_token\":\"$token_hash\"}"), tool: "clawban_slice_review", block: pane_id("b-1"), thread: .None }
-        assert (try may_use_slice_review(is_by(.Minion { board: b1 }, true), true, hash_as_tok, tables.all_tools(), b1, m1, "minion", token_hash)) is .Err(d) && d.reason == "slice_review_token"
-
-        // CardAgent (slice writer!) is refused at role_allowlist even with valid token.
-        assert (try may_use_slice_review(is_by(.CardAgent { board: b1, card: c1 }, true), true, ok_req, tables.all_tools(), b1, m1, "minion", token_hash)) is .Err(d) && d.reason == "role_allowlist"
-
-        // Wrong seat (captain or minion on another board) is refused even with valid token.
-        assert (try may_use_slice_review(is_by(.Captain { board: b1 }, true), true, ok_req, tables.all_tools(), b1, m1, "minion", token_hash)) is .Err(d) && d.reason == "slice_review_seat"
-        assert (try may_use_slice_review(is_by(.Minion { board: b2 }, true), true, ok_req, tables.all_tools(), b1, m1, "minion", token_hash)) is .Err(d) && d.reason == "slice_review_seat"
+    // Minion, MissionMate, and Captain pass the live `may_use` role allowlist in `serve.blood`.
+    for ok_by in [data.Caller.Minion { board: b1 }, .MissionMate { board: b1, mission: m1 }, .Captain { board: b1 }] {
+        assert (try may_use(is_by(ok_by, true), true, req, tables.all_tools())).is_ok()
     }
+    // CardAgent (slice writer) and Harbour are refused at the live `may_use` boundary.
+    assert (try may_use(is_by(.CardAgent { board: b1, card: c1 }, true), true, req, tables.all_tools())) is .Err(d) && d.reason == "role_allowlist"
+    assert (try may_use(is_by(.Harbour, true), true, req, tables.all_tools())) is .Err(d) && d.reason == "role_allowlist"
+    assert (try may_use_card_scoped(is_by(.CardAgent { board: b1, card: c1 }, true), true, req, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "role_allowlist"
 }

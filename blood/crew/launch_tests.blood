@@ -406,4 +406,10 @@ test "review_slice_launch picks a different cross-model reviewer, fences untrust
         reviewed_head_oid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", request_token: "sr-3"
     }
     assert (try review_slice_launch(w, data.Settings {}, r3, "", fence())) is .Err(why) && why.why.contains("ERR_REVIEW_ROUND_CAP")
+
+    // Crew and missions share the exact same fallback cross-model choice via `data.cross_reviewer_choice`.
+    for writer in ["anthropic/claude-opus-4-6", "claude", "openai/gpt-5.4", "codex", "google/gemini-2.5-pro", "custom/local-model", ""] {
+        let (p, m_name) = pick_cross_reviewer_model(writer, "")
+        assert "$p/$m_name" == data.cross_reviewer_model(writer)
+    }
 }

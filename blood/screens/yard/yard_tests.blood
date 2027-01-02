@@ -300,3 +300,24 @@ test "multiple scoped Question rows for the same mission dedupe to one Answer st
     assert got.len() == 1
     same(told(got), "Answer 2 questions: Offline")
 }
+
+test "a budget-paused mission surfaces in Shipping Yard steps, sorts first under way, and opens on press" {
+    let quiet = mission(20, "Quiet build")
+    let paused = mission(21, "Capped build")
+    paused.mission.budget = .Some(data.TokenBudgetHook { max_tokens: .Some(50_000u64) })
+    paused.mission.budget_paused_reason = .Some("ERR_BUDGET_TOKENS: cap reached")
+    let bp = waits(.BudgetPaused {
+        mission: paused.mission.id, title: paused.mission.title.clone()
+        reason: "ERR_BUDGET_TOKENS: cap reached", budget: paused.mission.budget
+    })
+    let got = steps(id(1), [quiet.clone(), paused.clone()], [bp.clone()], base.Moment { ms: NOW })
+    same(told(got), "Budget limit reached: Capped build")
+    assert under_way([quiet.clone(), paused.clone()], [], base.Moment { ms: NOW }) == [1, 0]
+
+    let r = rig([quiet, paused], [], [bp])
+    same(r.titles(), "Capped build, Quiet build")
+    assert r.has("Up next: Budget limit reached, Capped build")
+    assert r.has("Capped build, Build, budget paused")
+    r.press("Up next: Budget limit reached, Capped build")
+    std.test.assert_eq("opened", r.asked(), "show mission 21")
+}

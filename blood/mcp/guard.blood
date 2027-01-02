@@ -159,45 +159,6 @@ pub fn may_use_card_scoped(
     caller
 }
 
-/// Enforces bound-reviewer authorization for `clawban_slice_review`:
-/// - Caller must pass `may_use` (refusing `CardAgent`, `Harbour`, `User`, `Clawban`, and pane mismatches).
-/// - Caller seat must match `bound_board` and `expected_seat` (`"minion"`, `"mate"`, or `"captain"`).
-/// - `request_token` must be present and its SHA-256 hex digest must equal `expected_token_hash`.
-pub fn may_use_slice_review(
-    known: data.Known
-    has_pane_token: bool
-    asked: Request
-    tools: Vec<tables.Tool>
-    bound_board: base.Id<base.of.Board>
-    bound_mission: base.Id<base.of.Mission>
-    expected_seat: str
-    expected_token_hash: str
-) -> Caller needs { outside.Hashes } fails { Denied } {
-    let caller = may_use(known, has_pane_token, asked, tools)?
-    if asked.tool != "clawban_slice_review" {
-        fail Denied { reason: "slice_review_tool", why: "Access denied: this guard applies only to `clawban_slice_review`." }
-    }
-    let seat_ok: bool = match (caller.by, std.text.lower(expected_seat.trim())) {
-        (.Minion { board }, "minion") => board == bound_board
-        (.MissionMate { board, mission }, "mate") => board == bound_board && mission == bound_mission
-        (.Captain { board }, "captain") => board == bound_board
-        _ => false
-    }
-    if !seat_ok {
-        fail Denied { reason: "slice_review_seat", why: "Access denied: `clawban_slice_review` is restricted to the bound reviewer seat." }
-    }
-    let raw_token: str = (json.text_in(asked.args, "request_token") ?? "").trim()
-    let expected_norm: str = std.text.lower(expected_token_hash.trim())
-    if raw_token.is_empty() || !data.is_hex_64(expected_norm) {
-        fail Denied { reason: "slice_review_token", why: "Access denied: missing or invalid `request_token` for `clawban_slice_review`." }
-    }
-    let actual_hash: str = std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(raw_token)))
-    if !std.text.eq_ignore_ascii_case(actual_hash, expected_norm) {
-        fail Denied { reason: "slice_review_token", why: "Access denied: `request_token` does not match the active slice review." }
-    }
-    caller
-}
-
 /// The user and Clawban itself never come through here, so a word that says so is wrong, and opens nothing.
 fn is_agent(known: data.Known) -> bool { known is .Is { by, .. } && by != .User && by != .Clawban }
 

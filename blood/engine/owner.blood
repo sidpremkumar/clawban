@@ -424,11 +424,13 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
         if is_spoilt { continue }
         o.leave_out(mut next.value)
         o.claim_deckhands(mut next, mut after, at)
-        o.gate_mission_budget_starts(mut next.value, mut after, at)
-        o.settle_mission_budgets_from_asks(next.value, asks)
+        let budget_delta: MissionBudgetDelta = MissionBudgetDelta {}
+        o.gate_mission_budget_starts(mut next.value, mut after, at, mut budget_delta)
+        o.settle_mission_budgets_from_asks(next.value, asks, at, mut budget_delta)
         o.note_starts(mut next, after, asks, answers, at)
         let boards_changed: bool = next != o.boards
-        if !boards_changed && workflows.is_empty() {
+        if !boards_changed && workflows.is_empty() && budget_delta.wf_ops.is_empty() {
+            o.apply_mission_budget_delta(budget_delta)
             // What a rule left out it says also when that was all.
             let _ = moves.write(o.home)
             return Done { after: o.begin(move after, asks, mut answers, at), answers }
@@ -439,6 +441,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
         // D4 controlled cutover, rollback, and rearm transitions detected from `o.boards` -> `next`.
         let cutover_reset: store.WorkflowReset = .KeepPrior
         let cutover_wf: redact.CleanWorkflowBatch = workflows.clone()
+        for op in budget_delta.wf_ops { cutover_wf.push(op) }
         let pre_rollback_chunks: Vec<redact.CleanWorkflowBatch> = []
         let opted_in: Vec<base.Id<base.of.Board>> = []
         let rolled_back: Vec<base.Id<base.of.Board>> = []
@@ -562,6 +565,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, workflows: redact.CleanW
                 return Done { after: [], answers }
             }
             .Installed => {
+                o.apply_mission_budget_delta(budget_delta)
                 o.apply_cutover_memory(cutover_reset, opted_in, rolled_back, rearmed, next_owner_epoch, ks_cleared)
                 o.pull_log.add(moves.told)
                 let _ = moves.write(o.home)

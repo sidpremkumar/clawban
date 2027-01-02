@@ -19,6 +19,11 @@ fn slice_review(call: Call) -> Said needs { data.Engine } fails { data.Refused, 
     let .Some(card_id) = stage_data.card_id else {
         fail refused("Stage $stage_tag has no card attached.")
     }
+    // Defense-in-depth at the MCP boundary: enforce the shared bound-reviewer seat check before hitting the engine.
+    let bound_seat: Option<str> = if stage_data.slice_review is .Some(rev) { rev.value.reviewer_seat.clone() } else { .None }
+    if !data.caller_matches_reviewer_seat(call.by, page.board.id, row.mission.id, bound_seat) {
+        fail refused("ERR_REVIEW_SEAT: `clawban_slice_review` is restricted to the bound reviewer seat for stage $stage_tag.")
+    }
 
     let raw_round: i64 = call.number("round")? ?? { fail refused("Missing `round` (must be 1 or 2).") }
     if raw_round < 1 || raw_round > 2 {

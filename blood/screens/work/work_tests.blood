@@ -911,3 +911,40 @@ test "stacked stages keep their stack indicator in Work's stage status and plan 
     let _ = a.does(.Tab { pick: kit.Pick { ix: 1, focus: .None } })
     assert a.says().contains("stacks on S1")
 }
+
+test "a budget-paused mission is flagged NeedsYou in the Work sidebar and task header" {
+    let a = harbour()
+    let bid = samples.board().board.id
+    let missions = samples.missions()
+    let mid = missions.missions[1].mission.id
+    missions.missions[1].mission.phase = .Build
+    missions.missions[1].mission.budget = .Some(data.TokenBudgetHook { max_tokens: .Some(50_000u64) })
+    missions.missions[1].mission.budget_paused_reason = .Some("ERR_BUDGET_TOKENS: cap reached")
+    let needs = data.NeedsYouPage {
+        items: [data.ActionItem {
+            id: data.ActionId { subject: "budget:${mid.text()}", generation: "1" }
+            board_id: .Some(bid)
+            board_name: "Harbour"
+            verb: .Unblock
+            blocking: true
+            waiting_since: .Some(NOW)
+            what: .BudgetPaused {
+                mission: mid
+                title: missions.missions[1].mission.title.clone()
+                reason: "ERR_BUDGET_TOKENS: cap reached"
+                budget: missions.missions[1].mission.budget
+            }
+            subject_id: mid.text()
+        }]
+        total: 1
+    }
+    a.s.take(.Missions(bid), .Missions(missions), 2)
+    a.s.take(.NeedsYou, .Own(.NeedsYou(needs)), 3)
+    let item = a.s.all_items().find({ it => it.subject == .Mission { board: bid, mission: mid } })
+    assert item is .Some(it) && it.stands.state == .NeedsYou && it.stands.pill == "Budget paused"
+
+    a.s.opens(.Mission { board: bid, mission: mid })
+    assert a.s.asks_of(.Mission { board: bid, mission: mid }).is_some()
+    let header_words = a.says()
+    assert header_words.contains("Needs you") && header_words.contains("Budget paused")
+}

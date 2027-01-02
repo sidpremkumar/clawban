@@ -65,6 +65,11 @@ test "clawban_slice_review refuses round 3, non-40-hex OIDs, missing findings on
     let card_caller: data.Caller = .CardAgent { board: garden(), card: n<base.of.Card>(11) }
     let ok_args: str = "{\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":1,\"reviewed_head_oid\":\"$REV_OID_1\",\"request_token\":\"sr-tok\",\"passed\":true,\"summary\":\"Clean\"}"
     assert held(w, "slice_review", ok_args, card_caller).is_no("clawban_slice_review is for")
+
+    // Wrong seat (Captain or interactive Agent when stage review is bound to `minion`) is refused at the MCP boundary before hitting the engine.
+    assert held(w, "slice_review", ok_args, CAPTAIN).is_no("ERR_REVIEW_SEAT")
+    let agent_args: str = "{\"board\":\"Garden\",\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":1,\"reviewed_head_oid\":\"$REV_OID_1\",\"request_token\":\"sr-tok\",\"passed\":true,\"summary\":\"Clean\"}"
+    assert does(w, "slice_review", agent_args, .Agent).is_no("ERR_REVIEW_SEAT")
 }
 
 test "mission_info never exposes request_token or request_token_hash" {
