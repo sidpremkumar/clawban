@@ -25,6 +25,10 @@ pub struct Known {
     pub news: Vec<AgentNews> = []
     /// What `start`, `save`, `make` and `query` give, each from its front.
     pub started: Vec<data.Agent> = [], pub saved: Vec<data.SavedIssue> = [], pub made: Vec<Made> = [], pub series: Vec<data.Series> = []
+    /// Fixtures for `FakeRepos` landing primitives.
+    pub land_results: Vec<LandResult> = [], pub check_results: Vec<LandingCheckResult> = []
+    pub move_results: Vec<MoveBranchResult> = [], pub sync_results: Vec<SyncBranchResult> = []
+    pub landed_slices: Vec<LandedSlice> = []
     /// What stirs in Rex, and when, in order.
     pub stirs: Vec<(base.Moment, Stirs)> = []
     /// What fails, by how its line in `asked` begins, and why.
@@ -260,6 +264,28 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
     fn run_isolated_hook(req: IsolatedHookRun) -> Ran fails { Failed } {
         let _ = told(state, "repos.run_isolated_hook ${req.repo_folder} ${req.base_sha} ${req.head_sha} ${req.program}")?
         Ran { status: 0, output: "isolated-ok", errors: "" }
+    }
+    fn try_land(req: LandRequest) -> LandResult fails { Failed } {
+        let _ = told(state, "repos.try_land ${req.folder} ${req.mission_id} ${req.slice_id} ${req.parent_oid} ${req.slice_head}")?
+        Shared.with_mutex(state) { mut k => k.land_results.try_remove(0) ?? .Landed { commit_oid: req.slice_head.clone(), tree_oid: req.slice_head.clone() } }
+    }
+    fn run_landing_check(req: LandingCheckRequest) -> LandingCheckResult fails { Failed } {
+        let _ = told(state, "repos.run_landing_check ${req.folder} ${req.commit_oid} ${std.text.join(req.argv, " ")}")?
+        Shared.with_mutex(state) { mut k => k.check_results.try_remove(0) ?? LandingCheckResult { passed: true, status: 0, output: "ok", errors: "" } }
+    }
+    fn move_branch(folder: str, branch: str, expected_old: Option<str>, new_oid: str, _forbidden_bases: Vec<str>) -> MoveBranchResult fails { Failed } {
+        let _ = told(state, "repos.move_branch $folder $branch ${expected_old ?? "-"} $new_oid")?
+        Shared.with_mutex(state) { mut k => k.move_results.try_remove(0) ?? .Moved { oid: new_oid.clone() } }
+    }
+    fn sync_branch(req: SyncBranchRequest) -> SyncBranchResult fails { Failed } {
+        let _ = told(state, "repos.sync_branch ${req.folder} ${req.branch} ${req.old_base_oid} ${req.new_base_oid}")?
+        Shared.with_mutex(state) { mut k => k.sync_results.try_remove(0) ?? .Synced { new_oid: req.new_base_oid.clone(), replayed: 0 } }
+    }
+    fn push_branch(req: PushBranchRequest) fails { Failed } {
+        let _ = told(state, "repos.push_branch ${req.folder} ${req.remote} ${req.branch} ${req.expected_remote_oid ?? "-"}")?
+    }
+    fn landed(folder: str, branch: str, base_ref: str) -> Vec<LandedSlice> fails { Failed } {
+        told(state, "repos.landed $folder $branch $base_ref")?.landed_slices
     }
 }
 

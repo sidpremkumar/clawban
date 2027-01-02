@@ -1,0 +1,137 @@
+/// Thin Blood trial driver for `scripts/landing/check.sh`.
+/// Drives real `outside.Repos` (`work.Checkouts` -> `work/landing.blood`) with a `KillAt` layer that self-SIGKILLs
+/// at exact git/Seatbelt boundaries so regressions in `work/landing.blood` fail CI directly.
+namespace landing.trial
+
+priv fn die_now() needs { std.sys.Process } {
+    let _ = (try std.sys.Process.kill(std.os.current_pid().to_u64(), 9)).is_ok()
+}
+
+/// Intercepts `outside.Programs.run` to inject abrupt `SIGKILL` crashes at exact landing pipeline boundaries.
+layer KillAt(target: str): outside.Programs needs { outside.Programs, std.sys.Process } {
+    fn find(tool: str) -> Option<str> { outside.Programs.find(tool) }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        let is_git = what.tool == "git"
+        if target == "pre_merge_tree" && is_git && what.args.contains("merge-tree") { die_now() }
+        if target == "post_merge_tree_pre_commit_tree" && is_git && what.args.contains("commit-tree") { die_now() }
+        if target == "post_commit_tree_pre_check" && is_git && what.args.contains("read-tree") { die_now() }
+        if target == "post_check_pre_update_ref" && is_git && what.args.contains("update-ref") { die_now() }
+        let ran = outside.Programs.run(what)?
+        if target == "post_update_ref_pre_ack" && is_git && what.args.contains("update-ref") && ran.status == 0 { die_now() }
+        ran
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { outside.Programs.follow(what)? }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { outside.Programs.next_line(program, wait_ms)? }
+    fn stop(program: u64) { outside.Programs.stop(program) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, work.Sys, outside.CommonCrypto, std.tasks.PoolTasks } {
+        provide { outside.AppleHashes } {
+            begin()
+        }
+    }
+}
+
+priv fn begin() -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Poll, std.sys.Process
+    std.os.Libc, work.Sys, outside.Hashes, std.tasks.Tasks
+} {
+    let args = std.os.args()
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("usage: landing-trial <land-step|is-landed> ...")
+        return 2
+    }
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let mac = work.Mac.here()
+    let followed = Shared.new_mutex<Map<u64, work.Followed>>(Map.new())
+    defer Shared.release_mutex<Map<u64, work.Followed>>(move followed)
+
+    let cmd = args[0].clone()
+    if cmd == "is-landed" && args.len() == 6 {
+        let (repo, branch, base_oid, slice_id, slice_head) = (args[1].clone(), args[2].clone(), args[3].clone(), args[4].clone(), std.text.lower(args[5]))
+        return provide { work.ThisMac(mac, followed), work.OtherFiles } { provide { work.Checkouts(home) } {
+            let slices = match (try outside.Repos.landed(repo, branch, base_oid)) {
+                .Ok(found) => found
+                .Err(why) => {
+                    std.sys.Stdio.eprintln("is-landed failed: ${why.why} ${why.quoted}")
+                    return 2
+                }
+            }
+            if slices.any({ s => s.slice_id == slice_id && s.slice_head == slice_head }) { 0u8 } else { 1u8 }
+        } }
+    }
+
+    if cmd == "land-step" && args.len() == 8 {
+        let (repo, branch, base_oid, slice_id, slice_head) = (args[1].clone(), args[2].clone(), args[3].clone(), args[4].clone(), args[5].clone())
+        let attempt = (try std.num.parse_u64(args[6])).ok().map({ move n => n.to_u32() }) ?? 1u32
+        let kill_at = args[7].clone()
+        return provide { work.ThisMac(mac, followed), work.OtherFiles } { provide { KillAt(kill_at) } { provide { work.Checkouts(home) } {
+            let existing = match (try outside.Repos.landed(repo, branch, base_oid)) {
+                .Ok(found) => found
+                .Err(why) => {
+                    std.sys.Stdio.eprintln("landed failed: ${why.why} ${why.quoted}")
+                    return 1
+                }
+            }
+            let (parent_oid, expected_old): (str, Option<str>) = if existing.is_empty() {
+                (base_oid.clone(), .None)
+            } else {
+                let tip = existing[existing.len() - 1].commit_oid.clone()
+                (tip.clone(), .Some(tip))
+            }
+
+            let landed = match (try outside.Repos.try_land(outside.LandRequest {
+                folder: repo.clone()
+                parent_oid
+                slice_head
+                write_scopes: ["slices/*.txt"]
+                mission_id: "mission-crash-trial"
+                slice_id: slice_id.clone()
+                attempt
+                message: "Land $slice_id"
+            })) {
+                .Ok(res) => res
+                .Err(why) => {
+                    std.sys.Stdio.eprintln("try_land failed: ${why.why} ${why.quoted}")
+                    return 1
+                }
+            }
+            let .Landed { commit_oid, .. } = landed else {
+                std.sys.Stdio.eprintln("try_land refused slice $slice_id")
+                return 1
+            }
+
+            let checked = match (try outside.Repos.run_landing_check(outside.LandingCheckRequest {
+                folder: repo.clone()
+                commit_oid: commit_oid.clone()
+                argv: ["/bin/test", "-f", "slices/$slice_id.txt"]
+            })) {
+                .Ok(res) => res
+                .Err(why) => {
+                    std.sys.Stdio.eprintln("run_landing_check failed: ${why.why} ${why.quoted}")
+                    return 1
+                }
+            }
+            if !checked.passed {
+                std.sys.Stdio.eprintln("landing check failed (status ${checked.status}): ${checked.errors}")
+                return 1
+            }
+
+            let moved = match (try outside.Repos.move_branch(repo, branch, expected_old, commit_oid, ["main"])) {
+                .Ok(res) => res
+                .Err(why) => {
+                    std.sys.Stdio.eprintln("move_branch failed: ${why.why} ${why.quoted}")
+                    return 1
+                }
+            }
+            if moved is .Moved { .. } { 0u8 } else {
+                std.sys.Stdio.eprintln("move_branch stale tip")
+                1u8
+            }
+        } } }
+    }
+
+    std.sys.Stdio.eprintln("unknown command or wrong arg count: $cmd")
+    2
+}

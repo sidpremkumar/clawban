@@ -1,0 +1,832 @@
+/// Hardened, crash-safe local git landing, offline Seatbelt check runner, virtual branch sync,
+/// lease-guarded push, and trailer-based crash-recovery scanner behind `outside.Repos`.
+namespace work
+
+pub const ZERO_OID: str = "0000000000000000000000000000000000000000"
+const LANDING_MS: u64 = 30_000
+const PUSH_DEFAULT_MS: u64 = 60_000
+
+pub const TRAILER_MISSION: str = "Clawban-Mission"
+pub const TRAILER_SLICE: str = "Clawban-Slice"
+pub const TRAILER_SLICE_HEAD: str = "Clawban-Slice-Head"
+pub const TRAILER_ATTEMPT: str = "Clawban-Attempt"
+
+/// Hardened git config flags applied to every ephemeral checkout so untrusted repo trees can never execute
+/// hooks, fsmonitor daemons, symlinks, local-file protocols, LFS smudge/process filters, or recursive submodules.
+pub const HARDENED_CHECKOUT_FLAGS: [str; 14] = [
+    "-c", "core.hooksPath=/dev/null"
+    "-c", "core.fsmonitor=false"
+    "-c", "core.symlinks=false"
+    "-c", "protocol.file.allow=never"
+    "-c", "filter.lfs.smudge="
+    "-c", "filter.lfs.process="
+    "-c", "submodule.recurse=false"
+]
+
+/// Parsed entry from `git -c core.quotePath=false diff-tree -r --raw --no-renames -z`.
+@derive(Eq) pub struct DiffTreeEntry {
+    pub old_mode: str
+    pub new_mode: str
+    pub status: str
+    pub path: str
+}
+
+priv struct GitCmd {
+    folder: str
+    args: Vec<str>
+    reads: bool
+    timeout_ms: u64 = LANDING_MS
+    input: str = ""
+    extra_env: Vec<(str, str)> = []
+}
+
+priv fn git_cmd(spec: GitCmd) -> outside.Run {
+    let words: Vec<str> = ["-C", spec.folder.clone()]
+    for arg in spec.args { words.push(arg.clone()) }
+    let env: Vec<(str, str)> = [("LC_ALL", "C"), ("GIT_TERMINAL_PROMPT", "0")]
+    for pair in spec.extra_env { env.push(pair.clone()) }
+    outside.Run {
+        tool: "git"
+        args: words
+        env
+        input: spec.input.clone()
+        timeout_ms: spec.timeout_ms
+        reads: spec.reads
+    }
+}
+
+priv fn has_control_or_nul(text: str) -> bool {
+    for b in std.bytes.of_str(text) {
+        if b < 32 || b == 127 { return true }
+    }
+    false
+}
+
+/// Strictly enforces `^mission/[a-z0-9][a-z0-9-]{0,80}$`:
+/// rejects uppercase (APFS collision), nested slashes, leading hyphens, dots, spaces, and overlong names.
+pub fn is_valid_mission_branch(branch: str) -> bool {
+    if !branch.starts_with("mission/") { return false }
+    let rest = branch["mission/".len()..]
+    let bytes = std.bytes.of_str(rest)
+    if bytes.is_empty() || bytes.len() > 81 { return false }
+    let first = bytes[0]
+    let first_ok = (first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')
+    if !first_ok { return false }
+    for b in bytes[1..] {
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn strip_refs_heads(raw: str) -> str {
+    let trimmed = raw.trim()
+    let lo = std.text.lower(trimmed)
+    if lo.starts_with("refs/heads/") {
+        trimmed["refs/heads/".len()..].clone()
+    } else {
+        trimmed.clone()
+    }
+}
+
+/// Case-insensitive check against built-in protected bases (`main`, `master`) and caller-provided `forbidden_bases`.
+pub fn is_forbidden_base(branch: str, forbidden_bases: [str]) -> bool {
+    let target = std.text.lower(strip_refs_heads(branch))
+    if target == "main" || target == "master" { return true }
+    for raw in forbidden_bases {
+        let cand = std.text.lower(strip_refs_heads(raw))
+        if !cand.is_empty() && target == cand { return true }
+    }
+    false
+}
+
+priv fn is_safe_ref_token(raw: str) -> bool {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed != raw || trimmed.starts_with("-") { return false }
+    if has_control_or_nul(trimmed) || trimmed.contains("..") || trimmed.contains(" ") || trimmed.contains("\t") { return false }
+    true
+}
+
+priv fn is_safe_remote_name(raw: str) -> bool {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed != raw || trimmed.starts_with("-") { return false }
+    for b in std.bytes.of_str(trimmed) {
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-'
+        if !ok { return false }
+    }
+    !trimmed.contains("..")
+}
+
+priv fn rev_parse_opt(folder: str, rev: str) -> Option<str> needs { outside.Programs } fails { outside.Failed } {
+    let ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: ["rev-parse", "--verify", "--quiet", rev.clone()]
+        reads: true
+    }))?
+    if ran.status == 0 {
+        let oid = std.text.lower(ran.output.trim())
+        if data.is_hex_40(oid) { return .Some(oid) }
+    }
+    .None
+}
+
+priv fn is_symref(folder: str, full_ref: str) -> bool needs { outside.Programs } fails { outside.Failed } {
+    let ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: ["symbolic-ref", "-q", full_ref.clone()]
+        reads: true
+    }))?
+    if ran.status == 0 { return true }
+    if ran.status == 1 { return false }
+    fail unhappy("git", ran)
+}
+
+priv fn current_head_symref(folder: str) -> Option<str> needs { outside.Programs } fails { outside.Failed } {
+    let ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: ["symbolic-ref", "-q", "HEAD"]
+        reads: true
+    }))?
+    if ran.status == 0 {
+        let target = ran.output.trim()
+        if !target.is_empty() { return .Some(target) }
+    }
+    .None
+}
+
+priv fn origin_default_branch(folder: str) -> Option<str> needs { outside.Programs } {
+    let origin = (try said(git(folder, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]))).ok() ?? ""
+    if origin.trim().starts_with("origin/") { .Some(origin.trim()["origin/".len()..].clone()) } else { .None }
+}
+
+/// Validates a mission branch target before any ref mutation (`move_branch`, `sync_branch`, `push_branch`).
+priv fn validate_mission_target(
+    folder: str
+    branch: str
+    forbidden_bases: [str]
+    refuse_head: bool
+) needs { outside.Programs } fails { outside.Failed } {
+    if branch.is_empty() || branch != branch.trim() || has_control_or_nul(branch) {
+        fail outside.refused("ERR_INVALID_MISSION_BRANCH: branch name cannot be empty or contain whitespace/control characters.")
+    }
+    if is_forbidden_base(branch, forbidden_bases) {
+        fail outside.refused("ERR_FORBIDDEN_BASE_BRANCH: refusing to mutate forbidden base branch '$branch'.")
+    }
+    if !is_valid_mission_branch(branch) {
+        fail outside.refused("ERR_INVALID_MISSION_BRANCH: branch '$branch' must match ^mission/[a-z0-9][a-z0-9-]{0,80}$.")
+    }
+    if origin_default_branch(folder) is .Some(def_br) && std.text.eq_ignore_ascii_case(branch, def_br) {
+        fail outside.refused("ERR_FORBIDDEN_BASE_BRANCH: refusing to mutate repository default branch '$branch'.")
+    }
+    let full_ref = "refs/heads/$branch"
+    if is_symref(folder, full_ref)? {
+        fail outside.refused("ERR_SYMREF_TARGET: '$full_ref' is a symbolic ref and cannot be updated.")
+    }
+    if refuse_head {
+        if current_head_symref(folder)? is .Some(head_ref) && std.text.eq_ignore_ascii_case(head_ref, full_ref) {
+            fail outside.refused("ERR_HEAD_BRANCH_TARGET: refusing to move currently checked-out HEAD branch '$full_ref'.")
+        }
+    }
+}
+
+/// Parses NUL-delimited `git -c core.quotePath=false diff-tree -r --raw --no-renames -z` output.
+pub fn parse_diff_tree_raw_z(raw: str) -> Vec<DiffTreeEntry> fails { outside.Failed } {
+    if raw.is_empty() { return [] }
+    let parts: Vec<str> = raw.split("\0")
+    let out: Vec<DiffTreeEntry> = []
+    let idx: u64 = 0
+    while idx < parts.len() {
+        let meta = parts[idx].clone()
+        idx += 1
+        if meta.is_empty() { continue }
+        if !meta.starts_with(":") {
+            fail outside.refused("ERR_MALFORMED_DIFF_TREE: unexpected diff-tree record '$meta'.")
+        }
+        let rest: str = meta[1..].clone()
+        let cols: Vec<str> = [c.clone() for c in rest.split(" ")]
+        if cols.len() < 5 {
+            fail outside.refused("ERR_MALFORMED_DIFF_TREE: incomplete diff-tree metadata '$meta'.")
+        }
+        if idx >= parts.len() {
+            fail outside.refused("ERR_MALFORMED_DIFF_TREE: missing path for diff-tree record '$meta'.")
+        }
+        let path = parts[idx].clone()
+        idx += 1
+        if path.is_empty() {
+            fail outside.refused("ERR_MALFORMED_DIFF_TREE: empty path in diff-tree record.")
+        }
+        out.push(DiffTreeEntry {
+            old_mode: cols[0].clone()
+            new_mode: cols[1].clone()
+            status: cols[4].clone()
+            path
+        })
+    }
+    out
+}
+
+/// Case-insensitive (macOS APFS) relative path scope check with glob (`*`, `**`, `?`) and `new:` prefix support,
+/// backed by the shared `data.path_matches_write_scopes` matcher.
+pub fn path_matches_scopes(path: str, write_scopes: [str]) -> bool fails { outside.Failed } {
+    data.path_matches_write_scopes(path, write_scopes) catch {
+        data.Refused { why, .. } => fail outside.refused(why)
+    }
+}
+
+/// Parses `git -c core.quotePath=false merge-tree --write-tree --name-only -z` conflict output (status 1).
+priv fn parse_merge_tree_conflict(output: str) -> (Vec<str>, str) {
+    let parts: Vec<str> = output.split("\0")
+    let files: Vec<str> = []
+    let notes: Vec<str> = []
+    let in_files = true
+    let idx: u64 = 1
+    while idx < parts.len() {
+        let token = parts[idx].clone()
+        idx += 1
+        if in_files {
+            if token.is_empty() {
+                in_files = false
+            } else if !files.contains(token) {
+                files.push(token)
+            }
+        } else {
+            let trimmed = token.trim()
+            if !trimmed.is_empty() && (trimmed.starts_with("CONFLICT") || trimmed.starts_with("Auto-merging")) {
+                notes.push(trimmed)
+            }
+        }
+    }
+    (files, std.text.join(notes, "\n"))
+}
+
+priv fn format_landing_message(req: outside.LandRequest, norm_slice_head: str) -> str fails { outside.Failed } {
+    if req.mission_id.trim().is_empty() || has_control_or_nul(req.mission_id) {
+        fail outside.refused("ERR_INVALID_TRAILER: mission_id cannot be empty or contain control characters.")
+    }
+    if req.slice_id.trim().is_empty() || has_control_or_nul(req.slice_id) {
+        fail outside.refused("ERR_INVALID_TRAILER: slice_id cannot be empty or contain control characters.")
+    }
+    let body = req.message.trim()
+    let subject = if body.is_empty() { "Land slice ${req.slice_id}" } else { body }
+    "$subject\n\n$TRAILER_MISSION: ${req.mission_id.trim()}\n$TRAILER_SLICE: ${req.slice_id.trim()}\n$TRAILER_SLICE_HEAD: $norm_slice_head\n$TRAILER_ATTEMPT: ${req.attempt}\n"
+}
+
+priv fn git_common_dir(folder: str) -> Option<str> needs { outside.Programs, std.sys.Fs } {
+    let raw = (try said(git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))).ok() ?? return .None
+    let trimmed = without_newline(raw)
+    if trimmed.is_empty() { return .None }
+    .Some(real(trimmed) ?? trimmed)
+}
+
+/// Fail-closed provenance verification for `try_land`:
+/// - When `worktree_path` is set: `git -C worktree rev-parse HEAD == slice_head` and same git common dir.
+/// - When `branch_name` is set: `refs/heads/<branch_name>` is not a symref and equals `slice_head`.
+priv fn verify_provenance(
+    folder: str
+    home: str
+    norm_slice_head: str
+    worktree_path: Option<str>
+    branch_name: Option<str>
+) -> Option<str> needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    if worktree_path is .Some(raw_wt) {
+        let wt = validate_repo_root(raw_wt, home)?
+        let .Some(wt_head) = rev_parse_opt(wt, "HEAD")? else {
+            return .Some("ERR_PROVENANCE_WORKTREE_HEAD: could not resolve HEAD in worktree '$wt'.")
+        }
+        if wt_head != norm_slice_head {
+            return .Some("ERR_PROVENANCE_WORKTREE_HEAD: worktree HEAD ($wt_head) != slice_head ($norm_slice_head).")
+        }
+        let repo_common = git_common_dir(folder)
+        let wt_common = git_common_dir(wt)
+        if repo_common.is_none() || wt_common.is_none() || repo_common != wt_common {
+            return .Some("ERR_PROVENANCE_WORKTREE_REPO: worktree '$wt' does not belong to repository '$folder'.")
+        }
+    }
+    if branch_name is .Some(raw_br) {
+        if !is_safe_ref_token(raw_br) {
+            return .Some("ERR_PROVENANCE_BRANCH_NAME: invalid branch_name '$raw_br'.")
+        }
+        let full_ref = "refs/heads/$raw_br"
+        if is_symref(folder, full_ref)? {
+            return .Some("ERR_PROVENANCE_BRANCH_SYMREF: '$full_ref' is a symbolic ref.")
+        }
+        let .Some(br_head) = rev_parse_opt(folder, full_ref)? else {
+            return .Some("ERR_PROVENANCE_BRANCH_MISSING: '$full_ref' does not exist.")
+        }
+        if br_head != norm_slice_head {
+            return .Some("ERR_PROVENANCE_BRANCH_HEAD: '$full_ref' ($br_head) != slice_head ($norm_slice_head).")
+        }
+    }
+    .None
+}
+
+/// Virtually merges `req.slice_head` onto `req.parent_oid` via `git merge-tree --write-tree`, enforces provenance,
+/// unconditional `120000`/`160000` symlink/gitlink ban, and APFS case-insensitive `write_scopes`, then creates a
+/// dangling commit with deterministic trailers without touching any branch ref or working tree.
+pub fn try_land_slice(req: outside.LandRequest, home: str) -> outside.LandResult needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    let folder = validate_repo_root(req.folder, home)?
+    if !data.is_hex_40(req.parent_oid) || !data.is_hex_40(req.slice_head) {
+        fail outside.refused("ERR_SHA_NOT_40HEX: try_land requires full 40-hex parent_oid and slice_head.")
+    }
+    let norm_parent = std.text.lower(req.parent_oid)
+    let norm_slice = std.text.lower(req.slice_head)
+    let norm_base: Option<str> = if req.base_oid is .Some(b) {
+        if !data.is_hex_40(b) {
+            fail outside.refused("ERR_SHA_NOT_40HEX: LandRequest.base_oid must be a full 40-hex SHA.")
+        }
+        .Some(std.text.lower(b))
+    } else { .None }
+    let commit_msg = format_landing_message(req, norm_slice)?
+
+    if verify_provenance(folder, home, norm_slice, req.worktree_path, req.branch_name)? is .Some(detail) {
+        return .ProvenanceMismatch { detail }
+    }
+
+    let merge_args: Vec<str> = ["-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "-z"]
+    if norm_base is .Some(base_oid) {
+        merge_args.push("--merge-base=$base_oid")
+    }
+    merge_args.push(norm_parent.clone())
+    merge_args.push(norm_slice.clone())
+
+    // `merge-tree --write-tree` writes objects into `.git/objects`, so `reads` MUST be false (DryRun blocks it).
+    let merge_ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: merge_args
+        reads: false
+    }))?
+    if merge_ran.status == 1 {
+        let (files, detail) = parse_merge_tree_conflict(merge_ran.output)
+        return .Conflict { files, detail }
+    }
+    if merge_ran.status != 0 {
+        fail unhappy("git", merge_ran)
+    }
+    let merge_parts: Vec<str> = merge_ran.output.split("\0")
+    let tree_oid = if merge_parts.is_empty() { "" } else { std.text.lower(merge_parts[0].trim()) }
+    if !data.is_hex_40(tree_oid) {
+        fail outside.failed(.Unreadable, "git merge-tree did not return a 40-hex tree OID.")
+    }
+
+    // Inspect exact diff between parent_oid and merged tree with NUL separation and quotePath disabled.
+    let diff_raw = said(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: ["-c", "core.quotePath=false", "diff-tree", "-r", "--raw", "--no-renames", "-z", norm_parent.clone(), tree_oid.clone()]
+        reads: true
+    }))?
+    let entries = parse_diff_tree_raw_z(diff_raw)?
+
+    // 1. Unconditionally reject ALL newly introduced/modified symlinks (120000) and gitlinks (160000), regardless of write_scopes!
+    let disallowed: Vec<str> = []
+    for e in entries {
+        if e.new_mode == "120000" || e.new_mode == "160000" {
+            disallowed.push("${e.new_mode}:${e.path}")
+        }
+    }
+    if !disallowed.is_empty() {
+        return .DisallowedMode {
+            paths: disallowed
+            detail: "ERR_DISALLOWED_GIT_MODE: newly introduced or modified symlinks (120000) and gitlinks (160000) are unconditionally rejected."
+        }
+    }
+
+    // 2. Enforce case-insensitive APFS path matching against write_scopes.
+    let changed_paths: Vec<str> = []
+    let violations: Vec<str> = []
+    for e in entries {
+        changed_paths.push(e.path.clone())
+        if !path_matches_scopes(e.path, req.write_scopes)? {
+            violations.push(e.path.clone())
+        }
+    }
+    if !violations.is_empty() {
+        return .ScopeViolation {
+            paths: violations
+            detail: "ERR_WRITE_SCOPE_VIOLATION: diff touches paths outside write_scopes."
+        }
+    }
+
+    // 3. Create unattached commit with deterministic trailers without moving any ref.
+    let commit_ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: ["-c", "core.hooksPath=/dev/null", "commit-tree", tree_oid.clone(), "-p", norm_parent]
+        reads: false
+        input: commit_msg
+        extra_env: [
+            ("GIT_AUTHOR_NAME", "Clawban")
+            ("GIT_AUTHOR_EMAIL", "clawban@local")
+            ("GIT_COMMITTER_NAME", "Clawban")
+            ("GIT_COMMITTER_EMAIL", "clawban@local")
+        ]
+    }))?
+    if commit_ran.status != 0 {
+        fail unhappy("git", commit_ran)
+    }
+    let commit_oid = std.text.lower(commit_ran.output.trim())
+    if !data.is_hex_40(commit_oid) {
+        fail outside.failed(.Unreadable, "git commit-tree did not return a 40-hex commit OID.")
+    }
+    .Landed { commit_oid, tree_oid, changed_paths }
+}
+
+priv fn make_ephemeral_root() -> str needs { std.sys.Fs, std.sys.Random } fails { outside.Failed } {
+    let random = std.sys.Random.bytes(8) catch { _ => fail outside.refused("macOS gave no random bytes for ephemeral checkout.") }
+    let hex = std.text.to_hex(random)
+    let root = "/tmp/clawban-check-$hex"
+    std.sys.Fs.create_dir_mode(root, 448u32) catch {
+        e => fail outside.Failed { fault: .Refused, why: "Could not create ephemeral check directory.", quoted: e.kind.message() }
+    }
+    root
+}
+
+/// Materializes `req.commit_oid` into a hardened ephemeral checkout (no hooks, symlinks, fsmonitor, LFS filters, or
+/// submodules), validates `req.argv[0]` via `work/tools.blood`, and executes the command inside a hardened offline
+/// macOS Seatbelt sandbox denying credentials, keychains, sibling worktrees, and parent `.git`.
+pub fn run_landing_check_cmd(req: outside.LandingCheckRequest, home: str) -> outside.LandingCheckResult needs { outside.Programs, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
+    let folder = validate_repo_root(req.folder, home)?
+    if !data.is_hex_40(req.commit_oid) {
+        fail outside.refused("ERR_SHA_NOT_40HEX: run_landing_check requires a full 40-hex commit_oid.")
+    }
+    if req.argv.is_empty() {
+        fail outside.refused("ERR_EMPTY_CHECK_ARGV: run_landing_check requires a non-empty argv.")
+    }
+    for arg in req.argv {
+        if arg.contains("\0") {
+            fail outside.refused("ERR_CHECK_ARG_NUL: check argv cannot contain NUL bytes.")
+        }
+    }
+    if req.timeout_ms == 0 {
+        fail outside.refused("ERR_CHECK_TIMEOUT: timeout_ms must be positive.")
+    }
+
+    // Validate req.argv[0] via work/tools.blood BEFORE creating checkouts or wrapping in sandbox-exec.
+    let program = validate_landing_check_binary(req.argv[0], home)?
+    let norm_commit = std.text.lower(req.commit_oid)
+
+    // Collect both `--absolute-git-dir` and `--git-common-dir` (plus `$folder/.git`) to explicitly deny inside Seatbelt.
+    let denied_git_dirs = repo_git_dirs(folder)
+
+    let ephemeral_root = make_ephemeral_root()?
+    defer { let _ = (try std.sys.Fs.remove_tree(ephemeral_root)).is_ok() }
+    let checkout_dir = "$ephemeral_root/work"
+    let temp_out_dir = "$ephemeral_root/out"
+    let index_file = "$ephemeral_root/index"
+    std.sys.Fs.create_dir_mode(checkout_dir, 448u32) catch {
+        e => fail outside.Failed { fault: .Refused, why: "Could not create ephemeral checkout directory.", quoted: e.kind.message() }
+    }
+    std.sys.Fs.create_dir_mode(temp_out_dir, 448u32) catch {
+        e => fail outside.Failed { fault: .Refused, why: "Could not create ephemeral temp output directory.", quoted: e.kind.message() }
+    }
+
+    // Populate temporary index and materialize files using hardened git checkout flags (no parent .git mutation,
+    // no hooks, no symlinks, no LFS smudge/process filters, no submodules). Both run with `reads: false`.
+    let read_tree_args: Vec<str> = [flag.clone() for flag in HARDENED_CHECKOUT_FLAGS]
+    read_tree_args.push("read-tree")
+    read_tree_args.push(norm_commit)
+    let rt_ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: read_tree_args
+        reads: false
+        extra_env: [("GIT_INDEX_FILE", index_file.clone())]
+    }))?
+    if rt_ran.status != 0 { fail unhappy("git", rt_ran) }
+
+    let checkout_args: Vec<str> = [flag.clone() for flag in HARDENED_CHECKOUT_FLAGS]
+    checkout_args.push("checkout-index")
+    checkout_args.push("--all")
+    checkout_args.push("--prefix=$checkout_dir/")
+    let co_ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: checkout_args
+        reads: false
+        extra_env: [("GIT_INDEX_FILE", index_file.clone())]
+    }))?
+    if co_ran.status != 0 { fail unhappy("git", co_ran) }
+    let _ = (try std.sys.Fs.remove(index_file)).is_ok()
+
+    let check_args: Vec<str> = [a.clone() for a in req.argv[1..]]
+    let denied_wts: Vec<str> = [at_home(w, home) for w in req.denied_worktrees]
+    let run = sandboxed_read_only_run(
+        temp_out_dir
+        home
+        denied_wts
+        program
+        check_args
+        .Some(checkout_dir)
+        req.timeout_ms
+        denied_git_dirs
+    )
+    run.env = [("TMPDIR", temp_out_dir), ("GIT_TERMINAL_PROMPT", "0")]
+
+    match (try outside.Programs.run(run)) {
+        .Ok(ran) => outside.LandingCheckResult {
+            passed: ran.status == 0
+            status: ran.status
+            output: ran.output.clone()
+            errors: ran.errors.clone()
+            timed_out: false
+        }
+        .Err(why) if why.fault == .TimedOut => outside.LandingCheckResult {
+            passed: false
+            status: 124
+            output: ""
+            errors: why.why.clone()
+            timed_out: true
+        }
+        .Err(why) => fail why.clone()
+    }
+}
+
+priv fn is_cas_stale_error(stderr: str) -> bool {
+    stderr.contains("but expected")
+        || stderr.contains("is at ")
+        || stderr.contains("reference already exists")
+        || stderr.contains("unable to resolve reference")
+}
+
+/// Atomically updates `refs/heads/<branch>` via CAS `git update-ref --no-deref` after enforcing branch regex,
+/// case-insensitive `forbidden_bases`, symref refusal, and `HEAD != refs/heads/<branch>`.
+pub fn move_mission_branch(
+    folder: str
+    home: str
+    branch: str
+    expected_old: Option<str>
+    new_oid: str
+    forbidden_bases: Vec<str>
+) -> outside.MoveBranchResult needs { outside.Programs } fails { outside.Failed } {
+    let clean_repo = validate_repo_root(folder, home)?
+    if !data.is_hex_40(new_oid) {
+        fail outside.refused("ERR_SHA_NOT_40HEX: move_branch requires a full 40-hex new_oid.")
+    }
+    let old_arg = if expected_old is .Some(old) {
+        if !data.is_hex_40(old) {
+            fail outside.refused("ERR_SHA_NOT_40HEX: move_branch expected_old must be a full 40-hex SHA.")
+        }
+        std.text.lower(old)
+    } else {
+        ZERO_OID.clone()
+    }
+    let norm_new = std.text.lower(new_oid)
+
+    validate_mission_target(clean_repo, branch, forbidden_bases, true)?
+
+    let ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: clean_repo.clone()
+        args: ["update-ref", "--no-deref", "refs/heads/$branch", norm_new.clone(), old_arg]
+        reads: false
+    }))?
+    if ran.status == 0 {
+        return .Moved { oid: norm_new }
+    }
+    if is_cas_stale_error(ran.errors) {
+        let actual = rev_parse_opt(clean_repo, "refs/heads/$branch")?
+        return .StaleTip { actual, detail: ran.errors.trim().clone() }
+    }
+    fail unhappy("git", ran)
+}
+
+priv struct ReplayCtx {
+    folder: str
+    old_base: str
+}
+
+priv enum ReplayStep {
+    Replayed(str)
+    Conflict { commit_oid: str, files: Vec<str>, detail: str }
+}
+
+priv fn replay_one_commit(ctx: ReplayCtx, cur_tip: str, commit: str) -> ReplayStep needs { outside.Programs } fails { outside.Failed } {
+    let norm_c = std.text.lower(commit)
+    let parent_c = rev_parse_opt(ctx.folder, "$norm_c^1")? ?? ctx.old_base.clone()
+    let merge_ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: ctx.folder.clone()
+        args: [
+            "-c", "core.quotePath=false"
+            "merge-tree", "--write-tree", "--name-only", "-z"
+            "--merge-base=$parent_c"
+            cur_tip.clone()
+            norm_c.clone()
+        ]
+        reads: false
+    }))?
+    if merge_ran.status == 1 {
+        let (files, detail) = parse_merge_tree_conflict(merge_ran.output)
+        return .Conflict { commit_oid: norm_c, files, detail }
+    }
+    if merge_ran.status != 0 { fail unhappy("git", merge_ran) }
+    let parts: Vec<str> = merge_ran.output.split("\0")
+    let tree_oid = if parts.is_empty() { "" } else { std.text.lower(parts[0].trim()) }
+    if !data.is_hex_40(tree_oid) {
+        fail outside.failed(.Unreadable, "git merge-tree during sync_branch did not return a 40-hex tree OID.")
+    }
+
+    let orig_msg = said(git_cmd(GitCmd {
+        folder: ctx.folder.clone()
+        args: ["log", "-1", "--format=%B", norm_c.clone()]
+        reads: true
+    }))?
+    let meta_raw = said(git_cmd(GitCmd {
+        folder: ctx.folder.clone()
+        args: ["log", "-1", "--format=%an%x00%ae%x00%ad", "--date=raw", norm_c]
+        reads: true
+    }))?
+    let meta: Vec<str> = meta_raw.split("\0")
+    let a_name = if meta.len() >= 1 && !meta[0].trim().is_empty() { meta[0].trim().clone() } else { "Clawban" }
+    let a_email = if meta.len() >= 2 && !meta[1].trim().is_empty() { meta[1].trim().clone() } else { "clawban@local" }
+    let extra_env: Vec<(str, str)> = [
+        ("GIT_AUTHOR_NAME", a_name)
+        ("GIT_AUTHOR_EMAIL", a_email)
+        ("GIT_COMMITTER_NAME", "Clawban")
+        ("GIT_COMMITTER_EMAIL", "clawban@local")
+    ]
+    if meta.len() >= 3 && !meta[2].trim().is_empty() {
+        extra_env.push(("GIT_AUTHOR_DATE", meta[2].trim().clone()))
+    }
+
+    let commit_ran = outside.Programs.run(git_cmd(GitCmd {
+        folder: ctx.folder.clone()
+        args: ["-c", "core.hooksPath=/dev/null", "commit-tree", tree_oid, "-p", cur_tip.clone()]
+        reads: false
+        input: orig_msg
+        extra_env
+    }))?
+    if commit_ran.status != 0 { fail unhappy("git", commit_ran) }
+    let next_oid = std.text.lower(commit_ran.output.trim())
+    if !data.is_hex_40(next_oid) {
+        fail outside.failed(.Unreadable, "git commit-tree during sync_branch did not return a 40-hex commit OID.")
+    }
+    .Replayed(next_oid)
+}
+
+/// Virtually replays commits `old_base_oid..expected_old` onto `new_base_oid` via `git merge-tree --write-tree` +
+/// `git commit-tree` (preserving commit messages and deterministic trailers), then advances `refs/heads/<branch>`
+/// atomically via CAS `git update-ref --no-deref`.
+pub fn sync_mission_branch(req: outside.SyncBranchRequest, home: str) -> outside.SyncBranchResult needs { outside.Programs } fails { outside.Failed } {
+    let folder = validate_repo_root(req.folder, home)?
+    if !data.is_hex_40(req.expected_old) || !data.is_hex_40(req.old_base_oid) || !data.is_hex_40(req.new_base_oid) {
+        fail outside.refused("ERR_SHA_NOT_40HEX: sync_branch requires full 40-hex expected_old, old_base_oid, and new_base_oid.")
+    }
+    let norm_expected = std.text.lower(req.expected_old)
+    let norm_old_base = std.text.lower(req.old_base_oid)
+    let norm_new_base = std.text.lower(req.new_base_oid)
+
+    validate_mission_target(folder, req.branch, req.forbidden_bases, true)?
+
+    let list_raw = said(git_cmd(GitCmd {
+        folder: folder.clone()
+        args: ["rev-list", "--reverse", "--first-parent", "$norm_old_base..$norm_expected"]
+        reads: true
+    }))?
+    let commits: Vec<str> = [line.trim() for line in list_raw.split("\n") if !line.trim().is_empty()]
+
+    let ctx = ReplayCtx { folder: folder.clone(), old_base: norm_old_base }
+    let cur_tip = norm_new_base
+    let replayed: u32 = 0
+    for c in commits {
+        let step = replay_one_commit(ctx, cur_tip, c)?
+        match step {
+            .Replayed(next_oid) => {
+                cur_tip = next_oid
+                replayed += 1
+            }
+            .Conflict { commit_oid, files, detail } => return .Conflict { commit_oid, files, detail }
+        }
+    }
+
+    match move_mission_branch(folder, home, req.branch, .Some(norm_expected), cur_tip, req.forbidden_bases)? {
+        .Moved { oid } => .Synced { new_oid: oid, replayed }
+        .StaleTip { actual, detail } => .StaleTip { actual, detail }
+    }
+}
+
+/// Pushes a validated `mission/...` branch using `--force-with-lease` (`reads: false`, DryRun-blocked).
+pub fn push_mission_branch(req: outside.PushBranchRequest, home: str) needs { outside.Programs } fails { outside.Failed } {
+    let folder = validate_repo_root(req.folder, home)?
+    if !is_safe_remote_name(req.remote) {
+        fail outside.refused("ERR_INVALID_REMOTE: remote name '${req.remote}' is invalid.")
+    }
+    validate_mission_target(folder, req.branch, req.forbidden_bases, false)?
+
+    let lease_val: str = if req.expected_remote_oid is .Some(oid) {
+        if !data.is_hex_40(oid) {
+            fail outside.refused("ERR_SHA_NOT_40HEX: push_branch expected_remote_oid must be a full 40-hex SHA.")
+        }
+        let norm = std.text.lower(oid)
+        if norm == ZERO_OID { "" } else { norm }
+    } else {
+        ""
+    }
+    let full_ref = "refs/heads/${req.branch}"
+    let refspec: str = if req.local_oid is .Some(loc) {
+        if !data.is_hex_40(loc) {
+            fail outside.refused("ERR_SHA_NOT_40HEX: push_branch local_oid must be a full 40-hex SHA.")
+        }
+        let norm_loc = std.text.lower(loc)
+        let actual = rev_parse_opt(folder, full_ref)?
+        if actual != .Some(norm_loc.clone()) {
+            fail outside.refused("ERR_STALE_LOCAL_BRANCH: local '$full_ref' does not match expected local_oid $norm_loc.")
+        }
+        "$norm_loc:$full_ref"
+    } else {
+        "$full_ref:$full_ref"
+    }
+    let timeout = if req.timeout_ms == 0 { PUSH_DEFAULT_MS } else { req.timeout_ms }
+    let ran = outside.Programs.run(git_cmd(GitCmd {
+        folder
+        args: [
+            "-c", "core.hooksPath=/dev/null"
+            "push"
+            "--force-with-lease=$full_ref:$lease_val"
+            req.remote.clone()
+            refspec
+        ]
+        reads: false
+        timeout_ms: timeout
+    }))?
+    if ran.status != 0 {
+        fail unhappy("git", ran)
+    }
+}
+
+/// Extracts the final non-empty paragraph of a commit message (git trailer block) and parses deterministic
+/// `Clawban-*` trailers. Ignores forged trailer-looking lines earlier in the commit subject/body.
+pub fn parse_landed_trailers(commit_oid: str, body: str) -> Option<outside.LandedSlice> {
+    let lines: Vec<str> = body.split("\n")
+    let end: u64 = lines.len()
+    while end > 0 && lines[end - 1].trim().is_empty() { end -= 1 }
+    if end == 0 { return .None }
+    let start: u64 = end
+    while start > 0 && !lines[start - 1].trim().is_empty() { start -= 1 }
+
+    let mission_id: str = ""
+    let slice_id: str = ""
+    let slice_head: str = ""
+    let attempt: u32 = 1
+    for line in lines[start..end] {
+        let trimmed = line.trim()
+        if trimmed.starts_with("$TRAILER_MISSION:") {
+            mission_id = trimmed["$TRAILER_MISSION:".len()..].trim().clone()
+        } else if trimmed.starts_with("$TRAILER_SLICE:") {
+            slice_id = trimmed["$TRAILER_SLICE:".len()..].trim().clone()
+        } else if trimmed.starts_with("$TRAILER_SLICE_HEAD:") {
+            slice_head = std.text.lower(trimmed["$TRAILER_SLICE_HEAD:".len()..].trim())
+        } else if trimmed.starts_with("$TRAILER_ATTEMPT:") {
+            let num_str = trimmed["$TRAILER_ATTEMPT:".len()..].trim()
+            if (try std.num.parse_u64(num_str)).ok() is .Some(n) && n <= 4_294_967_295u64 {
+                attempt = n.to_u32()
+            }
+        }
+    }
+    if mission_id.is_empty() || slice_id.is_empty() || !data.is_hex_40(slice_head) {
+        return .None
+    }
+    .Some(outside.LandedSlice {
+        commit_oid: std.text.lower(commit_oid)
+        mission_id
+        slice_id
+        slice_head
+        attempt
+    })
+}
+
+/// Parameters for read-only trailer scanning (`landed_slices`).
+pub struct LandedScanReq {
+    pub folder: str
+    pub home: str
+    pub branch: str
+    pub base_ref: str
+}
+
+/// Read-only trailer scan of `base_ref..refs/heads/<branch>` for crash-recovery idempotency (`reads: true`).
+pub fn landed_slices(req: LandedScanReq) -> Vec<outside.LandedSlice> needs { outside.Programs } fails { outside.Failed } {
+    let clean_repo = validate_repo_root(req.folder, req.home)?
+    if !is_safe_ref_token(req.branch) {
+        fail outside.refused("ERR_INVALID_BRANCH: invalid branch '${req.branch}' for landed scan.")
+    }
+    if !is_safe_ref_token(req.base_ref) {
+        fail outside.refused("ERR_INVALID_BASE_REF: invalid base_ref '${req.base_ref}' for landed scan.")
+    }
+    let full_branch = if req.branch.starts_with("refs/") { req.branch.clone() } else { "refs/heads/${req.branch}" }
+    if rev_parse_opt(clean_repo, full_branch)?.is_none() {
+        return []
+    }
+    let raw = said(git_cmd(GitCmd {
+        folder: clean_repo
+        args: ["log", "--reverse", "--first-parent", "--format=%H%x1f%B%x1e", "${req.base_ref}..$full_branch"]
+        reads: true
+    }))?
+    let out: Vec<outside.LandedSlice> = []
+    for rec in raw.split("\x1e") {
+        let trimmed = rec.trim()
+        if trimmed.is_empty() { continue }
+        let parts: Vec<str> = rec.split("\x1f")
+        if parts.len() < 2 { continue }
+        let commit_oid = parts[0].trim()
+        if !data.is_hex_40(commit_oid) { continue }
+        let body = std.text.join(parts[1..].to_vec(), "\x1f")
+        if parse_landed_trailers(commit_oid, body) is .Some(slice) {
+            out.push(slice)
+        }
+    }
+    out
+}

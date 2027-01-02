@@ -117,12 +117,19 @@ pub const HOOK_MAX_RECIPE_LEN: u64 = 80
 pub const HOOK_MAX_TARGET_LEN: u64 = 256
 pub const HOOK_MAX_COMMAND_LEN: u64 = 256
 
-/// Shell wrappers, privilege escalation, and network/destructive tools refused in declarative `ui_verify.command`.
-const BLOCKED_COMMANDS: [str; 22] = [
+/// Shell wrappers, privilege escalation, and network/destructive tools refused in declarative hooks and sandboxed checks.
+pub const BLOCKED_COMMANDS: [str; 34] = [
     "sh", "bash", "zsh", "dash", "fish", "csh", "tcsh", "ksh"
-    "sudo", "su", "doas", "eval", "exec"
-    "curl", "wget", "nc", "ncat", "ssh", "scp", "rm", "dd", "mkfs"
+    "sudo", "su", "doas", "env", "xargs", "eval", "exec", "sandbox-exec", "osascript", "open", "launchctl"
+    "curl", "wget", "nc", "ncat", "ssh", "scp", "sftp", "rsync", "ftp", "telnet"
+    "rm", "dd", "mkfs", "chmod", "chown"
 ]
+
+/// Returns true if the command basename matches a blocked shell, wrapper, network, or destructive binary (case-insensitive).
+pub fn is_blocked_command(name: str) -> bool {
+    let lo = std.text.lower(name.trim())
+    BLOCKED_COMMANDS[..].any({ blocked => blocked == lo })
+}
 
 priv fn hook_refused(why: str) -> Refused { Refused { why: why.clone() } }
 
@@ -191,7 +198,7 @@ pub fn validate_ui_verify_command(raw: str, trust: RepoTrust) -> str fails { Ref
     if first.is_empty() { fail hook_refused("ui_verify.command cannot be empty.") }
     let parts: Vec<str> = first.split("/")
     let prog = std.text.lower(parts[parts.len() - 1])
-    if BLOCKED_COMMANDS[..].any({ blocked => blocked == prog }) {
+    if is_blocked_command(prog) {
         fail hook_refused("ui_verify.command cannot invoke '$prog'; use a direct verification command instead.")
     }
     text
@@ -454,6 +461,105 @@ pub fn normalize_rel_path(raw: str) -> str fails { Refused } {
         segs.push(part.clone())
     }
     std.text.join(segs, "/")
+}
+
+/// Returns true when any `/` segment of a normalized repo-relative path is `.git` (case-insensitive for macOS APFS).
+pub fn has_dot_git_segment(norm_path: str) -> bool {
+    for seg in norm_path.split("/") {
+        if std.text.eq_ignore_ascii_case(seg, ".git") { return true }
+    }
+    false
+}
+
+/// Matches a single path segment against a wildcard pattern (`*` matches 0+ chars, `?` matches 1 char; never crosses `/`).
+priv fn match_segment_glob(pat: str, text: str) -> bool {
+    let pb = std.bytes.of_str(pat)
+    let tb = std.bytes.of_str(text)
+    let (pi, ti): (u64, u64) = (0, 0)
+    let (star_pi, star_ti): (Option<u64>, u64) = (.None, 0)
+    while ti < tb.len() {
+        if pi < pb.len() && (pb[pi] == '?' || pb[pi] == tb[ti]) {
+            pi += 1
+            ti += 1
+        } else if pi < pb.len() && pb[pi] == '*' {
+            star_pi = .Some(pi)
+            star_ti = ti
+            pi += 1
+        } else if star_pi is .Some(sp) {
+            pi = sp + 1
+            star_ti += 1
+            ti = star_ti
+        } else {
+            return false
+        }
+    }
+    while pi < pb.len() && pb[pi] == '*' { pi += 1 }
+    pi == pb.len()
+}
+
+/// Matches lowercased slash-separated path segments against glob segments (supporting `**` for 0+ segments, `*`, and `?`).
+priv fn match_path_glob_segs(pat_segs: [str], path_segs: [str], pi: u64, ti: u64) -> bool {
+    if pi == pat_segs.len { return ti == path_segs.len }
+    if pat_segs[pi] == "**" {
+        // Collapse consecutive `**` segments.
+        let next_pi = pi + 1
+        while next_pi < pat_segs.len && pat_segs[next_pi] == "**" { next_pi += 1 }
+        if next_pi == pat_segs.len { return true }
+        let k = ti
+        while k <= path_segs.len {
+            if match_path_glob_segs(pat_segs, path_segs, next_pi, k) { return true }
+            k += 1
+        }
+        return false
+    }
+    if ti == path_segs.len { return false }
+    if !match_segment_glob(pat_segs[pi], path_segs[ti]) { return false }
+    match_path_glob_segs(pat_segs, path_segs, pi + 1, ti + 1)
+}
+
+/// Strips optional case-insensitive `new:` prefix from a write scope entry (e.g. `new: blood/work/landing.blood`).
+priv fn strip_new_scope_prefix(raw: str) -> str {
+    let trimmed = raw.trim()
+    let lo = std.text.lower(trimmed)
+    if lo.starts_with("new:") { trimmed["new:".len()..].trim() } else { trimmed }
+}
+
+/// Validates and checks whether `path` falls inside any entry of `write_scopes`.
+/// - Case-insensitive for macOS APFS.
+/// - Unconditionally rejects any `.git` segment, `..` traversal, leading `/`, `\`, or NUL.
+/// - Supports `new: <path>` annotations, directory prefixes (`dir/` matches only children; `dir` matches `dir` or `dir/...`),
+///   and path globs (`Sources/Foo/*.swift`, `src/**/*.blood`, `*.md`, `?`).
+pub fn path_matches_write_scopes(path: str, write_scopes: [str]) -> bool fails { Refused } {
+    let norm_path = normalize_rel_path(path)?
+    if norm_path.is_empty() || has_dot_git_segment(norm_path) { return false }
+    let p_lo = std.text.lower(norm_path)
+    let p_segs: Vec<str> = p_lo.split("/")
+    for raw_scope in write_scopes {
+        let s = strip_new_scope_prefix(raw_scope)
+        if s.is_empty() { continue }
+        if s == "." || s == "./" || s == "*" || s == "**" { return true }
+        let want_dir = s.ends_with("/")
+        let norm_scope = normalize_rel_path(s)?
+        if norm_scope.is_empty() { continue }
+        let pat_lo = std.text.lower(norm_scope)
+        if pat_lo.contains("*") || pat_lo.contains("?") {
+            let pat_segs: Vec<str> = pat_lo.split("/")
+            if want_dir {
+                // Trailing `/` on a glob requires at least one child inside the matched directory.
+                if p_segs.len() > pat_segs.len() {
+                    let prefix_segs: Vec<str> = p_segs[..pat_segs.len()].to_vec()
+                    if match_path_glob_segs(pat_segs, prefix_segs, 0, 0) { return true }
+                }
+            } else if match_path_glob_segs(pat_segs, p_segs, 0, 0) {
+                return true
+            }
+        } else if want_dir {
+            if p_lo.starts_with("$pat_lo/") { return true }
+        } else if p_lo == pat_lo || p_lo.starts_with("$pat_lo/") {
+            return true
+        }
+    }
+    false
 }
 
 /// Strips balanced surrounding single or double quotes (`"..."`, `'...'`) and whitespace.

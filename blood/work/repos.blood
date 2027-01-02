@@ -44,6 +44,24 @@ pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.
             timeout_ms: req.timeout_ms
         })?
     }
+    fn try_land(req: outside.LandRequest) -> outside.LandResult fails { outside.Failed } {
+        try_land_slice(req, home)?
+    }
+    fn run_landing_check(req: outside.LandingCheckRequest) -> outside.LandingCheckResult fails { outside.Failed } {
+        run_landing_check_cmd(req, home)?
+    }
+    fn move_branch(folder: str, branch: str, expected_old: Option<str>, new_oid: str, forbidden_bases: Vec<str>) -> outside.MoveBranchResult fails { outside.Failed } {
+        move_mission_branch(folder, home, branch, expected_old, new_oid, forbidden_bases)?
+    }
+    fn sync_branch(req: outside.SyncBranchRequest) -> outside.SyncBranchResult fails { outside.Failed } {
+        sync_mission_branch(req, home)?
+    }
+    fn push_branch(req: outside.PushBranchRequest) fails { outside.Failed } {
+        push_mission_branch(req, home)?
+    }
+    fn landed(folder: str, branch: str, base_ref: str) -> Vec<outside.LandedSlice> fails { outside.Failed } {
+        landed_slices(LandedScanReq { folder: folder.clone(), home: home.clone(), branch: branch.clone(), base_ref: base_ref.clone() })?
+    }
 }
 
 /// A sheet that saves more than this says which part didn't work.

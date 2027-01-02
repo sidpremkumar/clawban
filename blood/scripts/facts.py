@@ -86,7 +86,7 @@ SANITIZERS = ("asan", "ubsan")
 # they guard updating and coming back after a crash (FOR_A_RELEASE). The others, SLOW, have a run of their own on main after the release (slow.yml,
 # check.sh --slow), two at a time, which gives way to any other check, so that neither a PR's tests nor a beta waits for them. A red one names the
 # merges since the last green one.
-MOVED = ("hands", "bar", "drain", "frame", "drop", "box", "publishing", "pack", "recover", "engine", "mcp", "workshop")
+MOVED = ("hands", "bar", "drain", "frame", "drop", "box", "publishing", "pack", "recover", "engine", "mcp", "workshop", "landing")
 FOR_A_RELEASE = ("publishing", "pack", "recover")
 SLOW = tuple(step for step in MOVED if step not in FOR_A_RELEASE)
 NOT_FOR_A_PULL = (*SANITIZERS, *MOVED)
@@ -115,6 +115,7 @@ OWN = {
     # And the list of the tools that it gives agents.
     "mcp": ("scripts/mcp", "mcp/tools"),
     "workshop": ("scripts/workshop",),
+    "landing": ("scripts/landing",),
 }
 # Of guard, the classes of facts_tests.py that make up repos of their own and read only these (each was tried in a repo that has nothing else of
 # blood/). A PR's check that changes none of them runs the others, as `tree`: those read the tree, the packages and this Mac, and take seconds.
@@ -127,7 +128,7 @@ REAL = ("Proofs.test_the_real_steps_that_a_release_runs_are_all_known_and_what_t
 # The last one reads what is saved, for the scripts: scripts/store/state.py.
 ENGINE = ("engine.rounds:engine-rounds", "engine.trial:engine-trial", "store.rounds:rounds")
 PROGRAMS = {"build": ("mac:mac",), "engine": ENGINE, "mcp": (*ENGINE, "mcp.server:clawban-mcp-server", "mcp.bridge:clawban-mcp"), "recover": ("recover.trial:recover-trial", "recover.beside:clawban-guard"),
-            "workshop": (*ENGINE, "workshop.main:clawban-workshop")}
+            "workshop": (*ENGINE, "workshop.main:clawban-workshop"), "landing": ("landing.trial:landing-trial",)}
 # What `blood lint` finds in ours and stays as it is: the full name and the rule, and why. An entry that fits no finding is an error.
 ACCEPTED = {
     ("kit.Theme.of", "bool_param_flag"): "the app has one call, with named values, and both bools may be left out",

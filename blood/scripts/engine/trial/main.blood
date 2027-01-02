@@ -148,6 +148,12 @@ layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes,
     fn set_clove(folder: str, on: bool) fails { outside.Failed } { fail nothing() }
     fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { outside.Failed } { fail outside.failed(.NotFound, "No .clawban/hooks.json in this repository.") }
     fn run_isolated_hook(_req: outside.IsolatedHookRun) -> outside.Ran fails { outside.Failed } { fail nothing() }
+    fn try_land(_req: outside.LandRequest) -> outside.LandResult fails { outside.Failed } { fail nothing() }
+    fn run_landing_check(_req: outside.LandingCheckRequest) -> outside.LandingCheckResult fails { outside.Failed } { fail nothing() }
+    fn move_branch(_folder: str, _branch: str, _expected_old: Option<str>, _new_oid: str, _forbidden_bases: Vec<str>) -> outside.MoveBranchResult fails { outside.Failed } { fail nothing() }
+    fn sync_branch(_req: outside.SyncBranchRequest) -> outside.SyncBranchResult fails { outside.Failed } { fail nothing() }
+    fn push_branch(_req: outside.PushBranchRequest) fails { outside.Failed } { fail nothing() }
+    fn landed(_folder: str, _branch: str, _base_ref: str) -> Vec<outside.LandedSlice> fails { outside.Failed } { fail nothing() }
     fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { fail nothing() }
     fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { fail nothing() }
     fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { outside.Failed } { fail nothing() }

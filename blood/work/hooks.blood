@@ -236,19 +236,24 @@ pub struct IsolatedBaseHookReq {
     pub timeout_ms: u64 = 60_000u64
 }
 
-/// Verifies base-commit hooks against the candidate diff FIRST, then runs the verification command inside
-/// `sandboxed_read_only_run` (macOS `/usr/bin/sandbox-exec` Seatbelt: no network egress, writes only to `temp_out_dir`,
-/// no reads of secrets or sibling board worktrees).
-pub fn run_isolated_base_hook(req: IsolatedBaseHookReq) -> outside.Ran needs { outside.Programs, outside.Hashes } fails { outside.Failed } {
+/// Verifies base-commit hooks against the candidate diff FIRST, validates `req.program` via `work/tools.blood`
+/// (`data.BLOCKED_COMMANDS` + `outside.Programs.find` -> `work_trusted`), denies reads on BOTH `--absolute-git-dir`
+/// and `--git-common-dir` plus credentials, and runs the verification command inside `sandboxed_read_only_run`
+/// (with default `reads: false` so `outside.DryRun` blocks it).
+pub fn run_isolated_base_hook(req: IsolatedBaseHookReq) -> outside.Ran needs { outside.Programs, outside.Hashes, std.sys.Fs } fails { outside.Failed } {
     let _ = verify_candidate_against_base_hooks(req.check)?
+    let program = validate_sandbox_executable(req.program, req.check.home)?
+    let clean_repo = validate_repo_root(req.check.repo_folder, req.check.home)?
+    let denied_git_dirs = repo_git_dirs(clean_repo)
     let run = sandboxed_read_only_run(
         req.temp_out_dir
         req.check.home
         req.other_board_worktrees
-        req.program
+        program
         req.args
-        .Some(req.check.repo_folder.clone())
+        .Some(clean_repo)
         req.timeout_ms
+        denied_git_dirs
     )
     outside.Programs.run(run)?
 }

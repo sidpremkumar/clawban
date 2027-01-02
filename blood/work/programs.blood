@@ -50,7 +50,7 @@ pub struct Followed {
 /// What a program prints isn't cleaned of keys here: whoever logs or shows it does that, with `keys`. No failure names an
 /// argument, a folder or a variable.
 pub layer ThisMac(mac: Mac, state: Shared<std.sync.Mutex<Map<u64, Followed>>>): outside.Programs needs { Sys, std.sys.Poll, std.sys.Clock } {
-    fn find(tool: str) -> Option<str> { if folders(tool) is .Some(among) { mac.find(tool, among) } else { .None } }
+    fn find(tool: str) -> Option<str> { mac.find_allowed(tool) }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         let id = start(mac, what, false)?
         let ran = try see_to_end(id, what, mac)
@@ -292,11 +292,13 @@ priv fn macos_path_mirrors(raw: str) -> Vec<str> {
 /// - Denies ALL network egress `(deny network*)`.
 /// - Denies ALL file writes outside `temp_out_dir` (and `/dev/null`), including macOS `/tmp` <-> `/private/tmp` and `/var` <-> `/private/var` mirrors.
 /// - Denies reads of `~/.ssh`, `~/.aws`, `~/.clawban/secrets.json`, `~/Library/Application Support/Clawban`,
-///   and every sibling board worktree in `denied_worktrees` (including symlink mirrors).
+///   `~/.config/gh`, `~/.git-credentials`, `~/.netrc`, `~/.gnupg`, `~/.kube`, `~/.t3`, `~/Library/Keychains`,
+///   every sibling board worktree in `denied_worktrees`, and every parent `.git` directory in `denied_git_dirs` (including symlink mirrors).
 pub fn seatbelt_read_only_profile(
     temp_out_dir: str
     home: str
     denied_worktrees: [str]
+    denied_git_dirs: [str] = []
 ) -> str {
     let lines: Vec<str> = [
         "(version 1)"
@@ -312,7 +314,19 @@ pub fn seatbelt_read_only_profile(
     }
     for home_mirror in macos_path_mirrors(home) {
         if home_mirror == "/" { continue }
-        for rel in [".ssh", ".aws", ".clawban/secrets.json", "Library/Application Support/Clawban"] {
+        for rel in [
+            ".ssh"
+            ".aws"
+            ".clawban/secrets.json"
+            "Library/Application Support/Clawban"
+            ".config/gh"
+            ".git-credentials"
+            ".netrc"
+            ".gnupg"
+            ".kube"
+            ".t3"
+            "Library/Keychains"
+        ] {
             lines.push("(deny file-read* (subpath \"${sbpl_escape("$home_mirror/$rel")}\"))")
         }
     }
@@ -323,10 +337,18 @@ pub fn seatbelt_read_only_profile(
             }
         }
     }
+    for gd in denied_git_dirs {
+        for gd_mirror in macos_path_mirrors(gd) {
+            if gd_mirror != "/" {
+                lines.push("(deny file-read* (subpath \"${sbpl_escape(gd_mirror)}\"))")
+            }
+        }
+    }
     std.text.join(lines, "\n")
 }
 
 /// Constructs an `outside.Run` wrapped in macOS `sandbox-exec -p <profile>` for isolated local verification.
+/// Defaults `reads: false` so every caller is protected under `outside.DryRun` unless explicitly opted in.
 pub fn sandboxed_read_only_run(
     temp_out_dir: str
     home: str
@@ -335,8 +357,10 @@ pub fn sandboxed_read_only_run(
     args: Vec<str>
     cwd: Option<str> = .None
     timeout_ms: u64 = 15_000u64
+    denied_git_dirs: [str] = []
+    reads: bool = false
 ) -> outside.Run {
-    let profile = seatbelt_read_only_profile(temp_out_dir, home, denied_worktrees)
+    let profile = seatbelt_read_only_profile(temp_out_dir, home, denied_worktrees, denied_git_dirs)
     let words: Vec<str> = ["-p", profile, program.clone()]
     for a in args { words.push(a.clone()) }
     outside.Run {
@@ -344,6 +368,6 @@ pub fn sandboxed_read_only_run(
         args: words
         folder: cwd.clone()
         timeout_ms
-        reads: true
+        reads
     }
 }

@@ -304,21 +304,52 @@ test "run_isolated_base_hook enforces frozen base hooks first and executes clean
         let st = Shared.new_mutex<Map<u64, Followed>>(Map.new())
         defer Shared.release_mutex<Map<u64, Followed>>(move st)
         provide { ThisMac(mac, st) } {
-            // 1. Clean head executes inside Seatbelt and writes into temp_out_dir!
+            // 1. Clean head executes a trusted non-shell checker inside Seatbelt and writes into temp_out_dir!
             let ran = run_isolated_base_hook(IsolatedBaseHookReq {
-                check: BaseHookCheckReq { repo_folder: repo.clone(), home: fake_home.clone(), base_sha: base_sha.clone(), head_sha: clean_head, trust: .Trusted }
+                check: BaseHookCheckReq { repo_folder: repo.clone(), home: fake_home.clone(), base_sha: base_sha.clone(), head_sha: clean_head.clone(), trust: .Trusted }
                 temp_out_dir: out_dir.clone()
-                program: "/bin/sh"
-                args: ["-c", "echo verified > '$out_dir/res.txt'"]
+                program: "/usr/bin/python3"
+                args: ["-c", "import pathlib; pathlib.Path('$out_dir/res.txt').write_text('verified\\n')"]
             })?
             assert ran.status == 0 && std.sys.Fs.read_text("$out_dir/res.txt")?.contains("verified")
 
-            // 2. Branch-edited checker script fails closed BEFORE executing inside Seatbelt!
+            // 2. Shell wrappers and blocked binaries (`/bin/sh`, `/usr/bin/curl`, `/usr/bin/sudo`) MUST be rejected via shared `data.BLOCKED_COMMANDS`!
+            for blocked_prog in ["/bin/sh", "/usr/bin/curl", "/usr/bin/sudo"] {
+                let blocked = try run_isolated_base_hook(IsolatedBaseHookReq {
+                    check: BaseHookCheckReq { repo_folder: repo.clone(), home: fake_home.clone(), base_sha: base_sha.clone(), head_sha: clean_head.clone(), trust: .Trusted }
+                    temp_out_dir: out_dir.clone()
+                    program: blocked_prog.clone()
+                    args: []
+                })
+                assert blocked is .Err(e) && e.fault == .Refused && e.why.contains("ERR_UNTRUSTED_SANDBOX_PROGRAM")
+            }
+
+            // 3. Linked worktree denies reading BOTH `--absolute-git-dir` and `--git-common-dir` inside Seatbelt!
+            let linked_wt = dir.join("linked-wt")?
+            let wt_add = std.sys.Process.run_status(std.sys.Command {
+                program: "/usr/bin/git", args: ["worktree", "add", "--detach", linked_wt.clone(), clean_head.clone()]
+                cwd: repo.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000
+            })?
+            assert wt_add.status == .Code { code: 0 }
+            let wt_git_dir = std.sys.Process.run_status(std.sys.Command {
+                program: "/usr/bin/git", args: ["rev-parse", "--absolute-git-dir"]
+                cwd: linked_wt.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 10_000_000_000
+            })?.stdout.trim().clone()
+            let probe = "import sys\nfor p in sys.argv[1:]:\n    try:\n        open(p, 'rb').read()\n        sys.exit('READ_ALLOWED:' + p)\n    except PermissionError:\n        pass\nprint('BOTH_GIT_DIRS_DENIED')\n"
+            let wt_ran = run_isolated_base_hook(IsolatedBaseHookReq {
+                check: BaseHookCheckReq { repo_folder: linked_wt, home: fake_home.clone(), base_sha: base_sha.clone(), head_sha: clean_head, trust: .Trusted }
+                temp_out_dir: out_dir.clone()
+                program: "/usr/bin/python3"
+                args: ["-c", probe, "$wt_git_dir/HEAD", "$repo/.git/HEAD"]
+            })?
+            assert wt_ran.status == 0 && wt_ran.output.contains("BOTH_GIT_DIRS_DENIED")
+
+            // 4. Branch-edited checker script fails closed BEFORE executing inside Seatbelt!
             let refused = try run_isolated_base_hook(IsolatedBaseHookReq {
                 check: BaseHookCheckReq { repo_folder: repo, home: fake_home, base_sha, head_sha: bad_head, trust: .Trusted }
                 temp_out_dir: out_dir
-                program: "/bin/sh"
-                args: ["-c", "echo should-not-run"]
+                program: "/usr/bin/python3"
+                args: ["-c", "print('should-not-run')"]
             })
             assert refused is .Err(e) && e.why.contains("ERR_BRANCH_EDITED_CHECKER")
         }
