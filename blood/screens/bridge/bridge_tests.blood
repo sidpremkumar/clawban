@@ -432,3 +432,47 @@ test "on a phone a card whose agent is done is a row, and one that is stuck keep
         assert r.says().contains("Reset Loop & Resume") == stuck && r.says().contains("agent finished") == !stuck
     }
 }
+
+test "BoardsPage flows into Bridge and touch-width Linear cards wrap cleanly without canvas loss" {
+    let notif = data.LinearNotification {
+        id: "lin-touch", kind: "issueCommentMention", created_at: base.Moment { ms: NOW - HOUR }, actor: "Maya"
+        comment_id: .Some("c-9"), comment_body: "Can you double-check the migration order before we ship tonight?"
+        issue_id: "iss-9", issue_identifier: "CLW-909", issue_title: "Verify Linear Bridge layout on iPhone"
+        issue_url: "https://linear.app/acme/issue/CLW-909", issue_state: "In Review", issue_priority: 1
+        team_name: "Platform", project_name: "Mobile Bridge"
+    }
+    let row = data.BridgeRow {
+        blocking: true, board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }, board_name: "Linear"
+        since: .Some(base.Moment { ms: NOW - HOUR }), what: .Linear { notification: notif, suggested_board: .Some(id(2)) }
+    }
+    let boards = data.BoardsPage {
+        boards: [
+            data.BoardRow { id: id(1), name: "Harbour", symbol: "tray", linear: true }
+            data.BoardRow { id: id(2), name: "Mobile", symbol: "tray" }
+        ]
+    }
+    for (width, device, text) in [(1000.0f32, kit.Device.Mac, 1.0f32), (375.0, .IPhone, 1.0), (375.0, .IPhone, 3.1)] {
+        let r = rig([row.clone()], width)
+        r.takes(.Boards(boards.clone()))
+        assert r.a.s.board_list.len() == 2
+        r.a.t = kit.Theme.new(.Dark, device, kit.Zoom.of_phone(text))
+        r.w.input_with(mut r.a, .Resize { width, height: 2400.0 }, draw_shown, hear)
+        r.settle()
+        // Reply starts collapsed for compact cards; opening it + showing an inline refusal still fits inside width.
+        assert !r.says().contains("Send Reply")
+        r.click(hands.find(r.w, "Reply"))
+        assert r.says().contains("Send Reply")
+        r.a.s.sent.fails(r.a.s.picked, "You can only look from your iPhone for now. Do it on your Mac.")
+        r.settle()
+        assert r.says().contains("You can only look from your iPhone for now. Do it on your Mac.")
+        for node in hands.nodes(r.w) {
+            if r.w.rect_of(node.id) is .Some(at) {
+                std.test.assert_eq("width $width text $text: ${r.w.a11y.speak(node.id)}", at.x >= 0.0 && at.x + at.w <= width + 0.5, true)
+                if device is .IPhone && node.role is .Button {
+                    std.test.assert_eq("touch $text: ${r.w.a11y.speak(node.id)}", at.w >= 44.0 && at.h >= 44.0, true)
+                }
+            }
+        }
+        assert !hands.CanvasUse.of(r.w).lost
+    }
+}

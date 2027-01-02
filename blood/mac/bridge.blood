@@ -7,6 +7,7 @@ const BRIDGE_SLOT: u32 = 1_000_000
 /// The user comes to the Bridge: the time is right and the keyboard is on the list.
 fn Mac.show_bridge(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     a.window.bridge.look(a.window.side.now)
+    a.window.bridge.take(.Boards(a.window.boards.clone()), mut ui.Cmds.new<screens.bridge.In>())
     a.ask_bridge(mut cmds) { mut s, mut asked => s.to_list(mut asked) }
 }
 
@@ -28,7 +29,7 @@ fn Mac.bridge_reads(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
         a.window.has_needs = true
         (true, .Bridge(needs.rows()))
     } else { (false, it.page.clone()) }
-    if a.window.side.on is .Bridge { a.ask_bridge(mut cmds) { mut s, mut asked => s.take(page, mut asked) } } else if waits { a.window.bridge.take(page, mut ui.Cmds.new<screens.bridge.In>()) }
+    if a.window.side.on is .Bridge { a.ask_bridge(mut cmds) { mut s, mut asked => s.take(page, mut asked) } } else if waits || page is .Boards(_) { a.window.bridge.take(page, mut ui.Cmds.new<screens.bridge.In>()) }
     if waits { a.window.count_waiting() }
 }
 
