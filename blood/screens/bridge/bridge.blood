@@ -47,6 +47,20 @@ pub enum In {
     Harbour
     /// Starts one again, after a start that was refused.
     StartHarbour
+    /// Expands or collapses the inline Linear reply composer for a row.
+    LinearToggleReply { key: str }
+    /// Typing or submitting inside a Linear notification's inline reply field.
+    LinearReplyField { key: str, what: kit.FieldIn }
+    /// Sends the inline Linear comment reply (and marks the notification read).
+    LinearSendReply { key: str }
+    /// Marks a Linear notification as read.
+    LinearMarkRead { key: str }
+    /// Snoozes a Linear notification for 2 hours from `Bridge.now`.
+    LinearSnooze2h { key: str }
+    /// Archives a Linear notification.
+    LinearArchive { key: str }
+    /// Imports a Linear notification's issue onto the resolved target board.
+    LinearSendToBoard { key: str }
 }
 
 /// A line of the list. `at` is the item's place in `rows`.
@@ -92,6 +106,10 @@ pub struct Bridge {
     missions: Vec<data.MissionRow> = []
     /// Cached boards for live `clawban.board` updates on published mission canvases in Bridge.
     boards: Vec<data.BoardPage> = []
+    /// Active board summaries from `BoardsPage`, used to resolve target boards for Linear notifications.
+    pub board_list: Vec<data.BoardRow> = []
+    /// Keys of `.Linear` rows whose inline reply composer is currently expanded (collapsed by default).
+    linear_reply_open: Vec<str> = []
     plan_pages: screens.page.PlanPages = screens.page.PlanPages {}
     now: base.Moment = base.Moment { ms: 0 }
     listed: base.Moment = base.Moment { ms: 0 }
@@ -206,7 +224,7 @@ pub fn Bridge.canvas_failed(mut s: Bridge, canvas: base.TextId<base.of.Canvas>, 
 
 /// The pages it needs now. The window reads them, and gives it each new one with `take`.
 pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
-    let out: Vec<data.Read> = [.Bridge]
+    let out: Vec<data.Read> = [.Bridge, .Boards]
     for i in 0..s.lines.len() {
         let .Item { at } = s.lines[i] else { continue }
         let row = s.rows[at].clone()
@@ -235,6 +253,9 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
             let was = s.picked.clone()
             s.relist()
             if s.has_keys && was != s.picked && s.picked != "" { s.to_list(mut cmds) }
+        }
+        .Boards(b) => {
+            s.board_list = b.boards.clone()
         }
         .Board(bp) => {
             s.boards.retain({ one => one.board.id != bp.board.id })
@@ -322,6 +343,7 @@ priv fn Bridge.relist(mut s: Bridge) {
     s.follow()
     let keys = s.keys.clone()
     s.sent.troubles.retain({ t => keys.contains(t.key) })
+    s.linear_reply_open.retain({ k => keys.contains(k) })
     s.cards.retain({ page => keys.any({ key => key.ends_with(page.card.id.text()) }) })
 }
 
@@ -429,6 +451,13 @@ pub fn Bridge.on(mut s: Bridge, move input: In, mut cmds: ui.Cmds<In>) {
         }
         .Harbour => s.harbour_pressed()
         .StartHarbour => if s.harbour.is_none() || s.harbour_lost { s.start_harbour() }
+        .LinearToggleReply { key } => s.toggle_linear_reply(key, mut cmds)
+        .LinearReplyField { key, what } => s.on_linear_reply_field(key, move what, mut cmds)
+        .LinearSendReply { key } => s.send_linear_reply(key)
+        .LinearMarkRead { key } => s.mark_linear_read(key)
+        .LinearSnooze2h { key } => s.snooze_linear_2h(key)
+        .LinearArchive { key } => s.archive_linear(key)
+        .LinearSendToBoard { key } => s.send_linear_to_board(key)
     }
 }
 

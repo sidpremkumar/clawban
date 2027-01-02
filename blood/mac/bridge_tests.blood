@@ -246,3 +246,37 @@ test "published mission canvases in Bridge and Work get live board status and Gr
     r.came(.Fresh { n: wasked[0].0, it: .Err(data.Refused { why: "Grafana off" }) })
     assert r.tells().any({ one => one.0 == wslot && one.1 == "__clawbanReply" && one.2.contains("Grafana off") })
 }
+
+test "Mac Bridge forwards BoardsPage and Now even before navigating to Bridge and dispatches Linear triage commands" {
+    let r = rig()
+    let now = base.Moment { ms: 1_800_000_000_000 }
+    // Deliver Boards and Now BEFORE opening Bridge, matching real app startup order.
+    r.page(boards(2))
+    r.hear(.Now { at: now })
+    let notif = data.LinearNotification {
+        id: "lin-mac-1", kind: "issueCommentMention", created_at: base.Moment { ms: now.ms - 3_600_000 }, actor: "Maya"
+        comment_id: .Some("c-mac"), comment_body: "Ship this on Mac Bridge."
+        issue_id: "iss-mac-1", issue_identifier: "CLW-101", issue_title: "Mac Bridge Linear triage"
+        issue_url: "https://linear.app/acme/issue/CLW-101"
+    }
+    let row = data.BridgeRow {
+        blocking: true, board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }, board_name: "Linear"
+        since: .Some(base.Moment { ms: now.ms - 3_600_000 }), what: .Linear { notification: notif, suggested_board: .Some(number(2)) }
+    }
+    r.page(waiting_page([row]))
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.a.window.bridge.board_list.len() == 2 && r.says("CLW-101 Mac Bridge Linear triage")
+
+    let _ = r.commands()
+    r.press("Snooze 2h")
+    let snoozed = r.commands()
+    assert snoozed.len() == 1 && snoozed[0].1 == .Linear(.SnoozeNotification { id: "lin-mac-1", until: now.plus(base.Span.hours(2)) })
+    r.came(.Ended { n: snoozed[0].0, how: .Refused(data.Refused { why: "Offline" }) })
+    assert r.says("Offline") && r.a.toasts.is_empty()
+
+    r.press("Send to Board")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Linear(.DiveInIssue {
+        issue: "CLW-101", board: number(2), column: .None, start_agent: false, mark_read: .Some("lin-mac-1")
+    })
+}

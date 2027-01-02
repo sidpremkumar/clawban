@@ -18,9 +18,15 @@ fn Bridge.forget(mut s: Bridge) {
     s.sent.keep(s.picked, { key, ask, _ => !gone.view_of().any({ g => g.0 == key && g.1 == ask }) })
 }
 
+/// Draft key inside `Sent.typed` for a `.Linear` row's inline reply composer.
+priv const LINEAR_REPLY_ASK: str = "linear-reply"
+/// Maximum characters shown in a Bridge `.Linear` card's sanitized excerpt.
+priv const LINEAR_EXCERPT_CHARS: u64 = 280
+
 /// Whether that is still asked. While its agent waits and nobody knows yet with what, as after a start or an answer, words for a plain question stay.
 priv fn Bridge.still_asks(s: Bridge, t: screens.sent.Typed) -> bool {
     let .Some(row) = s.item(t.key) else { return false }
+    if !t.secret && t.ask == LINEAR_REPLY_ASK && row.what is .Linear { .. } { return true }
     if s.asked(row) is .Some(ask) { return ask.is_for(t) }
     if !t.secret && row.what is .Seat { thread, .. } { return thread.text == t.who }
     !t.secret && row.what is .Card { row: card, .. } && card.needs == .Some(.Answer) && screens.sent.name_of(card.thread) == t.who
@@ -75,6 +81,10 @@ fn Bridge.submit(mut s: Bridge, mut cmds: ui.Cmds<In>) {
     let .Some(row) = s.item(s.picked) else { return }
     let key = key_of(row)
     if row.what is .Continue { .. } | .Rerun { .. } { s.go_on(key) }
+    else if row.what is .Linear { .. } {
+        if s.linear_reply_open.contains(key) && s.sent.draft(key, LINEAR_REPLY_ASK).is_some() { s.send_linear_reply(key) }
+        else { s.outs.push(.Show(place_of(row))) }
+    }
     else if s.asked(row) is .Some(ask) {
         if s.sent.draft(key, ask.id).is_some() && ask.kind is .Question | .Secret { s.heard(key, ask.id, .Send, mut cmds) } else { s.to_form(mut cmds) }
     } else { s.outs.push(.Show(place_of(row))) }
@@ -89,11 +99,112 @@ fn Bridge.go_on(mut s: Bridge, key: str) {
 /// To the field, or to the button that only opens something: Return twice answers nothing.
 fn Bridge.to_form(mut s: Bridge, mut cmds: ui.Cmds<In>) {
     let key = s.picked.clone()
-    if s.item(key) is .Some(row) && s.asked(row) is .Some(ask) && s.sent.look(key, ask).own { return cmds.focus(kit.form_field(s.form_id(key, ask.id))) }
+    if s.item(key) is .Some(row) {
+        if s.asked(row) is .Some(ask) && s.sent.look(key, ask).own { return cmds.focus(kit.form_field(s.form_id(key, ask.id))) }
+        if row.what is .Linear { .. } && s.linear_reply_open.contains(key) { return cmds.focus(s.linear_reply_field_id(key)) }
+    }
     cmds.focus(s.main_id(key))
 }
 
 fn Bridge.form_id(s: Bridge, key: str, ask: str) -> ui.Id { s.whole_id(key).child("form").child("ask-$ask") }
+fn Bridge.linear_reply_field_id(s: Bridge, key: str) -> ui.Id { s.whole_id(key).child("form").child("linear-reply").child("reply-input").child("text") }
+
+/// Expands or collapses the inline reply composer for a `.Linear` row.
+fn Bridge.toggle_linear_reply(mut s: Bridge, key: str, mut cmds: ui.Cmds<In>) {
+    let .Some(row) = s.item(key) else { return }
+    if !(row.what is .Linear { .. }) { return }
+    let _ = s.list.pick(key)
+    s.follow()
+    if s.linear_reply_open.contains(key) {
+        s.linear_reply_open.retain({ k => k != key })
+    } else {
+        s.linear_reply_open.push(key.clone())
+        cmds.focus(s.linear_reply_field_id(key))
+    }
+}
+
+/// Handles text edits, Return-to-send, and Escape inside a `.Linear` row's inline reply field.
+fn Bridge.on_linear_reply_field(mut s: Bridge, key: str, move what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
+    let .Some(row) = s.item(key) else { return }
+    if !(row.what is .Linear { .. }) { return }
+    let _ = s.list.pick(key)
+    s.follow()
+    match move what {
+        .Change { change } => {
+            let i = s.sent.typing(key, LINEAR_REPLY_ASK)
+            let _ = s.sent.typed[i].words.apply_change(change)
+            if s.sent.typed[i].words.value == "" {
+                s.sent.typed.retain({ t => !(t.key == key && t.ask == LINEAR_REPLY_ASK) })
+            }
+        }
+        .Submit => s.send_linear_reply(key)
+        .Escape => s.to_list(mut cmds)
+        .Leave => ()
+    }
+}
+
+/// Sends an inline Linear comment reply (`commentCreate`) and marks the notification read.
+fn Bridge.send_linear_reply(mut s: Bridge, key: str) {
+    let .Some(row) = s.item(key) else { return }
+    let .Linear { notification, .. } = row.what else { return }
+    let body: str = if s.sent.draft(key, LINEAR_REPLY_ASK) is .Some(t) { t.words.value.trim().clone() } else { "" }
+    if body.is_empty() {
+        s.sent.fails(key, "Write a reply before sending.")
+        return
+    }
+    let cmd: data.Command = .Linear(.ReplyComment {
+        issue_id: notification.issue_id.clone()
+        body
+        parent_id: notification.comment_id.clone()
+        mark_read: .Some(notification.id.clone())
+    })
+    s.asks(key, cmd, LINEAR_REPLY_ASK)
+}
+
+/// Marks a Linear notification as read.
+fn Bridge.mark_linear_read(mut s: Bridge, key: str) {
+    let .Some(row) = s.item(key) else { return }
+    let .Linear { notification, .. } = row.what else { return }
+    s.asks(key, .Linear(.MarkNotificationRead { id: notification.id.clone() }))
+}
+
+/// Snoozes a Linear notification for 2 hours from `Bridge.now`.
+fn Bridge.snooze_linear_2h(mut s: Bridge, key: str) {
+    let .Some(row) = s.item(key) else { return }
+    let .Linear { notification, .. } = row.what else { return }
+    let until: base.Moment = s.now.plus(base.Span.hours(2))
+    s.asks(key, .Linear(.SnoozeNotification { id: notification.id.clone(), until }))
+}
+
+/// Archives a Linear notification.
+fn Bridge.archive_linear(mut s: Bridge, key: str) {
+    let .Some(row) = s.item(key) else { return }
+    let .Linear { notification, .. } = row.what else { return }
+    s.asks(key, .Linear(.ArchiveNotification { id: notification.id.clone() }))
+}
+
+/// Sends a Linear notification's issue to the resolved target board (or opens the linked card if already tracked).
+fn Bridge.send_linear_to_board(mut s: Bridge, key: str) {
+    let .Some(row) = s.item(key) else { return }
+    let .Linear { notification, card, suggested_board, .. } = row.what else { return }
+    if card is .Some(cid) {
+        s.outs.push(.Show(.Card(cid)))
+        return
+    }
+    let .Some(board) = data.pick_board_for_linear(s.board_list, .None, suggested_board) else {
+        s.sent.fails(key, "Add a project board first to send this issue.")
+        return
+    }
+    let issue: str = if !notification.issue_identifier.is_empty() { notification.issue_identifier.clone() } else { notification.issue_id.clone() }
+    let cmd: data.Command = .Linear(.DiveInIssue {
+        issue
+        board: board.id
+        column: .None
+        start_agent: false
+        mark_read: .Some(notification.id.clone())
+    })
+    s.asks(key, cmd)
+}
 
 /// What its own button does, where it has one.
 priv fn act_of(row: data.BridgeRow) -> screens.sent.Act { if row.what is .Rerun { .. } { .Rerun } else if row.what is .SendBack { .. } { .KeepPlanning } else { .Continue } }
@@ -132,6 +243,56 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
         }
         if row.what is .SendBack { blocked, .. } { v.text_box("blocked", if blocked { data.BLOCKED_HELP } else { data.NEEDS_WORK_HELP }, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
         if row.what is .Gate { summary, .. } && !summary.is_empty() { v.text_box("gate-summary", summary, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+        if row.what is .Linear { notification, .. } {
+            let room = s.inside()
+            let clean_state = data.clean_linear_line(notification.issue_state, 60)
+            let clean_team = data.clean_linear_line(notification.team_name, 80)
+            let clean_project = data.clean_linear_line(notification.project_name, 80)
+            let place_parts: Vec<str> = []
+            if !clean_team.is_empty() { place_parts.push(clean_team) }
+            if !clean_project.is_empty() { place_parts.push(clean_project) }
+            let place_text = std.text.join(place_parts, " · ")
+            let badges: Vec<(str, str, Option<kit.Srgb>)> = []
+            if !clean_state.is_empty() { badges.push(("state", clean_state, .None)) }
+            if notification.issue_priority > 0 {
+                let ptone: kit.Tone = if notification.issue_priority == 1 { .Red } else if notification.issue_priority == 2 { .Amber } else { .TextDim }
+                badges.push(("prio", data.linear_priority_label(notification.issue_priority), .Some(t.shade(ptone))))
+            }
+            if !badges.is_empty() {
+                let bwidths: Vec<f32> = [kit.badge_width(mut v, one.1, t) for one in badges]
+                kit.flow(mut v, "linear-badges", room, 6.0, bwidths) { mut v, i =>
+                    let (bkey, blabel, btint) = badges[i].clone()
+                    kit.badge(mut v, bkey, blabel, kit.BadgeLook { as_: .Pill, tint: btint }, t)
+                }
+            }
+            if !place_text.is_empty() {
+                v.text_box("linear-place", place_text, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+            }
+            let raw_excerpt: str = if !notification.comment_body.trim().is_empty() { notification.comment_body.clone() } else { notification.issue_description.clone() }
+            let clean_excerpt: str = data.clean_linear_prose(raw_excerpt, 2000)
+            if !clean_excerpt.is_empty() {
+                let shown_excerpt = base.cut(clean_excerpt, LINEAR_EXCERPT_CHARS, true)
+                v.text_box("linear-excerpt", shown_excerpt, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+            }
+            if s.linear_reply_open.contains(key) {
+                let busy = s.sent.is_busy(key)
+                let draft: ui.TextField = if s.sent.draft(key, LINEAR_REPLY_ASK) is .Some(typed) { typed.words } else { ui.TextField {} }
+                let id_lbl = data.clean_linear_line(notification.issue_identifier, 40)
+                let hint: str = if !id_lbl.is_empty() { "Reply on $id_lbl…" } else { "Write a reply…" }
+                v.col("linear-reply", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    kit.field(mut v, "reply-input", "Linear reply", draft, kit.FieldLook { hint, disabled: busy, all_keys: true }, t, { move what => In.LinearReplyField { key: key.clone(), what: move what } })
+                    let rnames: Vec<str> = ["Send Reply", "Cancel"]
+                    let rwidths: Vec<f32> = [kit.button_width(mut v, rnames[0], t, busy), kit.button_width(mut v, rnames[1], t)]
+                    kit.flow(mut v, "reply-actions", room, SIDE, rwidths) { mut v, i =>
+                        if i == 0 {
+                            kit.button(mut v, "send-reply", "Send Reply", kit.ButtonLook { kind: .Primary, busy, disabled: busy || draft.value.trim().is_empty(), room, tip: "Post comment on Linear and mark read" }, t, .LinearSendReply { key: key.clone() })
+                        } else {
+                            kit.button(mut v, "cancel-reply", "Cancel", kit.ButtonLook { kind: .Plain, disabled: busy, room }, t, .LinearToggleReply { key: key.clone() })
+                        }
+                    }
+                }
+            }
+        }
         if row.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) {
             if s.plan_canvas_key(mrow) is .Some(pkey) {
                 v.scope("plan-canvas", { move what: screens.page.CardIn => In.Drawn(move what) }) { mut v =>
@@ -149,11 +310,78 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
             }
         }
         if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", if on_phone { "Answer it in $app on your Mac" } else { "Answer it in $app" }, t.words(mut v, .Body, .Text)) }
-        if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
+        if ask.is_none() && s.sent.trouble_of(key) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
         if above { return }
         let (room, go): (f32, str) = (s.inside(), screens.sent.act_words(act_of(row), row.what))
         let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }
-        if row.what is .Gate { .. } {
+        if row.what is .Linear { notification, card, suggested_board, .. } {
+            let busy = s.sent.is_busy(key)
+            let reply_open = s.linear_reply_open.contains(key)
+            let target_board = data.pick_board_for_linear(s.board_list, .None, suggested_board)
+            let actions: Vec<(str, str, kit.ButtonLook, In)> = []
+            actions.push((
+                "reply",
+                "Reply",
+                kit.ButtonLook {
+                    kind: if reply_open { .Primary } else { .Plain }
+                    on: .Some(reply_open)
+                    disabled: busy
+                    room
+                    tip: if reply_open { "Hide reply composer" } else { "Write a comment reply on Linear" }
+                },
+                .LinearToggleReply { key: key.clone() },
+            ))
+            actions.push((
+                "mark-read",
+                "Mark Read",
+                kit.ButtonLook { kind: .Plain, disabled: busy, room, tip: "Mark notification as read in Linear" },
+                .LinearMarkRead { key: key.clone() },
+            ))
+            actions.push((
+                "snooze",
+                "Snooze 2h",
+                kit.ButtonLook { kind: .Plain, disabled: busy, room, tip: "Snooze notification for 2 hours" },
+                .LinearSnooze2h { key: key.clone() },
+            ))
+            actions.push((
+                "archive",
+                "Archive",
+                kit.ButtonLook { kind: .Plain, disabled: busy, room, tip: "Archive notification in Linear" },
+                .LinearArchive { key: key.clone() },
+            ))
+            if card is .Some(cid) {
+                actions.push((
+                    "open-card",
+                    "Open Card",
+                    kit.ButtonLook { kind: .Plain, room, tip: "Open linked Clawban card" },
+                    .Show(.Card(cid)),
+                ))
+            } else {
+                let id_lbl = data.clean_linear_line(notification.issue_identifier, 40)
+                let send_tip: str = if target_board is .Some(b) {
+                    if !id_lbl.is_empty() { "Send $id_lbl to ${b.name}" } else { "Send to ${b.name}" }
+                } else { "Add a project board first to send this issue." }
+                actions.push((
+                    "send-board",
+                    "Send to Board",
+                    kit.ButtonLook { kind: .Plain, disabled: busy || target_board.is_none(), room, tip: send_tip },
+                    .LinearSendToBoard { key: key.clone() },
+                ))
+            }
+            if base.is_web(notification.issue_url) {
+                actions.push((
+                    "main",
+                    "Open in Linear",
+                    kit.ButtonLook { kind: .Plain, room, tip: notification.issue_url.clone() },
+                    .Show(.Page { url: notification.issue_url.clone() }),
+                ))
+            }
+            let widths: Vec<f32> = [kit.button_width(mut v, one.1, t) for one in actions]
+            kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
+                let (btn_key, label, btn_look, msg) = actions[i].clone()
+                kit.button(mut v, btn_key, label, btn_look, t, msg)
+            })
+        } else if row.what is .Gate { .. } {
             let busy = s.sent.is_busy(key)
             let approve_lbl = if busy { screens.sent.CONFIRMING.clone() } else { "Approve" }
             let names: Vec<str> = [approve_lbl.clone(), "Reject", open.clone()]

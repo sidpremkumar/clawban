@@ -1306,3 +1306,111 @@ test "the board's name and the three places share one bar as high as a finger, a
         }
     }
 }
+
+/// Read-only paired iPhone engine matching `ios.far.Copied`: serves `.Boards`, `.Board`, `.Missions`, and `.Bridge`
+/// with a `.Linear` notification, and refuses every write command with `ios.far.ONLY_LOOKS`.
+layer ReadOnlyLinearGate(now_ms: i64): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let _ = ask
+        fail data.Refused { why: ios.far.ONLY_LOOKS }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        match what {
+            .Boards => .Boards(data.BoardsPage {
+                boards: [
+                    data.BoardRow { id: ios.made_up.board_id(0), name: "Clawban", symbol: "tray", linear: true }
+                    data.BoardRow { id: ios.made_up.board_id(1), name: "Misc", symbol: "tray" }
+                ]
+            })
+            .Board(bid) => .Board(data.BoardPage {
+                board: data.Board { id: bid, name: if bid == ios.made_up.board_id(0) { "Clawban" } else { "Misc" }, created_at: base.Moment { ms: now_ms }, sort_order: json.Order { value: 1.0 }, columns: [] }
+                cards: []
+            })
+            .Missions(_) => .Missions(data.MissionsPage {})
+            .Bridge => {
+                let notif = data.LinearNotification {
+                    id: "lin-ios-1", kind: "issueCommentMention", created_at: base.Moment { ms: now_ms - 3_600_000 }, actor: "Maya"
+                    comment_id: .Some("c-77"), comment_body: "Please verify on iPhone."
+                    issue_id: "iss-101", issue_identifier: "CLW-101", issue_title: "Ship iPhone Bridge triage"
+                    issue_url: "https://linear.app/acme/issue/CLW-101", issue_state: "In Progress", issue_priority: 2
+                    team_name: "Core", project_name: "Bridge"
+                }
+                let row = data.BridgeRow {
+                    blocking: true, board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }, board_name: "Linear"
+                    since: .Some(base.Moment { ms: now_ms - 3_600_000 }), what: .Linear { notification: notif, suggested_board: .Some(ios.made_up.board_id(1)) }
+                }
+                .Bridge([row])
+            }
+            _ => fail data.Refused { why: "Not on this iPhone." }
+        }
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        let _ = (after, wait_ms)
+        data.News { engine: "gate", last: 1, missed: engine != "gate", events: [] }
+    }
+}
+
+test "paired iPhone Bridge receives BoardsPage and now, keeps Linear cards compact, and renders ONLY_LOOKS inline without breaking read-only gate" {
+    let now = base.Moment { ms: 1_773_489_600_000 }
+    let r = Rig { p: Phone.new(ui.key(ROOT)), w: ui.Scene.open<In>(16_384, 375.0, 1200.0), made: ios.made_up.MadeUp.new(), now }
+    r.w.prefer(.Instant)
+    let _ = r.p.set_room(Room { top: 59.0, bottom: 34.0 })
+    r.p.place = .Inbox
+    r.p.mac = Mac { paired: true, name: "Studio" }
+
+    // Settle against the read-only paired gate engine.
+    for _ in 0..4 {
+        let _ = provide { ReadOnlyLinearGate(now.ms) } { r.p.turn(now) }
+        r.lay()
+    }
+    assert r.p.bridge.board_list.len() == 2
+    assert r.says("CLW-101 Ship iPhone Bridge triage") && r.says("Please verify on iPhone.")
+    // Reply composer starts collapsed by default on iPhone.
+    assert !r.says("Send Reply") && !r.says("Linear reply")
+    for label in ["Reply", "Mark Read", "Snooze 2h", "Archive", "Send to Board", "Open in Linear"] {
+        let .Some(at) = r.spot(label) else { std.test.assert_eq("missing button $label", false, true); return }
+        std.test.assert_eq("touch $label", at.w >= 44.0 && at.h >= 44.0 && at.x >= 0.0 && at.x + at.w <= 375.5, true)
+    }
+    assert !hands.CanvasUse.of(r.w).lost
+
+    // Tapping Reply expands the inline field; sending a reply on a paired read-only iPhone surfaces ONLY_LOOKS inline and preserves the draft.
+    let .Some(reply_btn) = r.spot("Reply") else { assert false; return }
+    for ev in [ui.Input.Down { x: reply_btn.x + reply_btn.w / 2.0, y: reply_btn.y + reply_btn.h / 2.0 }, .Up { x: reply_btn.x + reply_btn.w / 2.0, y: reply_btn.y + reply_btn.h / 2.0 }] {
+        r.w.input_with(mut r.p, ev, draw, hear)
+    }
+    r.lay()
+    assert r.says("Linear reply") && r.says("Send Reply")
+    let field = ui.Id.none()
+    for id in r.w.slab.v.decl.id {
+        let says: str = r.w.a11y.speak(id)
+        if says.contains("text field") && says.contains("Linear reply") { field = id; break }
+    }
+    assert !field.is_none()
+    r.w.input_with(mut r.p, .Focus { id: field }, draw, hear)
+    r.w.input_with(mut r.p, .Commit { text: "Checked from iPhone" }, draw, hear)
+    r.lay()
+    let .Some(send_btn) = r.spot("Send Reply") else { assert false; return }
+    for ev in [ui.Input.Down { x: send_btn.x + send_btn.w / 2.0, y: send_btn.y + send_btn.h / 2.0 }, .Up { x: send_btn.x + send_btn.w / 2.0, y: send_btn.y + send_btn.h / 2.0 }] {
+        r.w.input_with(mut r.p, ev, draw, hear)
+    }
+    assert r.p.todo.len() == 1 && r.p.todo[0].0 == .Linear(.ReplyComment {
+        issue_id: "iss-101", body: "Checked from iPhone", parent_id: .Some("c-77"), mark_read: .Some("lin-ios-1")
+    })
+    let _ = provide { ReadOnlyLinearGate(now.ms) } { r.p.turn(now) }
+    r.lay()
+    // Bridge handles the refusal inline (p.trouble stays empty) and preserves the reply draft.
+    assert r.p.trouble == "" && r.says(ios.far.ONLY_LOOKS)
+    assert r.p.bridge.sent.typed.any({ t => t.words.value == "Checked from iPhone" })
+
+    // Snooze 2h uses deterministic Phone.now forwarded to Bridge and also renders ONLY_LOOKS cleanly inline.
+    let .Some(snooze_btn) = r.spot("Snooze 2h") else { assert false; return }
+    for ev in [ui.Input.Down { x: snooze_btn.x + snooze_btn.w / 2.0, y: snooze_btn.y + snooze_btn.h / 2.0 }, .Up { x: snooze_btn.x + snooze_btn.w / 2.0, y: snooze_btn.y + snooze_btn.h / 2.0 }] {
+        r.w.input_with(mut r.p, ev, draw, hear)
+    }
+    assert r.p.todo.len() == 1 && r.p.todo[0].0 == .Linear(.SnoozeNotification {
+        id: "lin-ios-1", until: now.plus(base.Span.hours(2))
+    })
+    let _ = provide { ReadOnlyLinearGate(now.ms) } { r.p.turn(now) }
+    r.lay()
+    assert r.p.trouble == "" && r.says(ios.far.ONLY_LOOKS) && !hands.CanvasUse.of(r.w).lost
+}

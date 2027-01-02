@@ -421,3 +421,130 @@ test "Bridge renders scoped hold badges with multi-question union, 0-others-left
     r.key(.Down)
     assert r.says().contains(hands.spoken("Holds all stages · 0 others left"))
 }
+
+priv fn linear_boards() -> data.BoardsPage {
+    data.BoardsPage {
+        boards: [
+            data.BoardRow { id: id(1), name: "Harbour", symbol: "tray", linear: true }
+            data.BoardRow { id: id(2), name: "Misc", symbol: "tray" }
+            data.BoardRow { id: id(3), name: "Garden", symbol: "tray" }
+        ]
+    }
+}
+
+priv fn linear_row(
+    nid: str = "lin-1",
+    comment_id: Option<str> = .Some("c-77"),
+    comment_body: str = "Please check \u{1b}[31mPR #42\u{1b}[0m before deploy.",
+    card: Option<base.Id<base.of.Card>> = .None,
+    suggested_board: Option<base.Id<base.of.Board>> = .Some(id(3)),
+) -> data.BridgeRow {
+    let notif = data.LinearNotification {
+        id: nid.clone()
+        kind: "issueCommentMention"
+        created_at: base.Moment { ms: NOW - HOUR }
+        actor: "Maya"
+        comment_id: comment_id.clone()
+        comment_body: comment_body.clone()
+        issue_id: "iss-101"
+        issue_identifier: "CLW-101"
+        issue_title: "Ship Linear V1.5"
+        issue_url: "https://linear.app/acme/issue/CLW-101"
+        issue_description: "Fallback issue description body."
+        issue_state: "In Progress"
+        issue_priority: 2
+        team_name: "Core"
+        project_name: "Bridge"
+    }
+    data.BridgeRow {
+        blocking: true
+        board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }
+        board_name: "Linear"
+        since: .Some(base.Moment { ms: NOW - HOUR })
+        what: .Linear { notification: notif, card, suggested_board }
+    }
+}
+
+test "Linear notifications in Bridge triage all 5 actions with exact LinearCommand payloads and preserve reply drafts on refusal" {
+    let r = rig([linear_row()], 1000.0)
+    assert r.a.s.reads().contains(.Boards)
+    r.takes(.Boards(linear_boards()))
+    assert r.a.s.board_list.len() == 3
+
+    // Compact header + sanitized excerpt (ANSI codes stripped), with Reply composer collapsed by default.
+    let initial = r.says()
+    assert initial.contains("CLW-101 Ship Linear V1.5") && initial.contains("Maya mentioned you")
+    assert initial.contains("In Progress") && initial.contains("High") && initial.contains("Core") && initial.contains("Bridge")
+    assert initial.contains("Please check PR #42 before deploy.") && !initial.contains("[31m")
+    assert !initial.contains("Send Reply") && !initial.contains("Linear reply")
+    for label in ["Reply", "Mark Read", "Snooze 2h", "Archive", "Send to Board", "Open in Linear"] {
+        std.test.assert_eq("initial button $label", initial.contains(label), true)
+    }
+
+    // 1. Expand Reply composer, guard empty reply, then send ReplyComment with mark_read and preserve draft on refusal.
+    r.click(hands.find(r.w, "Reply"))
+    assert r.says().contains("Linear reply") && r.says().contains("Send Reply")
+    let key = r.a.s.picked.clone()
+    r.does({ mut s, mut cmds => s.on(.LinearSendReply { key: key.clone() }, mut cmds) })
+    assert r.sent().is_empty() && r.says().contains("Write a reply before sending.")
+    r.input(.Focus { id: r.a.s.linear_reply_field_id(key) })
+    r.types(" On it — PR up shortly. ")
+    r.click(hands.find(r.w, "Send Reply"))
+    assert r.sent() == [.Linear(.ReplyComment {
+        issue_id: "iss-101", body: "On it — PR up shortly.", parent_id: .Some("c-77"), mark_read: .Some("lin-1")
+    })]
+    // Refusal preserves the typed draft and renders inline feedback.
+    assert r.a.s.went(1, .Refused(data.Refused { why: "Linear rate limited." }))
+    r.settle()
+    assert r.kept() == " On it — PR up shortly. " && r.says().contains("Linear rate limited.") && r.says().contains("Send Reply")
+    // Retrying and succeeding clears the draft.
+    r.click(hands.find(r.w, "Send Reply"))
+    assert r.sent().len() == 1 && !r.a.s.went(2, .Done)
+    assert r.kept() == ""
+    r.news()
+
+    // 2. Mark Read emits exact MarkNotificationRead.
+    r.click(hands.find(r.w, "Mark Read"))
+    assert r.sent() == [.Linear(.MarkNotificationRead { id: "lin-1" })]
+    assert !r.a.s.went(3, .Done)
+    r.news()
+
+    // 3. Snooze 2h computes deterministic s.now.plus(Span.hours(2)).
+    let later = base.Moment { ms: NOW + 12_345 }
+    r.a.s.look(later)
+    r.click(hands.find(r.w, "Snooze 2h"))
+    assert r.sent() == [.Linear(.SnoozeNotification { id: "lin-1", until: later.plus(base.Span.hours(2)) })]
+    assert !r.a.s.went(4, .Done)
+    r.news()
+
+    // 4. Archive emits exact ArchiveNotification.
+    r.click(hands.find(r.w, "Archive"))
+    assert r.sent() == [.Linear(.ArchiveNotification { id: "lin-1" })]
+    assert !r.a.s.went(5, .Done)
+    r.news()
+
+    // 5. Send to Board resolves suggested_board (Garden = id(3)), and falls back to non-Linear Misc (id(2)) when suggested is None.
+    r.click(hands.find(r.w, "Send to Board"))
+    assert r.sent() == [.Linear(.DiveInIssue {
+        issue: "CLW-101", board: id(3), column: .None, start_agent: false, mark_read: .Some("lin-1")
+    })]
+    assert !r.a.s.went(6, .Done)
+    r.rows = [linear_row("lin-2", .None, "", .None, .None)]
+    r.news()
+    assert r.says().contains("Fallback issue description body.")
+    r.click(hands.find(r.w, "Send to Board"))
+    assert r.sent() == [.Linear(.DiveInIssue {
+        issue: "CLW-101", board: id(2), column: .None, start_agent: false, mark_read: .Some("lin-2")
+    })]
+
+    // Linked card replaces Send to Board with Open Card while keeping Open in Linear.
+    r.rows = [linear_row("lin-3", .None, "Linked comment", .Some(id(88)), .Some(id(3)))]
+    r.news()
+    let linked = r.says()
+    assert linked.contains("Open Card") && !linked.contains("Send to Board") && linked.contains("Open in Linear")
+    r.click(hands.find(r.w, "Open Card"))
+    assert r.a.s.outs.view_of().any({ one => one is .Show(.Card(cid)) && cid == id(88) })
+    r.click(hands.find(r.w, "Open in Linear"))
+    assert r.opened("https://linear.app/acme/issue/CLW-101")
+    assert !hands.CanvasUse.of(r.w).lost
+}
