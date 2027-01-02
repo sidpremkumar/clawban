@@ -140,6 +140,10 @@ priv fn board_missions(boards: data.Workspace, board: data.Board, turns: Vec<(u6
         }
         let merged: u32 = 0
         for stage in m.stages {
+            if stage.value.is_landed() {
+                merged += 1
+                continue
+            }
             let .Some(cid) = stage.value.card_id else { continue }
             for (i, _) in turns {
                 let card: view data.Card = boards.cards[i].value

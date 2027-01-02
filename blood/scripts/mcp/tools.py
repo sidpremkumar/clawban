@@ -223,7 +223,7 @@ def lists_the_tools(c):
             status == 200
             and in_order(said["tools"][:55]) == in_order(TOOLS)
             and [t["name"][:17] for t in said["tools"][55:61]] == ["clawban_workshop_"] * 6
-            and [t["name"] for t in said["tools"][61:]] == ["clawban_usage", "clawban_ui_checkpoint", "clawban_hooks", "clawban_navigate", "clawban_personas", "clawban_tell_captain", "clawban_report_papercut", "clawban_list_papercuts", "clawban_resolve_papercut"]
+            and [t["name"] for t in said["tools"][61:]] == ["clawban_usage", "clawban_ui_checkpoint", "clawban_hooks", "clawban_navigate", "clawban_personas", "clawban_tell_captain", "clawban_report_papercut", "clawban_list_papercuts", "clawban_resolve_papercut", "clawban_slice_done"]
         )
     assert len(ASKED) == 55 and {f"clawban_{tool}" for tool in ASKED} == {t["name"] for t in TOOLS}
 
@@ -285,7 +285,10 @@ def keeps_each_on_its_board(c):
     for who, tool in ("captain", "get_board"), ("minion", "add_cards"), ("card", "board_status"):
         role = PANES[who]
         refused(c, who, tool, {**ASKED[tool], "board": HOUSE}, f"Access denied: this {role} caller is scoped to its own board.", "cross_board")
-        refused(c, who, tool, {**ASKED[tool], "board": "House"}, 'Access denied or board "House" not found in caller\'s scope.')
+        if who == "card":
+            refused(c, who, tool, {**ASKED[tool], "board": "House"}, f"Access denied: this {role} caller is scoped to its own board.", "cross_board")
+        else:
+            refused(c, who, tool, {**ASKED[tool], "board": "House"}, 'Access denied or board "House" not found in caller\'s scope.')
     text, _ = c.call("captain", "clawban_get_board", {"board": "Garden"})
     assert "Roses" in text and "Roof" not in text and "House" not in text
     text, is_error = c.call("captain", "clawban_update_card", {**ASKED["update_card"], "card": ROOF})

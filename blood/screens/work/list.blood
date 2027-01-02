@@ -50,8 +50,9 @@ fn Work.all_items(s: Work) -> Vec<Item> {
             }
             // Cards that joined the mission and are none of its stages.
             for i in joined.lookup(row.mission.id) ?? [] { if staged.insert(cards[i].id) { kids.push(s.card_item(cards[i], asking.contains(cards[i].id), key)) } }
-            let merged: u64 = [true for stage in row.stages if stage.stands == .Merged].len()
-            out.push(Item { key: key.clone(), subject, stands: of_mission(row, asking_missions.contains(row.mission.id)), title: row.mission.title.clone(), about: if row.stages.is_empty() { row.mission.goal.clone() } else { "$merged of ${kit.counted(row.stages.len(), "stage")} merged" }, kids: kids.len() })
+            let merged: u64 = [true for stage in row.stages if stage.stands is .Landed | .Merged].len()
+            let done_word: str = if row.mission.mode() == .CheckpointBranch { "landed" } else { "merged" }
+            out.push(Item { key: key.clone(), subject, stands: of_mission(row, asking_missions.contains(row.mission.id)), title: row.mission.title.clone(), about: if row.stages.is_empty() { row.mission.goal.clone() } else { "$merged of ${kit.counted(row.stages.len(), "stage")} $done_word" }, kids: kids.len() })
             out.append_move(move kids)
         }
         for row in cards {

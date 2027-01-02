@@ -139,4 +139,52 @@ test "single-card scoped MCP bearer token refuses cross-board reads, cross-card 
     }
     let bad_canvas_id = Request { args: json.parsed("{\"id\":\"clawban://canvas/${b2.text()}/attic\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
     assert (try may_use_card_scoped(own_known, true, bad_canvas_id, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_board"
+
+    // Security P1: fail closed on `.Named` across board/board_id, card/card_id, AND id.
+    for named_board_args in [
+        "{\"board\":\"Garden\"}"
+        "{\"board\":\"House\"}"
+        "{\"board_id\":\"Garden\"}"
+        "{\"board\":\"Garden\",\"card\":\"${c2.text()}\"}"
+    ] {
+        let req = Request { args: json.parsed(named_board_args), tool: "clawban_update_card", block: pane_id("b-1"), thread: .None }
+        assert (try may_use_card_scoped(own_known, true, req, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_board"
+    }
+    for named_card_args in [
+        "{\"card\":\"Tulips\"}"
+        "{\"card_id\":\"ENG-42\"}"
+        "{\"board\":\"${b1.text()}\",\"card\":\"Tulips\"}"
+    ] {
+        let req = Request { args: json.parsed(named_card_args), tool: "clawban_update_card", block: pane_id("b-1"), thread: .None }
+        assert (try may_use_card_scoped(own_known, true, req, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_card"
+    }
+    for named_id_req in [
+        Request { args: json.parsed("{\"id\":\"House\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+        Request { args: json.parsed("{\"id\":\"Tulips\"}"), tool: "clawban_update_card", block: pane_id("b-1"), thread: .None }
+        Request { args: json.parsed("{\"id\":\"pc-1\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+        Request { args: json.parsed("{\"id\":\"not-a-papercut\"}"), tool: "clawban_resolve_papercut", block: pane_id("b-1"), thread: .None }
+    ] {
+        assert (try may_use_card_scoped(own_known, true, named_id_req, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_card"
+    }
+
+    // Security P1: reject foreign `.BareUuid` on `id`, while allowing bound_board and bound_card UUIDs.
+    let foreign_uuid = base.Id<base.of.Card> { uuid: std.Uuid { hi: 99, lo: 9 } }
+    for bad_id in [b2.text(), c2.text(), foreign_uuid.text()] {
+        let req = Request { args: json.parsed("{\"id\":\"$bad_id\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+        assert (try may_use_card_scoped(own_known, true, req, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_card"
+    }
+    for ok_id in [b1.text(), c1.text()] {
+        let req = Request { args: json.parsed("{\"id\":\"$ok_id\"}"), tool: "clawban_get_board", block: pane_id("b-1"), thread: .None }
+        assert (try may_use_card_scoped(own_known, true, req, tables.all_tools(), b1, c1)).is_ok()
+    }
+
+    // Card-scoped `clawban_slice_done` succeeds without board/card args and fails closed on foreign/named targets.
+    let slice_ok = Request { args: json.parsed("{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"proof\":\"verified\",\"meets\":[\"AC-1\"]}"), tool: "clawban_slice_done", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, slice_ok, tables.all_tools(), b1, c1)).is_ok()
+    let slice_bad_card = Request { args: json.parsed("{\"card\":\"${c2.text()}\",\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"proof\":\"verified\"}"), tool: "clawban_slice_done", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, slice_bad_card, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_card"
+    let slice_named_card = Request { args: json.parsed("{\"card\":\"Tulips\",\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"proof\":\"verified\"}"), tool: "clawban_slice_done", block: pane_id("b-1"), thread: .None }
+    assert (try may_use_card_scoped(own_known, true, slice_named_card, tables.all_tools(), b1, c1)) is .Err(d) && d.reason == "cross_card"
+    let minion_slice = Request { args: json.parsed("{\"head\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"proof\":\"verified\"}"), tool: "clawban_slice_done", block: pane_id("b-1"), thread: .None }
+    assert (try may_use(is_by(.Minion { board: b1 }, true), true, minion_slice, tables.all_tools())) is .Err(d) && d.reason == "role_allowlist"
 }

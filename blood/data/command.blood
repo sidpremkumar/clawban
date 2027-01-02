@@ -525,6 +525,8 @@ pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coord
     Together(Vec<MissionCommand>), RecordCapsuleVerdict { mission: base.Id<base.of.Mission>, stage: str, ac_id: Option<str>, capsule_id: str, check_digest: str, verdict: CapsuleVerdict }
     /// Scope-bounded re-slicing of unstarted stages in an approved Build mission.
     Reslice { mission: base.Id<base.of.Mission>, stages: Vec<StageDraft> }
+    /// Card-scoped submission of a finished stage slice for landing on a CheckpointBranch mission.
+    SliceDone { mission: base.Id<base.of.Mission>, card: base.Id<base.of.Card>, head: str, proof: str, meets: Vec<PassingDraft> = [] }
 }
 
 /// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
@@ -536,7 +538,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .Check { mission, .. } => .Some(mission)
-        .ReviseDefault { mission, .. } | .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } | .Reslice { mission, .. } => .Some(mission)
+        .ReviseDefault { mission, .. } | .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } | .Reslice { mission, .. } | .SliceDone { mission, .. } => .Some(mission)
     }
 }
 
@@ -876,6 +878,26 @@ pub struct BarReply {
     Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
     /// Time went by, for the reminders and for these boards' Inboxes.
     Clock { looks: Vec<InboxLook> }
+    /// The landing worker landed a slice onto the mission's checkpoint branch.
+    SliceLanded {
+        mission: base.Id<base.of.Mission>
+        stage: base.Id<base.of.Stage>
+        card: base.Id<base.of.Card>
+        landed_oid: str
+        head_sha: str
+        land_key: str
+        @std.Json(omit_empty: true) proof: str = ""
+        @std.Json(omit_empty: true) meets: Vec<PassingDraft> = []
+    }
+    /// The landing worker bounced a slice (conflict, scope violation, disallowed mode, provenance mismatch, or check failure).
+    SliceBounced {
+        mission: base.Id<base.of.Mission>
+        stage: base.Id<base.of.Stage>
+        card: base.Id<base.of.Card>
+        land_key: str
+        reason: str
+        @std.Json(omit_empty: true) detail: str = ""
+    }
 }
 
 /// Durable workflow decision-gate and throwaway-trial commands.

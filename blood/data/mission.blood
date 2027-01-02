@@ -3,6 +3,8 @@ namespace data
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum Phase { Proposed, Planning, Approve, Build, Checks, Done, Cancelled }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum Autonomy { PauseEachStage, RunToEnd }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum ExecutionMode { CheckpointBranch, StackedPrs, MergeGated }
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub enum LandingState { Queued, Landing, Bisecting, Bounced(str), Landed }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum Verdict { Pass, NeedsWork, Blocked }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum Lens { Product, Architecture, Design, Devex, Security }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum ScopeLens { Code, ProductSurfaces, RelatedFeatures, History }
@@ -33,6 +35,9 @@ const LONG_AGO: base.Moment = base.Moment { ms: 0 }
     /// `.None` when the plan didn't say, which isn't the same as none.
     @std.Json(omit_empty: true, rename: "depStageIDs") pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
     pub id: base.Id<base.of.Stage>
+    @std.Json(omit_empty: true) pub landed_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub landed_oid: Option<str> = .None
+    @std.Json(omit_empty: true) pub landing_state: Option<LandingState> = .None
     @std.Json(omit_empty: true) pub merged_note_at: Option<base.Moment> = .None
     /// The proof, and with it the next four.
     @std.Json(omit_empty: true) pub proof: Option<str> = .None
@@ -161,6 +166,16 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     @std.Json(omit_empty: true) pub url: Option<str> = .None
 }
 
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct SliceSubmission {
+    @std.Json(rename: "cardID") pub card_id: base.Id<base.of.Card>
+    pub head_sha: str
+    pub land_key: str
+    @std.Json(omit_empty: true) pub meets: Vec<PassingDraft> = []
+    pub proof: str
+    @std.Json(rename: "stageID") pub stage_id: base.Id<base.of.Stage>
+    @std.Json(omit_empty: true) pub submitted_at: Option<base.Moment> = .None
+}
+
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Mission {
     @std.Json(omit_empty: true) pub acceptance: Vec<json.Kept<Acceptance>> = []
     pub agent_defaults: Vec<str> = []
@@ -180,10 +195,12 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     @std.Json(omit_empty: true) pub done_from: Option<Phase> = .None
     @std.Json(omit_empty: true) pub effective_plan_digest: Option<str> = .None
     @std.Json(omit_empty: true) pub escapes: Vec<json.Kept<Escape>> = []
+    @std.Json(omit_empty: true) pub execution_mode: Option<ExecutionMode> = .None
     @std.Json(omit_empty: true) pub frozen_at: Option<base.Moment> = .None
     pub goal: str
     @std.Json(omit_empty: true) pub handoff_digest: Option<json.Kept<HandoffDigest>> = .None
     pub id: base.Id<base.of.Mission>
+    @std.Json(omit_empty: true) pub landing_queue: Vec<json.Kept<SliceSubmission>> = []
     @std.Json(omit_empty: true) pub linear: Option<json.Kept<MissionLinear>> = .None
     @std.Json(omit_empty: true) pub linear_note: Option<str> = .None
     @std.Json(omit_empty: true) pub mate: Option<json.Kept<Coordinator>> = .None
@@ -232,6 +249,19 @@ pub fn Verdict.label(verdict: Verdict) -> str { match verdict { .Pass => "PASS",
 pub fn StageSize.label(size: StageSize) -> str { match size { .Xs => "XS", .S => "S", .M => "M", .L => "L", .Xl => "XL" } }
 
 pub fn Autonomy.label(autonomy: Autonomy) -> str { if autonomy == .RunToEnd { "Run to the end" } else { "Pause after each stage" } }
+
+pub fn ExecutionMode.label(mode: ExecutionMode) -> str {
+    match mode {
+        .CheckpointBranch => "Checkpoint branch"
+        .StackedPrs => "Stacked PRs"
+        .MergeGated => "Merge gated"
+    }
+}
+
+/// Whether this stage has landed on the mission's checkpoint branch.
+pub fn Stage.is_landed(stage: Stage) -> bool {
+    if stage.landed_oid is .Some(oid) { is_hex_40(oid.trim()) } else { false }
+}
 
 pub fn Phase.is_open(phase: Phase) -> bool { !(phase is .Done | .Cancelled) }
 /// It is open, and more than a proposal.
@@ -282,7 +312,7 @@ pub fn Mission.unheld_stage_count(m: Mission, stands: Vec<Stand>) -> u32 {
     let count: u32 = 0
     for i in 0..m.stages.len() {
         if held.contains(i) { continue }
-        if i >= stands.len() || stands[i] != .Merged { count += 1 }
+        if i >= stands.len() || !(stands[i] is .Landed | .Merged) { count += 1 }
     }
     count
 }
@@ -385,8 +415,15 @@ pub fn Mission.is_unsent(m: Mission, project: base.TextId<base.of.LinearProject>
 /// Whether a mate of its own has it. One that was settled has left it, and then the captain does.
 pub fn Mission.has_mate(m: Mission) -> bool { m.mate is .Some(mate) && !(mate.value.settled ?? false) }
 
-/// Whether dependent stages may stack on an open prerequisite PR before it merges. `.None` is true.
-pub fn Mission.stacks_prs(m: Mission) -> bool { m.stack_prs ?? true }
+/// Effective execution mode: explicit `execution_mode`, else backward-compatible fallback from legacy `stack_prs`
+/// (`Some(false)` -> `.MergeGated`, `Some(true)`/`.None` -> `.StackedPrs`).
+pub fn Mission.mode(m: Mission) -> ExecutionMode {
+    if m.execution_mode is .Some(mode) { return mode }
+    if m.stack_prs == .Some(false) { .MergeGated } else { .StackedPrs }
+}
+
+/// Whether dependent stages may stack on an open prerequisite PR before it merges.
+pub fn Mission.stacks_prs(m: Mission) -> bool { m.mode() == .StackedPrs }
 
 /// The number that the user's next decision gets: the "3" of "D3".
 pub fn Mission.next_decision_number(m: Mission) -> u32 {

@@ -1,0 +1,335 @@
+/// Tests for 3-mode ExecutionMode, CheckpointBranch diamond DAG readiness & self-launch,
+/// cross-stage/superseded/capsule AC ownership enforcement, bounce redaction, and pure batch-then-bisect planning.
+namespace missions
+
+const BASE_OID: str = "0000000000000000000000000000000000000001"
+const SHA_1: str = "1111111111111111111111111111111111111111"
+const SHA_2: str = "2222222222222222222222222222222222222222"
+const SHA_3: str = "3333333333333333333333333333333333333333"
+const SHA_4: str = "4444444444444444444444444444444444444444"
+const SHA_5: str = "5555555555555555555555555555555555555555"
+const OID_1: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const OID_2: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const OID_3: str = "cccccccccccccccccccccccccccccccccccccccc"
+const OID_4: str = "dddddddddddddddddddddddddddddddddddddddd"
+
+priv fn sub_for(n: u64, sha: str) -> data.SliceSubmission {
+    data.SliceSubmission {
+        stage_id: stage_id(n)
+        card_id: base.Id<base.of.Card> { uuid: std.Uuid { hi: 50, lo: n + 1 } }
+        head_sha: sha.clone()
+        land_key: "m:s$n:$sha"
+        proof: "Verified slice $n."
+        meets: []
+    }
+}
+
+test "ExecutionMode legacy fallback maps stack_prs cleanly across all 3 modes" {
+    let m: data.Mission = World.new()?.m()
+    assert m.execution_mode.is_none() && m.stack_prs.is_none() && m.mode() == .StackedPrs && m.stacks_prs()
+    m.stack_prs = .Some(false)
+    assert m.mode() == .MergeGated && !m.stacks_prs()
+    m.stack_prs = .Some(true)
+    assert m.mode() == .StackedPrs && m.stacks_prs()
+    m.execution_mode = .Some(.CheckpointBranch)
+    assert m.mode() == .CheckpointBranch && !m.stacks_prs()
+    m.execution_mode = .Some(.MergeGated)
+    assert m.mode() == .MergeGated && !m.stacks_prs()
+    m.execution_mode = .Some(.StackedPrs)
+    assert m.mode() == .StackedPrs && m.stacks_prs()
+}
+
+test "CheckpointBranch diamond DAG: SliceDone -> SliceLanded unblocks diamond join S5 and self-launches via Step.poll" {
+    let criteria: Vec<data.AcceptanceDraft> = [
+        criterion("AC-1", "S1")
+        criterion("AC-2", "S2")
+        criterion("AC-3", "S3")
+        criterion("AC-4", "S4")
+        criterion("AC-5", "S5")
+    ]
+    let w: World = World.building(diamond(), .RunToEnd, criteria)?
+    let m: data.Mission = w.m()
+    m.execution_mode = .Some(.CheckpointBranch)
+    w.set(m)
+
+    // S1 agent submits slice_done via CardAgent identity -> queued cleanly.
+    let s1_card = w.card_id(0)
+    let s1_caller: data.Caller = .CardAgent { board: board_id(), card: s1_card }
+    let q1: str = w.does(s1_caller, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1
+        proof: "- [x] AC-1: Store cache persists offline."
+        meets: [data.PassingDraft { id: "AC-1" }]
+    })
+    assert q1 == ""
+    assert w.m().landing_queue.len() == 1
+    assert w.m().landing_queue[0].value.land_key == slice_land_key(mission_id(), stage_id(0), SHA_1)
+    assert w.m().stages[0].value.landing_state == .Some(.Queued)
+
+    // Foreign CardAgent cannot submit SliceDone for S1's card.
+    let wrong_caller: data.Caller = .CardAgent { board: board_id(), card: w.card_id(1) }
+    let denied: str = w.does(wrong_caller, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1, proof: "forged", meets: []
+    })
+    assert denied.contains("Only the mission's own coordinator")
+
+    // Engine notices SliceLanded for S1 -> marks landed_oid, AC-1 Passing, clears queue, and Step.poll self-launches S2, S3, S4!
+    let land1: str = w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(0), card: s1_card
+        landed_oid: OID_1, head_sha: SHA_1, land_key: slice_land_key(mission_id(), stage_id(0), SHA_1)
+        proof: "- [x] AC-1: Store cache persists offline."
+        meets: [data.PassingDraft { id: "AC-1" }]
+    })
+    assert land1 == ""
+    let m1: data.Mission = w.m()
+    assert m1.stages[0].value.is_landed() && m1.stages[0].value.landed_oid == .Some(OID_1) && m1.stages[0].value.landing_state == .Some(.Landed)
+    assert m1.landing_queue.is_empty()
+    assert m1.acceptance[0].value.status == .Passing && m1.acceptance[0].value.proof_head_sha == .Some(SHA_1)
+    let wave2_started = w.started_cards()
+    assert wave2_started.contains(w.card_id(1)) && wave2_started.contains(w.card_id(2)) && wave2_started.contains(w.card_id(3))
+    assert !wave2_started.contains(w.card_id(4))
+
+    // Mark S2, S3, S4 agents as working, then submit & land all three diamond branches.
+    for (idx, sha, oid, ac) in [(1u64, SHA_2, OID_2, "AC-2"), (2u64, SHA_3, OID_3, "AC-3"), (3u64, SHA_4, OID_4, "AC-4")] {
+        w.agent(idx, .Running)
+        let cid = w.card_id(idx)
+        assert w.does(.CardAgent { board: board_id(), card: cid }, .SliceDone {
+            mission: mission_id(), card: cid, head: sha.clone(), proof: "- [x] $ac: verified", meets: [data.PassingDraft { id: ac.clone() }]
+        }) == ""
+    }
+    assert select_landing_batch(w.m()).len() == 3
+
+    // Land S2 and S3: S5 is still blocked on S4.
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(1), card: w.card_id(1)
+        landed_oid: OID_2, head_sha: SHA_2, land_key: slice_land_key(mission_id(), stage_id(1), SHA_2)
+    }) == ""
+    assert !w.started_cards().contains(w.card_id(4))
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(2), card: w.card_id(2)
+        landed_oid: OID_3, head_sha: SHA_3, land_key: slice_land_key(mission_id(), stage_id(2), SHA_3)
+    }) == ""
+    assert !w.started_cards().contains(w.card_id(4))
+
+    // Land S4: all 3 diamond prerequisites are now .Landed -> S5 unblocks and self-launches immediately!
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(3), card: w.card_id(3)
+        landed_oid: OID_4, head_sha: SHA_4, land_key: slice_land_key(mission_id(), stage_id(3), SHA_4)
+    }) == ""
+    assert w.started_cards().contains(w.card_id(4))
+    let mf = w.m()
+    assert mf.acceptance[1].value.status == .Passing && mf.acceptance[2].value.status == .Passing && mf.acceptance[3].value.status == .Passing
+    assert mf.landing_queue.is_empty()
+}
+
+test "Security P1: SliceDone and SliceLanded refuse cross-stage, superseded, and Capsule-backed ACs" {
+    let cap_digest: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let criteria: Vec<data.AcceptanceDraft> = [
+        criterion("AC-1", "S1")
+        data.AcceptanceDraft { id: "AC-1-CAP", proof_signal: "Capsule check", stage_tag: "S1", text: "Capsule AC", capsule_id: .Some("cap-1"), capsule_check_digest: .Some(cap_digest) }
+        criterion("AC-2", "S2")
+    ]
+    let w: World = World.building(diamond(), .RunToEnd, criteria)?
+    let m: data.Mission = w.m()
+    m.execution_mode = .Some(.CheckpointBranch)
+    // Mark AC-1 as superseded on S1 and add an active replacement AC-1B.
+    m.acceptance[0].value.status = .Superseded
+    m.acceptance[0].value.superseded_by = .Some("AC-1B")
+    m.acceptance.push(json.keep(data.Acceptance { id: "AC-1B", proof_signal: "Check", stage_id: .Some(stage_id(0)), stage_tag: "S1", text: "Replacement" }))
+    w.set(m)
+
+    let s1_card = w.card_id(0)
+    let s1_caller: data.Caller = .CardAgent { board: board_id(), card: s1_card }
+
+    // 1. Cross-stage AC (AC-2 belongs to S2) refused in SliceDone.
+    let cross_done: str = w.does(s1_caller, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1, proof: "done", meets: [data.PassingDraft { id: "AC-2" }]
+    })
+    assert cross_done.contains("belongs to another stage") && w.m().landing_queue.is_empty()
+
+    // 2. Superseded AC (AC-1) refused in SliceDone.
+    let sup_done: str = w.does(s1_caller, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1, proof: "done", meets: [data.PassingDraft { id: "AC-1" }]
+    })
+    assert sup_done.contains("superseded") && w.m().landing_queue.is_empty()
+
+    // 3. Capsule-backed AC (AC-1-CAP) refused in SliceDone (both explicit `meets` and prose `- [x] AC-1-CAP:`).
+    let cap_done: str = w.does(s1_caller, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1, proof: "done", meets: [data.PassingDraft { id: "AC-1-CAP" }]
+    })
+    assert cap_done.contains("Capsule-backed") && w.m().landing_queue.is_empty()
+    let cap_prose: str = w.does(s1_caller, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1, proof: "- [x] AC-1-CAP: claimed in prose", meets: []
+    })
+    assert cap_prose.contains("Capsule-backed") && w.m().landing_queue.is_empty()
+
+    // 4. Same 3 attacks refused fail-closed in Noticed.SliceLanded as well!
+    let cross_land: str = w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(0), card: s1_card
+        landed_oid: OID_1, head_sha: SHA_1, land_key: "k1", proof: "done", meets: [data.PassingDraft { id: "AC-2" }]
+    })
+    assert cross_land.contains("belongs to another stage") && !w.m().stages[0].value.is_landed()
+
+    let sup_land: str = w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(0), card: s1_card
+        landed_oid: OID_1, head_sha: SHA_1, land_key: "k2", proof: "done", meets: [data.PassingDraft { id: "AC-1" }]
+    })
+    assert sup_land.contains("superseded") && !w.m().stages[0].value.is_landed()
+
+    let cap_land: str = w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(0), card: s1_card
+        landed_oid: OID_1, head_sha: SHA_1, land_key: "k3", proof: "done", meets: [data.PassingDraft { id: "AC-1-CAP" }]
+    })
+    assert cap_land.contains("Capsule-backed") && !w.m().stages[0].value.is_landed()
+
+    // 5. Legitimate owned open non-Capsule AC (AC-1B) succeeds!
+    assert w.does(s1_caller, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1, proof: "Verified AC-1B.", meets: [data.PassingDraft { id: "AC-1B" }]
+    }) == ""
+    assert w.notices(.SliceLanded {
+        mission: mission_id(), stage: stage_id(0), card: s1_card
+        landed_oid: OID_1, head_sha: SHA_1, land_key: slice_land_key(mission_id(), stage_id(0), SHA_1)
+    }) == ""
+    assert w.m().stages[0].value.is_landed()
+    assert w.m().acceptance[3].value.status == .Passing
+    assert w.m().acceptance[1].value.status == .Failing
+    assert w.m().acceptance[2].value.status == .Failing
+}
+
+test "Noticed.SliceBounced marks stage .Bounced and emits .Agent(.Send) with redacted failure details" {
+    let w: World = World.building(diamond(), .RunToEnd, [criterion("AC-1", "S1")])?
+    let m: data.Mission = w.m()
+    m.execution_mode = .Some(.CheckpointBranch)
+    w.set(m)
+    w.agent(0, .Idle)
+    let s1_card = w.card_id(0)
+    assert w.does(.CardAgent { board: board_id(), card: s1_card }, .SliceDone {
+        mission: mission_id(), card: s1_card, head: SHA_1, proof: "ok", meets: []
+    }) == ""
+
+    let raw_secret: str = "check failed: Authorization: Bearer super_secret_tok_123 ghp_abcdef1234567890 token=mysecretval \u{1b}[31mFAIL\u{1b}[0m"
+    assert w.notices(.SliceBounced {
+        mission: mission_id(), stage: stage_id(0), card: s1_card
+        land_key: slice_land_key(mission_id(), stage_id(0), SHA_1)
+        reason: "check_failed"
+        detail: raw_secret
+    }) == ""
+
+    let after = w.m()
+    assert after.landing_queue.is_empty()
+    let .Some(.Bounced(summary)) = after.stages[0].value.landing_state else { assert false; return }
+    assert summary.contains("check_failed") && summary.contains("[REDACTED]")
+    assert !summary.contains("super_secret_tok_123") && !summary.contains("ghp_abcdef1234567890") && !summary.contains("mysecretval") && !summary.contains("\u{1b}")
+
+    // Verify `.Agent(.Send)` emitted to S1's thread with redacted details.
+    let sent: Option<str> = .None
+    for cmd in w.last.next {
+        if cmd is .Agent(.Send { thread, text, deliver }) {
+            assert thread.text == "t-0" && deliver == .Steer
+            sent = .Some(text.clone())
+        }
+    }
+    let .Some(msg) = sent else { assert false; return }
+    assert msg.contains("Landing bounced for S1") && msg.contains("[REDACTED]")
+    assert !msg.contains("super_secret_tok_123") && !msg.contains("ghp_abcdef1234567890") && !msg.contains("mysecretval")
+}
+
+test "LandingPlanner Phase A pins Conflict and ScopeViolation culprits directly without bisecting" {
+    let batch: Vec<data.SliceSubmission> = [sub_for(0, SHA_1), sub_for(1, SHA_2), sub_for(2, SHA_3), sub_for(3, SHA_4)]
+    let p: LandingPlanner = LandingPlanner.new(BASE_OID, batch)
+
+    // S0 merges cleanly onto BASE_OID -> OID_1.
+    assert p.next_action() == .TryLand { parent_oid: BASE_OID, submission: sub_for(0, SHA_1) }
+    p.on_try_land(.Merged { commit_oid: OID_1 })
+
+    // S1 hits 3-way Conflict -> pinned directly! Parent stays OID_1.
+    assert p.next_action() == .TryLand { parent_oid: OID_1, submission: sub_for(1, SHA_2) }
+    p.on_try_land(.Conflict { files: ["blood/data/mission.blood"], detail: "merge conflict" })
+
+    // S2 hits ScopeViolation -> pinned directly! Parent stays OID_1.
+    assert p.next_action() == .TryLand { parent_oid: OID_1, submission: sub_for(2, SHA_3) }
+    p.on_try_land(.ScopeViolation { paths: ["blood/engine/owner.blood"], detail: "outside write_scopes" })
+
+    // S3 merges cleanly onto OID_1 -> OID_4.
+    assert p.next_action() == .TryLand { parent_oid: OID_1, submission: sub_for(3, SHA_4) }
+    p.on_try_land(.Merged { commit_oid: OID_4 })
+
+    // Phase B runs a SINGLE check on OID_4 (zero bisection for S1/S2!).
+    assert p.next_action() == .RunCheck { commit_oid: OID_4, index: 1 }
+    p.on_check(true)
+
+    let .Commit { new_tip_oid, landed, bounced, remaining } = p.next_action() else { assert false; return }
+    assert new_tip_oid == .Some(OID_4)
+    assert landed.len() == 2 && landed[0].submission.stage_id == stage_id(0) && landed[1].submission.stage_id == stage_id(3)
+    assert bounced.len() == 2 && bounced[0].reason == "conflict" && bounced[0].submission.stage_id == stage_id(1)
+    assert bounced[1].reason == "scope_violation" && bounced[1].submission.stage_id == stage_id(2)
+    assert remaining.is_empty()
+
+    p.advance_after_commit()
+    assert p.next_action() == .Done
+}
+
+test "LandingPlanner Phase B bisects N-slice check failure, lands passing prefix immediately, bounces culprit, and re-chains suffix" {
+    // 4 slices: S0, S1 pass; S2 fails checks; S3 passes once re-chained without S2.
+    let batch: Vec<data.SliceSubmission> = [sub_for(0, SHA_1), sub_for(1, SHA_2), sub_for(2, SHA_3), sub_for(3, SHA_4)]
+    let p: LandingPlanner = LandingPlanner.new(BASE_OID, batch)
+
+    // Phase A chains all 4 cleanly.
+    for oid in [OID_1, OID_2, OID_3, OID_4] {
+        assert p.next_action() is .TryLand { .. }
+        p.on_try_land(.Merged { commit_oid: oid.clone() })
+    }
+
+    // Phase B full batch check at tip (index 3, OID_4) fails.
+    assert p.next_action() == .RunCheck { commit_oid: OID_4, index: 3 }
+    p.on_check(false, "unit test failed in S2")
+
+    // Binary bisect step 1: mid = (0 + 3) / 2 = 1 (OID_2) -> PASS (S0..=S1 good -> lo = 2, hi = 3).
+    assert p.next_action() == .RunCheck { commit_oid: OID_2, index: 1 }
+    p.on_check(true)
+
+    // Binary bisect step 2: mid = (2 + 3) / 2 = 2 (OID_3) -> FAIL (culprit = 2 -> lo = hi = 2).
+    assert p.next_action() == .RunCheck { commit_oid: OID_3, index: 2 }
+    p.on_check(false, "assertion failed in S2")
+
+    // Commit round 1: lands [S0, S1] immediately at OID_2, bounces S2, re-queues [S3] as remaining!
+    let .Commit { new_tip_oid, landed, bounced, remaining } = p.next_action() else { assert false; return }
+    assert new_tip_oid == .Some(OID_2)
+    assert landed.len() == 2 && landed[0].submission.stage_id == stage_id(0) && landed[1].submission.stage_id == stage_id(1)
+    assert bounced.len() == 1 && bounced[0].submission.stage_id == stage_id(2) && bounced[0].reason == "check_failed" && bounced[0].detail == "assertion failed in S2"
+    assert remaining.len() == 1 && remaining[0].stage_id == stage_id(3)
+
+    // Round 2: advance_after_commit re-chains [S3] onto new tip OID_2 -> passes -> lands S3!
+    p.advance_after_commit()
+    assert p.next_action() == .TryLand { parent_oid: OID_2, submission: sub_for(3, SHA_4) }
+    p.on_try_land(.Merged { commit_oid: SHA_5 })
+    assert p.next_action() == .RunCheck { commit_oid: SHA_5, index: 0 }
+    p.on_check(true)
+    let .Commit { new_tip_oid: tip2, landed: landed2, bounced: bounced2, remaining: rem2 } = p.next_action() else { assert false; return }
+    assert tip2 == .Some(SHA_5) && landed2.len() == 1 && landed2[0].submission.stage_id == stage_id(3)
+    assert bounced2.is_empty() && rem2.is_empty()
+
+    p.advance_after_commit()
+    assert p.next_action() == .Done
+}
+
+test "LandingPlanner Phase B handles culprit at index 0 cleanly and re-chains remaining suffix onto original base" {
+    let batch: Vec<data.SliceSubmission> = [sub_for(0, SHA_1), sub_for(1, SHA_2), sub_for(2, SHA_3)]
+    let p: LandingPlanner = LandingPlanner.new(BASE_OID, batch)
+    for oid in [OID_1, OID_2, OID_3] { p.on_try_land(.Merged { commit_oid: oid.clone() }) }
+
+    // Full check fails -> bisect mid=1 fails -> bisect mid=0 fails -> bounce S0, re-queue [S1, S2] on BASE_OID.
+    assert p.next_action() == .RunCheck { commit_oid: OID_3, index: 2 }
+    p.on_check(false, "S0 broke build")
+    assert p.next_action() == .RunCheck { commit_oid: OID_2, index: 1 }
+    p.on_check(false, "S0 broke build")
+    assert p.next_action() == .RunCheck { commit_oid: OID_1, index: 0 }
+    p.on_check(false, "S0 broke build")
+
+    let .Commit { new_tip_oid, landed, bounced, remaining } = p.next_action() else { assert false; return }
+    assert new_tip_oid.is_none() && landed.is_empty()
+    assert bounced.len() == 1 && bounced[0].submission.stage_id == stage_id(0)
+    assert remaining.len() == 2 && remaining[0].stage_id == stage_id(1) && remaining[1].stage_id == stage_id(2)
+
+    p.advance_after_commit()
+    assert p.next_action() == .TryLand { parent_oid: BASE_OID, submission: sub_for(1, SHA_2) }
+}

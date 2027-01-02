@@ -76,6 +76,7 @@ pub fn of_mission(row: data.MissionRow, asks: bool) -> Stands {
 /// A stage of a mission, by its card where it has one.
 fn of_stage(stage: data.StageRow, card: Option<Stands>) -> Stands {
     if stage.stands == .Merged { return Stands { state: .Done, pill: "Merged" } }
+    if stage.stands == .Landed { return Stands { state: .Done, pill: "Landed" } }
     if card is .Some(it) { return it.clone() }
     match stage.stands {
         .NotStarted => Stands {
@@ -85,6 +86,8 @@ fn of_stage(stage: data.StageRow, card: Option<Stands>) -> Stands {
                 else { "" }
         }
         .Working => Stands { state: .InProgress, pill: if stage.stacks_on is .Some(parent) { "Stacks on $parent" } else { "" } }
-        .PrOpen => Stands { state: .InProgress, pill: "Pull request open" }, .Merged => Stands { state: .Done }
+        .PrOpen => Stands { state: .InProgress, pill: "Pull request open" }
+        .Landed => Stands { state: .Done, pill: "Landed" }
+        .Merged => Stands { state: .Done }
     }
 }

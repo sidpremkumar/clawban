@@ -1,0 +1,72 @@
+/// Tests for card-scoped `clawban_slice_done`: CardAgent direct binding, input validation, and coordinator routing.
+namespace mcp.tools
+
+const HEAD_A: str = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+const HEAD_B: str = "b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3"
+
+priv fn slice_world() -> World {
+    let w: World = staffed()
+    let m: data.Mission = beds(.Build).mission
+    m.execution_mode = .Some(.CheckpointBranch)
+    w.missions = [(GARDEN, m)]
+    w.cards[0].mission_id = .Some(BED)
+    w.cards[1].mission_id = .Some(BED)
+    w
+}
+
+test "confined CardAgent binds directly to its own (board, card), ignoring supplied board/card args" {
+    let w: World = slice_world()
+    let card_caller: data.Caller = .CardAgent { board: garden(), card: n<base.of.Card>(11) }
+    // Even if `board` and `card` args point elsewhere, CardAgent binds directly to (garden(), card 11).
+    let args: str = "{\"board\":\"House\",\"card\":\"${card_id(12)}\",\"head\":\"$HEAD_A\",\"proof\":\"Ran tests and verified UI.\",\"meets\":[\"AC-1\",\"AC-2.1\"]}"
+    let did: Did = held(w, "slice_done", args, card_caller)
+    assert did.why == "" && did.asks.len() == 1
+    let .Mission(.SliceDone { mission, card, head, proof, meets }) = did.asks[0].command else { assert false; return }
+    assert mission == BED && card == n<base.of.Card>(11) && head == HEAD_A && proof == "Ran tests and verified UI."
+    assert meets == [data.PassingDraft { id: "AC-1" }, data.PassingDraft { id: "AC-2.1" }]
+    assert did.at("queued") == "true" && did.at("card") == card_id(11) && did.at("head") == HEAD_A
+}
+
+test "slice_done validates 40-hex head, non-empty proof, and AC-* meets before hitting the engine" {
+    let w: World = slice_world()
+    let card_caller: data.Caller = .CardAgent { board: garden(), card: n<base.of.Card>(11) }
+
+    // Missing or short/non-hex head fails closed.
+    assert held(w, "slice_done", "{\"proof\":\"ok\"}", card_caller).is_no("Missing `head`.")
+    assert held(w, "slice_done", "{\"head\":\"abc1234\",\"proof\":\"ok\"}", card_caller).is_no("ERR_SHA_NOT_40HEX")
+    assert held(w, "slice_done", "{\"head\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\",\"proof\":\"ok\"}", card_caller).is_no("ERR_SHA_NOT_40HEX")
+
+    // Missing or blank proof fails closed.
+    assert held(w, "slice_done", "{\"head\":\"$HEAD_A\"}", card_caller).is_no("Missing `proof`.")
+    assert held(w, "slice_done", "{\"head\":\"$HEAD_A\",\"proof\":\"   \"}", card_caller).is_no("Missing `proof`.")
+
+    // Invalid AC ids in meets fail closed.
+    for bad_meets in ["[\"not-an-ac\"]", "[\"AC-\"]", "[\"AC-1 bad\"]", "[\"AC-1;drop\"]", "\"AC-1\"", "[123]"] {
+        let did: Did = held(w, "slice_done", "{\"head\":\"$HEAD_A\",\"proof\":\"verified\",\"meets\":$bad_meets}", card_caller)
+        assert did.is_no("clawban_slice_done: `meets`")
+    }
+}
+
+test "coordinators require card arg, enforce mission-mate scope, and reject non-mission cards" {
+    let w: World = slice_world()
+    // Captain without `card` fails closed.
+    assert held(w, "slice_done", "{\"head\":\"$HEAD_A\",\"proof\":\"verified\"}", CAPTAIN).is_no("Missing `card`.")
+
+    // Captain specifying stage card 12 succeeds.
+    let cap_ok: Did = held(w, "slice_done", "{\"card\":\"${card_id(12)}\",\"head\":\"$HEAD_B\",\"proof\":\"verified\",\"meets\":[\"AC-3\"]}", CAPTAIN)
+    assert cap_ok.why == "" && cap_ok.asks.len() == 1
+    assert cap_ok.asks[0].command == .Mission(.SliceDone { mission: BED, card: n<base.of.Card>(12), head: HEAD_B, proof: "verified", meets: [data.PassingDraft { id: "AC-3" }] })
+
+    // MissionMate for a different mission is refused.
+    let other_mate: data.Caller = .MissionMate { board: garden(), mission: n<base.of.Mission>(99) }
+    assert held(w, "slice_done", "{\"card\":\"${card_id(12)}\",\"head\":\"$HEAD_B\",\"proof\":\"verified\"}", other_mate).is_no("You are the mate for another mission")
+
+    // Minion is refused.
+    assert held(w, "slice_done", "{\"card\":\"${card_id(12)}\",\"head\":\"$HEAD_B\",\"proof\":\"verified\"}", MINION).is_no("clawban_slice_done is for")
+
+    // Card not attached to a mission is refused.
+    let w2: World = slice_world()
+    w2.cards[0].mission_id = .None
+    let card_caller: data.Caller = .CardAgent { board: garden(), card: n<base.of.Card>(11) }
+    assert held(w2, "slice_done", "{\"head\":\"$HEAD_A\",\"proof\":\"verified\"}", card_caller).is_no("Card \"Mend the fence\" does not belong to a mission.")
+}
