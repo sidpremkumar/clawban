@@ -214,6 +214,119 @@ pub fn strip_secrets_and_pii(raw: str, redactor: keys.Redactor) -> str {
     s
 }
 
+/// Strips presigned URL credential/signature query parameters (AWS SigV4/V2, GCP signed URLs,
+/// Azure SAS, and generic `token`/`signature` params) while preserving URL host/path, fragments,
+/// and non-sensitive query parameters. Safe before or after `strip_secrets_and_pii`.
+pub fn strip_signed_urls(raw: str) -> str {
+    let b: [u8] = raw
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let i: u64 = 0
+    while i < b.len() {
+        let is_http = starts_fold(b, i, "https://") || starts_fold(b, i, "http://")
+        if is_http && (i == 0 || !is_ident_char(b[i - 1])) {
+            let end = scan_url_end(b, i)
+            let url = std.text.from_utf8_lossy(b[i..end])
+            out.push_str(clean_signed_url(url))
+            i = end
+            continue
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn is_url_stop(c: u8) -> bool {
+    is_space(c) || c == '"' || c == '\'' || c == '<' || c == '>' || c == ')' || c == ']' || c == '}' || c == '\\'
+}
+
+priv fn scan_url_end(b: [u8], start: u64) -> u64 {
+    let i = start
+    while i < b.len() {
+        // Allow redaction markers already substituted by `strip_secrets_and_pii` inside query values.
+        if b[i] == '[' {
+            let marker: u64 = 0
+            for m in ["[REDACTED]", "[EMAIL]", "[SSN]", "[PHONE]"] {
+                if std.bytes.starts_with(b[i..], m) { marker = m.len(); break }
+            }
+            if marker > 0 { i += marker; continue }
+        }
+        if is_url_stop(b[i]) { break }
+        i += 1
+    }
+    // Leave sentence-ending punctuation outside the URL span.
+    while i > start && (b[i - 1] == '.' || b[i - 1] == ',' || b[i - 1] == ';' || b[i - 1] == '!') {
+        i -= 1
+    }
+    i
+}
+
+priv fn is_signed_url_param(raw_key: str) -> bool {
+    let key: str = std.text.lower(raw_key.trim())
+    if key.starts_with("x-amz-") || key.starts_with("x-goog-") {
+        return key is "x-amz-signature" | "x-amz-credential" | "x-amz-security-token"
+            | "x-amz-algorithm" | "x-amz-date" | "x-amz-expires" | "x-amz-signedheaders"
+            | "x-goog-signature" | "x-goog-credential" | "x-goog-algorithm"
+            | "x-goog-date" | "x-goog-expires" | "x-goog-signedheaders"
+    }
+    match key {
+        "awsaccesskeyid" | "googleaccessid"
+        | "sig" | "signature" | "token"
+        | "sv" | "se" | "sp" | "sr" | "st" | "spr" | "ss" | "srt"
+        | "skoid" | "sktid" | "skt" | "ske" | "sks" | "skv" => true
+        _ => false
+    }
+}
+
+priv fn clean_signed_url(url: str) -> str {
+    let hash_pos: Option<u64> = (try url.find("#")).ok()
+    let before_hash: str = if hash_pos is .Some(h) { url[..h].clone() } else { url.clone() }
+    let fragment: str = if hash_pos is .Some(h) { url[h..].clone() } else { "" }
+    let q_pos: Option<u64> = (try before_hash.find("?")).ok()
+    let .Some(q) = q_pos else { return url.clone() }
+    let base_part: str = before_hash[..q].clone()
+    let query: str = before_hash[q + 1..].clone()
+    if query.is_empty() { return "$base_part$fragment" }
+    let qb: [u8] = query
+    let kept: Vec<(str, str)> = []
+    let pos: u64 = 0
+    let prev_sep: str = ""
+    while pos <= qb.len() {
+        let next_pos: u64 = pos
+        let sep: str = ""
+        while next_pos < qb.len() {
+            if qb[next_pos] == '&' {
+                if starts_fold(qb, next_pos, "&amp;") { sep = "&amp;" } else { sep = "&" }
+                break
+            }
+            next_pos += 1
+        }
+        let part: str = std.text.from_utf8_lossy(qb[pos..next_pos])
+        if !part.is_empty() {
+            let eq: Option<u64> = (try part.find("=")).ok()
+            let key: str = if eq is .Some(e) { part[..e].clone() } else { part.clone() }
+            if !is_signed_url_param(key) {
+                kept.push((if kept.is_empty() { "" } else if !prev_sep.is_empty() { prev_sep.clone() } else { "&" }, part))
+            }
+        }
+        if sep.is_empty() { break }
+        prev_sep = sep.clone()
+        pos = next_pos + sep.len()
+    }
+    if kept.is_empty() {
+        return "$base_part$fragment"
+    }
+    let rebuilt = std.bytes.Bytes.with_capacity(url.len())
+    rebuilt.push_str(base_part)
+    rebuilt.push_byte('?')
+    for (delim, param) in kept {
+        rebuilt.push_str(delim)
+        rebuilt.push_str(param)
+    }
+    rebuilt.push_str(fragment)
+    std.text.from_utf8_lossy(rebuilt)
+}
+
 priv fn strip_headers(text: str) -> str {
     let b: [u8] = text
     let out = std.bytes.Bytes.with_capacity(b.len())

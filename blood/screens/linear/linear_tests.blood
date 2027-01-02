@@ -308,3 +308,48 @@ test "My Linear renders Markdown + grouped comment threads, collapses per-thread
     let .Do { command: .Linear(.ReplyComment { client_id: .Some(cid3), .. }), .. } = outs3[0] else { assert false; return }
     assert cid3 != cid1 && (try std.Uuid.parse(cid3)).is_ok()
 }
+
+test "My Linear shows cached header indicator while from_cache is true, plus PR pill and active agent status beside On <Board>" {
+    let pr_url: str = "https://github.com/acme/clawban/pull/1009"
+    let boarded = data.AssignedLinearIssue {
+        agent_state: .Some("working")
+        linked_pr_number: .Some(1009u32)
+        linked_pr_state: "Open"
+        linked_pr_url: pr_url.clone()
+        ..issue_row("iss-pr", "CLW-1009", "Cached PR status", "started", "In Progress", 2, .Some(id(50)))
+    }
+    let page = data.MyLinearPage {
+        connected: true
+        synced_at: .Some(NOW.minus(base.Span.minutes(4)))
+        unboarded_count: 0
+        issues: [boarded]
+        from_cache: true
+    }
+    let (a, scene, sh) = rendered_linear(page, 1000.0)
+    let _ = a.does(.ToggleBoarded)
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    let says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert says.contains("cached · synced 4m ago")
+    assert says.contains("On Clawban")
+    assert says.contains("PR #1009 · Open")
+    assert says.contains("Agent working")
+    assert !hands.CanvasUse.of(scene).lost
+
+    // Clicking the PR link opens GitHub URL.
+    assert a.does(.OpenLinear(pr_url.clone())) == [.OpenWeb(pr_url)]
+
+    // Once fresh poll clears from_cache, header drops "cached · ".
+    let live_page = data.MyLinearPage { from_cache: false, ..page }
+    a.s.take(.Own(.MyLinear(live_page)))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    let live_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert live_says.contains("synced 4m ago") && !live_says.contains("cached · ")
+}

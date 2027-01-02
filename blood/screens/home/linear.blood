@@ -273,6 +273,33 @@ fn linear_verb_badge(n: data.LinearNotification, t: kit.Theme) -> (str, Option<k
     }
 }
 
+fn linear_pr_tone(state: str) -> kit.Tone {
+    match std.text.lower(state.trim()) {
+        "merged" => .Purple
+        "closed" => .TextFaint
+        "draft" => .TextDim
+        "queued" => .Amber
+        _ => .Green
+    }
+}
+
+fn linear_agent_dot_color(state: str, t: kit.Theme) -> ui.Color {
+    match state {
+        "working" => t.color(.Green)
+        "waiting" => t.color(t.asking_tone())
+        _ => t.color(.TextFaint)
+    }
+}
+
+fn linear_agent_label(state: str) -> str {
+    match state {
+        "working" => "Agent working"
+        "waiting" => "Agent waiting"
+        "idle" => "Agent idle"
+        _ => ""
+    }
+}
+
 /// Renders the right-pane inspector desk for a Linear notification item.
 fn draw_linear_desk(
     mut v: ui.View<In>, s: Home, key: str, n: data.LinearNotification,
@@ -299,8 +326,28 @@ fn draw_linear_desk(
             }
         }
         let place_text: str = n.place_label()
-        if !place_text.is_empty() {
-            v.text("place", place_text, t.words(mut v, .Meta, .TextDim))
+        let pr_label: str = data.linear_pr_pill_label(n.linked_pr_number, n.linked_pr_state)
+        if !place_text.is_empty() || n.agent_state.is_some() || !pr_label.is_empty() {
+            v.row("place-status", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                if !place_text.is_empty() {
+                    v.text("place", place_text, t.words(mut v, .Meta, .TextDim))
+                }
+                if n.agent_state is .Some(st) {
+                    let albl: str = linear_agent_label(st)
+                    if !albl.is_empty() {
+                        kit.dot(mut v, "agent-dot", 7.0, linear_agent_dot_color(st, t))
+                        v.text("agent-lbl", albl, t.words(mut v, .Meta, .TextDim))
+                    }
+                }
+                if !pr_label.is_empty() {
+                    if base.is_web(n.linked_pr_url) {
+                        let pr_icon: str = if std.text.lower(n.linked_pr_state.trim()) == "merged" { "arrow.triangle.merge" } else { "arrow.triangle.pull" }
+                        kit.button(mut v, "pr-link", pr_label, kit.ButtonLook { kind: .Plain, icon: pr_icon }, t, .Show(.Page { url: n.linked_pr_url.clone() }))
+                    } else {
+                        kit.badge(mut v, "pr-pill", pr_label, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(linear_pr_tone(n.linked_pr_state))) }, t)
+                    }
+                }
+            }
         }
         if !n.comment_body.is_empty() {
             draw_markdown_doc(mut v, s, "comment-md", "linear-comment-$key", n.comment_body, room, t)
@@ -406,6 +453,13 @@ fn draw_linear_desk(
             v.row("on-board", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
                 kit.symbol(mut v, "ic", "rectangle.stack.fill", t.icon(.Meta), t.color(.Green))
                 v.text("msg", "This issue is already tracked on a Clawban board.", t.words(mut v, .Meta, .TextDim))
+                if n.agent_state is .Some(st) && (st == "working" || st == "waiting") {
+                    kit.dot(mut v, "agent-dot", 6.5, linear_agent_dot_color(st, t))
+                }
+                let board_pr: str = data.linear_pr_pill_label(n.linked_pr_number, n.linked_pr_state)
+                if !board_pr.is_empty() {
+                    kit.badge(mut v, "pr", board_pr, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(linear_pr_tone(n.linked_pr_state))) }, t)
+                }
                 v.space()
                 kit.button(mut v, "open-card", "Open card", kit.ButtonLook { kind: .Plain, icon: "arrow.up.forward.square" }, t, .Show(.Card(cid)))
             }

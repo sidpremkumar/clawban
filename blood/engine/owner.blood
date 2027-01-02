@@ -65,12 +65,14 @@ pub struct Owner {
     /// Populated on startup and refreshed periodically by `keep_reviews`. In memory only.
     requested_reviews: Vec<data.Pull> = []
     has_requested_reviews: bool = false
-    /// Unread actionable Linear notifications and open assigned issues refreshed periodically by `keep_linear_inbox`. In memory only.
+    /// Unread actionable Linear notifications and open assigned issues refreshed periodically by `keep_linear_inbox`
+    /// and backed by scrubbed `store.LINEAR_INBOX_CACHE` in `clawban.bdb` for instant cold boot.
     linear_notifications: Vec<data.LinearNotification> = []
     linear_assigned: Vec<data.AssignedLinearIssue> = []
     linear_synced_at: Option<base.Moment> = .None
     linear_trouble: Option<str> = .None
     has_linear_inbox: bool = false
+    linear_from_cache: bool = false
     acted_linear: Vec<ActedLinear> = []
     /// The photos pulled from pull requests that were read last. In memory only.
     pull_photos: Vec<CachedPullPhotos> = []

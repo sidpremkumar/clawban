@@ -232,12 +232,12 @@ test "the scene of Home answers what is pressed, and its menu has each of its st
     assert shell.App.menus(a.s).lines().contains("Needs You")
 }
 
-test "the scene of My Linear switches LinearMode cleanly via menu and renders OAuth Notice and Threads without canvas loss" {
+test "the scene of My Linear switches LinearMode cleanly via menu and renders OAuth Notice, Threads, and Cached + PR without canvas loss" {
     let a = Seat { s: Scenes.new(.Some(.MyLinear), [], true) }
     let (scene, sh, cmds) = (still(8192), ui.Window.headless(.Dark), ui.Cmds.new<Msg>())
     assert settle(mut a, mut scene, mut sh)
     let menu_lines = shell.App.menus(a.s).lines()
-    assert menu_lines.contains("Default") && menu_lines.contains("OAuth Notice") && menu_lines.contains("Threads")
+    assert menu_lines.contains("Default") && menu_lines.contains("OAuth Notice") && menu_lines.contains("Threads") && menu_lines.contains("Cached + PR")
     let default_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
     assert default_says.contains("My Linear") && default_says.contains("/ search") && !default_says.contains("Add API key")
     assert !hands.CanvasUse.of(scene).lost
@@ -254,6 +254,15 @@ test "the scene of My Linear switches LinearMode cleanly via menu and renders OA
     assert thread_says.contains("Rollout checklist") && thread_says.contains("Older comments in Linear")
     assert thread_says.contains("Earlier comment not loaded") && thread_says.contains("Reply")
     assert !thread_says.contains("Send Reply")
+    assert !hands.CanvasUse.of(scene).lost
+
+    shell.App.update(mut a.s, Msg.LinearIs { mode: .CachedPr }, mut cmds)
+    assert settle(mut a, mut scene, mut sh)
+    let cached_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert cached_says.contains("cached · synced")
+    assert cached_says.contains("PR #1009 · Open")
+    assert cached_says.contains("On Harbour")
+    assert cached_says.contains("Agent working")
     assert !hands.CanvasUse.of(scene).lost
 }
 

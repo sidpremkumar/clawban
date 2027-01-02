@@ -11,6 +11,12 @@ const LINEAR_INBOX_RETRY_MS: u64 = 600_000
 const LINEAR_INBOX_IDLE_MS: u64 = 3_600_000
 /// How long an acted notification tombstone suppresses older in-flight poll snapshots.
 const LINEAR_ACTED_FOR_MS: i64 = 180_000
+/// Hard bounds for persisted `store.LINEAR_INBOX_CACHE` in `clawban.bdb`.
+const LINEAR_CACHE_MAX_NOTIFS: u64 = 100
+const LINEAR_CACHE_MAX_ISSUES: u64 = 200
+const LINEAR_CACHE_MAX_PROSE: u64 = 2_000
+const LINEAR_CACHE_MAX_BYTES: u64 = 512 * 1024
+const LINEAR_CACHE_MAX_LABELS: u64 = 20
 
 /// Snapshot delivered by `keep_linear_inbox` to `Owner`.
 @derive(Eq) pub struct LinearInboxSnapshot {
@@ -126,15 +132,193 @@ fn Owner.is_linear_connected(o: Owner) -> bool {
     false
 }
 
+/// Scrubs secrets, PII, and presigned URL query params BEFORE length truncation so no secret prefix can survive a cut.
+priv fn scrub_cache_line(raw: str, redactor: keys.Redactor, most: u64) -> str {
+    let clean: str = base.one_line(base.printable(base.without_codes(raw)))
+    let scrubbed: str = redact.strip_signed_urls(redact.strip_secrets_and_pii(clean, redactor))
+    base.first_chars(scrubbed, most)
+}
+
+/// Scrubs multi-line Linear prose (descriptions, notification excerpts) BEFORE truncating to `most` chars.
+priv fn scrub_cache_prose(raw: str, redactor: keys.Redactor, most: u64 = LINEAR_CACHE_MAX_PROSE) -> str {
+    let clean: str = base.printable(base.without_codes(raw)).trim().clone()
+    let scrubbed: str = redact.strip_signed_urls(redact.strip_secrets_and_pii(clean, redactor))
+    base.first_chars(scrubbed, most)
+}
+
+/// Scrubs a persisted web URL (stripping signed query params and any secrets/PII) before bounding length.
+priv fn scrub_cache_url(raw: str, redactor: keys.Redactor) -> str {
+    if !base.is_web(raw) { return "" }
+    let scrubbed: str = redact.strip_signed_urls(redact.strip_secrets_and_pii(raw.trim(), redactor))
+    if base.is_web(scrubbed) { base.first_chars(scrubbed, 512) } else { "" }
+}
+
+priv fn scrub_cached_notification(n: data.LinearNotification, redactor: keys.Redactor) -> data.LinearNotification {
+    let folded: Vec<str> = []
+    for fid in n.folded_ids {
+        if folded.len() >= 20 { break }
+        let s: str = scrub_cache_line(fid, redactor, 128)
+        if !s.is_empty() && !folded.contains(s) { folded.push(s) }
+    }
+    data.LinearNotification {
+        id: scrub_cache_line(n.id, redactor, 128)
+        kind: scrub_cache_line(n.kind, redactor, 64)
+        created_at: n.created_at
+        read_at: n.read_at
+        snoozed_until_at: n.snoozed_until_at
+        actor: scrub_cache_line(n.actor, redactor, 160)
+        comment_id: n.comment_id.clone().map({ move id => scrub_cache_line(id, redactor, 128) })
+        comment_parent_id: n.comment_parent_id.clone().map({ move id => scrub_cache_line(id, redactor, 128) })
+        comment_body: scrub_cache_prose(n.comment_body, redactor, LINEAR_CACHE_MAX_PROSE)
+        folded_ids: folded
+        folded_count: n.folded_count
+        issue_id: scrub_cache_line(n.issue_id, redactor, 128)
+        issue_identifier: scrub_cache_line(n.issue_identifier, redactor, 64)
+        issue_title: scrub_cache_line(n.issue_title, redactor, 400)
+        issue_url: scrub_cache_url(n.issue_url, redactor)
+        issue_description: scrub_cache_prose(n.issue_description, redactor, LINEAR_CACHE_MAX_PROSE)
+        issue_state: scrub_cache_line(n.issue_state, redactor, 120)
+        issue_state_type: scrub_cache_line(n.issue_state_type, redactor, 40)
+        issue_priority: n.issue_priority
+        team_id: scrub_cache_line(n.team_id, redactor, 128)
+        team_name: scrub_cache_line(n.team_name, redactor, 120)
+        team_key: scrub_cache_line(n.team_key, redactor, 32)
+        project_id: n.project_id.clone().map({ move id => scrub_cache_line(id, redactor, 128) })
+        project_name: scrub_cache_line(n.project_name, redactor, 120)
+        agent_state: .None
+        linked_pr_number: .None
+        linked_pr_state: ""
+        linked_pr_url: ""
+    }
+}
+
+priv fn scrub_cached_issue(a: data.AssignedLinearIssue, redactor: keys.Redactor) -> data.CachedAssignedIssue {
+    let labels: Vec<str> = []
+    for lbl in a.issue.labels {
+        if labels.len() >= LINEAR_CACHE_MAX_LABELS { break }
+        let s: str = scrub_cache_line(lbl, redactor, 64)
+        if !s.is_empty() { labels.push(s) }
+    }
+    data.CachedAssignedIssue {
+        issue_id: scrub_cache_line(a.issue.link.issue_id.text, redactor, 128)
+        identifier: scrub_cache_line(a.issue.link.identifier, redactor, 64)
+        url: scrub_cache_url(a.issue.link.url, redactor)
+        state_id: scrub_cache_line(a.issue.state.text, redactor, 128)
+        team_id: scrub_cache_line(a.issue.team.text, redactor, 128)
+        project_id: a.issue.project.clone().map({ move p => scrub_cache_line(p.text, redactor, 128) })
+        title: scrub_cache_line(a.issue.title, redactor, 400)
+        description: scrub_cache_prose(a.issue.description, redactor, LINEAR_CACHE_MAX_PROSE)
+        priority: a.issue.priority
+        due: a.issue.due.clone().map({ move d => scrub_cache_line(d, redactor, 64) })
+        labels
+        more_comments: a.issue.more_comments
+        created_at: a.issue.created_at
+        state_name: scrub_cache_line(a.state_name, redactor, 120)
+        state_type: scrub_cache_line(a.state_type, redactor, 40)
+        team_name: scrub_cache_line(a.team_name, redactor, 120)
+        team_key: scrub_cache_line(a.team_key, redactor, 32)
+        project_name: scrub_cache_line(a.project_name, redactor, 120)
+    }
+}
+
+priv fn issue_recency_ms(c: data.CachedAssignedIssue) -> i64 {
+    if c.created_at is .Some(at) { at.ms } else { 0 }
+}
+
+/// Builds a scrubbed, comment-free, `<= 512 KB` encoded JSON payload for `store.LINEAR_INBOX_CACHE`.
+fn Owner.encode_linear_inbox_cache(o: Owner) -> str {
+    let notifs: Vec<data.LinearNotification> = [scrub_cached_notification(n, o.redactor) for n in o.linear_notifications]
+    notifs.sort_by { a, b => b.created_at.ms.cmp(a.created_at.ms) }
+    if notifs.len() > LINEAR_CACHE_MAX_NOTIFS {
+        notifs = notifs.slice(0, LINEAR_CACHE_MAX_NOTIFS)
+    }
+
+    let issues: Vec<data.CachedAssignedIssue> = [scrub_cached_issue(a, o.redactor) for a in o.linear_assigned]
+    issues.sort_by { a, b => issue_recency_ms(b).cmp(issue_recency_ms(a)) }
+    if issues.len() > LINEAR_CACHE_MAX_ISSUES {
+        issues = issues.slice(0, LINEAR_CACHE_MAX_ISSUES)
+    }
+
+    let cache: data.CachedLinearInbox = data.CachedLinearInbox {
+        version: data.LINEAR_CACHE_VERSION
+        synced_at: o.linear_synced_at
+        notifications: notifs
+        issues
+    }
+    let encoded: str = std.json.encode<data.CachedLinearInbox>(cache)
+    while encoded.len() > LINEAR_CACHE_MAX_BYTES {
+        let excess: u64 = encoded.len() - LINEAR_CACHE_MAX_BYTES
+        if !cache.issues.is_empty() && (cache.issues.len() >= cache.notifications.len() || cache.notifications.is_empty()) {
+            let drop: u64 = if excess > 16_384 && cache.issues.len() > 8 { std.num.max<u64>(cache.issues.len() / 10, 1) } else { 1 }
+            let keep: u64 = cache.issues.len().saturating_sub(drop)
+            cache.issues = cache.issues.slice(0, keep)
+        } else if !cache.notifications.is_empty() {
+            let drop: u64 = if excess > 16_384 && cache.notifications.len() > 8 { std.num.max<u64>(cache.notifications.len() / 10, 1) } else { 1 }
+            let keep: u64 = cache.notifications.len().saturating_sub(drop)
+            cache.notifications = cache.notifications.slice(0, keep)
+        } else {
+            break
+        }
+        encoded = std.json.encode<data.CachedLinearInbox>(cache)
+    }
+    encoded
+}
+
+/// Hydrates bounded Linear metadata from `store.LINEAR_INBOX_CACHE` on startup (graceful empty fallback on missing/corrupt data).
+fn Owner.reads_linear_inbox(mut o: Owner) needs { Keeper } {
+    let bytes: Option<Vec<u8>> = Keeper.doc(o.home, .LinearInboxCache) catch { data.Refused { .. } => .None }
+    let .Some(there) = bytes else { return }
+    if there.len() > LINEAR_CACHE_MAX_BYTES { return }
+    let .Ok(cached) = (try std.json.decode<data.CachedLinearInbox>(std.text.from_utf8_lossy(there))) else { return }
+    if cached.version != data.LINEAR_CACHE_VERSION { return }
+    let notifs: Vec<data.LinearNotification> = []
+    for n in cached.notifications {
+        if notifs.len() >= LINEAR_CACHE_MAX_NOTIFS { break }
+        let clean: data.LinearNotification = n.sanitized()
+        if !clean.id.is_empty() && !clean.issue_id.is_empty() && !notifs.any({ e => e.id == clean.id }) {
+            notifs.push(clean)
+        }
+    }
+    let assigned: Vec<data.AssignedLinearIssue> = []
+    for item in cached.issues {
+        if assigned.len() >= LINEAR_CACHE_MAX_ISSUES { break }
+        let full: data.AssignedLinearIssue = item.to_assigned_issue().sanitized()
+        if !full.issue.link.issue_id.text.is_empty() && !assigned.any({ e => e.issue.link.issue_id == full.issue.link.issue_id }) {
+            assigned.push(full)
+        }
+    }
+    if !notifs.is_empty() || !assigned.is_empty() || cached.synced_at.is_some() {
+        o.linear_notifications = notifs
+        o.linear_assigned = assigned
+        o.linear_synced_at = cached.synced_at
+        o.has_linear_inbox = true
+        o.linear_from_cache = true
+    }
+}
+
+/// Persists scrubbed bounded Linear metadata to `store.LINEAR_INBOX_CACHE` unless `o.is_quiet` is true.
+priv fn Owner.saves_linear_inbox_cache(o: Owner) needs { Keeper } {
+    if o.is_quiet { return }
+    let encoded: str = o.encode_linear_inbox_cache()
+    if encoded.len() <= LINEAR_CACHE_MAX_BYTES {
+        let _ = (try Keeper.keep(o.home, [store.Change.put_text(.LinearInboxCache, encoded)])).is_ok()
+    }
+}
+
 /// Applies a fresh snapshot from `keep_linear_inbox`, keeping tombstoned acted notifications suppressed.
-fn Owner.heard_linear_inbox(mut o: Owner, snap: LinearInboxSnapshot, at: base.Moment) needs { Rules } {
+fn Owner.heard_linear_inbox(mut o: Owner, snap: LinearInboxSnapshot, at: base.Moment) needs { Rules, Keeper } {
     o.acted_linear.retain { one => at.ms >= one.at.ms && at.since(one.at).ms < LINEAR_ACTED_FOR_MS }
     if !snap.connected {
-        let was_any: bool = !o.linear_notifications.is_empty() || !o.linear_assigned.is_empty() || o.has_linear_inbox
+        let was_any: bool = !o.linear_notifications.is_empty() || !o.linear_assigned.is_empty() || o.has_linear_inbox || o.linear_from_cache
         o.linear_notifications = []
         o.linear_assigned = []
+        o.linear_synced_at = .None
         o.linear_trouble = .None
         o.has_linear_inbox = false
+        o.linear_from_cache = false
+        if !o.is_quiet && was_any {
+            let _ = (try Keeper.keep(o.home, [store.Change.remove(.LinearInboxCache)])).is_ok()
+        }
         if was_any {
             o.revision += 1
             o.tell([.MyLinear])
@@ -142,8 +326,10 @@ fn Owner.heard_linear_inbox(mut o: Owner, snap: LinearInboxSnapshot, at: base.Mo
         }
         return
     }
-    let changed: bool = !o.has_linear_inbox || o.linear_trouble != snap.trouble
+    let was_from_cache: bool = o.linear_from_cache
+    let changed: bool = !o.has_linear_inbox || was_from_cache || o.linear_trouble != snap.trouble
     o.has_linear_inbox = true
+    o.linear_from_cache = false
     o.linear_synced_at = .Some(at)
     o.linear_trouble = snap.trouble.clone()
     if snap.notifications is .Some(raw_notifs) {
@@ -172,6 +358,9 @@ fn Owner.heard_linear_inbox(mut o: Owner, snap: LinearInboxSnapshot, at: base.Mo
             changed = true
         }
     }
+    if changed || snap.notifications.is_some() || snap.assigned.is_some() {
+        o.saves_linear_inbox_cache()
+    }
     if changed {
         o.revision += 1
         o.tell([.MyLinear])
@@ -180,7 +369,7 @@ fn Owner.heard_linear_inbox(mut o: Owner, snap: LinearInboxSnapshot, at: base.Mo
 }
 
 /// Immediately updates cached Linear notifications and assigned issues after a user mutation succeeds on Linear.
-fn Owner.linear_acted(mut o: Owner, cmd: data.LinearCommand, at: base.Moment) needs { Rules } {
+fn Owner.linear_acted(mut o: Owner, cmd: data.LinearCommand, at: base.Moment) needs { Rules, Keeper } {
     o.acted_linear.retain { one => at.ms >= one.at.ms && at.since(one.at).ms < LINEAR_ACTED_FOR_MS }
     let removed_ids: Vec<str> = []
     match cmd {
@@ -226,29 +415,39 @@ fn Owner.linear_acted(mut o: Owner, cmd: data.LinearCommand, at: base.Moment) ne
         o.acted_linear.push(ActedLinear { id: rid.clone(), at })
         o.linear_notifications.retain { n => n.id != rid }
     }
+    o.saves_linear_inbox_cache()
     o.revision += 1
     o.tell([.MyLinear])
     o.tell_waits()
 }
 
-/// Builds the live `MyLinearPage` by annotating cached assigned issues against the current boards and cards.
+/// Builds the live `MyLinearPage` by annotating cached assigned issues and notifications against the current boards, cards, and seen PRs.
 fn Owner.my_linear_page(o: Owner) -> data.MyLinearPage {
     let connected: bool = o.is_linear_connected() || o.has_linear_inbox
     if !connected {
         return data.MyLinearPage { connected: false }
     }
+    let known_pulls: Map<str, data.Pull> = data.known_pulls_map(o.seen.pulls)
     let issues: Vec<data.AssignedLinearIssue> = []
     let unboarded: u32 = 0
     for raw in o.linear_assigned {
         let item: data.AssignedLinearIssue = raw.clone()
-        if data.board_card_for_issue(o.boards.value, item.issue.link.issue_id.text) is .Some((cid, bid, bname)) {
-            item.on_card = .Some(cid)
-            item.on_board = .Some(bid)
-            item.on_board_name = bname
+        if data.board_status_for_issue_with(o.boards.value, known_pulls, item.issue.link.issue_id.text) is .Some(st) {
+            item.on_card = .Some(st.card_id)
+            item.on_board = .Some(st.board_id)
+            item.on_board_name = st.board_name
+            item.agent_state = st.agent_state
+            item.linked_pr_number = st.linked_pr_number
+            item.linked_pr_state = st.linked_pr_state
+            item.linked_pr_url = st.linked_pr_url
         } else {
             item.on_card = .None
             item.on_board = .None
             item.on_board_name = ""
+            item.agent_state = .None
+            item.linked_pr_number = .None
+            item.linked_pr_state = ""
+            item.linked_pr_url = ""
             unboarded += 1
         }
         if data.suggest_board_for_linear(o.boards.value, item.issue.team.text, item.issue.project.clone().map({ move p => p.text })) is .Some((bid, bname)) {
@@ -260,7 +459,23 @@ fn Owner.my_linear_page(o: Owner) -> data.MyLinearPage {
         }
         issues.push(item)
     }
-    let active_notifs: Vec<data.LinearNotification> = [n.clone() for n in o.linear_notifications if n.is_actionable(o.seen.at)]
+    let active_notifs: Vec<data.LinearNotification> = []
+    for raw_n in o.linear_notifications {
+        if !raw_n.is_actionable(o.seen.at) { continue }
+        let n: data.LinearNotification = raw_n.clone()
+        if data.board_status_for_issue_with(o.boards.value, known_pulls, n.issue_id) is .Some(st) {
+            n.agent_state = st.agent_state
+            n.linked_pr_number = st.linked_pr_number
+            n.linked_pr_state = st.linked_pr_state
+            n.linked_pr_url = st.linked_pr_url
+        } else {
+            n.agent_state = .None
+            n.linked_pr_number = .None
+            n.linked_pr_state = ""
+            n.linked_pr_url = ""
+        }
+        active_notifs.push(n)
+    }
     let notifications_via_mcp_unavailable: bool = o.ready.lookup(data.LINEAR_SIGN_IN) == .Some(true) && o.ready.lookup(data.LINEAR_KEY) != .Some(true)
     data.MyLinearPage {
         connected: true
@@ -271,5 +486,6 @@ fn Owner.my_linear_page(o: Owner) -> data.MyLinearPage {
         notifications: active_notifs
         unboarded_count: unboarded
         notifications_via_mcp_unavailable
+        from_cache: o.linear_from_cache
     }
 }
