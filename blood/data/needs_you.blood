@@ -87,7 +87,7 @@ pub fn NeedsYouPage.counts_into(page: NeedsYouPage, mut boards: BoardsPage) {
     for item in page.items {
         let .Some(board) = item.board_id else { continue }
         let mission_id: Option<base.Id<base.of.Mission>> = match item.what {
-            .Question { mission, .. } | .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } | .Seat { seat: .MissionMate(mission), .. } => .Some(mission)
+            .Question { mission, .. } | .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } | .CheckpointReview { mission, .. } | .Seat { seat: .MissionMate(mission), .. } => .Some(mission)
             .Card { row, .. } => row.mission
             _ => .None
         }

@@ -102,7 +102,7 @@ fn integration_digest(m: data.Mission, site: Site) -> str needs { outside.Hashes
 
 /// Issued request id bound cryptographically to `(mission, round, kind, actor, integration_digest)`.
 fn sweep_request_id(mission: base.Id<base.of.Mission>, round: u32, kind: data.CheckKind, by: data.RunBy, digest: str) -> str needs { outside.Hashes } {
-    let kind_word: str = if kind == .Performance { "performance" } else { "bugs" }
+    let kind_word: str = kind.word()
     let actor_word: str = if by == .Minion { "minion" } else { "mate" }
     let raw: str = "${mission.text()}\n$round\n$kind_word\n$actor_word\n$digest"
     let hex: str = std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(raw)))
@@ -355,8 +355,7 @@ fn check_request(m: data.Mission, site: Site, by: data.RunBy, fence: base.Fence)
         let issued: Vec<str> = []
         for c in m.checks {
             if c.value.request_id is .Some(req) {
-                let name: str = if c.value.kind == .Performance { "performance" } else { "bugs" }
-                issued.push("$name request_id `$req`")
+                issued.push("${c.value.kind.word()} request_id `$req`")
             }
         }
         s.push(" Sweep round $round (${std.text.join(issued, ", ")}).")
@@ -404,10 +403,11 @@ fn auto_reran(m: data.Mission, by: data.RunBy) -> str {
     "[Clawban] Every fix card on mission \"${base.noted(m.title)}\" has merged. Clawban has automatically asked the ${who_runs(by)} ${if by == .Mate { "(you) " } else { "" }}to run both closing checks again from the start; earlier results are cleared. Tell the user the closing checks are running again."
 }
 
-/// Its cards, and what cancelling it would touch.
+/// Its cards, and what cancelling it would touch (including open Checkpoint PRs and `mission/<slug>-cp*` branches).
 fn touched_by_cancel(m: data.Mission, site: Site) -> (Vec<base.Id<base.of.Card>>, data.CancelPreview) {
     let (cards, unstarted): (Vec<base.Id<base.of.Card>>, Vec<base.Id<base.of.Card>>) = ([], [])
     let (running, in_linear, open_prs): (Vec<str>, u32, u32) = ([], 0, 0)
+    let checkpoint_branches: Vec<str> = []
     for i in 0..site.cards.len() {
         let card: view data.Card = site.cards[i].value
         if card.mission_id != .Some(m.id) || card.pending_archive { continue }
@@ -421,7 +421,19 @@ fn touched_by_cancel(m: data.Mission, site: Site) -> (Vec<base.Id<base.of.Card>>
         if !(agent.value.settled ?? false) && agent.value.is_live() { running.push(card.title.clone()) }
         for pull in agent.value.pull_requests { let state: str = site.state_word(pull.value); if state != "merged" && state != "closed" { open_prs += 1 } }
     }
-    (cards, data.CancelPreview { unstarted, in_linear, running, open_prs })
+    if m.mode() == .CheckpointBranch {
+        for kept in m.checkpoints {
+            let cp: view data.Checkpoint = kept.value
+            if cp.is_open_pr() { open_prs += 1 }
+            if !(cp.status is .Merged | .Closed) && !cp.branch.is_empty() && !checkpoint_branches.contains(cp.branch) {
+                checkpoint_branches.push(cp.branch.clone())
+            }
+        }
+        if checkpoint_branches.is_empty() && m.stages.any({ s => s.value.is_landed() || s.value.landing_state.is_some() }) {
+            checkpoint_branches.push(m.checkpoint_branch())
+        }
+    }
+    (cards, data.CancelPreview { unstarted, in_linear, running, open_prs, checkpoint_branches })
 }
 
 /// Ends a mission that was started: nothing waits on the user any more, and its cards leave it. Agents and pull requests are

@@ -114,3 +114,68 @@ test "Transcript #3: DurableDeferred gate survives kill+restart, blocks unauthor
         assert verify_transcript_eq(expected, run1).is_ok()
     }
 }
+
+test "S7 CheckpointReview gate persists in wf:gate:, survives kill+restart via kind_from_tag, attaches without duplicating, and closes on merge" {
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, files.NoNotes, OnThisMac, Ahead, TestHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s7-cp-gate-replay")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+        let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x3700, lo: 1 } }
+        let mid = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0x3700, lo: 2 } }
+        let head_oid: str = "a".repeat(40)
+        let m = data.Mission {
+            id: mid, title: "Ship Checkpoint PRs", goal: "Land safely", phase: .Build
+            execution_mode: .Some(.CheckpointBranch)
+            checkpoints: [json.keep(data.Checkpoint {
+                index: 1u32, branch: "mission/ship-cp1", base_branch: .Some("main"), head_oid: .Some(head_oid.clone())
+                pr_url: .Some("https://github.com/acme/repo/pull/77"), pr_number: .Some(77u64)
+                status: .PrOpen, loc_added: 1200u32
+                sweeps: [
+                    json.keep(data.Check { kind: .Performance, state: .Passed, summary: "ok" })
+                    json.keep(data.Check { kind: .Bugs, state: .Passed, summary: "ok" })
+                    json.keep(data.Check { kind: .Acceptance, state: .Passed, summary: "ok" })
+                ]
+            })]
+        }
+        let seed = data.Workspace { boards: [make_durable_board(bid, "CheckpointBoard", "cap-cp")] }
+        seed.missions.insert(bid.text(), [json.keep(m)])
+
+        // Boot 1: sync_checkpoint_review_gates persists AttentionGateKind.CheckpointReview in wf:gate:.
+        if true {
+            let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+            defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+            provide { InStore(place, held) } {
+                let o1 = Owner.start("cp-gate-1", place, held, data.Seen { at: AT, zone_minutes: 0 }, seed, false, .Throwaway)?
+                o1.sync_checkpoint_review_gates(AT)
+                assert o1.wf.gates.len() == 1
+                let g = o1.wf.gates.values_view()[0]
+                assert g.gate.kind == .CheckpointReview && g.gate.target == "cp-1" && g.status == .Open
+                // NeedsYou attaches the persisted gate to Waits.CheckpointReview with ZERO duplicate rows!
+                let ny = o1.needs_you().at(AT)
+                assert ny.total == 1
+                assert ny.items[0].what is .CheckpointReview { checkpoint: 1u32, pr_number: .Some(77u64), gate: .Some(attached), .. } && attached.kind == .CheckpointReview
+            }
+        }
+
+        // Boot 2 (after simulated SIGKILL): engine restarts and restores CheckpointReview gate via `kind_from_tag("checkpoint_review")`!
+        if true {
+            let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+            defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+            provide { InStore(place, held) } {
+                let o2 = Owner.start("cp-gate-2", place, held, data.Seen { at: AT, zone_minutes: 0 }, data.Workspace {}, false, .Throwaway)?
+                assert o2.wf.gates.len() == 1 && o2.wf.gates.values_view()[0].gate.kind == .CheckpointReview
+                let ny2 = o2.needs_you().at(AT)
+                assert ny2.total == 1 && ny2.items[0].what is .CheckpointReview { checkpoint: 1u32, gate: .Some(attached), .. } && attached.kind == .CheckpointReview
+
+                // Once the Checkpoint PR merges, sync_checkpoint_review_gates closes the gate cleanly!
+                if o2.boards.value.missions.lookup(bid.text()) is .Some(ms) {
+                    let next_m: data.Mission = ms[0].value.clone()
+                    next_m.checkpoints[0].value.status = .Merged
+                    o2.boards.value.missions.insert(bid.text(), [json.keep(next_m)])
+                }
+                o2.sync_checkpoint_review_gates(AT)
+                assert o2.wf.gates.is_empty() && o2.needs_you().at(AT).total == 0
+            }
+        }
+    }
+}

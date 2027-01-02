@@ -349,14 +349,19 @@ test "building checkpoint, continue_note, and continued_batch use landed wording
         landed_oid: OID_1, head_sha: SHA_1, land_key: slice_land_key(mission_id(), stage_id(0), SHA_1)
     }) == ""
 
-    // Coordinator checkpoint message and user Continue notification say landed, never PR up / review and merge.
-    let sent: str = w.looks()
-    assert missing(sent, [
-        "S1 \"Stage 1\" is landed on the checkpoint branch."
-        "tell the user S1 is ready for them."
-        "user: Continue \"Offline mode\"?: S1 \"Stage 1\" is landed. Continue to Wave 2 (S2, S3, S4) when you're ready."
-    ]) == []
-    assert !sent.contains("has its PR up") && !sent.contains("to review and merge")
+    // S7: PauseEachStage + CheckpointBranch skips per-wave pauses (auto-launching Wave 2 S2/S3/S4) and pauses strictly pre-PR.
+    // Verify Wave 2 launched autonomously and landed wording is used across checkpoint / continue_note (never PR up / merge).
+    assert w.last.next.any({ c => c is .Agent(.Start { card, .. }) && card == w.card_id(1) })
+    let sent: str = w.told()
+    assert sent.contains("Clawban started these 3 non-overlapping stages") && !sent.contains("has its PR up") && !sent.contains("to review and merge")
+    let cp_m_note: data.Mission = w.m()
+    let wave2_next = Next { number: 2, size: 3, stages: [1, 2, 3], before: [0], pressed: false }
+    let seen0: data.Seen = w.seen()
+    let site0: Site = site_of(w.boards, 0, w.settings, seen0)
+    let cp_text: str = checkpoint(cp_m_note, site0, 0, site0.stands(cp_m_note), .Some(wave2_next.clone()), .None, .Some(OID_1))
+    let cont_text: str = continue_note(cp_m_note, 0, wave2_next, .Landed)
+    assert cp_text.contains("S1 \"Stage 1\" is landed on the checkpoint branch.") && !cp_text.contains("has its PR up") && !cp_text.contains("to review and merge")
+    assert cont_text.contains("S1 \"Stage 1\" is landed. Continue to Wave 2 (S2, S3, S4) when you're ready.") && !cont_text.contains("has its PR up")
 
     // CheckpointBranch copy across approved, runs_so, what_next, and mate brief never claims per-slice PRs or "PR stacking: off".
     let cp_m: data.Mission = w.m()

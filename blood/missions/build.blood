@@ -105,14 +105,22 @@ priv fn start_command(m: data.Mission, site: Site, k: u64, parallel: bool) -> Op
 }
 
 /// The stages that could start, in wave order: not begun, eligible to auto-launch, let go by the user,
-/// and with prerequisites merged or ready to stack. Emits nothing while the mission is budget-paused.
+/// and with prerequisites merged or ready to stack. Emits nothing while the mission is budget-paused
+/// or while a CheckpointBranch checkpoint is paused / at the max-2 unreviewed checkpoints cap.
 priv fn ready(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Vec<u64> {
     if m.is_budget_paused() { return [] }
+    let is_cp: bool = m.mode() == .CheckpointBranch
+    if is_cp {
+        if m.is_checkpoint_paused() { return [] }
+        let has_building: bool = m.checkpoints.is_empty() || m.checkpoints.any({ c => c.value.status == .Building })
+        if !has_building && !m.can_start_next_checkpoint() { return [] }
+    }
     let out: Vec<u64> = []
     let all: Vec<Vec<u64>> = waves(m.stages)
     for w in 0..all.len() {
         for i in all[w] {
-            let may: bool = w == 0 || m.autonomy == .RunToEnd || m.stages[i].value.continued_at.is_some()
+            // In CheckpointBranch mode, PauseEachStage skips per-wave pauses and pauses strictly pre-PR after 3-sweeps pass.
+            let may: bool = is_cp || w == 0 || m.autonomy == .RunToEnd || m.stages[i].value.continued_at.is_some()
             if !may || stands[i] != .NotStarted || m.is_stage_held(i) || !site.can_auto_launch(m, i) { continue }
             if site.can_start_prereqs(m, i) { out.push(i) }
         }
@@ -150,11 +158,12 @@ priv fn direct_before(m: data.Mission, stages: Vec<u64>) -> Vec<u64> {
     before
 }
 
-/// The first wave of a paused mission with a stage to start, pressed for or not. None while a decision waits.
+/// The first wave of a paused mission with a stage to start, pressed for or not. None while a decision waits,
+/// or in CheckpointBranch mode (where PauseEachStage skips per-wave pauses and pauses strictly pre-PR).
 /// With PR stacking on, a stage unlocks for Continue as soon as its own prerequisites have delivered (non-draft open PR
 /// with agent finished, or merged) instead of blocking on unrelated slow siblings in the same wave.
 fn next_wave(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Option<Next> {
-    if m.phase != .Build || m.autonomy != .PauseEachStage || m.has_mission_wide_question() { return .None }
+    if m.phase != .Build || m.autonomy != .PauseEachStage || m.has_mission_wide_question() || m.mode() == .CheckpointBranch { return .None }
     let all: Vec<Vec<u64>> = waves(m.stages)
     if !m.stacks_prs() {
         for w in 0..all.len() {
@@ -198,8 +207,11 @@ priv fn is_named(m: data.Mission, next: Next, name: str) -> bool {
 }
 
 /// The user pressed Continue, or said so in the chat naming a stage or wave. Returns the message for the coordinator
-/// and the direct `.Agent(.Start)` commands for any newly authorized stages that can launch right now.
+/// and the direct `.Agent(.Start)` (or `.Mission(.OpenCheckpointPr)` in CheckpointBranch mode) commands.
 fn press_continue(mut m: data.Mission, site: Site, name: Option<str>, by: Option<data.AnswerVoice>, now: base.Moment) -> (str, Vec<data.Command>) fails { data.Refused } {
+    if m.mode() == .CheckpointBranch && m.checkpoint_paused_pre_pr().is_some() {
+        return continue_pre_pr_checkpoint(mut m, site.board, name, now)?
+    }
     let stands: Vec<data.Stand> = site.stands(m)
     let .Some(next) = waiting_wave(m, site, stands) else {
         fail no("This mission has no stage waiting on Continue${if m.autonomy == .RunToEnd { " (it runs to the end; Clawban starts each stage itself)" } else { "" }}.", m.title)
@@ -281,7 +293,7 @@ fn due(m: data.Mission, site: Site) -> Vec<Due> {
     if m.phase != .Build || m.stages.is_empty() || m.has_mission_wide_question() || m.stages.any({ s => s.value.card_id.is_none() }) { return [] }
     let stands: Vec<data.Stand> = site.stands(m)
     let mission: Option<data.Mission> = .Some(m.clone())
-    if m.questions.is_empty() && m.stages.all({ s => site.is_merged(site.card(s.value.card_id), mission) }) { return [Due { notes: [.AllMerged], text: all_merged(m, site.board.minion.is_some()) }] }
+    if m.mode() != .CheckpointBranch && m.questions.is_empty() && m.stages.all({ s => site.is_merged(site.card(s.value.card_id), mission) }) { return [Due { notes: [.AllMerged], text: all_merged(m, site.board.minion.is_some()) }] }
     let rev: u32 = m.plan_revision ?? 0
     let numbers: Vec<u64> = wave_numbers(m.stages)
     let active: Vec<u64> = site.active(m)

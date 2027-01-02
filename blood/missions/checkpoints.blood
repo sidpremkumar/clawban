@@ -1,0 +1,668 @@
+/// Pure CheckpointBranch checkpoint cutting (soft 1,500 LOC / hard 3,000 LOC / final slice, max 2 in flight),
+/// pre-PR 3-sweeps (`Performance`, `Bugs`, `Acceptance` with `<=2` automatic fix rounds cap),
+/// `PauseEachStage` pre-PR pause, `SendBackCheckpoint` / `PauseCheckpoint` / `ResumeCheckpoint`,
+/// stacked `cp2` sync orchestration, and final Checkpoint PR merge -> `.Done` transition.
+namespace missions
+
+priv fn cp_target_base(m: data.Mission, board: data.Board) -> str {
+    if m.base_branch is .Some(raw) && !raw.trim().is_empty() { return raw.trim().clone() }
+    if board.t3 is .Some(t3) && !t3.value.base_branch.trim().is_empty() { return t3.value.base_branch.trim().clone() }
+    if board.rex is .Some(rex) && !rex.value.base_branch.trim().is_empty() { return rex.value.base_branch.trim().clone() }
+    "main"
+}
+
+/// Ensures an active `.Building` checkpoint exists and returns its index in `m.checkpoints`.
+fn ensure_building_checkpoint(mut m: data.Mission, board: data.Board, now: base.Moment) -> u64 {
+    if m.checkpoint_number is .Some(num) {
+        if m.checkpoints.find_index({ c => c.value.index == num && c.value.status == .Building }) is .Some(ix) {
+            return ix
+        }
+    }
+    if m.checkpoints.find_index({ c => c.value.status == .Building }) is .Some(ix) {
+        m.checkpoint_number = .Some(m.checkpoints[ix].value.index)
+        return ix
+    }
+    let next_index: u32 = 1u32
+    for kept in m.checkpoints {
+        if kept.value.index >= next_index { next_index = kept.value.index + 1u32 }
+    }
+    let (base_branch, base_oid): (str, Option<str>) = if !m.checkpoints.is_empty() {
+        let prev: view data.Checkpoint = m.checkpoints[m.checkpoints.len() - 1].value
+        if !(prev.status is .Merged | .Closed) {
+            (prev.branch.clone(), prev.head_oid.clone())
+        } else {
+            (cp_target_base(m, board), .None)
+        }
+    } else {
+        (cp_target_base(m, board), .None)
+    }
+    let cp = data.Checkpoint {
+        index: next_index
+        branch: m.checkpoint_branch_for(next_index)
+        base_branch: .Some(base_branch)
+        base_oid
+        status: .Building
+        created_at: .Some(now)
+        updated_at: .Some(now)
+    }
+    m.checkpoints.push(json.keep(cp))
+    m.checkpoint_number = .Some(next_index)
+    m.checkpoints.len() - 1
+}
+
+/// Assigns a newly landed stage commit to its checkpoint (creating `cp1` if needed), updating LOC, `head_oid`,
+/// and `stage_ids`. Returns `(checkpoint_index, previous_head_oid)` so callers can detect fixes on `.SentBack`
+/// or `.FixingSweeps` checkpoints.
+fn assign_stage_to_checkpoint(
+    mut m: data.Mission
+    board: data.Board
+    stage_ix: u64
+    landed_oid: str
+    loc_added: u32
+    now: base.Moment
+) -> (u32, Option<str>) {
+    if m.mode() != .CheckpointBranch { return (1u32, .None) }
+    let stage_id: base.Id<base.of.Stage> = m.stages[stage_ix].value.id
+    let target_ix: u64 = if m.stages[stage_ix].value.checkpoint_index is .Some(existing_num) {
+        m.checkpoints.find_index({ c => c.value.index == existing_num }) ?? ensure_building_checkpoint(mut m, board, now)
+    } else if m.checkpoints.find_index({ c => c.value.status is .SentBack | .FixingSweeps }) is .Some(fix_ix) {
+        fix_ix
+    } else {
+        ensure_building_checkpoint(mut m, board, now)
+    }
+    let prev_head: Option<str> = m.checkpoints[target_ix].value.head_oid.clone()
+    let cp_num: u32 = m.checkpoints[target_ix].value.index
+    if !m.checkpoints[target_ix].value.stage_ids.contains(stage_id) {
+        m.checkpoints[target_ix].value.stage_ids.push(stage_id)
+    }
+    m.checkpoints[target_ix].value.loc_added += loc_added
+    m.checkpoints[target_ix].value.head_oid = .Some(landed_oid.clone())
+    m.checkpoints[target_ix].value.updated_at = .Some(now)
+    m.stages[stage_ix].value.checkpoint_index = .Some(cp_num)
+    if loc_added > 0 {
+        m.stages[stage_ix].value.loc_added = .Some((m.stages[stage_ix].value.loc_added ?? 0u32) + loc_added)
+    }
+    (cp_num, prev_head)
+}
+
+/// Whether every stage assigned to `cp` has completed post-land slice review (not `.Round1 | .Fixing | .Round2`).
+priv fn checkpoint_reviews_settled(m: data.Mission, cp: data.Checkpoint) -> bool {
+    for sid in cp.stage_ids {
+        if m.stages.find({ s => s.value.id == sid }) is .Some(st) {
+            if st.value.review_state is .Some(.Round1 | .Fixing | .Round2) { return false }
+        }
+    }
+    true
+}
+
+/// Rolls up slice-review findings fixed/open from `cp.stage_ids` into `cp` (deduplicated).
+priv fn rollup_slice_review_findings(m: data.Mission, mut cp: data.Checkpoint) {
+    for sid in cp.stage_ids {
+        let .Some(st) = m.stages.find({ s => s.value.id == sid }) else { continue }
+        let .Some(rec) = st.value.slice_review else { continue }
+        for f in rec.value.findings_fixed {
+            if !cp.findings_fixed.contains(f) { cp.findings_fixed.push(f.clone()) }
+        }
+        for f in rec.value.findings_open {
+            if !cp.findings_open.contains(f) { cp.findings_open.push(f.clone()) }
+        }
+    }
+}
+
+/// Determines whether a `.Building` checkpoint should cut now (`"final"`, `"hard_loc"`, `"soft_loc"`, or `.None`).
+pub fn checkpoint_cut_reason(m: data.Mission, cp: data.Checkpoint, site: Site) -> Option<str> {
+    if cp.status != .Building || cp.stage_ids.is_empty() { return .None }
+    if !checkpoint_reviews_settled(m, cp) { return .None }
+    if m.landing_queue.any({ q => cp.stage_ids.contains(q.value.stage_id) }) { return .None }
+    let all_landed: bool = !m.stages.is_empty() && m.stages.all({ s => s.value.is_landed() && !(s.value.review_state is .Some(.Round1 | .Fixing | .Round2)) })
+    if all_landed { return .Some("final") }
+    if cp.loc_added >= data.CHECKPOINT_HARD_LOC { return .Some("hard_loc") }
+    if cp.loc_added >= data.CHECKPOINT_SOFT_LOC {
+        let active: Vec<u64> = site.active(m)
+        let all_waves: Vec<Vec<u64>> = waves(m.stages)
+        let cp_waves: Vec<u64> = []
+        for wi in 0..all_waves.len() {
+            if all_waves[wi].any({ si => cp.stage_ids.contains(m.stages[si].value.id) }) {
+                cp_waves.push(wi)
+            }
+        }
+        let same_wave_busy: bool = active.any({ ai => cp_waves.any({ wi => all_waves[wi].contains(ai) }) })
+        if !same_wave_busy { return .Some("soft_loc") }
+    }
+    .None
+}
+
+/// Initializes all 3 pre-PR sweeps (`Performance`, `Bugs`, `Acceptance`) on `cp` and mirrors them on `m.checks`
+/// so `clawban_check_result` works identically during `phase == .Build`.
+priv fn init_checkpoint_sweeps(
+    mut m: data.Mission
+    cp_ix: u64
+    site: Site
+    board: data.Board
+    now: base.Moment
+) -> (data.RunBy, u32) needs { outside.Hashes } {
+    let by: data.RunBy = runner(board)
+    let round: u32 = (m.check_round ?? 0) + 1
+    let digest: str = integration_digest(m, site)
+    m.check_round = .Some(round)
+    m.check_by = .Some(by)
+    m.check_integration_digest = .Some(digest.clone())
+    m.check_requested_at = .Some(now)
+    let sweeps: Vec<json.Kept<data.Check>> = [
+        json.keep(data.Check { kind: k, state: .Running, by: .Some(by), request_id: .Some(sweep_request_id(m.id, round, k, by, digest)), round: .Some(round) })
+        for k in data.CHECK_KINDS_3
+    ]
+    m.checks = sweeps.clone()
+    rollup_slice_review_findings(m, mut m.checkpoints[cp_ix].value)
+    m.checkpoints[cp_ix].value.sweeps = sweeps
+    m.checkpoints[cp_ix].value.status = .Sweeping
+    m.checkpoints[cp_ix].value.sweep_request_at = .Some(now)
+    m.checkpoints[cp_ix].value.updated_at = .Some(now)
+    m.updated_at = now
+    (by, round)
+}
+
+/// Formats the pre-PR 3-sweep prompt for `cp`, wrapping untrusted stage proofs and notes in `base.Fence`.
+fn checkpoint_sweep_request(m: data.Mission, cp: data.Checkpoint, site: Site, by: data.RunBy, fence: base.Fence) -> str {
+    let stage_lines: Vec<str> = []
+    let has_untrusted: bool = false
+    for i in 0..m.stages.len() {
+        let st: view data.Stage = m.stages[i].value
+        if !cp.stage_ids.contains(st.id) { continue }
+        let oid_short: str = if st.landed_oid is .Some(o) { base.first_chars(o, 7) } else { "pending" }
+        let proof_part: str = if shown_proof(st) is .Some(text) {
+            has_untrusted = true
+            ", proof: ${fence.block(first(text, 300))}"
+        } else { ", no proof recorded" }
+        stage_lines.push("${tag(i)} \"${base.noted(st.title)}\" (landed $oid_short)$proof_part")
+    }
+    let ac_lines: Vec<str> = []
+    for kept in m.acceptance {
+        let ac: view data.Acceptance = kept.value
+        if ac.status == .Superseded { continue }
+        let sha: str = if ac.proof_head_sha is .Some(h) { base.first_chars(h, 7) } else { "unverified" }
+        ac_lines.push("${ac.id} [${ac.stage_tag}] (${std.json.encode<data.AcceptanceStatus>(ac.status).replace("\"", "")} @ $sha)")
+    }
+    let s: str = "[Clawban] Run the pre-PR 3-sweeps for mission \"${base.noted(m.title)}\" Checkpoint ${cp.index} on branch `${cp.branch}`"
+    if cp.head_oid is .Some(h) { s.push(" (head ${base.first_chars(h, 7)})") }
+    s.push(". ")
+    s.push(if by == .Minion { "You didn't build it, so read the checkpoint branch diff with fresh eyes. " } else { "Reread the checkpoint branch diff cold as a reviewer. " })
+    s.push("Goal: ${base.in_a_line(m.goal)}.")
+    if !stage_lines.is_empty() { s.push(" Stages in Checkpoint ${cp.index}: ${std.text.join(stage_lines, " | ")}.") }
+    if !ac_lines.is_empty() { s.push(" Acceptance criteria: ${std.text.join(ac_lines, ", ")}.") }
+    if cp.send_back_note is .Some(note) && !note.trim().is_empty() {
+        has_untrusted = true
+        s.push(" User send-back feedback to verify fixed: ${fence.block(note)}")
+    }
+    s.push(if has_untrusted { "\n${fence.instruction()}\n" } else { " " })
+    s.push("The 3 sweeps: ${data.CheckKind.Performance.means()} ${data.CheckKind.Bugs.means()} ${data.CheckKind.Acceptance.means()}")
+    if m.check_round is .Some(round) {
+        let issued: Vec<str> = []
+        for c in cp.sweeps {
+            if c.value.request_id is .Some(req) {
+                issued.push("${c.value.kind.word()} request_id `$req`")
+            }
+        }
+        s.push(" Sweep round $round (${std.text.join(issued, ", ")}).")
+    }
+    s.push(" Call `clawban_check_result` once per sweep with `check` (performance, bugs, or acceptance), `round`, `request_id`, `result` (pass or fail), `summary`, and `findings`. Never open, merge, or push PRs yourself.")
+    s
+}
+
+/// Checks whether any CheckpointBranch checkpoint should cut and start pre-PR 3-sweeps,
+/// or re-sweep after a fix landed on a `.SentBack` / `.FixingSweeps` checkpoint.
+fn advance_checkpoints(
+    mut m: data.Mission
+    site: Site
+    board: data.Board
+    now: data.Now
+) -> Vec<data.Command> needs { outside.Hashes } {
+    if m.phase != .Build || m.mode() != .CheckpointBranch { return [] }
+    if now.ids.is_empty() { return [] }
+    let out: Vec<data.Command> = []
+
+    // 0. Detect any open/paused Checkpoint PR whose GitHub PR state transitioned to `.Merged` in `site.pulls`.
+    let merged_cps: Vec<(u32, str)> = []
+    for kept_cp in m.checkpoints {
+        let cp: view data.Checkpoint = kept_cp.value
+        if !(cp.status is .PrOpen | .Paused) { continue }
+        let .Some(url) = cp.pr_url.clone() else { continue }
+        let want_key: str = data.pull_key(url)
+        if site.pulls.find({ p => data.pull_key(p.url) == want_key && p.state == .Merged }) is .Some(merged_pr) {
+            merged_cps.push((cp.index, merged_pr.base_sha.clone() ?? ""))
+        }
+    }
+    for (cp_num, base_oid) in merged_cps {
+        for cmd in apply_checkpoint_notice(mut m, board, .PrMerged { mission: m.id, checkpoint: cp_num, new_base_oid: base_oid.clone() }, now.seen.at) {
+            out.push(cmd.clone())
+        }
+    }
+    if m.phase != .Build { return out }
+
+    let fence: base.Fence = base.Fence.new(now.ids[now.ids.len() - 1])
+
+    // 1. Cut `.Building` checkpoint when soft LOC (1500), hard LOC (3000), or final slice is reached.
+    if m.checkpoints.find_index({ c => c.value.status == .Building }) is .Some(cp_ix) {
+        let cp_snap: data.Checkpoint = m.checkpoints[cp_ix].value.clone()
+        if checkpoint_cut_reason(m, cp_snap, site) is .Some(reason) {
+            let (by, round) = init_checkpoint_sweeps(mut m, cp_ix, site, board, now.seen.at)
+            let cp_now: data.Checkpoint = m.checkpoints[cp_ix].value.clone()
+            let seat: data.Seat = if by == .Minion { .Minion } else if m.has_mate() { .MissionMate(m.id) } else { .Captain }
+            out.push(.Crew(.Tell {
+                board: board.id
+                seat
+                card: .None
+                text: checkpoint_sweep_request(m, cp_now, site, by, fence)
+                notes: [.Mission { mission: m.id, note: .ChecksAsked { by, round } }]
+            }))
+            // If more stages remain and we have < 2 unreviewed checkpoints in flight, open cp(N+1) stacked on cpN.
+            if reason != "final" && m.unreviewed_checkpoint_count() < data.CHECKPOINT_MAX_IN_FLIGHT {
+                let next_num: u32 = cp_now.index + 1u32
+                let next_cp = data.Checkpoint {
+                    index: next_num
+                    branch: m.checkpoint_branch_for(next_num)
+                    base_branch: .Some(cp_now.branch.clone())
+                    base_oid: cp_now.head_oid.clone()
+                    status: .Building
+                    created_at: .Some(now.seen.at)
+                    updated_at: .Some(now.seen.at)
+                }
+                m.checkpoints.push(json.keep(next_cp))
+                m.checkpoint_number = .Some(next_num)
+            }
+        }
+    }
+    out
+}
+
+/// Called after a fix slice lands onto a `.SentBack` or `.FixingSweeps` checkpoint:
+/// re-runs targeted pre-PR 3-sweeps on `cp1` and, if `cp2` is stacked on `cp1`, dispatches `SyncCheckpoint` for `cp2`.
+fn on_checkpoint_fix_landed(
+    mut m: data.Mission
+    site: Site
+    board: data.Board
+    cp_num: u32
+    old_head_oid: Option<str>
+    new_head_oid: str
+    now: data.Now
+) -> Vec<data.Command> needs { outside.Hashes } {
+    if m.phase != .Build || m.mode() != .CheckpointBranch { return [] }
+    let .Some(cp_ix) = m.checkpoints.find_index({ c => c.value.index == cp_num }) else { return [] }
+    let was_status: data.CheckpointStatus = m.checkpoints[cp_ix].value.status
+    if !(was_status is .SentBack | .FixingSweeps) { return [] }
+    let out: Vec<data.Command> = []
+    let cp_branch: str = m.checkpoints[cp_ix].value.branch.clone()
+
+    // Re-run pre-PR 3-sweeps on the updated checkpoint branch.
+    if !now.ids.is_empty() {
+        let fence: base.Fence = base.Fence.new(now.ids[now.ids.len() - 1])
+        let (by, round) = init_checkpoint_sweeps(mut m, cp_ix, site, board, now.seen.at)
+        let cp_now: data.Checkpoint = m.checkpoints[cp_ix].value.clone()
+        let seat: data.Seat = if by == .Minion { .Minion } else if m.has_mate() { .MissionMate(m.id) } else { .Captain }
+        out.push(.Crew(.Tell {
+            board: board.id
+            seat
+            card: .None
+            text: checkpoint_sweep_request(m, cp_now, site, by, fence)
+            notes: [.Mission { mission: m.id, note: .ChecksAsked { by, round } }]
+        }))
+    }
+
+    // If a downstream checkpoint (`cp2`) is stacked on `cp_branch`, sync `cp2` onto `new_head_oid`.
+    if was_status == .SentBack && old_head_oid is .Some(old_oid) && data.is_hex_40(old_oid) && old_oid != new_head_oid {
+        for i in 0..m.checkpoints.len() {
+            let child: data.Checkpoint = m.checkpoints[i].value.clone()
+            if child.index != cp_num && !(child.status is .Merged | .Closed) && child.base_branch == .Some(cp_branch.clone()) {
+                m.checkpoints[i].value.sync_status = .Syncing
+                m.checkpoints[i].value.sync_error = .None
+                m.checkpoints[i].value.updated_at = .Some(now.seen.at)
+                out.push(.Mission(.SyncCheckpoint {
+                    board: board.id
+                    mission: m.id
+                    checkpoint: child.index
+                    old_base_oid: old_oid.clone()
+                    new_base_oid: new_head_oid.clone()
+                    retarget_base: .None
+                }))
+            }
+        }
+    }
+    out
+}
+
+/// Records one pre-PR sweep result (`Performance`, `Bugs`, or `Acceptance`) on a `CheckpointBranch` mission during `.Build`.
+/// Enforces strict round/request_id correlation, `<=2` automatic sweep-fix rounds cap, and `PauseEachStage` pre-PR pause.
+fn report_checkpoint_sweep(
+    mut m: data.Mission
+    site: Site
+    board: data.Board
+    given: data.CheckDraft
+    by: data.RunBy
+    now: data.Now
+) -> (data.Check, Vec<data.Command>) needs { outside.Hashes } fails { data.Refused } {
+    let .Some(cp_ix) = m.checkpoints.find_index({ c => c.value.status == .Sweeping }) else {
+        fail no("This mission has no checkpoint currently running pre-PR sweeps.", m.title)
+    }
+    let .Some(summary) = filled(.Some(given.summary.clone())) else {
+        fail no("Missing `summary`: one line on why it passed or failed.", "")
+    }
+    let cp_sweeps: Vec<json.Kept<data.Check>> = m.checkpoints[cp_ix].value.sweeps.clone()
+    let .Some(at) = cp_sweeps.find_index({ c => c.value.kind == given.kind }) else {
+        fail no("Unknown pre-PR sweep check kind.", m.title)
+    }
+    let existing: data.Check = cp_sweeps[at].value.clone()
+    let (saved_round, saved_id): (Option<u32>, Option<str>) = (.None, .None)
+    if m.check_round is .Some(current_round) {
+        let .Some(got_round) = given.round else {
+            fail no("Uncorrelated closing check result: sweep round $current_round requires `round` and `request_id`.", m.title)
+        }
+        if got_round != current_round {
+            fail no("Stale closing check result: submitted for round $got_round, but the mission is now on round $current_round.", m.title)
+        }
+        let .Some(got_id) = filled(given.request_id) else {
+            fail no("Uncorrelated closing check result: sweep round $current_round requires `request_id` from the issued check request.", m.title)
+        }
+        if m.check_by is .Some(expected_by) && expected_by != by {
+            fail no("Uncorrelated closing check result: sweep round $current_round was issued to the ${who_runs(expected_by)}, not the ${who_runs(by)}.", m.title)
+        }
+        let digest: str = if m.check_integration_digest is .Some(d) { d.clone() } else { integration_digest(m, site) }
+        let bound_id: str = sweep_request_id(m.id, current_round, given.kind, by, digest)
+        let expected_id: str = existing.request_id ?? bound_id.clone()
+        if got_id != expected_id || got_id != bound_id {
+            fail no("Uncorrelated closing check result: `request_id` \"$got_id\" does not match the issued ${given.kind.label()} for round $current_round.", m.title)
+        }
+        saved_round = .Some(current_round)
+        saved_id = .Some(expected_id)
+    }
+
+    let result = data.Check {
+        at: .Some(now.seen.at)
+        by: .Some(by)
+        findings: entries(given.findings, FINDINGS_MOST, LINE_MOST)
+        kind: given.kind
+        request_id: saved_id
+        round: saved_round
+        state: if given.passed { .Passed } else { .Failed }
+        summary: first(summary, LINE_MOST)
+    }
+    m.checkpoints[cp_ix].value.sweeps[at].value = result.clone()
+    if m.checks.find_index({ c => c.value.kind == given.kind }) is .Some(mi) {
+        m.checks[mi].value = result.clone()
+    }
+    m.checkpoints[cp_ix].value.updated_at = .Some(now.seen.at)
+    m.updated_at = now.seen.at
+
+    let next_cmds: Vec<data.Command> = []
+    if !m.checkpoints[cp_ix].value.sweeps_settled() {
+        return (result, next_cmds)
+    }
+
+    let cp_num: u32 = m.checkpoints[cp_ix].value.index
+    let cp_branch: str = m.checkpoints[cp_ix].value.branch.clone()
+    if m.checkpoints[cp_ix].value.all_sweeps_passed() {
+        // Pre-PR 3-sweeps all passed!
+        if m.autonomy == .PauseEachStage {
+            m.checkpoints[cp_ix].value.status = .PausedPrePr
+            next_cmds.push(.Crew(.NotifyUser {
+                board: .Some(board.id)
+                card: .None
+                mission: .Some(m.id)
+                title: "Open Checkpoint $cp_num PR for \"${one_line(m.title, 60)}\"?"
+                text: "All 3 pre-PR sweeps (Performance, Bugs, Acceptance) passed on $cp_branch. Press Continue to push and open the Checkpoint PR."
+                action: .None
+            }))
+        } else {
+            m.checkpoints[cp_ix].value.status = .ReadyForPr
+            next_cmds.push(.Mission(.OpenCheckpointPr { board: board.id, mission: m.id, checkpoint: cp_num }))
+        }
+        return (result, next_cmds)
+    }
+
+    // At least one pre-PR sweep failed: collect findings and enforce the `<=2` auto-fix rounds cap.
+    let failed_findings: Vec<str> = []
+    for c in m.checkpoints[cp_ix].value.sweeps {
+        if c.value.state == .Failed {
+            for f in c.value.findings {
+                let tagged: str = "[${c.value.kind.label()}] $f"
+                if !failed_findings.contains(tagged) { failed_findings.push(tagged.clone()) }
+                if !m.checkpoints[cp_ix].value.findings_open.contains(tagged) {
+                    m.checkpoints[cp_ix].value.findings_open.push(tagged)
+                }
+            }
+            if c.value.findings.is_empty() && !c.value.summary.is_empty() {
+                let fallback: str = "[${c.value.kind.label()}] ${c.value.summary}"
+                if !failed_findings.contains(fallback) { failed_findings.push(fallback.clone()) }
+                if !m.checkpoints[cp_ix].value.findings_open.contains(fallback) {
+                    m.checkpoints[cp_ix].value.findings_open.push(fallback)
+                }
+            }
+        }
+    }
+
+    if m.checkpoints[cp_ix].value.sweep_fix_round < data.CHECKPOINT_MAX_SWEEP_FIX_ROUNDS {
+        m.checkpoints[cp_ix].value.sweep_fix_round += 1u32
+        let fix_round: u32 = m.checkpoints[cp_ix].value.sweep_fix_round
+        m.checkpoints[cp_ix].value.status = .FixingSweeps
+        let seat: data.Seat = if m.has_mate() { .MissionMate(m.id) } else { .Captain }
+        let fenced_findings: str = if !now.ids.is_empty() && !failed_findings.is_empty() {
+            let fence: base.Fence = base.Fence.new(now.ids[now.ids.len() - 1])
+            "\n${fence.instruction()}\n${fence.block(std.text.join(failed_findings, "\n"))}"
+        } else { "" }
+        next_cmds.push(.Crew(.Tell {
+            board: board.id
+            seat
+            card: .None
+            text: "[Clawban] Pre-PR 3-sweeps found issues on Checkpoint $cp_num (`$cp_branch`) — auto-fix round $fix_round of ${data.CHECKPOINT_MAX_SWEEP_FIX_ROUNDS}. Fix the findings on `$cp_branch` and re-land with `clawban_slice_done`; Clawban will re-run the 3 sweeps automatically.$fenced_findings"
+            notes: []
+        }))
+    } else {
+        // Auto-fix cap reached (2 rounds): escalate to human review instead of looping a 3rd time.
+        if m.autonomy == .PauseEachStage {
+            m.checkpoints[cp_ix].value.status = .PausedPrePr
+            next_cmds.push(.Crew(.NotifyUser {
+                board: .Some(board.id)
+                card: .None
+                mission: .Some(m.id)
+                title: "Checkpoint $cp_num ready for review (${failed_findings.len()} open)"
+                text: "Pre-PR sweep auto-fix cap (${data.CHECKPOINT_MAX_SWEEP_FIX_ROUNDS} rounds) reached on $cp_branch. Press Continue to open the Checkpoint PR with open findings surfaced."
+                action: .None
+            }))
+        } else {
+            m.checkpoints[cp_ix].value.status = .ReadyForPr
+            next_cmds.push(.Mission(.OpenCheckpointPr { board: board.id, mission: m.id, checkpoint: cp_num }))
+        }
+    }
+    (result, next_cmds)
+}
+
+/// Resumes a `PauseEachStage` CheckpointBranch mission paused strictly pre-PR (`status == .PausedPrePr`),
+/// transitioning to `.ReadyForPr` and emitting `OpenCheckpointPr`.
+fn continue_pre_pr_checkpoint(
+    mut m: data.Mission
+    board: data.Board
+    name: Option<str>
+    now: base.Moment
+) -> (str, Vec<data.Command>) fails { data.Refused } {
+    let .Some(cp_ix) = m.checkpoints.find_index({ c => c.value.status == .PausedPrePr }) else {
+        fail no("This CheckpointBranch mission has no checkpoint waiting on pre-PR Continue.", m.title)
+    }
+    let cp_num: u32 = m.checkpoints[cp_ix].value.index
+    let cp_branch: str = m.checkpoints[cp_ix].value.branch.clone()
+    let expected_label: str = "Checkpoint $cp_num"
+    if filled(name) is .Some(given) {
+        let up: str = std.text.upper(given)
+        let ok: bool = up == "CHECKPOINT $cp_num" || up == "CP$cp_num" || up == "W$cp_num" || up == "WAVE $cp_num" || given == cp_branch || given == expected_label
+        if !ok {
+            fail no("The checkpoint waiting on Continue is $expected_label, not that one.", given)
+        }
+    }
+    m.checkpoints[cp_ix].value.status = .ReadyForPr
+    m.checkpoints[cp_ix].value.updated_at = .Some(now)
+    m.updated_at = now
+    let msg: str = "[Clawban] The user pressed Continue on $expected_label (`$cp_branch`) for mission \"${base.noted(m.title)}\". Clawban is pushing `$cp_branch` and opening the Checkpoint PR."
+    (msg, [.Mission(.OpenCheckpointPr { board: board.id, mission: m.id, checkpoint: cp_num })])
+}
+
+/// Strictly `.User`-only: sends an open Checkpoint PR back with inline feedback note.
+fn send_back_checkpoint(
+    mut m: data.Mission
+    board: data.Board
+    cp_num: u32
+    raw_note: str
+    now: data.Now
+) -> str fails { data.Refused } {
+    if m.phase != .Build || m.mode() != .CheckpointBranch {
+        fail no("Send back checkpoint only applies during Build on a CheckpointBranch mission.", m.title)
+    }
+    let clean_note: str = first(trimmed(base.printable(base.without_secrets(raw_note, []))), RECORDED_MOST)
+    if clean_note.is_empty() {
+        fail no("Write feedback explaining what needs to change before sending the checkpoint back.", m.title)
+    }
+    let .Some(cp_ix) = m.checkpoints.find_index({ c => c.value.index == cp_num }) else {
+        fail no("Checkpoint $cp_num does not exist on this mission.", m.title)
+    }
+    if !(m.checkpoints[cp_ix].value.status is .PrOpen | .Paused) {
+        fail no("Checkpoint $cp_num is not currently open for review.", m.title)
+    }
+    let cp_branch: str = m.checkpoints[cp_ix].value.branch.clone()
+    m.checkpoints[cp_ix].value.status = .SentBack
+    m.checkpoints[cp_ix].value.send_back_note = .Some(clean_note.clone())
+    m.checkpoints[cp_ix].value.sync_error = .None
+    m.checkpoints[cp_ix].value.updated_at = .Some(now.seen.at)
+    m.updated_at = now.seen.at
+    let fenced: str = if !now.ids.is_empty() {
+        let fence: base.Fence = base.Fence.new(now.ids[now.ids.len() - 1])
+        "\n${fence.instruction()}\n${fence.block(clean_note)}"
+    } else {
+        "\nFeedback: $clean_note"
+    }
+    "[Clawban] The user sent back Checkpoint $cp_num (`$cp_branch`) on mission \"${base.noted(m.title)}\".$fenced\nAddress the feedback on `$cp_branch` and land the fix via `clawban_slice_done`; Clawban will re-run targeted sweeps, push `$cp_branch`, and sync any stacked downstream checkpoint automatically."
+}
+
+/// Strictly `.User`-only: pauses autonomous launches at `cp_num`.
+fn pause_checkpoint(mut m: data.Mission, cp_num: u32, now: base.Moment) -> str fails { data.Refused } {
+    if m.phase != .Build || m.mode() != .CheckpointBranch {
+        fail no("Pause checkpoint only applies during Build on a CheckpointBranch mission.", m.title)
+    }
+    let .Some(cp_ix) = m.checkpoints.find_index({ c => c.value.index == cp_num }) else {
+        fail no("Checkpoint $cp_num does not exist on this mission.", m.title)
+    }
+    if m.checkpoints[cp_ix].value.status is .Merged | .Closed {
+        fail no("Checkpoint $cp_num is already closed.", m.title)
+    }
+    m.checkpoints[cp_ix].value.status = .Paused
+    m.checkpoints[cp_ix].value.updated_at = .Some(now)
+    m.updated_at = now
+    "[Clawban] The user paused mission \"${base.noted(m.title)}\" at Checkpoint $cp_num (`${m.checkpoints[cp_ix].value.branch}`). Hold launching new stages until the user presses Resume."
+}
+
+/// Strictly `.User`-only: resumes a paused checkpoint.
+fn resume_checkpoint(mut m: data.Mission, cp_num: u32, now: base.Moment) -> str fails { data.Refused } {
+    if m.phase != .Build || m.mode() != .CheckpointBranch {
+        fail no("Resume checkpoint only applies during Build on a CheckpointBranch mission.", m.title)
+    }
+    let .Some(cp_ix) = m.checkpoints.find_index({ c => c.value.index == cp_num }) else {
+        fail no("Checkpoint $cp_num does not exist on this mission.", m.title)
+    }
+    if m.checkpoints[cp_ix].value.status != .Paused {
+        fail no("Checkpoint $cp_num is not paused.", m.title)
+    }
+    let restored: data.CheckpointStatus = if m.checkpoints[cp_ix].value.pr_url.is_some() {
+        .PrOpen
+    } else if m.checkpoints[cp_ix].value.all_sweeps_passed() && m.autonomy == .PauseEachStage {
+        .PausedPrePr
+    } else {
+        .Building
+    }
+    m.checkpoints[cp_ix].value.status = restored
+    m.checkpoints[cp_ix].value.updated_at = .Some(now)
+    m.updated_at = now
+    "[Clawban] The user resumed mission \"${base.noted(m.title)}\" at Checkpoint $cp_num (`${m.checkpoints[cp_ix].value.branch}`)."
+}
+
+/// Applies an engine `Noticed.Checkpoint(...)` transition (PR opened, sync started/completed/conflict, or squash-merge).
+/// On final Checkpoint PR merge when all stages landed and all non-superseded ACs pass, transitions `m.phase = .Done`.
+fn apply_checkpoint_notice(
+    mut m: data.Mission
+    board: data.Board
+    notice: data.CheckpointNotice
+    now: base.Moment
+) -> Vec<data.Command> {
+    let out: Vec<data.Command> = []
+    match notice {
+        .PrOpened { checkpoint, pr_url, pr_number, head_oid, .. } => {
+            if m.checkpoints.find_index({ c => c.value.index == checkpoint }) is .Some(ix) {
+                m.checkpoints[ix].value.pr_url = .Some(pr_url.clone())
+                m.checkpoints[ix].value.pr_number = .Some(pr_number)
+                if data.is_hex_40(head_oid) { m.checkpoints[ix].value.head_oid = .Some(std.text.lower(head_oid)) }
+                m.checkpoints[ix].value.status = .PrOpen
+                m.checkpoints[ix].value.updated_at = .Some(now)
+                m.updated_at = now
+            }
+        }
+        .SyncStarted { checkpoint, .. } => {
+            if m.checkpoints.find_index({ c => c.value.index == checkpoint }) is .Some(ix) {
+                m.checkpoints[ix].value.sync_status = .Syncing
+                m.checkpoints[ix].value.sync_error = .None
+                m.checkpoints[ix].value.updated_at = .Some(now)
+                m.updated_at = now
+            }
+        }
+        .Synced { checkpoint, pre_sync_oid, new_base_oid, new_head_oid, new_base_branch, .. } => {
+            if m.checkpoints.find_index({ c => c.value.index == checkpoint }) is .Some(ix) {
+                if data.is_hex_40(pre_sync_oid) { m.checkpoints[ix].value.pre_sync_oid = .Some(std.text.lower(pre_sync_oid)) }
+                if data.is_hex_40(new_base_oid) { m.checkpoints[ix].value.base_oid = .Some(std.text.lower(new_base_oid)) }
+                if data.is_hex_40(new_head_oid) { m.checkpoints[ix].value.head_oid = .Some(std.text.lower(new_head_oid)) }
+                if new_base_branch is .Some(b) && !b.trim().is_empty() { m.checkpoints[ix].value.base_branch = .Some(b.trim().clone()) }
+                m.checkpoints[ix].value.sync_status = .Synced
+                m.checkpoints[ix].value.sync_error = .None
+                m.checkpoints[ix].value.updated_at = .Some(now)
+                m.updated_at = now
+            }
+        }
+        .SyncConflict { checkpoint, error, .. } => {
+            if m.checkpoints.find_index({ c => c.value.index == checkpoint }) is .Some(ix) {
+                m.checkpoints[ix].value.sync_status = .Conflict
+                m.checkpoints[ix].value.sync_error = .Some(first(trimmed(base.printable(base.without_secrets(error, []))), 400))
+                m.checkpoints[ix].value.updated_at = .Some(now)
+                m.updated_at = now
+            }
+        }
+        .PrMerged { checkpoint, new_base_oid, .. } => {
+            let .Some(ix) = m.checkpoints.find_index({ c => c.value.index == checkpoint }) else { return out }
+            let merged_branch: str = m.checkpoints[ix].value.branch.clone()
+            let merged_head: str = m.checkpoints[ix].value.head_oid.clone() ?? ""
+            m.checkpoints[ix].value.status = .Merged
+            m.checkpoints[ix].value.updated_at = .Some(now)
+            m.updated_at = now
+
+            // If a downstream checkpoint (`cp2`) was stacked on `merged_branch`, rebase it onto `target_base` and retarget its PR.
+            let target_base: str = cp_target_base(m, board)
+            for i in 0..m.checkpoints.len() {
+                let child: data.Checkpoint = m.checkpoints[i].value.clone()
+                if child.index != checkpoint && !(child.status is .Merged | .Closed) && child.base_branch == .Some(merged_branch.clone()) {
+                    m.checkpoints[i].value.sync_status = .Syncing
+                    m.checkpoints[i].value.sync_error = .None
+                    m.checkpoints[i].value.updated_at = .Some(now)
+                    out.push(.Mission(.SyncCheckpoint {
+                        board: board.id
+                        mission: m.id
+                        checkpoint: child.index
+                        old_base_oid: if data.is_hex_40(merged_head) { merged_head.clone() } else { child.base_oid.clone() ?? "" }
+                        new_base_oid: new_base_oid.clone()
+                        retarget_base: .Some(target_base.clone())
+                    }))
+                }
+            }
+
+            // Transition to `.Done` when all stages landed, every checkpoint PR merged to `main`, and all non-superseded ACs pass!
+            let all_landed: bool = !m.stages.is_empty() && m.stages.all({ s => s.value.is_landed() })
+            let all_cps_merged: bool = !m.checkpoints.is_empty() && m.checkpoints.all({ c => c.value.status == .Merged })
+            let all_acs_pass: bool = m.acceptance.all({ a => a.value.status != .Failing })
+            if all_landed && all_cps_merged && all_acs_pass {
+                m.phase = .Done
+            }
+        }
+    }
+    out
+}

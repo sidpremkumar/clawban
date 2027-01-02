@@ -248,10 +248,23 @@ priv fn run_try_land_for(
         })
     }
     let wt_path: str = expand_home(wt_raw, homes.home)
+    let target_cp: Option<data.Checkpoint> = if stage.checkpoint_index is .Some(cpn) {
+        snap.mission.checkpoint_at(cpn)
+    } else {
+        snap.mission.active_checkpoint()
+    }
+    let explicit_base: Option<str> = if stage.base_oid is .Some(b) && data.is_hex_40(b.trim()) {
+        .Some(std.text.lower(b.trim()))
+    } else if target_cp is .Some(cp) && cp.pre_sync_oid is .Some(pre) && data.is_hex_40(pre.trim()) && !std.text.eq_ignore_ascii_case(pre.trim(), parent_oid) {
+        .Some(std.text.lower(pre.trim()))
+    } else {
+        .None
+    }
     let req = outside.LandRequest {
         folder: repo.clone()
         parent_oid: parent_oid.clone()
         slice_head: sub.head_sha.clone()
+        base_oid: explicit_base
         worktree_path: .Some(wt_path)
         branch_name: .Some(br_raw)
         write_scopes: if stage.write_scopes is .Some(ws) { ws.clone() } else { [] }
@@ -462,5 +475,252 @@ pub fn keep_landing(homes: Homes) needs { Reach } {
         let .Ok(news) = try data.Engine.news(engine_name, after, LANDING_POLL_WAIT_MS) else { break }
         engine_name = news.engine.clone()
         after = news.last
+    }
+}
+
+priv fn forbidden_bases_for(target_base: str) -> Vec<str> {
+    let out: Vec<str> = ["main", "master"]
+    if !target_base.trim().is_empty() && !out.any({ b => std.text.eq_ignore_ascii_case(b, target_base.trim()) }) {
+        out.push(target_base.trim().clone())
+    }
+    out
+}
+
+/// Builds the Checkpoint PR markdown body (stages, 3-sweep status, findings fixed/open, exact-SHA AC table,
+/// and `agent_defaults`) before redaction via `Passes.clean` (`keys.Redactor`).
+pub fn build_checkpoint_pr_body(m: data.Mission, cp: data.Checkpoint) -> str {
+    let total: u32 = std.num.max<u32>(m.checkpoints.len().to_u32(), cp.index)
+    let lines: Vec<str> = [
+        "## Checkpoint ${cp.index} of $total"
+        ""
+        "- **Mission:** ${m.title}"
+        "- **Branch:** `${cp.branch}`"
+        "- **Head:** `${if cp.head_oid is .Some(h) { base.first_chars(h, 12) } else { "pending" }}`"
+        "- **Sweeps:** ${cp.sweep_pill()}"
+    ]
+    if cp.loc_added > 0 { lines.push("- **Product LOC:** ~${cp.loc_added}") }
+    lines.push("")
+    lines.push("### Stages")
+    for i in 0..m.stages.len() {
+        let st: view data.Stage = m.stages[i].value
+        if !cp.stage_ids.contains(st.id) { continue }
+        let sha: str = if st.landed_oid is .Some(o) { base.first_chars(o, 7) } else { "pending" }
+        lines.push("- **${data.stage_tag_at(i)}** ${st.title} (`$sha`)")
+    }
+    lines.push("")
+    lines.push("### Pre-PR 3-Sweeps")
+    for kind in data.CHECK_KINDS_3 {
+        let found: Option<data.Check> = if cp.sweeps.find({ c => c.value.kind == kind }) is .Some(k) { .Some(k.value.clone()) } else { .None }
+        if found is .Some(c) {
+            let st: str = match c.state { .Passed => "PASS", .Failed => "FAIL", .Running => "Running", .Pending => "Pending" }
+            lines.push("- **${kind.label()}:** $st${if !c.summary.is_empty() { " — ${c.summary}" } else { "" }}")
+        } else {
+            lines.push("- **${kind.label()}:** Pending")
+        }
+    }
+    if !cp.findings_fixed.is_empty() {
+        lines.push("")
+        lines.push("### Findings Fixed")
+        for f in cp.findings_fixed { lines.push("- $f") }
+    }
+    if !cp.findings_open.is_empty() {
+        lines.push("")
+        lines.push("### Open Findings")
+        for f in cp.findings_open { lines.push("- $f") }
+    }
+    if !m.acceptance.is_empty() {
+        lines.push("")
+        lines.push("### Acceptance Criteria (Exact SHA)")
+        lines.push("| AC | Stage | Status | Head SHA |")
+        lines.push("| --- | --- | --- | --- |")
+        for kept in m.acceptance {
+            let ac: view data.Acceptance = kept.value
+            if ac.status == .Superseded { continue }
+            let st_word: str = match ac.status { .Passing => "passing", .Failing => "failing", .Superseded => "superseded" }
+            let sha: str = if ac.proof_head_sha is .Some(h) { "`${base.first_chars(h, 7)}`" } else { "—" }
+            lines.push("| ${ac.id} | ${ac.stage_tag} | $st_word | $sha |")
+        }
+    }
+    if !m.agent_defaults.is_empty() {
+        lines.push("")
+        lines.push("### Assumptions (`agent_defaults`)")
+        for d in m.agent_defaults { lines.push("- $d") }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Executes `MissionCommand.OpenCheckpointPr`:
+/// 1. Resolves repo, target base, and checkpoint branch.
+/// 2. Scrubs PR title & body via `Passes.clean` (`keys.Redactor`).
+/// 3. Pushes `mission/<slug>-cpN` via `outside.Repos.push_branch` (`--force-with-lease`, `DryRun`-blocked).
+/// 4. Opens the PR via `outside.GitHub.open_pr` (stdin-only body, `DryRun`-blocked).
+/// 5. Emits `Noticed.Checkpoint(.PrOpened { ... })`.
+pub fn open_checkpoint_pr_now(
+    board_id: base.Id<base.of.Board>
+    mission_id: base.Id<base.of.Mission>
+    cp_num: u32
+    home: str
+) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let settings: data.Settings = current_settings()?
+    let snap_opt: Option<LandingSnap> = data.of_boards({ boards => snapshot_for_landing(boards, settings, board_id, mission_id, home) })? ?? .None
+    let .Some(snap) = snap_opt else { return .Err(outside.failed(.NotFound, "Mission is not in CheckpointBranch Build.")) }
+    let .Some(repo) = snap.repo_folder.clone() else { return .Err(outside.failed(.Refused, "Board has no linked repository.")) }
+    let .Some(cp) = snap.mission.checkpoint_at(cp_num) else { return .Err(outside.failed(.NotFound, "Checkpoint $cp_num not found.")) }
+
+    let head_oid: str = match (try outside.Repos.rev_parse(repo, "refs/heads/${cp.branch}")) {
+        .Ok(.Some(oid)) => oid
+        .Ok(.None) => cp.head_oid.clone() ?? ""
+        .Err(why) => return .Err(why)
+    }
+    let remote_oid: Option<str> = (try outside.Repos.rev_parse(repo, "refs/remotes/origin/${cp.branch}")).ok() ?? .None
+    let forbidden: Vec<str> = forbidden_bases_for(snap.target_base)
+    if (try outside.Repos.push_branch(outside.PushBranchRequest {
+        folder: repo.clone()
+        remote: "origin"
+        branch: cp.branch.clone()
+        expected_remote_oid: remote_oid
+        local_oid: if data.is_hex_40(head_oid) { .Some(head_oid.clone()) } else { .None }
+        forbidden_bases: forbidden
+    })) is .Err(why) {
+        return .Err(why)
+    }
+
+    let base_branch: str = if cp.base_branch is .Some(b) && !b.trim().is_empty() { b.trim().clone() } else { snap.target_base.clone() }
+    let total: u32 = std.num.max<u32>(snap.mission.checkpoints.len().to_u32(), cp.index)
+    let raw_title: str = "${snap.mission.title} (Checkpoint ${cp.index} of $total)"
+    let clean_title: str = Passes.clean(raw_title)
+    let clean_body: str = Passes.clean(build_checkpoint_pr_body(snap.mission, cp))
+    let opened: outside.OpenedPr = match (try outside.GitHub.open_pr(outside.OpenPrRequest {
+        folder: repo
+        head: cp.branch.clone()
+        base: base_branch
+        title: clean_title
+        body: clean_body
+        draft: false
+    })) {
+        .Ok(pr) => pr
+        .Err(why) => return .Err(why)
+    }
+
+    Chairs.noted(Passes.clean("Opened Checkpoint ${cp.index} PR #${opened.number} (${cp.branch})"))
+    tell(.Checkpoint(.PrOpened {
+        mission: mission_id
+        checkpoint: cp.index
+        pr_url: opened.url
+        pr_number: opened.number
+        head_oid
+    }))?
+    .Ok(())
+}
+
+/// Executes `MissionCommand.SyncCheckpoint`:
+/// 1. Emits `Noticed.Checkpoint(.SyncStarted)`.
+/// 2. Virtually replays `cp.branch` from `old_base_oid` onto `new_base_oid` via `outside.Repos.sync_branch`.
+/// 3. On `.Synced`: pushes via `outside.Repos.push_branch` (`--force-with-lease`), retargets PR via `outside.GitHub.retarget_pr`
+///    when `retarget_base` is `.Some` and `cp.pr_url` exists, and emits `Noticed.Checkpoint(.Synced)` with `pre_sync_oid` for
+///    in-flight slice `--merge-base` re-landing.
+/// 4. On `.Conflict` / `.StaleTip`: emits `Noticed.Checkpoint(.SyncConflict)` so UI surfaces the conflict banner.
+pub fn sync_checkpoint_now(
+    board_id: base.Id<base.of.Board>
+    mission_id: base.Id<base.of.Mission>
+    cp_num: u32
+    old_base_oid: str
+    new_base_oid: str
+    retarget_base: Option<str>
+    home: str
+) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let settings: data.Settings = current_settings()?
+    let snap_opt: Option<LandingSnap> = data.of_boards({ boards => snapshot_for_landing(boards, settings, board_id, mission_id, home) })? ?? .None
+    let .Some(snap) = snap_opt else { return .Err(outside.failed(.NotFound, "Mission is not in CheckpointBranch Build.")) }
+    let .Some(repo) = snap.repo_folder.clone() else { return .Err(outside.failed(.Refused, "Board has no linked repository.")) }
+    let .Some(cp) = snap.mission.checkpoint_at(cp_num) else { return .Err(outside.failed(.NotFound, "Checkpoint $cp_num not found.")) }
+
+    tell(.Checkpoint(.SyncStarted { mission: mission_id, checkpoint: cp.index }))?
+
+    let cp_tip: str = match (try outside.Repos.rev_parse(repo, "refs/heads/${cp.branch}")) {
+        .Ok(.Some(oid)) => oid
+        .Ok(.None) => cp.head_oid.clone() ?? ""
+        .Err(why) => return .Err(why)
+    }
+    let resolved_new_base: str = if data.is_hex_40(new_base_oid) {
+        new_base_oid.clone()
+    } else if retarget_base is .Some(tb) {
+        let r1: Option<str> = match (try outside.Repos.rev_parse(repo, "refs/heads/$tb")) { .Ok(v) => v, .Err(_) => .None }
+        if r1 is .Some(oid) && data.is_hex_40(oid) { oid }
+        else {
+            match (try outside.Repos.rev_parse(repo, "refs/remotes/origin/$tb")) { .Ok(.Some(oid)) => oid, _ => "" }
+        }
+    } else { "" }
+
+    if !data.is_hex_40(cp_tip) || !data.is_hex_40(old_base_oid) || !data.is_hex_40(resolved_new_base) {
+        let msg: str = Passes.clean("Cannot sync Checkpoint ${cp.index}: missing valid 40-hex commit OIDs.")
+        tell(.Checkpoint(.SyncConflict { mission: mission_id, checkpoint: cp.index, error: msg.clone() }))?
+        return .Err(outside.refused(msg))
+    }
+
+    let forbidden: Vec<str> = forbidden_bases_for(snap.target_base)
+    let sync_res: outside.SyncBranchResult = match (try outside.Repos.sync_branch(outside.SyncBranchRequest {
+        folder: repo.clone()
+        branch: cp.branch.clone()
+        expected_old: cp_tip.clone()
+        old_base_oid: old_base_oid.clone()
+        new_base_oid: resolved_new_base.clone()
+        forbidden_bases: forbidden.clone()
+    })) {
+        .Ok(res) => res
+        .Err(why) => {
+            if why.fault == .DryRun { return .Err(why) }
+            let msg: str = Passes.clean(why.why)
+            tell(.Checkpoint(.SyncConflict { mission: mission_id, checkpoint: cp.index, error: msg }))?
+            return .Err(why)
+        }
+    }
+
+    match sync_res {
+        .Synced { new_oid, .. } => {
+            let remote_oid: Option<str> = (try outside.Repos.rev_parse(repo, "refs/remotes/origin/${cp.branch}")).ok() ?? .None
+            if (try outside.Repos.push_branch(outside.PushBranchRequest {
+                folder: repo.clone()
+                remote: "origin"
+                branch: cp.branch.clone()
+                expected_remote_oid: remote_oid
+                local_oid: .Some(new_oid.clone())
+                forbidden_bases: forbidden
+            })) is .Err(why) {
+                if why.fault != .DryRun {
+                    tell(.Checkpoint(.SyncConflict { mission: mission_id, checkpoint: cp.index, error: Passes.clean("Synced locally, but push failed: ${why.why}") }))?
+                }
+                return .Err(why)
+            }
+            if retarget_base is .Some(new_base) && cp.pr_url is .Some(pr_url) {
+                if (try outside.GitHub.retarget_pr(outside.RetargetPrRequest { pull: pr_url, base: new_base.clone() })) is .Err(why) {
+                    if why.fault != .DryRun {
+                        tell(.Checkpoint(.SyncConflict { mission: mission_id, checkpoint: cp.index, error: Passes.clean("Synced and pushed, but PR retarget failed: ${why.why}") }))?
+                    }
+                    return .Err(why)
+                }
+            }
+            Chairs.noted(Passes.clean("Synced Checkpoint ${cp.index} (${cp.branch}) to ${base.first_chars(new_oid, 7)}"))
+            tell(.Checkpoint(.Synced {
+                mission: mission_id
+                checkpoint: cp.index
+                pre_sync_oid: cp_tip
+                new_base_oid: resolved_new_base
+                new_head_oid: new_oid
+                new_base_branch: retarget_base.clone()
+            }))?
+            .Ok(())
+        }
+        .Conflict { files, detail, .. } => {
+            let flist: str = if files.is_empty() { "" } else { "Conflicting files: ${std.text.join(files, ", ")}. " }
+            let msg: str = Passes.clean("Conflict syncing Checkpoint ${cp.index} (${cp.branch}): $flist$detail")
+            tell(.Checkpoint(.SyncConflict { mission: mission_id, checkpoint: cp.index, error: msg }))?
+            .Ok(())
+        }
+        .StaleTip { detail, .. } => {
+            let msg: str = Passes.clean("Checkpoint ${cp.index} moved during sync: $detail")
+            tell(.Checkpoint(.SyncConflict { mission: mission_id, checkpoint: cp.index, error: msg }))?
+            .Ok(())
+        }
     }
 }

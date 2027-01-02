@@ -20,6 +20,8 @@ fn Bridge.forget(mut s: Bridge) {
 
 /// Draft key inside `Sent.typed` for a `.Linear` row's inline reply composer.
 priv const LINEAR_REPLY_ASK: str = "linear-reply"
+/// Draft key inside `Sent.typed` for a `.CheckpointReview` row's inline Send-back note composer.
+priv const CP_SEND_BACK_ASK: str = "cp-send-back"
 /// Maximum characters shown in a Bridge `.Linear` card's sanitized excerpt.
 priv const LINEAR_EXCERPT_CHARS: u64 = 280
 
@@ -27,6 +29,7 @@ priv const LINEAR_EXCERPT_CHARS: u64 = 280
 priv fn Bridge.still_asks(s: Bridge, t: screens.sent.Typed) -> bool {
     let .Some(row) = s.item(t.key) else { return false }
     if !t.secret && t.ask == LINEAR_REPLY_ASK && row.what is .Linear { .. } { return true }
+    if !t.secret && t.ask == CP_SEND_BACK_ASK && row.what is .CheckpointReview { .. } { return true }
     if s.asked(row) is .Some(ask) { return ask.is_for(t) }
     if !t.secret && row.what is .Seat { thread, .. } { return thread.text == t.who }
     !t.secret && row.what is .Card { row: card, .. } && card.needs == .Some(.Answer) && screens.sent.name_of(card.thread) == t.who
@@ -108,6 +111,55 @@ fn Bridge.to_form(mut s: Bridge, mut cmds: ui.Cmds<In>) {
 
 fn Bridge.form_id(s: Bridge, key: str, ask: str) -> ui.Id { s.whole_id(key).child("form").child("ask-$ask") }
 fn Bridge.linear_reply_field_id(s: Bridge, key: str) -> ui.Id { s.whole_id(key).child("form").child("linear-reply").child("reply-input").child("text") }
+fn Bridge.cp_send_back_field_id(s: Bridge, key: str) -> ui.Id { s.whole_id(key).child("form").child("cp-send-back").child("note-input").child("text") }
+
+/// Expands or collapses the inline Send-back feedback composer for a `.CheckpointReview` row.
+fn Bridge.toggle_cp_send_back(mut s: Bridge, key: str, mut cmds: ui.Cmds<In>) {
+    let .Some(row) = s.item(key) else { return }
+    if !(row.what is .CheckpointReview { .. }) { return }
+    let _ = s.list.pick(key)
+    s.follow()
+    if s.cp_send_back_open.contains(key) {
+        s.cp_send_back_open.retain({ k => k != key })
+    } else {
+        s.cp_send_back_open.push(key.clone())
+        cmds.focus(s.cp_send_back_field_id(key))
+    }
+}
+
+/// Handles text edits, Return-to-send, and Escape inside a `.CheckpointReview` row's inline Send-back field.
+fn Bridge.on_cp_send_back_field(mut s: Bridge, key: str, move what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
+    let .Some(row) = s.item(key) else { return }
+    if !(row.what is .CheckpointReview { .. }) { return }
+    let _ = s.list.pick(key)
+    s.follow()
+    match move what {
+        .Change { change } => {
+            let i = s.sent.typing(key, CP_SEND_BACK_ASK)
+            let _ = s.sent.typed[i].words.apply_change(change)
+            if s.sent.typed[i].words.value == "" {
+                s.sent.typed.retain({ t => !(t.key == key && t.ask == CP_SEND_BACK_ASK) })
+            }
+        }
+        .Submit => s.send_cp_back(key)
+        .Escape => s.to_list(mut cmds)
+        .Leave => ()
+    }
+}
+
+/// Sends a `.CheckpointReview` back with the user's inline feedback note (`MissionCommand.SendBackCheckpoint`).
+fn Bridge.send_cp_back(mut s: Bridge, key: str) {
+    let .Some(row) = s.item(key) else { return }
+    let note: str = if s.sent.draft(key, CP_SEND_BACK_ASK) is .Some(t) { t.words.value.trim().clone() } else { "" }
+    if note.is_empty() {
+        s.sent.fails(key, "Write feedback explaining what needs to change before sending back.")
+        return
+    }
+    if screens.sent.send_back_checkpoint_of(row.what, note) is .Some(cmd) {
+        s.asks(key, cmd, CP_SEND_BACK_ASK)
+        s.cp_send_back_open.retain({ k => k != key })
+    }
+}
 
 /// Expands or collapses the inline reply composer for a `.Linear` row.
 fn Bridge.toggle_linear_reply(mut s: Bridge, key: str, mut cmds: ui.Cmds<In>) {
@@ -263,6 +315,66 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
             let cap: str = if budget is .Some(b) { " Current cap: ${b.summary()}." } else { "" }
             v.text_box("budget-reason", "$reason$cap Raise or clear the mission budget to resume self-launches.", .Fill, .Hug, t.words(mut v, .Body, .TextDim))
         }
+        if row.what is .CheckpointReview { mission, checkpoint, total, branch, pr_url, pr_number, head_oid, paused, sync_status, sync_error, sweeps_passed, sweeps_total, findings_open, findings_fixed, .. } {
+            let room = s.inside()
+            let cp_label = "Checkpoint $checkpoint of $total"
+            let sweep_pill = screens.sent.checkpoint_sweep_pill(sweeps_passed, sweeps_total, findings_open)
+            let pills: Vec<(str, str, Option<kit.Srgb>, Option<kit.Tone>)> = [
+                ("cp-num", cp_label, .Some(t.shade(.Accent)), .None)
+                ("cp-branch", branch.clone(), .None, .None)
+                ("cp-sweeps", sweep_pill, .Some(t.shade(if findings_open == 0 { .Green } else { .Red })), .None)
+            ]
+            if paused { pills.push(("cp-paused", "Paused", .Some(t.shade(.Amber)), .None)) }
+            let sync_msg = screens.sent.checkpoint_sync_banner(checkpoint, sync_status, sync_error)
+            if !sync_msg.is_empty() {
+                pills.push(("cp-sync", sync_msg.clone(), .Some(t.shade(if sync_status == .Conflict { .Red } else { .Accent })), if sync_status == .Syncing { .Some(.Accent) } else { .None }))
+            }
+            let pwidths: Vec<f32> = [kit.badge_width(mut v, p.1, t) for p in pills]
+            kit.flow(mut v, "cp-pills", room, 6.0, pwidths) { mut v, i =>
+                let (pkey, plabel, ptint, pbusy) = pills[i].clone()
+                kit.badge(mut v, pkey, plabel, kit.BadgeLook { as_: if pkey == "cp-branch" { .Mono } else { .Pill }, tint: ptint, busy: pbusy }, t)
+            }
+            if sync_status == .Conflict && !sync_msg.is_empty() {
+                v.text_box("cp-conflict", sync_msg, .Fill, .Hug, t.words(mut v, .Meta, .RedText))
+            }
+            if findings_fixed > 0 {
+                v.text("cp-fixed", "$findings_fixed finding${if findings_fixed == 1 { "" } else { "s" }} fixed automatically before PR.", t.words(mut v, .Meta, .TextDim))
+            }
+            if s.mission_of(mission) is .Some(mrow) {
+                if !mrow.mission.acceptance.is_empty() {
+                    v.col("cp-acs", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.text("ac-head", "ACCEPTANCE CRITERIA (EXACT SHA)", t.strong(mut v, .Micro, .TextDim))
+                        for kept_ac in mrow.mission.acceptance {
+                            let ac: view data.Acceptance = kept_ac.value
+                            if ac.status == .Superseded { continue }
+                            let sha: str = if ac.proof_head_sha is .Some(h) { base.first_chars(h, 7) } else { "unverified" }
+                            let st: str = if ac.status == .Passing { "PASS" } else { "FAIL" }
+                            v.text_box("ac-${ac.id}", "${ac.id} · $st · $sha · ${ac.text}", .Fill, .Hug, t.words(mut v, .Meta, if ac.status == .Passing { .TextDim } else { .RedText }))
+                        }
+                    }
+                }
+                if !mrow.mission.agent_defaults.is_empty() {
+                    v.col("cp-defaults", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("def-head", "ASSUMED DEFAULTS", t.strong(mut v, .Micro, .TextDim))
+                        for di in 0..mrow.mission.agent_defaults.len() {
+                            v.text_box("def-$di", "• ${mrow.mission.agent_defaults[di]}", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                        }
+                    }
+                }
+            }
+            if s.cp_send_back_open.contains(key) {
+                let busy = s.sent.is_busy(key)
+                let draft: ui.TextField = if s.sent.draft(key, CP_SEND_BACK_ASK) is .Some(typed) { typed.words } else { ui.TextField {} }
+                v.col("cp-send-back", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    kit.field(mut v, "note-input", "Feedback for Checkpoint $checkpoint", draft, kit.FieldLook { hint: "Describe what to change on $branch…", disabled: busy, all_keys: true }, t, { move what => In.CheckpointSendBackField { key: key.clone(), what: move what } })
+                    let rwidths: Vec<f32> = [kit.button_width(mut v, "Send back", t, busy), kit.button_width(mut v, "Cancel", t)]
+                    kit.flow(mut v, "cp-sb-acts", room, SIDE, rwidths) { mut v, i =>
+                        if i == 0 { kit.button(mut v, "confirm-send-back", "Send back", kit.ButtonLook { kind: .Primary, busy, disabled: busy || draft.value.trim().is_empty(), room }, t, .CheckpointSendBack { key: key.clone() }) }
+                        else { kit.button(mut v, "cancel-send-back", "Cancel", kit.ButtonLook { kind: .Plain, disabled: busy, room }, t, .CheckpointToggleSendBack { key: key.clone() }) }
+                    }
+                }
+            }
+        }
         if row.what is .Gate { summary, .. } && !summary.is_empty() { v.text_box("gate-summary", summary, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
         if row.what is .Linear { notification, .. } {
             let room = s.inside()
@@ -398,6 +510,24 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
                 let (btn_key, label, btn_look, msg) = actions[i].clone()
                 kit.button(mut v, btn_key, label, btn_look, t, msg)
             })
+        } else if row.what is .CheckpointReview { pr_url, pr_number, paused, .. } {
+            let busy = s.sent.is_busy(key)
+            let sb_open = s.cp_send_back_open.contains(key)
+            let pause_act: screens.sent.Act = if paused { .ResumeCheckpoint } else { .PauseCheckpoint }
+            let pause_lbl: str = if paused { "Resume" } else { "Pause" }
+            let actions: Vec<(str, str, kit.ButtonLook, In)> = []
+            if pr_url is .Some(url) && !url.trim().is_empty() {
+                let pr_lbl: str = if pr_number is .Some(num) { "Open PR #$num ↗" } else { "Open PR ↗" }
+                actions.push(("open-pr", pr_lbl, kit.ButtonLook { kind: .Primary, tip: url.clone(), room }, .Show(.Pull { url: url.clone() })))
+            }
+            actions.push(("send-back", "Send back", kit.ButtonLook { kind: if sb_open { .Primary } else { .Plain }, on: .Some(sb_open), disabled: busy, room, tip: "Send Checkpoint PR back with feedback note" }, .CheckpointToggleSendBack { key: key.clone() }))
+            actions.push(("pause-resume", pause_lbl, kit.ButtonLook { kind: .Plain, busy, disabled: busy, room }, .Do { key: key.clone(), act: pause_act }))
+            actions.push(("main", open, kit.ButtonLook { kind: .Plain, room }, .Show(place.clone())))
+            let widths: Vec<f32> = [kit.button_width(mut v, one.1, t) for one in actions]
+            kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
+                let (bkey, blbl, blook, bmsg) = actions[i].clone()
+                kit.button(mut v, bkey, blbl, blook, t, bmsg)
+            }, .Whole)
         } else if row.what is .BudgetPaused { .. } {
             let busy = s.sent.is_busy(key)
             let raise_lbl = if busy { screens.sent.CONFIRMING.clone() } else { "Raise budget" }

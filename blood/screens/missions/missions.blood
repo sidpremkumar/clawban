@@ -27,6 +27,8 @@ namespace screens.missions
     Run(data.Autonomy), Mode(data.ExecutionMode), Branch
     /// Strictly per-mission User-only token/cost budget controls.
     SetBudget, RaiseBudget, ClearBudget
+    /// Strictly User-only Checkpoint PR controls.
+    PauseCheckpoint(u32), ResumeCheckpoint(u32), SendBackCheckpoint(u32)
     /// A change to the approved plan, by its number.
     Amend { seq: u32, approved: bool }
     Answer { question: base.Id<base.of.Question> }
@@ -81,6 +83,8 @@ pub enum In {
     /// Per-mission User-only budget input fields.
     BudgetTokens { mission: base.Id<base.of.Mission>, what: kit.FieldIn }
     BudgetCost { mission: base.Id<base.of.Mission>, what: kit.FieldIn }
+    /// Inline feedback note for sending back a Checkpoint PR.
+    CpNote { mission: base.Id<base.of.Mission>, what: kit.FieldIn }
 }
 
 /// A lens the user picked or closed, and the review they did it in: a new one opens on its own worst.
@@ -109,6 +113,7 @@ struct Own {
     budget_tokens: ui.TextField = ui.TextField {}
     budget_cost: ui.TextField = ui.TextField {}
     budget_error: str = ""
+    cp_note: ui.TextField = ui.TextField {}
     details: bool = false
     whole: bool = false
     scoping_open: bool = false
@@ -387,6 +392,9 @@ fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
         .SetBudget => return m.phase.is_open()
         .RaiseBudget => return m.phase.is_open() && (m.budget.is_some() || m.is_budget_paused())
         .ClearBudget => return m.phase.is_open() && (m.budget.is_some() || m.is_budget_paused())
+        .PauseCheckpoint(n) => return m.phase == .Build && m.mode() == .CheckpointBranch && m.checkpoint_at(n) is .Some(cp) && !(cp.status is .Paused | .Merged | .Closed)
+        .ResumeCheckpoint(n) => return m.phase == .Build && m.mode() == .CheckpointBranch && m.checkpoint_at(n) is .Some(cp) && cp.status == .Paused
+        .SendBackCheckpoint(n) => return m.phase == .Build && m.mode() == .CheckpointBranch && m.checkpoint_at(n) is .Some(cp) && (cp.status is .PrOpen | .Paused) && !s.own[o].cp_note.value.trim().is_empty()
         .Answer { question } => return s.asked_at(o, question) is .Some(a) && !s.own[o].asked[a].done
         .Approve | .SendBack | .ApproveAnyway => if !s.has_read(m) { return false }
         _ => ()
@@ -474,6 +482,14 @@ priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act, words:
             s.own[o].budget_tokens.set("")
             s.own[o].budget_cost.set("")
             .Mission(.SetBudget { mission: id, budget: .None })
+        }
+        .PauseCheckpoint(n) => .Mission(.PauseCheckpoint { mission: id, checkpoint: n })
+        .ResumeCheckpoint(n) => .Mission(.ResumeCheckpoint { mission: id, checkpoint: n })
+        .SendBackCheckpoint(n) => {
+            let cp_note: str = s.own[o].cp_note.value.trim().clone()
+            if cp_note.is_empty() { return }
+            s.own[o].cp_note.set("")
+            .Mission(.SendBackCheckpoint { mission: id, checkpoint: n, note: cp_note })
         }
         .Amend { seq, approved } => .Mission(.ResolveAmendment { mission: id, seq, approved })
         .Sync => .Mission(.SyncToLinear { mission: id, on: !m.sync_to_linear })
@@ -760,6 +776,8 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
         .BudgetCost { mission, what: .Change { change } } => if s.own_at(mission) is .Some(i) { let _ = s.own[i].budget_cost.apply_change(change); s.own[i].budget_error = "" }
         .BudgetCost { mission, what: .Submit } => s.act(mission, .SetBudget)
         .BudgetCost { .. } => ()
+        .CpNote { mission, what: .Change { change } } => if s.own_at(mission) is .Some(i) { let _ = s.own[i].cp_note.apply_change(change) }
+        .CpNote { .. } => ()
         .Answer { mission, question, what } => s.answer(mission, question, move what)
         .Background { mission, question } => if s.own_at(mission) is .Some(o) && s.asked_at(o, question) is .Some(a) { s.own[o].asked[a].open = !s.own[o].asked[a].open }
         .Lens { mission, lens } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) && current(s.rows[r]) is .Some(review) {

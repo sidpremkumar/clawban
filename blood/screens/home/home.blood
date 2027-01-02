@@ -153,6 +153,9 @@ pub enum In {
     Turn { key: str }
     /// Linear notification inline reply, triage, and Send to Board actions.
     LinearReplyField { key: str, what: kit.FieldIn }
+    /// Checkpoint PR inline Send-back feedback composer actions.
+    CheckpointSendBackField { key: str, what: kit.FieldIn }
+    CheckpointSendBack { key: str }
     LinearToggleMarkRead
     LinearSendReply { key: str }
     LinearMarkRead { key: str }
@@ -298,6 +301,10 @@ pub struct Home {
     linear_issues: Vec<data.AssignedLinearIssue> = []
     /// In-flight `DiveInIssue` commands `(cmd_n, key, all_notification_ids)`.
     diving_linear: Vec<(u64, str, Vec<str>)> = []
+    /// In-flight Pause/Resume Checkpoint toggles `(command_n, item_key)` so completion clears the per-key lock immediately.
+    cp_toggling: Vec<(u64, str)> = []
+    /// Inline Send-back feedback drafts per CheckpointReview item key.
+    cp_send_back_drafts: Vec<(str, ui.TextField)> = []
 }
 
 pub fn Home.new(at: ui.Id, page_slot: u32 = 1_200_000) -> Home {
@@ -411,7 +418,7 @@ priv fn Home.match_focus(s: Home, target: FocusTarget) -> Option<str> {
             return .None
         }
         .Some(.Mission(mid)) => {
-            if waiting.find({ one => match one.what { .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } => mission == mid, .Seat { seat: .MissionMate(mission), .. } => mission == mid, _ => false } }) is .Some(found) { return .Some(key_of(found)) }
+            if waiting.find({ one => match one.what { .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } | .CheckpointReview { mission, .. } => mission == mid, .Seat { seat: .MissionMate(mission), .. } => mission == mid, _ => false } }) is .Some(found) { return .Some(key_of(found)) }
             if waiting.find({ one => one.what is .Card { row, .. } && row.mission == .Some(mid) }) is .Some(found) { return .Some(key_of(found)) }
             return .None
         }
@@ -483,7 +490,7 @@ pub fn Home.is_focused_on(s: Home, place: data.Place) -> bool {
         .Board(bid) | .Inbox(bid) => item.board_id == .Some(bid)
         .Card(cid) => s.card_id_of(item) == .Some(cid)
         .Mission(mid) => match item.what {
-            .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } => mission == mid
+            .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } | .CheckpointReview { mission, .. } => mission == mid
             .Seat { seat: .MissionMate(mission), .. } => mission == mid
             .Card { row, .. } => row.mission == .Some(mid)
             _ => false
@@ -568,13 +575,26 @@ fn Home.stuck_for(s: Home, item: data.ActionItem) -> Option<data.LoopGuard> {
     .None
 }
 
-/// Primary pull request associated with an action item (from card row or loaded PullPage).
+/// Primary pull request associated with an action item (from card row, CheckpointReview PR, or loaded PullPage).
 fn Home.pull_for(s: Home, item: data.ActionItem) -> Option<data.Pull> {
     match item.what {
         .Review { url, .. } => if s.pull_of(url) is .Some(pp) { .Some(pp.pull.clone()) } else {
             let want = data.pull_key(url)
             for c in s.boards.agents { if c.pulls.find({ p => data.pull_key(p.url) == want }) is .Some(p) { return .Some(p.clone()) } }
             .None
+        }
+        .CheckpointReview { title, branch, pr_url: .Some(url), pr_number, head_oid, .. } => {
+            if s.pull_of(url) is .Some(pp) { return .Some(pp.pull.clone()) }
+            .Some(data.Pull {
+                branch: .Some(branch.clone())
+                checks: .None
+                head: if head_oid.is_empty() { .None } else { .Some(head_oid.clone()) }
+                number: pr_number ?? 0u64
+                review: .None
+                state: .Open
+                title: title.clone()
+                url: url.clone()
+            })
         }
         .Card { row, .. } => {
             if row.pulls.find({ p => p.state is .Open }) is .Some(p) { return .Some(p.clone()) }
@@ -602,6 +622,7 @@ fn Home.pull_page_for(s: Home, item: data.ActionItem) -> Option<data.PullPage> {
 
 /// Branch name associated with an action item, if known from its card, agent, or pull request.
 fn Home.branch_of(s: Home, item: data.ActionItem) -> str {
+    if item.what is .CheckpointReview { branch, .. } && !branch.trim().is_empty() { return branch.trim().clone() }
     if item.what is .Card { row, .. } {
         if row.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() }
         for p in row.pulls { if p.branch is .Some(b) && !b.trim().is_empty() { return b.trim().clone() } }
@@ -797,7 +818,7 @@ pub fn Home.thread_target(s: Home, item: data.ActionItem) -> Option<ThreadTarget
             let board = item.board_id?
             s.board_seat_target(board, true)
         }
-        .Question { mission, title, .. } | .Approve { mission, title, .. } | .Continue { mission, title, .. } | .SendBack { mission, title, .. } | .Rerun { mission, title, .. } | .BudgetPaused { mission, title, .. } => {
+        .Question { mission, title, .. } | .Approve { mission, title, .. } | .Continue { mission, title, .. } | .SendBack { mission, title, .. } | .Rerun { mission, title, .. } | .BudgetPaused { mission, title, .. } | .CheckpointReview { mission, title, .. } => {
             let board = item.board_id?
             if s.mission_of(mission) is .Some(mrow) && mrow.mission.mate is .Some(mate) && !mate.value.thread_id.text.is_empty() {
                 return .Some(ThreadTarget {
@@ -830,7 +851,7 @@ pub fn Home.has_live_thread(s: Home, item: data.ActionItem) -> bool { s.thread_t
 pub fn Home.default_tab_for(s: Home, item: data.ActionItem) -> DeskTab {
     if !s.has_live_thread(item) { return .Overview }
     match item.what {
-        .Approve { amendment: .None, .. } | .SendBack { .. } | .Review { .. } | .Gate { .. } => .Overview
+        .Approve { amendment: .None, .. } | .SendBack { .. } | .Review { .. } | .Gate { .. } | .CheckpointReview { .. } => .Overview
         _ => .Thread
     }
 }
@@ -860,7 +881,7 @@ pub fn Home.reads(s: Home) -> Vec<data.Read> {
             if !out.contains(.Card(cid)) { out.push(.Card(cid)) }
             let board: Option<base.Id<base.of.Board>> = if item.board_id.is_some() { item.board_id } else if s.boards.agents.find({ c => c.id == cid }) is .Some(c) { .Some(c.board) } else { .None }
             if board is .Some(bid) && !out.contains(.Board(bid)) { out.push(.Board(bid)) }
-        } else if item.board_id is .Some(bid) && (item.what is .Review { .. } | .Inbox { .. } | .Question { .. } | .Continue { .. } | .Approve { amendment: .Some(_), .. } | .Rerun { .. } | .BudgetPaused { .. }) && !out.contains(.Board(bid)) {
+        } else if item.board_id is .Some(bid) && (item.what is .Review { .. } | .Inbox { .. } | .Question { .. } | .Continue { .. } | .Approve { amendment: .Some(_), .. } | .Rerun { .. } | .BudgetPaused { .. } | .CheckpointReview { .. }) && !out.contains(.Board(bid)) {
             out.push(.Board(bid))
         }
         if s.pull_url_for(item) is .Some(url) {
@@ -898,7 +919,7 @@ priv fn Home.with_missions(s: Home) -> Vec<base.Id<base.of.Board>> {
     for item in s.needs.items {
         if item.board_id is .Some(board) {
             let needs_mission = match item.what {
-                .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. } => true
+                .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. } | .CheckpointReview { .. } => true
                 .Seat { seat: .MissionMate(_), .. } => true
                 .Card { row, .. } => row.mission.is_some()
                 _ => false
@@ -1344,7 +1365,7 @@ pub fn Home.place_of(s: Home, item: data.ActionItem) -> Option<Place> {
     match item.what {
         .Card { row, .. } => .Some(if row.needs == .Some(.Answer) && !row.can_chat { .App { card: row.id } } else if row.can_chat { .Chat(row.id) } else { .Card(row.id) })
         .Inbox { item: one, .. } => if item.board_id is .Some(board) { .Some(.Inbox { board, item: one.id.clone(), card: s.inbox_chat_card(item) }) } else { .None }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } => if item.board_id is .Some(board) { .Some(.Mission { board, mission }) } else { .None }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } | .CheckpointReview { mission, .. } => if item.board_id is .Some(board) { .Some(.Mission { board, mission }) } else { .None }
         .Seat { seat, .. } => if item.board_id is .Some(board) { .Some(.Seat { board, seat }) } else { .None }
         .Review { url, .. } => if base.is_web(url) { .Some(.Pull { url: url.clone() }) } else { .None }
         .Gate { gate, .. } => .Some(.Gate { board: gate.board })
@@ -1369,7 +1390,13 @@ pub fn Home.went(mut s: Home, n: u64, how: data.How, notes: Vec<str> = []) -> bo
     s.summarizing.retain({ one => one.0 != n })
     let rerun_req = s.rerunning.find({ one => one.0 == n })
     s.rerunning.retain({ one => one.0 != n })
+    let cp_toggle_req = s.cp_toggling.find({ one => one.0 == n })
+    s.cp_toggling.retain({ one => one.0 != n })
     let .Some(it) = s.sent.went(n, how) else {
+        if cp_toggle_req is .Some((_, ckey)) {
+            s.sent.news(ckey)
+            return false
+        }
         if rerun_req is .Some((_, rkey)) {
             s.sent.news(rkey)
             s.outs.push(.Say { text: "The failed jobs run again." })
@@ -1556,6 +1583,8 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
             if key.starts_with("pr-photos-") { s.order_photos() }
         }
         .LinearReplyField { key, what } => { s.pending_focus = .None; s.on_linear_reply_field(key, what) }
+        .CheckpointSendBackField { key, what } => { s.pending_focus = .None; s.on_cp_send_back_field(key, what) }
+        .CheckpointSendBack { key } => { s.pending_focus = .None; s.send_cp_back(key) }
         .LinearToggleMarkRead => { s.linear_reply_mark_read = !s.linear_reply_mark_read }
         .LinearSendReply { key } => { s.pending_focus = .None; s.send_linear_reply(key) }
         .LinearMarkRead { key } => { s.pending_focus = .None; s.mark_linear_read(key) }
@@ -1613,7 +1642,47 @@ priv fn Home.focus_desk(mut s: Home, mut cmds: ui.Cmds<In>) {
 priv fn Home.does(mut s: Home, key: str, act: screens.sent.Act) {
     let .Some(item) = s.item(key) else { return }
     let .Some(command) = screens.sent.command_of(act, item.what) else { return }
-    if s.asks(key, command).is_some() && !(item.what is .Gate { .. }) { s.advance_after(key) }
+    if s.asks(key, command) is .Some(n) {
+        if act is .PauseCheckpoint | .ResumeCheckpoint {
+            s.cp_toggling.push((n, key.clone()))
+        } else if !(item.what is .Gate { .. }) {
+            s.advance_after(key)
+        }
+    }
+}
+
+fn Home.cp_send_back_draft(s: Home, key: str) -> ui.TextField {
+    if s.cp_send_back_drafts.find({ one => one.0 == key }) is .Some((_, field)) { field } else { ui.TextField {} }
+}
+
+priv fn Home.on_cp_send_back_field(mut s: Home, key: str, what: kit.FieldIn) {
+    match what {
+        .Change { change } => {
+            if s.cp_send_back_drafts.view_of().find_index({ one => one.0 == key }) is .Some(i) {
+                let _ = s.cp_send_back_drafts[i].1.apply_change(change)
+            } else {
+                let field = ui.TextField {}
+                let _ = field.apply_change(change)
+                s.cp_send_back_drafts.push((key.clone(), field))
+            }
+        }
+        .Submit => s.send_cp_back(key)
+        .Escape | .Leave => ()
+    }
+}
+
+priv fn Home.send_cp_back(mut s: Home, key: str) {
+    let .Some(item) = s.item(key) else { return }
+    let note: str = s.cp_send_back_draft(key).value.trim().clone()
+    if note.is_empty() {
+        s.sent.fails(key, "Write feedback explaining what needs to change before sending back.")
+        return
+    }
+    let .Some(cmd) = screens.sent.send_back_checkpoint_of(item.what, note) else { return }
+    if s.asks(key, cmd).is_some() {
+        s.cp_send_back_drafts.retain({ one => one.0 != key })
+        s.advance_after(key)
+    }
 }
 
 /// Whether `page` can be merged cleanly without admin bypass (or added to its base branch's merge queue).

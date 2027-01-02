@@ -238,3 +238,50 @@ pub fn read_protection(held: Shared<std.sync.Mutex<Held>>, pull: str, base_branc
     }
     out
 }
+
+/// Opens a Checkpoint PR for a validated `mission/...` head branch via `gh api -X POST repos/{o}/{r}/pulls --input -`.
+/// Scrubs title and body against secrets, enforces `^mission/[a-z0-9][a-z0-9-]{0,80}$` on `head`, and passes the
+/// entire JSON payload (including PR body) strictly via stdin so PR text never appears in `ps aux` or hits `ARG_MAX`.
+/// Runs with `reads: false` so `outside.DryRun` fails closed.
+pub fn open_checkpoint_pr(held: Shared<std.sync.Mutex<Held>>, req: outside.OpenPrRequest) -> outside.OpenedPr needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let head = req.head.trim().clone()
+    if !data.is_valid_mission_branch(head) {
+        fail outside.refused("ERR_INVALID_MISSION_BRANCH: Checkpoint PR head '$head' must match ^mission/[a-z0-9][a-z0-9-]{0,80}$.")
+    }
+    let base_br = req.base.trim().clone()
+    if base_br.is_empty() || base_br.starts_with("-") || !base.is_branch_name(base_br) {
+        fail outside.refused("ERR_INVALID_BASE_BRANCH: Checkpoint PR base branch '$base_br' is invalid.")
+    }
+    let clean_title = base.printable(base.without_secrets(req.title, [])).trim().clone()
+    if clean_title.is_empty() {
+        fail outside.refused("Checkpoint PR title cannot be empty.")
+    }
+    let clean_body = base.printable(base.without_secrets(req.body, []))
+    let repo = repo_in(req.folder)?
+    let payload = object([
+        ("title", quoted(clean_title))
+        ("head", quoted(head))
+        ("base", quoted(base_br))
+        ("body", quoted(clean_body))
+        ("draft", if req.draft { "true" } else { "false" })
+    ])
+    let raw = send(held, "POST", "repos/${repo.text()}/pulls", payload)?
+    let root = json.parsed(raw)
+    let url = json.text_in(root, "html_url") ?? ""
+    let num = json.number_in(root, "number") ?? 0u64
+    if url.is_empty() || num == 0u64 {
+        fail unreadable()
+    }
+    outside.OpenedPr { url, number: num }
+}
+
+/// Retargets an existing pull request's base branch via `gh api -X PATCH repos/{o}/{r}/pulls/{n} --input -`.
+/// Passes payload strictly via stdin (`reads: false`, `DryRun`-blocked).
+pub fn retarget_checkpoint_pr(held: Shared<std.sync.Mutex<Held>>, req: outside.RetargetPrRequest) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let id = named_pull(req.pull)?
+    let base_br = req.base.trim().clone()
+    if base_br.is_empty() || base_br.starts_with("-") || !base.is_branch_name(base_br) {
+        fail outside.refused("ERR_INVALID_BASE_BRANCH: retarget base branch '$base_br' is invalid.")
+    }
+    let _ = send(held, "PATCH", "repos/${id.repo.text()}/pulls/${id.number}", object([("base", quoted(base_br))]))?
+}

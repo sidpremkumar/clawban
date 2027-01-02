@@ -19,6 +19,8 @@ pub struct Known {
     pub repo_hooks: Map<str, data.LifecycleHooks> = Map.new(), pub repo_hooks_fails: Map<str, Failed> = Map.new()
     /// D2 branch protection + rulesets + merge queue fixtures keyed by `"<pull>|<base>"` or `"<base>"`.
     pub protections: Map<str, data.BranchProtectionStatus> = Map.new()
+    /// Fixtures returned from `FakeGitHub.open_pr`, consumed from the front.
+    pub opened_prs: Vec<OpenedPr> = []
     /// Exact prompts handed to `FakeAgents.start`, in order.
     pub launched_prompts: Vec<str> = []
     /// What `news` gives, from its front. With none left it doesn't know since when.
@@ -201,6 +203,15 @@ pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
             ?? k.protections.lookup(base_branch)
             ?? data.BranchProtectionStatus { branch: base_branch.clone(), classic_status: 404u16, ruleset_status: 404u16 }
     }
+    fn open_pr(req: OpenPrRequest) -> OpenedPr fails { Failed } {
+        let _ = told(state, "github.open_pr ${req.folder} ${req.head} ${req.base} ${req.title}")?
+        Shared.with_mutex(state) { mut k =>
+            k.opened_prs.try_remove(0) ?? OpenedPr { url: "https://github.com/acme/repo/pull/101", number: 101u64 }
+        }
+    }
+    fn retarget_pr(req: RetargetPrRequest) fails { Failed } {
+        let _ = told(state, "github.retarget_pr ${req.pull} ${req.base}")?
+    }
 }
 
 pub layer FakeRexStirs(state: Shared<std.sync.Mutex<Known>>): RexStirs needs { std.sys.Clock } {
@@ -268,7 +279,8 @@ pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
         Ran { status: 0, output: "isolated-ok", errors: "" }
     }
     fn try_land(req: LandRequest) -> LandResult fails { Failed } {
-        let _ = told(state, "repos.try_land ${req.folder} ${req.mission_id} ${req.slice_id} ${req.parent_oid} ${req.slice_head}")?
+        let base_note: str = if req.base_oid is .Some(b) { " base=$b" } else { "" }
+        let _ = told(state, "repos.try_land ${req.folder} ${req.mission_id} ${req.slice_id} ${req.parent_oid} ${req.slice_head}$base_note")?
         Shared.with_mutex(state) { mut k => k.land_results.try_remove(0) ?? .Landed { commit_oid: req.slice_head.clone(), tree_oid: req.slice_head.clone() } }
     }
     fn run_landing_check(req: LandingCheckRequest) -> LandingCheckResult fails { Failed } {

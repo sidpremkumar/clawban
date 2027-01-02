@@ -37,6 +37,15 @@ fn shown_with(boards: data.Workspace, news: Set<str>) -> (Vec<data.Topic>, Set<s
             if news.contains_str(key) { for topic in [data.Topic.Pulls(b.value.id), .Pull(watch.value.url.clone())] { topics.add(topic) } }
             let _ = keys.insert(key)
         }
+        for kept_m in boards.missions.lookup(b.value.id.text()) ?? [] {
+            for kept_cp in kept_m.value.checkpoints {
+                if kept_cp.value.pr_url is .Some(url) && !url.trim().is_empty() {
+                    let key: str = data.pull_key(url)
+                    if news.contains_str(key) { for topic in [data.Topic.Missions(b.value.id), .Pulls(b.value.id), .Pull(url.clone())] { topics.add(topic) } }
+                    let _ = keys.insert(key)
+                }
+            }
+        }
     }
     (topics.found, keys)
 }

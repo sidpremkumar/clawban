@@ -51,6 +51,8 @@ test "the tools are the recorded ones, name by name and argument by argument" {
         assert ask_tool.args.any({ a => a.name == "stages" })
         let .Some(upd_tool) = ours.find({ t => t.name == "update_mission" }) else { assert false; return }
         assert upd_tool.args.any({ a => a.name == "reslice" })
+        let .Some(chk_tool) = ours.find({ t => t.name == "check_result" }) else { assert false; return }
+        assert chk_tool.args.any({ a => a.name == "check" && a.kind is .OneOf(vs) && vs == ["performance", "bugs", "acceptance"] })
     }
 }
 

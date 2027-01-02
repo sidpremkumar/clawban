@@ -136,7 +136,7 @@ priv fn draw_row(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Them
 
 fn title_of(row: data.BridgeRow) -> str { screens.sent.title_of(row.what) }
 
-fn has_failed(row: data.BridgeRow) -> bool { row.what is .Card { row: card, .. } && card.needs == .Some(.Failed) }
+fn has_failed(row: data.BridgeRow) -> bool { (row.what is .Card { row: card, .. } && card.needs == .Some(.Failed)) || (row.what is .CheckpointReview { sync_status: .Conflict, .. }) }
 
 /// What sort of thing waits: "D2 · Offline mode", "Continue Wave 2".
 fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
@@ -150,8 +150,9 @@ fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
         .Seat { .. } => screens.sent.sort_of(row.what)
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
         .BudgetPaused { .. } => "Budget paused"
+        .CheckpointReview { .. } => screens.sent.sort_of(row.what)
         .Review { .. } => "Review the pull request"
-        .Gate { .. } => "Decision gate"
+        .Gate { gate, .. } => if gate.kind == .CheckpointReview { "Checkpoint review" } else { "Decision gate" }
         .Linear { notification, .. } => notification.subtitle()
     }
 }

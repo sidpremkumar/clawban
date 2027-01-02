@@ -61,6 +61,12 @@ pub enum In {
     LinearArchive { key: str }
     /// Imports a Linear notification's issue onto the resolved target board.
     LinearSendToBoard { key: str }
+    /// Expands or collapses the inline feedback note composer for sending back a Checkpoint PR.
+    CheckpointToggleSendBack { key: str }
+    /// Typing or submitting inside a CheckpointReview row's inline send-back feedback field.
+    CheckpointSendBackField { key: str, what: kit.FieldIn }
+    /// Sends a Checkpoint PR back with the user's inline feedback note.
+    CheckpointSendBack { key: str }
 }
 
 /// A line of the list. `at` is the item's place in `rows`.
@@ -110,6 +116,10 @@ pub struct Bridge {
     pub board_list: Vec<data.BoardRow> = []
     /// Keys of `.Linear` rows whose inline reply composer is currently expanded (collapsed by default).
     linear_reply_open: Vec<str> = []
+    /// Keys of `.CheckpointReview` rows whose inline Send-back feedback composer is currently expanded.
+    cp_send_back_open: Vec<str> = []
+    /// In-flight Pause/Resume Checkpoint toggles `(cmd_n, key)` so `went` clears the per-key lock on `.Done`.
+    cp_toggling: Vec<(u64, str)> = []
     /// Stable client UUIDs per `.Linear` row key, reused across retries until cleared or succeeded.
     linear_reply_client_ids: Vec<(str, str)> = []
     /// Deterministic session UUID seed injected from `mac` (keeps `screens.bridge` `caps: []`).
@@ -165,6 +175,7 @@ pub fn key_of(row: data.BridgeRow) -> str {
         }
         .Rerun { mission, round, .. } => "rerun-${mission.text()}-$round"
         .BudgetPaused { mission, .. } => "budget-${mission.text()}"
+        .CheckpointReview { mission, checkpoint, head_oid, .. } => "cp-${mission.text()}-$checkpoint-${if head_oid.is_empty() { "1" } else { base.first_chars(head_oid, 7) }}"
         .Review { url, .. } => "review-$url"
         .Gate { gate, .. } => "gate-${gate.gate_id()}-${gate.generation}"
         .Linear { notification, .. } => "linear-${notification.id}"
@@ -240,7 +251,7 @@ pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
     for i in 0..s.lines.len() {
         let .Item { at } = s.lines[i] else { continue }
         let row = s.rows[at].clone()
-        if (row.what is .Question { .. } | .Continue { .. } | .Rerun { .. } | .BudgetPaused { .. } || row.what.plan_mission_id().is_some()) && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
+        if (row.what is .Question { .. } | .Continue { .. } | .Rerun { .. } | .BudgetPaused { .. } | .CheckpointReview { .. } || row.what.plan_mission_id().is_some()) && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
         if s.is_open(i, key_of(row)) {
             if row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
             if row.what.plan_mission_id() is .Some(mid) && s.mission_of(mid) is .Some(mrow) && s.plan_pages.wanted_canvas(mrow) is .Some(cid) {
@@ -415,7 +426,13 @@ fn Bridge.asks_n(mut s: Bridge, key: str, command: data.Command, ask: str = "", 
 pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
     let reply_req: Option<(u64, str)> = s.linear_replying.find({ one => one.0 == n })
     s.linear_replying.retain({ one => one.0 != n })
+    let cp_toggle_req: Option<(u64, str)> = s.cp_toggling.find({ one => one.0 == n })
+    s.cp_toggling.retain({ one => one.0 != n })
     let .Some(it) = s.sent.went(n, how) else {
+        if cp_toggle_req is .Some((_, ckey)) {
+            s.sent.news(ckey)
+            return false
+        }
         if reply_req is .Some((_, rkey)) {
             s.linear_reply_client_ids.retain({ one => one.0 != rkey })
         }
@@ -455,7 +472,11 @@ pub fn Bridge.on(mut s: Bridge, move input: In, mut cmds: ui.Cmds<In>) {
             s.sent.typed[i].more = !s.sent.typed[i].more
         }
         .Go { key } => s.go_on(key)
-        .Do { key, act } => if s.item(key) is .Some(row) && screens.sent.command_of(act, row.what) is .Some(command) { s.asks(key, command) }
+        .Do { key, act } => if s.item(key) is .Some(row) && screens.sent.command_of(act, row.what) is .Some(command) {
+            if s.asks_n(key, command) is .Some(n) && (act is .PauseCheckpoint | .ResumeCheckpoint) {
+                s.cp_toggling.push((n, key.clone()))
+            }
+        }
         .Show(place) => {
             let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
             if opens { s.outs.push(.Show(place.clone())) }
@@ -484,6 +505,9 @@ pub fn Bridge.on(mut s: Bridge, move input: In, mut cmds: ui.Cmds<In>) {
         .LinearSnooze2h { key } => s.snooze_linear_2h(key)
         .LinearArchive { key } => s.archive_linear(key)
         .LinearSendToBoard { key } => s.send_linear_to_board(key)
+        .CheckpointToggleSendBack { key } => s.toggle_cp_send_back(key, mut cmds)
+        .CheckpointSendBackField { key, what } => s.on_cp_send_back_field(key, move what, mut cmds)
+        .CheckpointSendBack { key } => s.send_cp_back(key)
     }
 }
 

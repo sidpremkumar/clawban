@@ -21,6 +21,7 @@ priv fn desk_well(mut v: ui.View<In>, key: str, label: str, t: kit.Theme, body: 
 
 priv fn verb_badge(item: data.ActionItem, t: kit.Theme) -> (str, Option<kit.Srgb>) {
     if item.what is .Linear { notification, .. } { return linear_verb_badge(notification, t) }
+    if item.what is .CheckpointReview { checkpoint, total, .. } { return ("Checkpoint $checkpoint of $total", .Some(t.shade(.Accent))) }
     match item.verb {
         .Decide => ("Decision", .Some(t.asking()))
         .Approve => ("Plan", .Some(t.asking()))
@@ -37,7 +38,7 @@ priv fn full_page_label(s: Home, item: data.ActionItem) -> str {
         .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat {
             if row.runtime == .Some(.Rex) { "Open in Rex" } else { "Open in T3 Code" }
         } else if row.can_chat { "Open agent chat" } else { "Open card" }
-        .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. } => "Open mission"
+        .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. } | .CheckpointReview { .. } => "Open mission"
         .Seat { seat, .. } => match seat { .MissionMate(_) => "Open mission", .Captain => "Open captain", .Minion => "Open minion" }
         .Inbox { .. } => if s.inbox_chat_card(item).is_some() { "Open agent chat" } else { "Open in inbox" }
         .Gate { .. } => "Open inbox"
@@ -259,12 +260,14 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
 
         // 2. Prominent 1-click "Boot & Try in Workshop" card when tied to a card/PR/branch with a repo.
         if try_it is .Some(target) {
-            draw_workshop_card(mut v, s, key, target, stuck.is_none() && ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. }), t)
+            draw_workshop_card(mut v, s, key, target, stuck.is_none() && ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. } | .CheckpointReview { .. }), t)
         }
 
-        // 3. Linear notification desk, inline answer form, visual plan canvas + summary, or standard context.
+        // 3. Linear notification desk, Checkpoint Review Packet, inline answer form, visual plan canvas + summary, or standard context.
         if item.what is .Linear { notification, card, suggested_board, .. } {
             draw_linear_desk(mut v, s, key, notification, card, suggested_board, t)
+        } else if item.what is .CheckpointReview { .. } {
+            draw_checkpoint_review_desk(mut v, s, key, item, t)
         } else if ask is .Some(it) && it.kind != .Link {
             desk_well(mut v, "answer-well", "Reply", t) { mut v =>
                 if item.what is .Inbox { item: one, .. } {
@@ -323,7 +326,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
             }
             // Mission stages (Continue / Amendment) or closing checks (Rerun) summary.
             match item.what {
-                .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } | .BudgetPaused { mission, .. } => {
+                .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } | .BudgetPaused { mission, .. } | .CheckpointReview { mission, .. } => {
                     if s.mission_of(mission) is .Some(mrow) && !mrow.stages.is_empty() {
                         draw_mission_stages(mut v, mrow, t)
                     }
@@ -718,6 +721,78 @@ priv fn draw_what_to_test(mut v: ui.View<In>, s: Home, key: str, checks: Vec<Tes
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Specialized Checkpoint Review Packet well inside Home's inspector desk:
+/// renders `Checkpoint X of Y`, 3-sweep progress + `0 findings` pill, `Syncing Checkpoint 2…` / conflict banner,
+/// exact-SHA AC table, `agent_defaults`, `Open PR #N ↗`, inline `Send back` with feedback note, and `Pause`/`Resume`.
+priv fn draw_checkpoint_review_desk(mut v: ui.View<In>, s: Home, key: str, item: data.ActionItem, t: kit.Theme) {
+    let .CheckpointReview { mission, checkpoint, total, branch, pr_url, pr_number, head_oid, paused, sync_status, sync_error, sweeps_passed, sweeps_total, findings_open, findings_fixed, .. } = item.what else { return }
+    let busy = s.sent.is_busy(key)
+    let sweep_pill = screens.sent.checkpoint_sweep_pill(sweeps_passed, sweeps_total, findings_open)
+    let sync_msg = screens.sent.checkpoint_sync_banner(checkpoint, sync_status, sync_error)
+    let draft = s.cp_send_back_draft(key)
+
+    desk_well(mut v, "cp-review-well", "Checkpoint $checkpoint of $total", t) { mut v =>
+        v.row("cp-head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            kit.badge(mut v, "cp-num", "Checkpoint $checkpoint of $total", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Accent)) }, t)
+            kit.badge(mut v, "cp-sweeps", sweep_pill, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if findings_open == 0 { .Green } else { .Red })) }, t)
+            if paused { kit.badge(mut v, "cp-paused", "Paused", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t) }
+            if !head_oid.is_empty() { kit.badge(mut v, "cp-sha", base.first_chars(head_oid, 7), kit.BadgeLook { as_: .Mono }, t) }
+            v.space()
+            if pr_url is .Some(url) && !url.trim().is_empty() {
+                let pr_lbl: str = if pr_number is .Some(n) { "Open PR #$n ↗" } else { "Open PR ↗" }
+                kit.button(mut v, "cp-open-pr", pr_lbl, kit.ButtonLook { kind: .Primary, tip: url.clone() }, t, .Show(.Pull { url: url.clone() }))
+            }
+        }
+        if sync_status == .Syncing && !sync_msg.is_empty() {
+            v.row("cp-syncing", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                kit.spinner(mut v, "spin", .Accent, t.icon(.Micro))
+                v.text("sync-msg", sync_msg, t.strong(mut v, .Meta, .Text))
+            }
+        } else if sync_status == .Conflict && !sync_msg.is_empty() {
+            v.text_box("cp-conflict", sync_msg, .Fill, .Hug, t.words(mut v, .Meta, .RedText))
+        }
+        if findings_fixed > 0 {
+            v.text("cp-fixed", "$findings_fixed finding${if findings_fixed == 1 { "" } else { "s" }} fixed automatically before PR.", t.words(mut v, .Meta, .TextDim))
+        }
+        if s.mission_of(mission) is .Some(mrow) {
+            if !mrow.mission.acceptance.is_empty() {
+                v.col("cp-acs", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("ac-title", "ACCEPTANCE CRITERIA (EXACT SHA)", t.strong(mut v, .Micro, .TextDim))
+                    for kept_ac in mrow.mission.acceptance {
+                        let ac: view data.Acceptance = kept_ac.value
+                        if ac.status == .Superseded { continue }
+                        let sha: str = if ac.proof_head_sha is .Some(h) { base.first_chars(h, 7) } else { "unverified" }
+                        let st: str = if ac.status == .Passing { "PASS" } else { "FAIL" }
+                        v.row("ac-${ac.id}", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                            kit.badge(mut v, "id", ac.id, kit.BadgeLook { as_: .Mono }, t)
+                            kit.badge(mut v, "st", st, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if ac.status == .Passing { .Green } else { .Red })) }, t)
+                            kit.badge(mut v, "sha", sha, kit.BadgeLook { as_: .Mono }, t)
+                            kit.one_line(mut v, "txt", ac.text, t.words(mut v, .Meta, .TextDim))
+                        }
+                    }
+                }
+            }
+            if !mrow.mission.agent_defaults.is_empty() {
+                v.col("cp-defaults", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.text("def-title", "ASSUMED DEFAULTS", t.strong(mut v, .Micro, .TextDim))
+                    for di in 0..mrow.mission.agent_defaults.len() {
+                        v.text_box("def-$di", "• ${mrow.mission.agent_defaults[di]}", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                    }
+                }
+            }
+        }
+        v.col("cp-send-back", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            kit.field(mut v, "note-input", "Send back feedback", draft, kit.FieldLook { hint: "Feedback note for $branch…", disabled: s.apart != "" || busy, all_keys: true }, t, { move what => In.CheckpointSendBackField { key: key.clone(), what: move what } })
+            v.row("cp-sb-row", ui.Box { w: .Fill, align: .Center, gap: SIDE }) { mut v =>
+                kit.button(mut v, "send-back", "Send back", kit.ButtonLook { kind: .Plain, busy, disabled: s.apart != "" || busy || draft.value.trim().is_empty(), tip: "Send Checkpoint $checkpoint back with your feedback note" }, t, .CheckpointSendBack { key: key.clone() })
+                let pause_act: screens.sent.Act = if paused { .ResumeCheckpoint } else { .PauseCheckpoint }
+                let pause_lbl: str = if paused { "Resume" } else { "Pause" }
+                kit.button(mut v, "pause-resume", pause_lbl, kit.ButtonLook { kind: .Plain, disabled: s.apart != "" || busy }, t, .Do { key: key.clone(), act: pause_act })
             }
         }
     }

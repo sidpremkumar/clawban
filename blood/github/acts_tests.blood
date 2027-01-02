@@ -353,3 +353,62 @@ test "read_protection queries classic protection, Rulesets, and GraphQL mergeQue
     }
     assert d4.runs().is_empty()
 }
+
+test "open_pr and retarget_pr pass PR bodies strictly via stdin (--input -), validate mission branch regex, scrub secrets, and fail closed under DryRun" {
+    let secret_body: str = "Checkpoint summary with leaked AKIAIOSFODNN7EXAMPLE and huge text ${"x".repeat(4096)}"
+    let req = outside.OpenPrRequest {
+        folder: "/tmp/repo"
+        head: "mission/s7-ship-cp1"
+        base: "main"
+        title: "S7 Ship · Checkpoint 1"
+        body: secret_body.clone()
+    }
+
+    // 1. Invalid head branch names are refused BEFORE invoking `gh`.
+    let d_bad = Desk.new([])
+    defer Desk.close(move d_bad)
+    provide { Desks, Hub(d_bad.wire), Gh(d_bad.held) } {
+        for bad_head in ["main", "feat/foo", "mission/UPPER", "mission/bad space", "mission/-leading"] {
+            assert failure(try outside.GitHub.open_pr(outside.OpenPrRequest { head: bad_head.clone(), ..req.clone() })).fault is .Refused
+        }
+        assert failure(try outside.GitHub.retarget_pr(outside.RetargetPrRequest { pull: "not-a-pr", base: "main" })).fault is .Refused
+    }
+    assert d_bad.runs().is_empty()
+
+    // 2. DryRun blocks open_pr and retarget_pr fail-closed (`reads: false`).
+    let mac = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move mac)
+    let d_dry = Desk.new([ok("https://github.com/acme/trailhead.git\n")])
+    defer Desk.close(move d_dry)
+    provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d_dry.wire) } {
+        provide { outside.DryRun(.Dry) } { provide { Gh(d_dry.held) } {
+            assert failure(try outside.GitHub.open_pr(req)).fault is .DryRun
+            assert failure(try outside.GitHub.retarget_pr(outside.RetargetPrRequest { pull: PULL, base: "main" })).fault is .DryRun
+        } }
+    } }
+    // Only the read-only repo-name lookup may run; zero write calls!
+    assert d_dry.runs().all({ r => r.reads })
+
+    // 3. Live open_pr sends POST repos/acme/trailhead/pulls --input - with title & redacted body strictly in stdin (NEVER in argv!).
+    let d_ok = Desk.new([
+        ok("https://github.com/acme/trailhead.git\n")
+        ok(r#"{"html_url":"https://github.com/acme/trailhead/pull/99","number":99}"#)
+        ok(r#"{"number":4,"base":{"ref":"main"}}"#)
+    ])
+    defer Desk.close(move d_ok)
+    provide { Desks, Hub(d_ok.wire), Gh(d_ok.held) } {
+        let opened = outside.GitHub.open_pr(req)?
+        assert opened == outside.OpenedPr { url: "https://github.com/acme/trailhead/pull/99", number: 99u64 }
+        outside.GitHub.retarget_pr(outside.RetargetPrRequest { pull: PULL, base: "main" })?
+    }
+    let runs = d_ok.runs()
+    assert runs.len() == 3
+    let open_run = runs[1]
+    assert !open_run.reads && line_of_run(open_run) == "api -X POST repos/acme/trailhead/pulls --input -"
+    // Body MUST NEVER appear in argv (`ps aux` / `ARG_MAX` safety) and MUST be secret-scrubbed in stdin!
+    assert !open_run.args.any({ a => a.contains("Checkpoint summary") || a.contains("AKIAIOSFODNN7EXAMPLE") })
+    assert open_run.input.contains("Checkpoint summary") && !open_run.input.contains("AKIAIOSFODNN7EXAMPLE") && open_run.input.contains("[REDACTED]")
+    let retarget_run = runs[2]
+    assert !retarget_run.reads && line_of_run(retarget_run) == "api -X PATCH repos/acme/trailhead/pulls/4 --input -"
+    assert retarget_run.input == r#"{"base":"main"}"#
+}

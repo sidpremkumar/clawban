@@ -28,8 +28,61 @@ namespace data
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum AcceptanceStatus { Failing, Passing, Superseded }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum AmendmentStatus { Pending, Approved, Rejected }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum EscapeKind { Scope, Design, Plan }
-@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum CheckKind { Performance, Bugs }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum CheckKind { Performance, Bugs, Acceptance }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum CheckState { Pending, Running, Passed, Failed }
+
+/// Product LOC thresholds and caps for CheckpointBranch checkpoints.
+pub const CHECKPOINT_SOFT_LOC: u32 = 1_500u32
+pub const CHECKPOINT_HARD_LOC: u32 = 3_000u32
+pub const CHECKPOINT_MAX_IN_FLIGHT: u32 = 2u32
+pub const CHECKPOINT_MAX_SWEEP_FIX_ROUNDS: u32 = 2u32
+
+/// Lifecycle state of one CheckpointBranch checkpoint (`mission/<slug>-cpN`).
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "snake_case") pub enum CheckpointStatus {
+    Building
+    Sweeping
+    FixingSweeps
+    PausedPrePr
+    ReadyForPr
+    PrOpen
+    SentBack
+    Paused
+    Merged
+    Closed
+}
+
+/// Sync state for a stacked downstream checkpoint (`cp2`) after `cp1` Send-back or squash-merge.
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "snake_case") pub enum CheckpointSyncStatus {
+    Idle
+    Syncing
+    Synced
+    Conflict
+}
+
+/// One CheckpointBranch checkpoint on its own `mission/<slug>-<short>-cp<index>` branch.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Checkpoint {
+    pub index: u32
+    pub branch: str
+    @std.Json(omit_empty: true) pub base_branch: Option<str> = .None
+    @std.Json(omit_empty: true) pub base_oid: Option<str> = .None
+    @std.Json(omit_empty: true) pub pre_sync_oid: Option<str> = .None
+    @std.Json(omit_empty: true) pub head_oid: Option<str> = .None
+    pub loc_added: u32 = 0u32
+    @std.Json(omit_empty: true) pub stage_ids: Vec<base.Id<base.of.Stage>> = []
+    @std.Json(omit_empty: true) pub pr_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub pr_number: Option<u64> = .None
+    pub status: CheckpointStatus = .Building
+    @std.Json(omit_empty: true) pub sweeps: Vec<json.Kept<Check>> = []
+    pub sweep_fix_round: u32 = 0u32
+    @std.Json(omit_empty: true) pub sweep_request_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub findings_fixed: Vec<str> = []
+    @std.Json(omit_empty: true) pub findings_open: Vec<str> = []
+    pub sync_status: CheckpointSyncStatus = .Idle
+    @std.Json(omit_empty: true) pub sync_error: Option<str> = .None
+    @std.Json(omit_empty: true) pub send_back_note: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub updated_at: Option<base.Moment> = .None
+}
 
 /// Who reviewed or checked: the board's minion, or the mission's own mate.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RunBy { Minion, Mate }
@@ -42,9 +95,11 @@ namespace data
 const LONG_AGO: base.Moment = base.Moment { ms: 0 }
 
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Stage {
+    @std.Json(omit_empty: true) pub base_oid: Option<str> = .None
     pub brief: str
     @std.Json(omit_empty: true, rename: "cardID") pub card_id: Option<base.Id<base.of.Card>> = .None
     @std.Json(omit_empty: true) pub checkpoint_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub checkpoint_index: Option<u32> = .None
     @std.Json(omit_empty: true) pub continued_at: Option<base.Moment> = .None
     /// Who pressed Continue, as for `Decision.answered_by`.
     @std.Json(omit_empty: true) pub continued_by: Option<AnswerVoice> = .None
@@ -54,6 +109,7 @@ const LONG_AGO: base.Moment = base.Moment { ms: 0 }
     @std.Json(omit_empty: true) pub landed_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true) pub landed_oid: Option<str> = .None
     @std.Json(omit_empty: true) pub landing_state: Option<LandingState> = .None
+    @std.Json(omit_empty: true) pub loc_added: Option<u32> = .None
     @std.Json(omit_empty: true) pub merged_note_at: Option<base.Moment> = .None
     /// The proof, and with it the next four.
     @std.Json(omit_empty: true) pub proof: Option<str> = .None
@@ -210,6 +266,7 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     @std.Json(omit_empty: true) pub check_round: Option<u32> = .None
     /// Active checkpoint index for CheckpointBranch mode (`.None` is checkpoint 1 -> `mission/<slug>-<short>-cp1`).
     @std.Json(omit_empty: true) pub checkpoint_number: Option<u32> = .None
+    @std.Json(omit_empty: true) pub checkpoints: Vec<json.Kept<Checkpoint>> = []
     pub checks: Vec<json.Kept<Check>> = []
     pub created_at: base.Moment = LONG_AGO
     pub decisions: Vec<json.Kept<Decision>> = []
@@ -252,13 +309,31 @@ pub fn Phase.label(phase: Phase) -> str {
     }
 }
 
-pub fn CheckKind.label(kind: CheckKind) -> str { if kind == .Performance { "Performance sweep" } else { "Bug sweep" } }
+pub fn CheckKind.label(kind: CheckKind) -> str {
+    match kind {
+        .Performance => "Performance sweep"
+        .Bugs => "Bug sweep"
+        .Acceptance => "Acceptance sweep"
+    }
+}
+
+pub fn CheckKind.word(kind: CheckKind) -> str {
+    match kind {
+        .Performance => "performance"
+        .Bugs => "bugs"
+        .Acceptance => "acceptance"
+    }
+}
+
+pub const CHECK_KINDS_2: [CheckKind; 2] = [.Performance, .Bugs]
+pub const CHECK_KINDS_3: [CheckKind; 3] = [.Performance, .Bugs, .Acceptance]
 
 /// What it looks for, as whoever runs it is told.
 pub fn CheckKind.means(kind: CheckKind) -> str {
     match kind {
         .Performance => "Performance sweep (`performance`): look at the mission's merged PRs for regressions (main-thread work, extra redraws, repeated network or disk work, unbounded lists, memory), and measure in the running app where you can; report numbers when you have them."
         .Bugs => "Bug sweep (`bugs`): read every merged PR's diff together for bugs, edge cases and error paths, and for how the stages fit together; run the tests."
+        .Acceptance => "Acceptance sweep (`acceptance`): verify every open acceptance criterion (`AC-*`) against the checkpoint head SHA and concrete proofs (never accepting prose-only claims for Capsule ACs); fail if any required AC is missing, stale, or unproven."
     }
 }
 
@@ -281,10 +356,27 @@ pub fn ExecutionMode.label(mode: ExecutionMode) -> str {
     }
 }
 
-/// Deterministic mission checkpoint branch name (`mission/<kebab-slug>-<short>-cp<n>`) strictly matching
+/// Strictly enforces `^mission/[a-z0-9][a-z0-9-]{0,80}$`:
+/// rejects uppercase (APFS collision), nested slashes, leading hyphens, dots, spaces, and overlong names.
+pub fn is_valid_mission_branch(branch: str) -> bool {
+    if !branch.starts_with("mission/") { return false }
+    let rest = branch["mission/".len()..]
+    let bytes = std.bytes.of_str(rest)
+    if bytes.is_empty() || bytes.len() > 81 { return false }
+    let first = bytes[0]
+    let first_ok = (first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')
+    if !first_ok { return false }
+    for b in bytes[1..] {
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// Deterministic mission checkpoint branch name (`mission/<kebab-slug>-<short>-cp<index>`) strictly matching
 /// `^mission/[a-z0-9][a-z0-9-]{0,80}$` so every CheckpointBranch landing target is valid on macOS APFS.
-pub fn Mission.checkpoint_branch(m: Mission) -> str {
-    let cp: u32 = if m.checkpoint_number is .Some(n) && n >= 1 { n } else { 1u32 }
+pub fn Mission.checkpoint_branch_for(m: Mission, index: u32) -> str {
+    let cp: u32 = if index >= 1 { index } else { 1u32 }
     let id_lo: str = std.text.lower(m.id.text())
     let short: str = ""
     for i in 0..id_lo.len() {
@@ -311,6 +403,103 @@ pub fn Mission.checkpoint_branch(m: Mission) -> str {
     while slug.ends_with("-") { slug = slug[..slug.len() - 1].clone() }
     if slug.is_empty() { slug = "m" }
     "mission/$slug$suffix"
+}
+
+/// Deterministic active checkpoint branch name for this mission.
+pub fn Mission.checkpoint_branch(m: Mission) -> str {
+    m.checkpoint_branch_for(if m.checkpoint_number is .Some(n) && n >= 1 { n } else { 1u32 })
+}
+
+pub fn Checkpoint.is_open_pr(cp: Checkpoint) -> bool {
+    cp.pr_url.is_some() && (cp.status is .PrOpen | .SentBack | .Paused)
+}
+
+pub fn Checkpoint.all_sweeps_passed(cp: Checkpoint) -> bool {
+    CHECK_KINDS_3[..].all({ k => cp.sweeps.any({ c => c.value.kind == k && c.value.state == .Passed }) })
+}
+
+pub fn Checkpoint.sweeps_settled(cp: Checkpoint) -> bool {
+    CHECK_KINDS_3[..].all({ k => cp.sweeps.any({ c => c.value.kind == k && (c.value.state is .Passed | .Failed) }) })
+}
+
+pub fn Checkpoint.has_sweep_failure(cp: Checkpoint) -> bool {
+    cp.sweeps.any({ c => c.value.state == .Failed })
+}
+
+pub fn Checkpoint.sweeps_passed_count(cp: Checkpoint) -> u32 {
+    let n: u32 = 0
+    for k in CHECK_KINDS_3 {
+        if cp.sweeps.any({ c => c.value.kind == k && c.value.state == .Passed }) { n += 1 }
+    }
+    n
+}
+
+pub fn Checkpoint.sweep_pill(cp: Checkpoint) -> str {
+    let passed: u32 = cp.sweeps_passed_count()
+    let open: u64 = cp.findings_open.len()
+    if cp.status == .Sweeping { return "Sweeping $passed/3" }
+    if cp.status == .FixingSweeps { return "Fixing sweeps (R${cp.sweep_fix_round}/2)" }
+    if open == 0 && passed == 3 { return "3/3 sweeps · 0 findings" }
+    if open > 0 { return "$passed/3 sweeps · $open open" }
+    "$passed/3 sweeps · 0 findings"
+}
+
+pub fn Mission.checkpoint_at(m: Mission, index: u32) -> Option<Checkpoint> {
+    for kept in m.checkpoints {
+        if kept.value.index == index { return .Some(kept.value.clone()) }
+    }
+    .None
+}
+
+pub fn Mission.active_checkpoint(m: Mission) -> Option<Checkpoint> {
+    if m.checkpoint_number is .Some(n) {
+        if m.checkpoint_at(n) is .Some(cp) { return .Some(cp) }
+    }
+    for kept in m.checkpoints {
+        if kept.value.status == .Building { return .Some(kept.value.clone()) }
+    }
+    if !m.checkpoints.is_empty() { .Some(m.checkpoints[m.checkpoints.len() - 1].value.clone()) } else { .None }
+}
+
+pub fn Mission.unreviewed_checkpoint_count(m: Mission) -> u32 {
+    let n: u32 = 0
+    for kept in m.checkpoints {
+        if !(kept.value.status is .Merged | .Closed) { n += 1 }
+    }
+    n
+}
+
+pub fn Mission.can_start_next_checkpoint(m: Mission) -> bool {
+    m.unreviewed_checkpoint_count() < CHECKPOINT_MAX_IN_FLIGHT
+}
+
+pub fn Mission.is_checkpoint_paused(m: Mission) -> bool {
+    m.checkpoints.any({ c => c.value.status == .Paused })
+}
+
+pub fn Mission.checkpoint_paused_pre_pr(m: Mission) -> Option<Checkpoint> {
+    for kept in m.checkpoints {
+        if kept.value.status == .PausedPrePr { return .Some(kept.value.clone()) }
+    }
+    .None
+}
+
+pub fn Mission.checkpoint_sweeping(m: Mission) -> Option<Checkpoint> {
+    for kept in m.checkpoints {
+        if kept.value.status == .Sweeping { return .Some(kept.value.clone()) }
+    }
+    .None
+}
+
+pub fn Mission.has_active_checkpoint_sweep(m: Mission) -> bool {
+    m.checkpoints.any({ c => c.value.status is .Sweeping | .FixingSweeps })
+}
+
+pub fn Mission.checkpoint_open_for_review(m: Mission) -> Option<Checkpoint> {
+    for kept in m.checkpoints {
+        if kept.value.status is .PrOpen | .Paused && kept.value.pr_url.is_some() { return .Some(kept.value.clone()) }
+    }
+    .None
 }
 
 /// Whether this stage has landed on the mission's checkpoint branch.

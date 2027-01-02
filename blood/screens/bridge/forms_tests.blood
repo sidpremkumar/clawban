@@ -641,3 +641,55 @@ test "Bridge folded Linear notifications render N updates badge, resolve root pa
     r.click(hands.find(r.w, "Send to Board"))
     assert r.sent() == [.Linear(.DiveInIssue { issue: "ENG-418", board: id(3), column: .None, start_agent: false, mark_read: .Some("lin-fold-3"), extra_ids: ["lin-fold-2", "lin-fold-1"] })]
 }
+
+test "Bridge renders specialized CheckpointReview packet with Open PR, Pause/Resume, sync banner, ACs, defaults, and Send back note" {
+    let board = id(1)
+    let mid: base.Id<base.of.Mission> = id(90)
+    let pr_url = "https://github.com/acme/garden/pull/42"
+    let cp_row = data.BridgeRow {
+        board, board_name: "Garden", blocking: true
+        what: .CheckpointReview {
+            mission: mid, title: "Ship Checkpoint PRs", checkpoint: 1u32, total: 2u32
+            branch: "mission/ship-cp1", pr_url: .Some(pr_url.clone()), pr_number: .Some(42u64), head_oid: "abcdef123456"
+            paused: false, sync_status: .Syncing, sync_error: .None
+            sweeps_passed: 3u32, sweeps_total: 3u32, findings_open: 0u32, findings_fixed: 1u32
+        }
+    }
+    let mrow = data.MissionRow {
+        done: 1u32
+        mission: data.Mission {
+            id: mid, title: "Ship Checkpoint PRs", goal: "Ship S7", phase: .Build
+            execution_mode: .Some(.CheckpointBranch)
+            acceptance: [json.keep(data.Acceptance { id: "AC-11", stage_tag: "S1", text: "Pre-PR 3-sweeps pass", proof_signal: "tests", status: .Passing, proof_head_sha: .Some("abcdef123456") })]
+            agent_defaults: ["Keep 1,500 LOC soft checkpoint cut"]
+        }
+    }
+    let r = rig([cp_row], 1000.0)
+    r.takes(.Missions(data.MissionsPage { missions: [mrow] }))
+    let words = r.says()
+    for want in [
+        "Checkpoint 1 of 2", "3/3 sweeps · 0 findings", "Syncing Checkpoint 2…", "mission/ship-cp1"
+        "AC-11", "abcdef1", "Keep 1,500 LOC soft checkpoint cut", "Open PR #42 ↗", "Send back", "Pause"
+    ] {
+        std.test.assert_eq("Bridge CP UI $want", words.contains(hands.spoken(want)) || words.contains(want), true)
+    }
+
+    // Open PR #42 emits Out.Show(.Pull).
+    r.click(hands.find(r.w, "Open PR #42"))
+    assert r.a.s.outs.any({ o => o is .Show(.Pull { url }) && url == pr_url })
+
+    // Pause emits PauseCheckpoint.
+    r.click(hands.find(r.w, "Pause"))
+    assert r.sent() == [.Mission(.PauseCheckpoint { mission: mid, checkpoint: 1u32 })]
+    let _ = r.a.s.went(1, .Done); r.news()
+
+    // Send back opens the inline feedback composer, guards empty notes, then emits SendBackCheckpoint.
+    r.click(hands.find(r.w, "Send back"))
+    let key = r.a.s.picked.clone()
+    r.does({ mut s, mut cmds => s.on(.CheckpointSendBack { key: key.clone() }, mut cmds) })
+    assert r.sent().is_empty() && r.says().contains("Write feedback explaining what needs to change")
+    r.input(.Focus { id: r.a.s.cp_send_back_field_id(key) })
+    r.types("Tighten error copy on sync conflict")
+    r.does({ mut s, mut cmds => s.on(.CheckpointSendBack { key: key.clone() }, mut cmds) })
+    assert r.sent() == [.Mission(.SendBackCheckpoint { mission: mid, checkpoint: 1u32, note: "Tighten error copy on sync conflict" })]
+}

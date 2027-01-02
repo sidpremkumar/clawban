@@ -55,6 +55,9 @@ fn draw_build(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
                 draw_go(mut v, s, row, go, s.kind(row, .Continue), t)
             } else if row.let_go is .Some(press) && go_of(press) is .Some(go) { small(mut v, "goes-on", go.goes_on(row, s.most()), .TextDim, t) }
         }
+        if m.mode() == .CheckpointBranch && !m.checkpoints.is_empty() {
+            draw_checkpoints(mut v, s, row, t)
+        }
         v.col("stages", ui.Box { gap: 8.0 }) { mut v =>
             let (waves, ordered) = (waves(row), is_ordered(row))
             label(mut v, "label", stages_title(waves, s.most(), m.mode()), t)
@@ -245,7 +248,11 @@ fn draw_checks(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme
         kit.flow(mut v, "heading", s.inside(), 6.0, [v.measure_text("Closing checks", t.font(.Title)) + 1.0, v.measure_text(run, t.font(.Meta)) + 1.0], { mut v, i =>
             if i == 0 { v.text("words", "Closing checks", t.words(mut v, .Title, .Text)) } else { small_right(mut v, "by", run, t) }
         }, .Apart)
-        for (kind, name) in [(data.CheckKind.Performance, "Performance sweep"), (data.CheckKind.Bugs, "Bug sweep")] {
+        let kinds: Vec<(data.CheckKind, str)> = [(data.CheckKind.Performance, "Performance sweep"), (data.CheckKind.Bugs, "Bug sweep")]
+        if m.mode() == .CheckpointBranch || m.checks.any({ c => c.value.kind == .Acceptance }) {
+            kinds.push((data.CheckKind.Acceptance, "Acceptance sweep"))
+        }
+        for (kind, name) in kinds {
             let found: Option<data.Check> = .None
             for c in m.checks { if c.value.kind == kind { found = .Some(c.value.clone()) } }
             let check = found ?? data.Check { kind }
@@ -319,3 +326,79 @@ priv fn draw_fix_card(mut v: ui.View<In>, card: data.CardRow, done_cols: [base.I
 
 priv fn runner_name(by: data.RunBy) -> str { if by == .Minion { "minion" } else { "mate" } }
 priv fn small_right(mut v: ui.View<In>, key: str, text: str, t: kit.Theme) { v.text(key, text, t.words(mut v, .Meta, .TextFaint)) }
+
+/// Renders CheckpointBranch Checkpoint Review Packet cards inside the Missions Build view:
+/// `Checkpoint X of Y`, 3-sweep progress + `0 findings` pill, `Syncing Checkpoint 2…` / conflict banner,
+/// `Open PR #N ↗`, inline `Send back` feedback note, `Pause`/`Resume`, exact-SHA AC summary, and `agent_defaults`.
+priv fn draw_checkpoints(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
+    let m: view data.Mission = row.mission
+    let total: u32 = std.num.max<u32>(m.checkpoints.len().to_u32(), 1u32)
+    let own_note: ui.TextField = if s.own_at(m.id) is .Some(oi) { s.own[oi].cp_note } else { ui.TextField {} }
+    v.col("checkpoints", ui.Box { gap: 8.0 }) { mut v =>
+        label(mut v, "cp-label", "CHECKPOINTS (${m.checkpoints.len()})", t)
+        for kept_cp in m.checkpoints {
+            let cp: view data.Checkpoint = kept_cp.value
+            let cp_title: str = "Checkpoint ${cp.index} of ${std.num.max<u32>(total, cp.index)}"
+            let pill: str = cp.sweep_pill()
+            let pill_tone: kit.Tone = if cp.findings_open.is_empty() && cp.all_sweeps_passed() { .Green } else if !cp.findings_open.is_empty() { .Red } else { .Accent }
+            let border_tone: Option<kit.Tone> = if cp.sync_status == .Conflict { .Some(.Red) } else if cp.status == .PrOpen { .Some(.Accent) } else if cp.status == .Paused { .Some(.Amber) } else if cp.status == .Merged { .Some(.Green) } else { .None }
+            boxed(mut v, "cp-${cp.index}", "$cp_title · ${cp.branch}", border_tone, t) { mut v =>
+                let pwidths: Vec<f32> = [
+                    kit.badge_width(mut v, cp_title, t)
+                    kit.badge_width(mut v, cp.branch, t, .Mono)
+                    kit.badge_width(mut v, pill, t)
+                ]
+                if cp.status == .Paused { pwidths.push(kit.badge_width(mut v, "Paused", t)) }
+                kit.flow(mut v, "cp-head", std.num.max(s.inside() - 18.0, 0.0), 6.0, pwidths) { mut v, i =>
+                    if i == 0 { kit.badge(mut v, "num", cp_title, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Accent)) }, t) }
+                    else if i == 1 { code(mut v, "branch", cp.branch, "", t) }
+                    else if i == 2 { kit.badge(mut v, "sweeps", pill, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(pill_tone)), busy: if cp.status == .Sweeping { .Some(.Accent) } else { .None } }, t) }
+                    else { tag(mut v, "paused", "Paused", .Amber, t) }
+                }
+                if cp.sync_status == .Syncing {
+                    v.row("syncing", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                        kit.spinner(mut v, "spin", .Accent, t.icon(.Micro))
+                        small(mut v, "words", "Syncing Checkpoint ${if cp.index <= 1 { 2u32 } else { cp.index }}…", .TextDim, t)
+                    }
+                } else if cp.sync_status == .Conflict {
+                    let err: str = cp.sync_error ?? "Sync conflict on Checkpoint ${cp.index}."
+                    small(mut v, "conflict", err, .RedText, t)
+                }
+                if !cp.findings_open.is_empty() {
+                    draw_points(mut v, s, m.id, "cp-open-${cp.index}", cp.findings_open, .RedText, t)
+                }
+                if cp.status is .PrOpen | .Paused {
+                    let room: f32 = std.num.max(s.inside() - 18.0, 0.0)
+                    kit.field(mut v, "cp-note-${cp.index}", "Feedback note", own_note, kit.FieldLook { hint: "Feedback note to send back…" }, t, { move what => In.CpNote { mission: m.id, what: move what } })
+                    let btn_labels: Vec<str> = []
+                    if cp.pr_url is .Some(_) {
+                        btn_labels.push(if cp.pr_number is .Some(n) { "Open PR #$n ↗" } else { "Open PR ↗" })
+                    }
+                    btn_labels.push("Send back")
+                    btn_labels.push(if cp.status == .Paused { "Resume" } else { "Pause" })
+                    let bwidths: Vec<f32> = [kit.button_width(mut v, l, t) for l in btn_labels]
+                    let has_pr: bool = cp.pr_url.is_some()
+                    kit.flow(mut v, "cp-acts", room, 6.0, bwidths) { mut v, bi =>
+                        let idx: u64 = if has_pr { bi } else { bi + 1 }
+                        if idx == 0 && cp.pr_url is .Some(url) {
+                            kit.button(mut v, "open-pr", btn_labels[bi], kit.ButtonLook { kind: .Primary, tip: url.clone(), room }, t, .Wish(.Web(url.clone())))
+                        } else if idx == 1 {
+                            act_button(mut v, "send-back", "Send back", kit.ButtonLook { disabled: own_note.value.trim().is_empty(), room }, s, m.id, .SendBackCheckpoint(cp.index), t)
+                        } else {
+                            let act: Act = if cp.status == .Paused { .ResumeCheckpoint(cp.index) } else { .PauseCheckpoint(cp.index) }
+                            act_button(mut v, "pause-resume", if cp.status == .Paused { "Resume" } else { "Pause" }, kit.ButtonLook { room }, s, m.id, act, t)
+                        }
+                    }
+                }
+            }
+        }
+        if !m.agent_defaults.is_empty() {
+            v.col("cp-defaults", ui.Box { gap: 2.0 }) { mut v =>
+                label(mut v, "def-label", "ASSUMED DEFAULTS (${m.agent_defaults.len()})", t)
+                for di in 0..m.agent_defaults.len() {
+                    small(mut v, "def-$di", "• ${m.agent_defaults[di]}", .TextDim, t)
+                }
+            }
+        }
+    }
+}

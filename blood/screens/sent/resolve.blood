@@ -7,7 +7,7 @@ pub const CONFIRMING: str = "Confirming…"
 pub const STALE_COPY: str = data.STALE_GATE_COPY
 
 /// What a button of a waiting item does.
-@derive(Copy, Eq) pub enum Act { Approve, Reject, KeepPlanning, Continue, Rerun, Dismiss, ResetLoop, RaiseBudget, ClearBudget }
+@derive(Copy, Eq) pub enum Act { Approve, Reject, KeepPlanning, Continue, Rerun, Dismiss, ResetLoop, RaiseBudget, ClearBudget, PauseCheckpoint, ResumeCheckpoint }
 
 /// Computes a raised per-mission budget (2x existing limits, clamped to valid bounds).
 pub fn raised_budget(budget: Option<data.TokenBudgetHook>) -> data.TokenBudgetHook { data.TokenBudgetHook.raised(budget) }
@@ -34,6 +34,8 @@ pub fn command_of(act: Act, what: data.Waits) -> Option<data.Command> {
         (.Rerun, .Rerun { mission, .. }) => .Some(.Mission(.Rerun { mission }))
         (.RaiseBudget, .BudgetPaused { mission, budget, .. }) => .Some(.Mission(.SetBudget { mission, budget: .Some(raised_budget(budget)) }))
         (.ClearBudget, .BudgetPaused { mission, .. }) => .Some(.Mission(.SetBudget { mission, budget: .None }))
+        (.PauseCheckpoint, .CheckpointReview { mission, checkpoint, .. }) => .Some(.Mission(.PauseCheckpoint { mission, checkpoint }))
+        (.ResumeCheckpoint, .CheckpointReview { mission, checkpoint, .. }) => .Some(.Mission(.ResumeCheckpoint { mission, checkpoint }))
         (.Approve, .Gate { gate, .. }) => .Some(.Workflow(.ResolveGate { gate: gate.clone(), approved: true, note: .None }))
         (.Reject, .Gate { gate, .. }) => .Some(.Workflow(.ResolveGate { gate: gate.clone(), approved: false, note: .None }))
         // What an agent finished, to try or to review.
@@ -41,6 +43,38 @@ pub fn command_of(act: Act, what: data.Waits) -> Option<data.Command> {
         // A loop-paused or stuck agent can be reset right where it waits, whether surfaced as a Card or an Inbox item.
         (.ResetLoop, _) => if stuck_of(what) is .Some((card, _)) { .Some(.Agent(.ResetLoop { card })) } else { .None }
         _ => .None
+    }
+}
+
+/// Builds the `.User`-only `SendBackCheckpoint` command with the user's inline feedback note.
+pub fn send_back_checkpoint_of(what: data.Waits, note: str) -> Option<data.Command> {
+    let .CheckpointReview { mission, checkpoint, .. } = what else { return .None }
+    .Some(.Mission(.SendBackCheckpoint { mission, checkpoint, note: note.clone() }))
+}
+
+/// Extracts `(pr_url, pr_number)` when `what` is a `CheckpointReview` with an open PR.
+pub fn checkpoint_pr_of(what: data.Waits) -> Option<(str, u64)> {
+    let .CheckpointReview { pr_url: .Some(url), pr_number: .Some(num), .. } = what else { return .None }
+    if url.trim().is_empty() { return .None }
+    .Some((url.clone(), num))
+}
+
+/// Sweep summary pill text for a `CheckpointReview` packet (`"3/3 sweeps · 0 findings"` / `"3/3 sweeps · 2 open"`).
+pub fn checkpoint_sweep_pill(sweeps_passed: u32, sweeps_total: u32, findings_open: u32) -> str {
+    if findings_open == 0 {
+        "$sweeps_passed/$sweeps_total sweeps · 0 findings"
+    } else {
+        "$sweeps_passed/$sweeps_total sweeps · $findings_open open"
+    }
+}
+
+/// Sync banner text for stacked Checkpoint 2 syncing / conflict state.
+pub fn checkpoint_sync_banner(checkpoint: u32, sync_status: data.CheckpointSyncStatus, sync_error: Option<str>) -> str {
+    let next_cp: u32 = if checkpoint <= 1 { 2u32 } else { checkpoint }
+    match sync_status {
+        .Syncing => "Syncing Checkpoint $next_cp…"
+        .Conflict => if sync_error is .Some(err) && !err.trim().is_empty() { err.trim().clone() } else { "Sync conflict on Checkpoint $next_cp" }
+        _ => ""
     }
 }
 
@@ -52,6 +86,7 @@ pub fn acts_of(what: data.Waits) -> Vec<Act> {
         .Continue { .. } => [.Continue]
         .Rerun { .. } => [.Rerun]
         .BudgetPaused { .. } => [.RaiseBudget, .ClearBudget]
+        .CheckpointReview { paused, .. } => if paused { [.ResumeCheckpoint] } else { [.PauseCheckpoint] }
         .Gate { .. } => [.Approve, .Reject]
         .Card { row, .. } => {
             let out: Vec<Act> = []
@@ -74,6 +109,8 @@ pub fn act_words(act: Act, what: data.Waits) -> str {
         (.Rerun, .Rerun { .. }) => "Run checks again"
         (.RaiseBudget, .BudgetPaused { .. }) => "Raise budget"
         (.ClearBudget, .BudgetPaused { .. }) => "Clear budget"
+        (.PauseCheckpoint, .CheckpointReview { .. }) => "Pause"
+        (.ResumeCheckpoint, .CheckpointReview { .. }) => "Resume"
         (.Approve, .Gate { .. }) => "Approve"
         (.Reject, .Gate { .. }) => "Reject"
         (.Dismiss, .Card { row, .. }) => if row.needs is .Some(.Look) { "Tried it" } else { "Reviewed" }
@@ -115,6 +152,7 @@ pub fn title_of(what: data.Waits) -> str {
         .Question { question, .. } => question.question.clone()
         .Seat { title, .. } => title.clone()
         .Continue { title, .. } | .Approve { title, .. } | .SendBack { title, .. } | .Rerun { title, .. } | .BudgetPaused { title, .. } | .Review { title, .. } | .Gate { title, .. } => title.clone()
+        .CheckpointReview { title, checkpoint, total, .. } => "$title · Checkpoint $checkpoint of $total"
         .Linear { notification, .. } => if !notification.issue_identifier.is_empty() { "${notification.issue_identifier} ${notification.issue_title}" } else { notification.issue_title.clone() }
     }
 }
@@ -138,8 +176,17 @@ pub fn sort_of(what: data.Waits) -> str {
         .SendBack { blocked, .. } => if blocked { data.PLAN_BLOCKED } else { data.PLAN_NEEDS_WORK }
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
         .BudgetPaused { .. } => "Budget paused"
+        .CheckpointReview { checkpoint, total, pr_number, sweeps_passed, sweeps_total, findings_open, paused, sync_status, sync_error, .. } => {
+            let parts: Vec<str> = ["Checkpoint $checkpoint of $total"]
+            if pr_number is .Some(n) { parts.push("PR #$n") }
+            parts.push(checkpoint_sweep_pill(sweeps_passed, sweeps_total, findings_open))
+            if paused { parts.push("Paused") }
+            let sync_msg: str = checkpoint_sync_banner(checkpoint, sync_status, sync_error)
+            if !sync_msg.is_empty() { parts.push(sync_msg) }
+            std.text.join(parts, " · ")
+        }
         .Review { .. } => "Pull request to review"
-        .Gate { .. } => "Decision gate"
+        .Gate { gate, .. } => if gate.kind == .CheckpointReview { "Checkpoint review" } else { "Decision gate" }
         .Linear { notification, .. } => notification.subtitle()
     }
 }
@@ -149,7 +196,7 @@ pub fn place_of(what: data.Waits, board: base.Id<base.of.Board>) -> Place {
     match what {
         .Card { row, .. } => .Card(row.id)
         .Inbox { item, .. } => .Inbox { board, item: item.id.clone(), card: item.card_id }
-        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } => .Mission { board, mission }
+        .Question { mission, .. } | .Continue { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Rerun { mission, .. } | .BudgetPaused { mission, .. } | .CheckpointReview { mission, .. } => .Mission { board, mission }
         .Seat { seat, .. } => .Seat { board, seat }
         .Review { url, .. } => .Pull { url: url.clone() }
         .Gate { gate, .. } => .Gate { board: gate.board }

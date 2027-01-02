@@ -1037,3 +1037,29 @@ test "Build shows inline Review R1 / Fixing / Review R2 / 0 findings / N open ba
     r.press("Clear budget")
     assert r.a.s.outs == [.Do(.Mission(.SetBudget { mission: r.page.missions[1].mission.id, budget: .None }))]
 }
+
+test "Missions Build renders Checkpoint PR packet cards, 3-sweep pill, sync banner, and cancel preview checkpoint branches" {
+    let r = rig(2400.0)
+    r.page.missions[1].mission.execution_mode = .Some(.CheckpointBranch)
+    r.page.missions[1].mission.checkpoints = [
+        json.keep(data.Checkpoint {
+            index: 1u32, branch: "mission/ropes-cp1", base_branch: .Some("main"), head_oid: .Some("a".repeat(40))
+            pr_url: .Some("https://github.com/acme/harbour/pull/88"), pr_number: .Some(88u64), status: .PrOpen, loc_added: 1520u32
+            sweeps: [
+                json.keep(data.Check { kind: .Performance, state: .Passed, summary: "ok" })
+                json.keep(data.Check { kind: .Bugs, state: .Passed, summary: "ok" })
+                json.keep(data.Check { kind: .Acceptance, state: .Passed, summary: "ok" })
+            ]
+        })
+        json.keep(data.Checkpoint {
+            index: 2u32, branch: "mission/ropes-cp2", base_branch: .Some("mission/ropes-cp1"), status: .Building, sync_status: .Syncing
+        })
+    ]
+    r.news()
+    r.press("Sort the ropes")
+    for want in ["Checkpoint 1 of 2", "mission/ropes-cp1", "3/3 sweeps · 0 findings", "Open PR #88 ↗", "Syncing Checkpoint 2…"] {
+        std.test.assert_eq("Missions CP UI $want", r.shows(want), true)
+    }
+    let cancel_msg = left_alone(data.CancelPreview { open_prs: 1u32, checkpoint_branches: ["mission/ropes-cp1", "mission/ropes-cp2"] })
+    assert cancel_msg.contains("1 PR is open") && cancel_msg.contains("mission/ropes-cp1, mission/ropes-cp2")
+}

@@ -197,7 +197,7 @@ fn plan_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
 fn build_info(row: data.MissionRow, cards: Vec<data.Card>) -> MissionInfo {
     let info: MissionInfo = mission_info(row, cards)
     let sweeps: Vec<SweepInfo> = []
-    for kind in [data.CheckKind.Performance, .Bugs] {
+    for kind in [data.CheckKind.Performance, .Bugs, .Acceptance] {
         let found: Option<json.Kept<data.Check>> = row.mission.checks.find({ c => c.value.kind == kind })
         let (round, request_id): (Option<u32>, Option<str>) = if found is .Some(c) { (if c.value.round.is_some() { c.value.round } else { row.mission.check_round }, c.value.request_id.clone()) } else { (row.mission.check_round, .None) }
         sweeps.push(SweepInfo { check: kind, means: kind.means(), round, request_id })

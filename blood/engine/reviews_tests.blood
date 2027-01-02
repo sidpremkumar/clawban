@@ -149,6 +149,8 @@ layer ReviewGitHub(state: Shared<std.sync.Mutex<ReviewRounds>>): outside.GitHub 
     fn protection(_pull: str, base_branch: str) -> data.BranchProtectionStatus fails { outside.Failed } {
         data.BranchProtectionStatus { branch: base_branch.clone(), classic_status: 404u16, ruleset_status: 404u16 }
     }
+    fn open_pr(_req: outside.OpenPrRequest) -> outside.OpenedPr fails { outside.Failed } { fail outside.failed(.NotFound, "none") }
+    fn retarget_pr(_req: outside.RetargetPrRequest) fails { outside.Failed } {}
 }
 
 layer ReviewPlayed(state: Shared<std.sync.Mutex<ReviewRounds>>): Posts, data.Engine, std.sys.Clock {
