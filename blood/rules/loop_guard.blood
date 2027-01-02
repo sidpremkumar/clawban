@@ -41,44 +41,6 @@ priv fn count_run(mut agent: data.Agent, card: data.Card, mut board: data.Board,
     count(mut agent, card, mut board, Failure { attempt: "agent:${agent.thread_id.text}|$run", text, usual: .SteerLoop, summary }, at)
 }
 
-/// Whether `pull` belongs to `card`'s own agent (by PR URL and branch) rather than a stacked parent/prerequisite card.
-priv fn owns_pull_for_checks(boards: data.Workspace, card: data.Card, agent: data.Agent, pull: data.Pull) -> bool {
-    let key: str = data.pull_key(pull.url)
-    if key.is_empty() || !agent.pull_requests.any({ pr => data.pull_key(pr.value.url) == key }) { return false }
-    let own_branch: str = (agent.branch ?? "").trim().clone()
-    let pr_branch: str = (pull.branch ?? "").trim().clone()
-    if !own_branch.is_empty() && !pr_branch.is_empty() && own_branch != pr_branch { return false }
-    if card.parent_card_id is .Some(pid) {
-        if boards.cards.find({ c => c.value.id == pid && !c.value.pending_archive }) is .Some(parent) && parent.value.agent is .Some(pa) {
-            let parent_branch: str = (pa.value.branch ?? "").trim().clone()
-            let parent_matches: bool = parent_branch.is_empty() || pr_branch.is_empty() || parent_branch == pr_branch
-            if parent_matches && pa.value.pull_requests.any({ pr => data.pull_key(pr.value.url) == key }) { return false }
-        }
-    }
-    if card.mission_id is .Some(mid) && boards.mission(card.board_id, mid) is .Some(m) {
-        if m.stages.find_index({ s => s.value.card_id == .Some(card.id) }) is .Some(at) {
-            for p in 0..m.stages.len() {
-                if p == at || !data.stage_builds_on(m.stages, at, p) { continue }
-                let .Some(p_cid) = m.stages[p].value.card_id else { continue }
-                if boards.cards.find({ c => c.value.id == p_cid && !c.value.pending_archive }) is .Some(prereq) && prereq.value.agent is .Some(pa) {
-                    let prereq_branch: str = (pa.value.branch ?? "").trim().clone()
-                    let prereq_matches: bool = prereq_branch.is_empty() || pr_branch.is_empty() || prereq_branch == pr_branch
-                    if prereq_matches && pa.value.pull_requests.any({ pr => data.pull_key(pr.value.url) == key }) { return false }
-                }
-            }
-        }
-    }
-    if own_branch.is_empty() && !pr_branch.is_empty() {
-        for other in boards.cards {
-            if other.value.id == card.id || other.value.board_id != card.board_id || other.value.pending_archive { continue }
-            if other.value.agent is .Some(oa) && (oa.value.branch ?? "").trim() == pr_branch && oa.value.pull_requests.any({ pr => data.pull_key(pr.value.url) == key }) {
-                return false
-            }
-        }
-    }
-    true
-}
-
 /// Whether another open pull request owned by `card` is currently failing checks.
 priv fn has_other_owned_failing(boards: data.Workspace, card: data.Card, agent: data.Agent, pull: data.Pull, known: [data.Pull]) -> bool {
     let this_key: str = data.pull_key(pull.url)
@@ -86,7 +48,7 @@ priv fn has_other_owned_failing(boards: data.Workspace, card: data.Card, agent: 
         let key: str = data.pull_key(other.value.url)
         if key == this_key { continue }
         for p in known {
-            if data.pull_key(p.url) == key && p.state == .Open && p.checks == .Failing && owns_pull_for_checks(boards, card, agent, p) {
+            if data.pull_key(p.url) == key && p.state == .Open && p.checks == .Failing && boards.card_owns_pull(card, p.url, p.branch) {
                 return true
             }
         }

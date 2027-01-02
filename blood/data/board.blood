@@ -280,6 +280,14 @@ pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_N
 
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ReviewPreset { NeedsReview, Mine }
 
+/// Prefix for inbox items recording why a card's agent failed to start.
+pub const NOT_STARTED: str = "Couldn't start: "
+
+/// Index of an open start-failure inbox item for `card`, if any.
+pub fn Board.open_start(board: Board, card: base.Id<base.of.Card>) -> Option<u64> {
+    board.inbox.find_index { item => item.value.resolved_at.is_none() && item.value.card_id == .Some(card) && item.value.summary.starts_with(NOT_STARTED) }
+}
+
 /// How a new mission of a board starts out when whoever proposes it doesn't say.
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct MissionDefaults {
     pub autonomy: Autonomy = .RunToEnd

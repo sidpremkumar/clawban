@@ -117,10 +117,10 @@ priv fn what_next(m: data.Mission, site: Site, i: u64, stands: Vec<data.Stand>, 
             return "Autonomy is run to the end: tell the user $me's PR is ready for them to merge. $after $verb on multiple unmerged PRs, so Clawban will start $them automatically as soon as at most one prerequisite PR remains unmerged (or pass an explicit `base_branch`)."
         }
         if !unfinished.is_empty() {
-            return "Autonomy is run to the end: tell the user $me's PR is ready for them to merge. Wave $wave still has ${tags(unfinished)} in progress; Clawban tells you as soon as $after can stack or merge."
+            return "Autonomy is run to the end: tell the user $me's PR is ready for them to merge. Wave $wave still has ${tags(unfinished)} in progress; Clawban starts $after automatically as soon as they can stack or merge."
         }
     }
-    "Autonomy is run to the end: tell the user $me's PR is ready for them to merge. $after $verb on $me, so don't start $them yet; Clawban tells you when $me is merged."
+    "Autonomy is run to the end: tell the user $me's PR is ready for them to merge. $after $verb on $me, so don't start $them yet; Clawban starts $them automatically once $me merges."
 }
 
 /// A stage merged, so these may start now.
@@ -136,9 +136,10 @@ fn merged(m: data.Mission, site: Site, i: u64, now: Batch, most: u64) -> str {
 fn merged_under_stack(m: data.Mission, site: Site, i: u64, children: Vec<u64>) -> str {
     let stage: view data.Stage = m.stages[i].value
     let base_name: str = m.base_branch ?? (if site.board.t3 is .Some(w) { w.value.base_branch.clone() } else if site.board.rex is .Some(w) { w.value.base_branch.clone() } else { "main" })
+    let mission: Option<data.Mission> = .Some(m.clone())
     let list: Vec<str> = children.map { k =>
         let card: Option<data.Card> = site.card(m.stages[k].value.card_id)
-        if shown_pull(card) is .Some(pr) { "${tag(k)} (PR #${pr.number})" } else { tag(k) }
+        if data.card_shown_pull(site.cards, mission, site.pulls, card) is .Some(pr) { "${tag(k)} (PR #${pr.number})" } else { tag(k) }
     }
     "[Clawban] Mission \"${base.noted(m.title)}\": ${tag(i)} \"${base.noted(stage.title)}\" is merged. Stacked dependent stage${plural(children.len())} ${std.text.join(list, ", ")} can now retarget and rebase onto `$base_name` if needed. Never merge; merging is the user's call."
 }
@@ -158,11 +159,12 @@ fn start_ready(m: data.Mission, site: Site, numbers: Vec<u64>, no_active: bool, 
                 if shown_proof(stage).is_none() { s.push(proof_line(stage, tag(k), .None)) }
             }
         }
+        let mission: Option<data.Mission> = .Some(m.clone())
         for p in stacked_ones {
             let stage: view data.Stage = m.stages[p].value
             let card: Option<data.Card> = site.card(stage.card_id)
-            let about: str = if shown_pull(card) is .Some(pr) { "has PR #${pr.number} up (${pr.url})" } else { "has its PR up" }
-            let branch: str = if data.card_pr_branch(site.pulls, card) is .Some(b) { " on branch `$b`" } else { "" }
+            let about: str = if data.card_shown_pull(site.cards, mission, site.pulls, card) is .Some(pr) { "has PR #${pr.number} up (${pr.url})" } else { "has its PR up" }
+            let branch: str = if data.card_pr_branch(site.cards, mission, site.pulls, card) is .Some(b) { " on branch `$b`" } else { "" }
             s.push("${tag(p)} \"${base.noted(stage.title)}\" $about$branch. ${proof_line(stage, tag(p), site.open_head(stage))}Tell the user ${tag(p)}'s PR is ready to review and merge. ")
         }
     }
@@ -217,7 +219,8 @@ fn continued_batch(m: data.Mission, site: Site, next: Next, active: Vec<u64>, mo
     }
     if !waiting.is_empty() {
         let too_many: bool = waiting.any { i => site.readiness(m, i) is .Blocked { too_many_open: true, .. } }
-        let before: Vec<u64> = next.before.filter { p => !site.is_merged(site.card(m.stages[p].value.card_id)) && waiting.any({ i => direct(m.stages, i).contains(p) }) }
+        let mission: Option<data.Mission> = .Some(m.clone())
+        let before: Vec<u64> = next.before.filter { p => !site.is_merged(site.card(m.stages[p].value.card_id), mission) && waiting.any({ i => direct(m.stages, i).contains(p) }) }
         if too_many {
             s.push("${tags(waiting)} wait${if waiting.len() == 1 { "s" } else { "" }} until at most one of ${tags(before)} remains unmerged so it can stack automatically (merging is the user's call); Clawban starts it automatically as soon as one merges. ")
         } else {

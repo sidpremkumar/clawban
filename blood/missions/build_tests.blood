@@ -524,3 +524,36 @@ test "new boards default to RunToEnd and 4 parallel slots while legacy Mission J
     let all: Vec<json.Kept<data.Mission>> = w.boards.missions.values_view()[0].clone()
     assert all[1].value.autonomy == .RunToEnd
 }
+
+test "left_cards blocks stacking/Continue on interrupted prerequisites and inherited parent PRs never count as child stand or merged" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [])?
+    w.pr_on(0, .Open, "clawban/s1")
+    // Mark S1 as having an interrupted mid-start crash in seen.left_cards -> S1 is NOT idle/stackable and does NOT unlock Continue.
+    w.left_cards = [w.card_id(0)]
+    assert w.start(1, .Some(true)).contains("prerequisite stage not yet merged")
+    let seen_left: data.Seen = w.seen()
+    assert waiting_wave(w.m(), site_of(w.boards, 0, w.settings, seen_left), w.stands()).is_none()
+    assert w.boards.stack_base_for(seen_left, w.boards.cards[1].value).is_none()
+
+    // Clear left_cards -> S1 unlocks stacking cleanly.
+    w.left_cards = []
+    let seen_ok: data.Seen = w.seen()
+    assert w.boards.stack_base_for(seen_ok, w.boards.cards[1].value) is .Some(sb) && sb.branch == "clawban/s1"
+
+    // Now give S2 an agent on branch clawban/s2 that accidentally inherited S1's merged PR #40:
+    // S2 must remain .Working (NOT .Merged) and NOT appear merged to Site.is_merged!
+    w.pr_on(0, .Merged, "clawban/s1")
+    w.agent(1, .Running)
+    if w.boards.cards[1].value.agent.clone() is .Some(a) {
+        w.boards.cards[1].value.agent = .Some(json.keep(data.Agent {
+            branch: .Some("clawban/s2")
+            pull_requests: [json.keep(data.PullRequest { number: 40, state: .Some(.Merged), url: url(0) })]
+            ..a.value
+        }))
+    }
+    assert w.stands() == [.Merged, .Working]
+    let seen_after: data.Seen = w.seen()
+    let child_card: data.Card = w.boards.cards[1].value.clone()
+    let mission_after: data.Mission = w.m()
+    assert !site_of(w.boards, 0, w.settings, seen_after).is_merged(.Some(child_card), .Some(mission_after))
+}

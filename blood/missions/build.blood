@@ -34,16 +34,16 @@ fn shown_pull(card: Option<data.Card>) -> Option<data.PullRequest> {
     if card is .Some(there) && there.agent is .Some(agent) { agent.value.shown_pull() } else { .None }
 }
 
-/// Merged when the card is in a Done column, or when a pull request merged and none is open or unknown.
-priv fn Site.stand(s: Site, card: Option<data.Card>) -> data.Stand {
+/// Merged when the card is in a Done column, or when an owned pull request merged and none is open or unknown.
+priv fn Site.stand(s: Site, m: data.Mission, card: Option<data.Card>) -> data.Stand {
     let .Some(there) = card else { return .NotStarted }
-    let pulls: Vec<data.PullRequest> = pulls_of(card)
+    let pulls: Vec<data.PullRequest> = data.card_owned_pulls(s.cards, .Some(m.clone()), s.pulls, card)
     let over: bool = pulls.all { p => p.state == .Some(.Merged) || p.state == .Some(.Closed) }
     if s.is_done(there) || (over && pulls.any({ p => p.state == .Some(.Merged) })) { return .Merged }
     if there.agent.is_none() { .NotStarted } else if pulls.any({ p => p.state == .Some(.Open) }) { .PrOpen } else { .Working }
 }
 
-fn Site.stands(s: Site, m: data.Mission) -> Vec<data.Stand> { m.stages.map { stage => s.stand(s.card(stage.value.card_id)) } }
+fn Site.stands(s: Site, m: data.Mission) -> Vec<data.Stand> { m.stages.map { stage => s.stand(m, s.card(stage.value.card_id)) } }
 
 /// Its pull request is up, or merged already.
 fn has_delivered(stand: data.Stand) -> bool { stand == .PrOpen || stand == .Merged }
@@ -81,8 +81,13 @@ fn batch(m: data.Mission, wanted: Vec<u64>, active: Vec<u64>, most: u64) -> Batc
     out
 }
 
-priv fn has_open_start_failure(board: data.Board, card: base.Id<base.of.Card>) -> bool {
-    board.inbox.any({ item => item.value.resolved_at.is_none() && item.value.card_id == .Some(card) && item.value.summary.starts_with("Couldn't start: ") })
+/// Whether stage `i` has a live card that Clawban may auto-launch right now (not starting, not left from a crash,
+/// no open start failure, not hands-off, and notes match the frozen brief).
+priv fn Site.can_auto_launch(s: Site, m: data.Mission, i: u64) -> bool {
+    let .Some(card_id) = m.stages[i].value.card_id else { return false }
+    if s.starting.contains(card_id) || s.left_cards.contains(card_id) || s.board.open_start(card_id).is_some() { return false }
+    let .Some(card) = s.card(.Some(card_id)) else { return false }
+    !(card.hands_off ?? false) && !(m.original_plan_digest.is_some() && normalized(card.notes) != normalized(m.stages[i].value.brief))
 }
 
 /// The direct engine launch command for stage `k`. Stacked or parallel stages require isolated worktrees;
@@ -94,19 +99,15 @@ priv fn start_command(m: data.Mission, site: Site, k: u64, parallel: bool) -> Op
     .Some(.Agent(.Start { card, how }))
 }
 
-/// The stages that could start, in wave order: not begun, not currently starting or left from an interrupted start,
-/// let go by the user, and with prerequisites merged or ready to stack.
+/// The stages that could start, in wave order: not begun, eligible to auto-launch, let go by the user,
+/// and with prerequisites merged or ready to stack.
 priv fn ready(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Vec<u64> {
     let out: Vec<u64> = []
     let all: Vec<Vec<u64>> = waves(m.stages)
     for w in 0..all.len() {
         for i in all[w] {
             let may: bool = w == 0 || m.autonomy == .RunToEnd || m.stages[i].value.continued_at.is_some()
-            if !may || stands[i] != .NotStarted { continue }
-            let .Some(card_id) = m.stages[i].value.card_id else { continue }
-            if site.starting.contains(card_id) || site.left_cards.contains(card_id) || has_open_start_failure(site.board, card_id) { continue }
-            let .Some(card) = site.card(.Some(card_id)) else { continue }
-            if (card.hands_off ?? false) || (m.original_plan_digest.is_some() && normalized(card.notes) != normalized(m.stages[i].value.brief)) { continue }
+            if !may || stands[i] != .NotStarted || !site.can_auto_launch(m, i) { continue }
             if site.can_start_prereqs(m, i) { out.push(i) }
         }
     }
@@ -165,7 +166,7 @@ fn next_wave(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Option<Nex
     for w in 1..all.len() {
         let ready_for_continue: Vec<u64> = all[w].filter { i =>
             stands[i] == .NotStarted && prerequisites(m.stages, i).all({ p =>
-                data.card_is_delivered_idle(site.board, site.pulls, site.starting, site.card(m.stages[p].value.card_id))
+                data.card_is_delivered_idle(site.board, site.cards, .Some(m.clone()), site.pulls, site.starting, site.left_cards, site.card(m.stages[p].value.card_id))
             })
         }
         if ready_for_continue.is_empty() { continue }
@@ -228,10 +229,7 @@ fn press_continue(mut m: data.Mission, site: Site, name: Option<str>, by: Option
     let starts: Vec<data.Command> = []
     let parallel: bool = active.len() + started.len() > 1
     for i in started {
-        let .Some(card_id) = m.stages[i].value.card_id else { continue }
-        if site.starting.contains(card_id) || site.left_cards.contains(card_id) || has_open_start_failure(site.board, card_id) { continue }
-        let .Some(card) = site.card(.Some(card_id)) else { continue }
-        if (card.hands_off ?? false) || (m.original_plan_digest.is_some() && normalized(card.notes) != normalized(m.stages[i].value.brief)) { continue }
+        if !site.can_auto_launch(m, i) { continue }
         if start_command(m, site, i, parallel) is .Some(cmd) { starts.push(cmd) }
     }
     m.updated_at = now
@@ -243,9 +241,10 @@ struct Due { notes: Vec<data.MissionNote>, text: str, for_user: Option<str> = .N
 
 /// Newly merged stages to narrate alongside `starts`, preferring direct prerequisites, then same wave, then any newly merged stage.
 priv fn newly_merged_for(m: data.Mission, site: Site, numbers: Vec<u64>, starts: Vec<u64>) -> Vec<u64> {
+    let mission: Option<data.Mission> = .Some(m.clone())
     let newly: Vec<u64> = []
     for i in 0..m.stages.len() {
-        if m.stages[i].value.merged_note_at.is_none() && site.is_merged(site.card(m.stages[i].value.card_id)) { newly.push(i) }
+        if m.stages[i].value.merged_note_at.is_none() && site.is_merged(site.card(m.stages[i].value.card_id), mission) { newly.push(i) }
     }
     let prereqs: Vec<u64> = newly.filter { p => starts.any({ k => direct(m.stages, k).contains(p) }) }
     if !prereqs.is_empty() { return prereqs }
@@ -273,7 +272,8 @@ priv fn stacked_parents_for(m: data.Mission, site: Site, starts: Vec<u64>) -> Ve
 fn due(m: data.Mission, site: Site) -> Vec<Due> {
     if m.phase != .Build || m.stages.is_empty() || !m.questions.is_empty() || m.stages.any({ s => s.value.card_id.is_none() }) { return [] }
     let stands: Vec<data.Stand> = site.stands(m)
-    if m.stages.all({ s => site.is_merged(site.card(s.value.card_id)) }) { return [Due { notes: [.AllMerged], text: all_merged(m, site.board.minion.is_some()) }] }
+    let mission: Option<data.Mission> = .Some(m.clone())
+    if m.stages.all({ s => site.is_merged(site.card(s.value.card_id), mission) }) { return [Due { notes: [.AllMerged], text: all_merged(m, site.board.minion.is_some()) }] }
     let rev: u32 = m.plan_revision ?? 0
     let numbers: Vec<u64> = wave_numbers(m.stages)
     let active: Vec<u64> = site.active(m)
@@ -297,7 +297,7 @@ fn due(m: data.Mission, site: Site) -> Vec<Due> {
     }
     if m.stacks_prs() {
         for i in 0..m.stages.len() {
-            if emitted.contains(i) || m.stages[i].value.merged_note_at.is_some() || !site.is_merged(site.card(m.stages[i].value.card_id)) { continue }
+            if emitted.contains(i) || m.stages[i].value.merged_note_at.is_some() || !site.is_merged(site.card(m.stages[i].value.card_id), mission) { continue }
             let stacked_children: Vec<u64> = []
             for k in 0..m.stages.len() {
                 if direct(m.stages, k).contains(i) && (stands[k] is .Working | .PrOpen) { stacked_children.push(k) }
@@ -320,7 +320,7 @@ fn due(m: data.Mission, site: Site) -> Vec<Due> {
         if is_merged && asked.is_none() { continue }
         let head: Option<str> = if is_merged { .None } else { site.open_head(stage) }
         out.push(Due {
-            notes: [.Checkpoint(stage.id)], text: checkpoint(m, site, i, stands, asked, shown_pull(card), head)
+            notes: [.Checkpoint(stage.id)], text: checkpoint(m, site, i, stands, asked, data.card_shown_pull(site.cards, mission, site.pulls, card), head)
             for_user: if asked is .Some(wave) { .Some(continue_note(m, i, wave, is_merged)) } else { .None }
         })
         if asked.is_some() { next = .None }

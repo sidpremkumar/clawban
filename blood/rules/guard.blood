@@ -67,7 +67,7 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
             if there.linear.is_some() { fail no_for("That board follows Linear, so only the user can delete it, in the app.", there.name) }
             for card in boards.cards[..] {
-                if card.value.board_id == board && (seen.starting.contains(card.value.id) || (card.value.agent is .Some(agent) && agent.value.is_live())) {
+                if card.value.board_id == board && (seen.starting.contains(card.value.id) || seen.left_cards.contains(card.value.id) || (card.value.agent is .Some(agent) && agent.value.is_live())) {
                     fail no_for("An agent is still at work on a card of that board. Stop it before you delete the board.", card.value.title)
                 }
             }

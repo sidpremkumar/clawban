@@ -889,4 +889,33 @@ test "stacked ci_loop isolates parent PR failures from stacked child cards" {
     assert is_paused(agent_in(w))
     let .Some(child_forgiven) = w.cards[child_ix].value.agent else { assert false; return }
     assert child_forgiven.value.loop_guard.is_none() && asks_open(w) == 1
+
+    // Sibling PR consumers (Rex PR state sync, taken_in, new_of_pulls) also ignore inherited parent PRs (including via parent_identifier).
+    let rex_parent: data.Agent = pane_agent(.Completed)
+    rex_parent.branch = .Some("clawban/s1-parent")
+    rex_parent.pull_requests = [a_pull(7, .Some(.Open))]
+    let rw: data.Workspace = followed(rex_parent, 2)
+    rw.cards[0].value.linear = .Some(json.keep(data.IssueLink { identifier: "ENG-10", issue_id: base.TextId<base.of.LinearIssue> { text: "i-10" }, url: "" }))
+    let rc_ix: u64 = with_card(mut rw, 2, GARDEN, 1, "Rex Child")
+    let rex_child: data.Agent = pane_agent(.Completed)
+    rex_child.thread_id = text_of("t-2")
+    rex_child.branch = .None
+    rex_child.pull_requests = [a_pull(7, .Some(.Open))]
+    rw.cards[rc_ix].value.parent_identifier = .Some("ENG-10")
+    rw.cards[rc_ix].value.agent = .Some(json.keep(rex_child))
+    let merged_parent: data.Pull = checked(.Passing, "555eeee")
+    merged_parent.state = .Merged
+    merged_parent.branch = .Some("clawban/s1-parent")
+    // new_of_pulls rejects inherited PullMerged on child and accepts it on parent.
+    let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(rw, [
+        data.Happened { card: c(1), what: .PullMerged { pull: "$URL/7" } }
+        data.Happened { card: c(2), what: .PullMerged { pull: "$URL/7" } }
+    ], [merged_parent.clone()])
+    assert news.len() == 1 && news[0].0 == 0
+    // pulls_read updates parent's PR #7 to Merged (moving parent to Done) while leaving child's inherited entry untouched and in In Progress!
+    let _ = says_at(mut rw, 4, .Pulls { pulls: [merged_parent], happened: [] })?
+    assert column_in(rw) == 3
+    assert rw.cards[rc_ix].value.column_id == col(GARDEN, 1)
+    let .Some(rc_after) = rw.cards[rc_ix].value.agent else { assert false; return }
+    assert rc_after.value.pull_requests[0].value.state == .Some(.Open)
 }
