@@ -80,7 +80,7 @@ fn Rig.click(mut r: Rig, at: ui.Id) {
     for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
 }
 /// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
-fn plain(words: str) -> str { words.replace("·", "??") }
+fn plain(words: str) -> str { words.clone() }
 fn Rig.says(r: Rig) -> str { std.text.join([r.w.a11y.speak(n.id) for n in hands.nodes(r.w)], "\n") }
 fn Rig.focused(r: Rig) -> str { r.w.a11y.speak(r.w.focused()) }
 /// The titles in their order.
@@ -362,13 +362,13 @@ test "Bridge renders DurableDeferred gate with Confirming state and explicit sta
     assert r.says().contains("Trial gate") && r.says().contains("Approve") && r.says().contains("Reject")
     let key = key_of(r.rows[0])
     r.does({ mut s, mut cmds => s.on(.Do { key: key.clone(), act: .Approve }, mut cmds) })
-    assert r.says().contains(screens.sent.CONFIRMING.replace("…", "???"))
+    assert r.says().contains(screens.sent.CONFIRMING)
     let outs = std.mem.replace(mut r.a.s.outs, [])
     let .Some(n) = (if !outs.is_empty() && outs[0] is .Do { n, .. } { .Some(n) } else { .None }) else { assert false; return }
     assert r.a.s.went(n, .Refused(data.Refused { why: "stale", kind: .Stale }))
     assert r.asked().contains("refresh")
     r.settle()
-    assert r.says().contains(screens.sent.STALE_COPY.replace("…", "???"))
+    assert r.says().contains(screens.sent.STALE_COPY)
 }
 
 test "a loop-paused card and a loop-paused Inbox item can both be reset directly from the Bridge" {

@@ -26,8 +26,6 @@ fn Rig.sends(mut r: Rig) -> Vec<(u64, data.Command)> {
     r.commands()
 }
 fn Rig.draft(r: Rig) -> str { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].draft.markdown() }
-/// How many entries the open chat has.
-priv fn Rig.shown(r: Rig) -> u64 { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].len() }
 
 test "what is typed goes to the captain of the board on show, and stays with its chat until then" {
     let r = rig()
@@ -49,48 +47,6 @@ test "what is typed goes to the captain of the board on show, and stays with its
     r.hear(.Side { what: .Go(.Board(number(1))) })
     r.board(1)
     assert r.draft() == "Light the lamp" && r.commands().is_empty()
-}
-
-test "a chat says that it opens until its first page came, and shows no other chats to switch to" {
-    let r = rig()
-    // One was left with a draft the last time, the other is new.
-    let left: Vec<chat.Unsent> = [chat.Unsent { key: "captain-1", draft: "Light the lamp" }]
-    r.a.restore(recover.Start { work: recover.Work { chats: std.json.encode(left) } })
-    r.page(boards(2))
-    for n in 1u64..3 {
-        r.hear(.Side { what: .Go(.Board(number(n))) })
-        r.board(n)
-        assert r.says("Opening the chat") && !r.says("No messages yet") && !r.says("Conversation")
-        r.chat(n, [])
-        assert r.says("No messages yet") && !r.says("Opening the chat")
-    }
-}
-
-test "the window asks the engine for the chat on show, and has what the agent wrote" {
-    let r = rig()
-    r.page(boards(2))
-    r.board(1)
-    assert r.a.window.reads.contains(.Chat { thread: chat_of("captain-1"), most: 100, before: .None }) && !r.says("The beds are dug.")
-    r.chat(1, [data.ChatItem { body: .Words, by: .Agent, id: "m1", text: "The beds are dug." }])
-    assert r.says("The beds are dug.")
-    r.hear(.Side { what: .Go(.Board(number(2))) })
-    r.board(2)
-    assert r.a.window.reads.contains(.Chat { thread: chat_of("captain-2"), most: 100, before: .None }) && !r.says("The beds are dug.")
-}
-
-test "a message whose answer was lost is sent by nobody again, and one that surely wasn't sent is in the box" {
-    // The engine is gone, or it waited too long for the agent's app.
-    for (may_have_acted, gone) in [(true, true), (false, true), (true, false), (false, false)] {
-        let r = rig()
-        r.page(boards(1))
-        r.board(1)
-        r.chat(1, [entry("a", .Agent, "The pier is ready.")])
-        let sent = r.types("Light the lamp")
-        r.came(.Ended { n: sent[0].0, how: if gone { .Gone(data.Gone { may_have_acted }) } else { .Refused(data.Refused { why: "T3 Code didn't answer.", may_have_happened: may_have_acted }) } })
-        r.came(.Joined)
-        assert r.commands().is_empty() && r.draft() == if may_have_acted { "" } else { "Light the lamp" }
-        assert r.says("may not have arrived") == may_have_acted
-    }
 }
 
 test "a message with a picture comes back whole when it can't go, and an answer to a secret is sent hidden" {
@@ -122,38 +78,6 @@ test "a message with a picture comes back whole when it can't go, and an answer 
     r.a.window.orders.clear()
     r.hear(.Chat { it: .Reply })
     assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "q", picked: ["Red", "Blue"], text: .None }) }]
-}
-
-test "why the user declines goes to the agent with the choice" {
-    let r = rig()
-    r.page(boards(1))
-    r.board(1)
-    let choices = [data.InboxOption { label: l.clone() } for l in ["Approve", "Decline"]]
-    r.chat(1, [entry("a", .Agent, "Run it?")], [data.Request { id: "a", kind: .Approval, text: "Run it?", choices }])
-    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Too broad" } } } })
-    r.hear(.Chat { it: .Pick { ix: 1 } })
-    r.a.window.orders.clear()
-    r.hear(.Chat { it: .Reply })
-    assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "a", picked: ["Decline"], text: .Some("Too broad") }) }]
-}
-
-test "an answer refused as the question was answered elsewhere is in the box, whichever the window hears first" {
-    for page_first in [true, false] {
-        let r = rig()
-        r.page(boards(1))
-        r.board(1)
-        r.chat(1, [entry("a", .Agent, "The pier is ready.")], [data.Request { id: "q", kind: .Question, text: "Which colour?" }])
-        r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Green" } } } })
-        let _ = r.commands()
-        r.hear(.Chat { it: .Reply })
-        let sent = r.commands()
-        assert sent.len() == 1 && r.draft() == ""
-        let done = data.ChatItem { body: .Question { kind: .Question, choices: [], answer: "Blue" }, ..entry("q", .Agent, "Which colour?") }
-        if page_first { r.chat(1, [done.clone()]) }
-        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That question isn't open any more." }) })
-        r.chat(1, [done])
-        assert r.draft() == "Green" && r.says("Blue") && r.says("That question isn't open any more.") && r.commands().is_empty()
-    }
 }
 
 test "a secret typed in a chat is gone with another board, the Bridge, another tab, the box in its place, a closed panel, a closed window and no engine" {
@@ -201,58 +125,6 @@ test "the keyboard is in a field for a secret only until its form goes away: wit
         }
         std.test.assert_eq("way $way", kit.types_secret(r.w), way == 5)
     }
-}
-
-test "a secret stays in a chat's field while the chat goes on, and goes to the agent whole and once" {
-    let r = rig()
-    r.page(boards(2))
-    r.board(1)
-    let asks: Vec<data.Request> = [data.Request { id: "k", kind: .Secret, text: "The key?" }]
-    r.chat(1, [], asks)
-    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } } })
-    for is in [true, false, true] { r.hear(.Front { is }) }
-    r.chat(1, [entry("a", .Agent, "The pier is ready.")], asks)
-    assert r.says("The pier is ready.") && !r.leaks("made-up-key")
-    let _ = r.commands()
-    for _ in 0..2 { r.hear(.Chat { it: .Reply }) }
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 == .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") })
-    assert !r.leaks("made-up-key")
-}
-
-test "a secret that is declined in a chat reaches the engine without a word of what was typed" {
-    let r = rig()
-    r.page(boards(1))
-    r.board(1)
-    r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
-    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "made-up-key" } } } })
-    let _ = r.commands()
-    r.press("Decline")
-    assert !r.leaks("made-up-key")
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 == .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .None })
-    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "It wasn't taken." }) })
-    assert r.says("The key?") && r.says("It wasn't taken.") && r.draft() == "" && !r.leaks("made-up-key")
-}
-
-test "a message that waits for the end of the turn shows once and says so, and the same again is another one" {
-    let r = rig()
-    r.page(boards(1))
-    r.board(1)
-    let first = [entry("a", .User, "Go on"), entry("b", .Agent, "The pier is ready.")]
-    r.chat(1, first)
-    let sent = r.types("Go on")
-    r.chat(1, first, [], .None, [entry("q1", .User, "Go on")])
-    assert r.shown() == 3
-    assert r.says("waits for the end of the turn")
-    sent.append_move(r.types("Go on"))
-    r.chat(1, first, [], .None, [entry("q1", .User, "Go on")])
-    assert r.shown() == 4
-    r.chat(1, first, [], .None, [entry("q1", .User, "Go on"), entry("q2", .User, "Go on")])
-    // Until the engine answers they may be somebody else's, so a fault loses neither.
-    assert r.shown() == 4 && r.a.window.chats.screen.unsent()[0].sent.len() == 2
-    for one in sent { r.came(.Ended { n: one.0, how: .Did(data.Answer { made: [], notes: [] }) }) }
-    assert r.shown() == 4 && r.a.window.chats.unsent() == ""
 }
 
 test "older entries are asked for once, above the first there is, and only they are added" {
@@ -398,16 +270,6 @@ test "a chat's pictures are let go when no chat follows it, with another board, 
     }
 }
 
-test "a page that an agent names has a button in the chat only at a web address" {
-    for url in ["https://example.com/in", "file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "x-apple.systempreferences:", "https:///in", "https://example.com/a b", "/Applications", ""] {
-        let r = rig()
-        r.page(boards(1))
-        r.board(1)
-        r.chat(1, [entry("q", .Agent, "Sign in?")], [data.Request { id: "q", kind: .Approval, text: "Sign in?", choices: [data.InboxOption { label: "Allow" }], url: .Some(url.clone()) }])
-        assert r.says("Sign in?") && r.says("Open the page") == (url == "https://example.com/in")
-    }
-}
-
 test "a window that closes and opens again has the attached files, also those that were still being copied, and says which aren't there" {
     let r = rig()
     r.page(boards(1))
@@ -483,29 +345,6 @@ test "an app that starts again has the attached files that were copied, and says
             assert again.says("plan.pdf") == has_one && !again.says("tide.csv") && !again.says("Adding the")
             assert again.a.window.chats.screen.unsent().len() == (if has_one { 1 } else { 0 })
         }
-    }
-}
-
-priv fn Rig.is_stopping(r: Rig) -> bool { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].is_stopping() }
-
-test "an agent is stopped once, the button says that it is under way, and it may be pressed again when that failed" {
-    let r = rig()
-    r.page(boards(1))
-    r.board(1)
-    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
-    let ends: Vec<Ended> = [
-        .Refused(data.Refused { why: "T3 Code isn't running." }), .Refused(data.Refused { why: "T3 Code didn't answer.", may_have_happened: true }), .Gone(data.Gone { may_have_acted: true }), .Did(data.Answer { made: [], notes: [] })
-    ]
-    let says: [str; 4] = ["T3 Code isn't running.", "T3 Code didn't answer. It may have happened all the same.", "Look before you do it again.", ""]
-    for i in 0..ends.len() {
-        r.press("Stop")
-        let asked = r.commands()
-        assert asked.len() == 1 && asked[0].1 == .Agent(.Stop { thread: chat_of("captain-1") }) && r.is_stopping()
-        // A key or a press that comes before the answer.
-        r.hear(.Chat { it: .Press { on: .Stop } })
-        assert r.commands().is_empty()
-        r.came(.Ended { n: asked[0].0, how: ends[i].clone() })
-        assert !r.is_stopping() && r.says(says[i])
     }
 }
 

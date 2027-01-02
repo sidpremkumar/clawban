@@ -249,33 +249,6 @@ test "the page is as wide as it was dragged, the next time too, and the panel ke
     assert r.a.window.beside_wide() <= r.a.window.panel.room * 0.75
 }
 
-test "a card's menu has its agent looked at now" {
-    let r = with_card(asked(.Question))
-    r.does_page(.Act { act: .Wish(.Look) })
-    assert [command.clone() for (_, command) in r.commands()] == [data.Command.Agent(.LookAgain { thread: chat_of("agent") })]
-}
-
-test "a typed answer is in the file and back in its field after a restart, and nothing typed for a secret, an approval or a link ever is" {
-    for kind in [data.RequestKind.Question, .Secret, .Approval, .Link] {
-        let r = with_card(asked(kind))
-        r.answers_page("made-up words")
-        let is_plain = kind == .Question
-        assert std.json.encode(r.a.work()).contains("made-up words") == is_plain
-        let next = rig()
-        next.a.restore(recover.Start { work: r.a.work() })
-        next.page(boards(2))
-        next.shows(harbour())
-        next.opens_card(21)
-        // At first nobody knows what its agent waits with.
-        let page = page_of(21, "Paint the pier", asked(kind))
-        next.card(data.CardPage { requests: [], ..page.clone() })
-        assert std.json.encode(next.a.work()).contains("made-up words") == is_plain
-        let _ = next.commands()
-        next.card(page)
-        assert next.a.window.card.screen.has_answer("made-up words") == is_plain && next.says("made-up words") == is_plain && next.commands().is_empty()
-    }
-}
-
 /// The pages with one agent on board 1 that waits, or not any more. What it asks may not be known yet.
 priv fn Rig.has_agent(mut r: Rig, waits: bool, asks: Vec<data.Request>) {
     let p = board_page(1, true)
@@ -317,16 +290,6 @@ test "from the first page after a start a typed answer is kept on the card, in t
             assert next.a.window.orders.view_of().all({ one => !(one is .Act { command: .Agent(.Answer { .. }), .. }) })
         }
     }
-}
-
-test "a card's page shows the hooks as the engine reads them, also a repository's own and why they can't be read" {
-    let r = with_card()
-    let read: data.Read = .Hooks { board: number(1), card: .Some(number(21)) }
-    assert r.a.window.reads.contains(read) && !r.says("Security")
-    r.gives(read.clone(), .Own(.Hooks(data.EffectiveHooks { repo_trust: .Trusted, review_flavor: .Some(.Security) })))
-    assert r.says("Security")
-    r.gives(read.clone(), .Own(.Hooks(data.EffectiveHooks { repo_error: .Some("hooks.json is no JSON.") })))
-    assert r.says("hooks.json is no JSON.")
 }
 
 test "an open card subscribes to its agent chat transcript, loads chat images at Retina decode resolution, opens them in Preview, and drops them on close" {

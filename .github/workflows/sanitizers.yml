@@ -50,14 +50,28 @@ jobs:
             others=$((others + many))
           done
           if [ "$others" != 0 ]; then echo "Not now: $others other runs run or wait"; exit 0; fi
-          # The last run of this workflow that ended with a result, as HEAD WHEN.
-          last=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=completed&per_page=100" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.created_at)"')
-          if [ -n "$last" ] && [ "$EVENT" != workflow_dispatch ]; then
-            read -r head at <<< "$last"
-            if [ $(($(date -u +%s) - $(date -u -j -f %Y-%m-%dT%H:%M:%SZ "$at" +%s))) -lt 72000 ]; then echo "Not now: the last one began at $at"; exit 0; fi
-            changed=$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length')
-            if [ "$changed" = 0 ]; then echo "Not now: blood/ is as it was at ${head:0:7}"; exit 0; fi
+          # The last run of this workflow whose check job ended with a result, as HEAD WHEN.
+          # A run where whether chose not to run still concludes "success" with check skipped, so inspect
+          # up to 20 completed runs' jobs to find the latest real check run without resetting the 20h window.
+          if [ "$EVENT" != workflow_dispatch ]; then
+            runs=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=completed&per_page=100" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][:20][] | "\(.id) \(.head_sha) \(.created_at)"')
+            last=""
+            while read -r id head at; do
+              [ -n "$id" ] || continue
+              ran=$(gh api "$R/actions/runs/$id/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name == "check" and (.conclusion == "success" or .conclusion == "failure"))] | length')
+              if [ "$ran" != 0 ]; then
+                last="$head $at"
+                break
+              fi
+            done <<< "$runs"
+            if [ -n "$last" ]; then
+              read -r head at <<< "$last"
+              if [ $(($(date -u +%s) - $(date -u -j -f %Y-%m-%dT%H:%M:%SZ "$at" +%s))) -lt 72000 ]; then echo "Not now: the last one began at $at"; exit 0; fi
+              changed=$(gh api "$R/compare/$head...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("blood/"))] | length')
+              if [ "$changed" = 0 ]; then echo "Not now: blood/ is as it was at ${head:0:7}"; exit 0; fi
+            fi
           fi
           echo "run=yes" >> "$GITHUB_OUTPUT"
           echo "It runs, on ${GITHUB_SHA:0:7}"
@@ -131,7 +145,14 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           R="repos/$GITHUB_REPOSITORY"
-          green=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || green=""
+          green=""
+          candidates=$(gh api "$R/actions/workflows/sanitizers.yml/runs?branch=main&status=success&per_page=20" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"') || candidates=""
+          while read -r run_id rhead; do
+            [ -n "$run_id" ] || continue
+            check_done=$(gh api "$R/actions/runs/$run_id/jobs?per_page=10" \
+              --jq '[.jobs[] | select(.name == "check" and .conclusion == "success")] | length') || continue
+            if [ "${check_done:-0}" -gt 0 ]; then green="$rhead"; break; fi
+          done <<< "$candidates"
           since=""
           if [ -n "$green" ]; then
             since=$(gh api "$R/compare/$green...$GITHUB_SHA" --jq '.commits[] | "\(.sha[0:10]) \(.commit.message | split("\n")[0])"') || since=""

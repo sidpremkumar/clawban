@@ -34,7 +34,7 @@ test "a plan is approved or sent back, a Continue goes, and finished work is mar
     r.needs([plan(), go_on(), finished(5, "Weed the path", .Look), finished(7, "Paint the hull", .Review)])
     r.press("Approve plan")
     // In-flight primary button switches to disabled "Confirming…" and ignores a second press.
-    r.press(screens.sent.CONFIRMING.replace("…", "???"))
+    r.press(screens.sent.CONFIRMING)
     assert r.sent() == [(.Mission(.Approve { mission: id(61), plan_revision: .Some(2), skip_review: false }), false)]
     r.press("Keep planning")
     // The first press still waits for the engine.
@@ -77,11 +77,11 @@ test "Inbox renders DurableDeferred Gate with summary, Confirming in-flight butt
         }
     }
     let .Some(n) = found_n else { std.test.assert_eq("outs", outs.len(), 999); return }
-    assert r.says().contains(screens.sent.CONFIRMING.replace("…", "???"))
+    assert r.says().contains(screens.sent.CONFIRMING)
     let handled = r.a.s.went(n, .Refused(data.Refused { why: "stale", kind: .Stale }))
     r.settle()
     assert handled && r.a.s.outs.any({ o => o is .Refresh })
-    assert r.says().contains(screens.sent.STALE_COPY.replace("…", "???"))
+    assert r.says().contains(screens.sent.STALE_COPY)
 }
 
 test "a mission's question is answered in place, and what only its own place settles leads there" {

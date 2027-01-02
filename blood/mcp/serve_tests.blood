@@ -373,7 +373,7 @@ test "a slow tool holds up nobody, and is still answered when the engine ends" {
 }
 
 test "a call goes to one of the few, to another only while these are all at work, and waits only while everybody is" {
-    provide { std.sys.Host, Same, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.Host, std.os.Libc, Same, outside.CommonCrypto, outside.AppleHashes } {
         // How many of the few and of the others are at work, of how many in all, and who is next.
         let cases: [(u64, u64, u64, Option<bool>); 8] = [(0, 0, 32, .Some(true)), (3, 0, 32, .Some(true)), (4, 0, 32, .Some(false)), (4, 27, 32, .Some(false)), (4, 28, 32, .None), (3, 28, 32, .Some(true)), (1, 0, 2, .Some(true)), (2, 0, 2, .None)]
         for (few, others, workers, next) in cases {
@@ -405,7 +405,7 @@ test "of 32 calls at the same moment each is done once and gets its own answer" 
 priv fn comes(id: u64) -> Job { Job { id, asks: .Said(""), shown: .None } }
 
 test "a call that comes just as a worker is done waits for its turn, or is the next at once, and each goes to a worker once" {
-    provide { std.sys.Host, Same, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.Host, std.os.Libc, Same, outside.CommonCrypto, outside.AppleHashes } {
         let (jobs, more): (std.sync.Channel<Job>, std.sync.Channel<Job>) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Job>())
         defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move more) }
         let (s, hub): (Server, engine.Hub) = Server.new(listen()?, Limits { workers: 1 })?
@@ -458,7 +458,7 @@ test "whoever still waits when the server's time is up is told what became of th
 }
 
 test "a request that stands still is dropped" {
-    provide { std.sys.Host, Same, outside.CommonCrypto, outside.AppleHashes } { provide { std.sys.Clock.Test } {
+    provide { std.sys.Host, std.os.Libc, Same, outside.CommonCrypto, outside.AppleHashes } { provide { std.sys.Clock.Test } {
         let (s, hub): (Server, engine.Hub) = Server.new(listen()?, Limits {})?
         let slow: std.os.Fd = std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(2_130_706_433), s.port), .None)?
         defer std.sys.Net.close_quiet(move slow)

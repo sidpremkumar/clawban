@@ -70,15 +70,15 @@ test "a Continue lets go the stages on screen, once, and Return alone doesn't pr
     let fence = data.Mission { created_at: base.Moment { ms: NOW }, goal: "", id: id(22), title: "Fence" }
     assert r.a.s.reads().contains(.Missions(id(2)))
     r.takes(.Missions(data.MissionsPage { missions: [data.MissionRow { done: 0, mission: fence.clone(), stages: [stage(1, "Posts", []), stage(2, "Rails", ["S1"]), stage(3, "Gate", [])] }] }))
-    assert r.says().contains("S2: Rails ?? starts once S1 is merged") && r.says().contains("S3: Gate") && !r.says().contains("S1: Posts")
+    assert r.says().contains("S2: Rails · starts once S1 is merged") && r.says().contains("S3: Gate") && !r.says().contains("S1: Posts")
     // Stacked stages and diamond joins show stacking-aware copy when stack_prs is on, and merge-gated copy when off.
     let s2_stacked = data.StageRow { stacks_on: .Some("S1"), ..stage(2, "Rails", []) }
     let s3_join = stage(3, "Gate", ["S1", "S2"])
     r.takes(.Missions(data.MissionsPage { missions: [data.MissionRow { done: 0, mission: fence.clone(), stages: [stage(1, "Posts", []), s2_stacked.clone(), s3_join.clone()] }] }))
-    assert r.says().contains("S2: Rails ?? stacks on S1's open PR") && r.says().contains("S3: Gate ?? starts once at most one of S1, S2 remains unmerged")
+    assert r.says().contains("S2: Rails · stacks on S1's open PR") && r.says().contains("S3: Gate · starts once at most one of S1, S2 remains unmerged")
     let unstacked = data.Mission { stack_prs: .Some(false), ..fence }
     r.takes(.Missions(data.MissionsPage { missions: [data.MissionRow { done: 0, mission: unstacked, stages: [stage(1, "Posts", []), stage(2, "Rails", ["S1"]), s3_join] }] }))
-    assert r.says().contains("S2: Rails ?? starts once S1 is merged") && r.says().contains("S3: Gate ?? starts once S1, S2 are merged")
+    assert r.says().contains("S2: Rails · starts once S1 is merged") && r.says().contains("S3: Gate · starts once S1, S2 are merged")
     r.click(r.button("go"))
     r.key(.Enter, true)
     assert r.sent() == [.Mission(.Continue { mission: id(22), stage: .Some("Wave 2 (S2, S3)") })]
@@ -354,16 +354,26 @@ test "a typed answer waits while nobody knows yet what its agent asks, for that 
 }
 
 test "a mission plan approval in Bridge shows the shared synthesized plan graph and upgrades to a published canvas" {
-    let f = samples.flow()
-    let board = samples.beds_board()
-    let mrow = f.missions.missions[0]
+    let board = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + 0xB2 } }
+    let mission_id = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + 0xE3 } }
+    let s1 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + 1 } }
+    let s2 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + 2 } }
+    let mrow = data.MissionRow {
+        done: 0, next: [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        stages: [
+            data.StageRow { tag: "S1", after: [], wave: 1, unblocked: true, stage: data.Stage { id: s1, title: "Lay the hoses", brief: "One hose for each bed.", size: .Some(.S), deps: .Some([]), write_scopes: .Some(["garden/hoses"]) } }
+            data.StageRow { tag: "S2", after: ["S1"], wave: 2, unblocked: false, stage: data.Stage { id: s2, title: "Set the timer", brief: "It opens the hoses, and closes them after rain.", size: .Some(.S), deps: .Some([s1]), write_scopes: .Some(["garden/timer"]) } }
+        ]
+        mission: data.Mission { id: mission_id, title: "Water the beds by themselves", goal: "No bed is dry in the morning.", phase: .Approve, plan_revision: .Some(1), plan: .Some("First a hose for each bed, then the timer.") }
+    }
+    let missions_page = data.MissionsPage { missions: [mrow.clone()] }
     let approve_row = data.BridgeRow {
         board, board_name: "Garden", blocking: true
         what: .Approve { mission: mrow.mission.id, title: mrow.mission.title.clone(), revision: 1, amendment: .None }
     }
     let r = rig([approve_row], 1000.0)
     assert r.a.s.reads().contains(.Missions(board))
-    r.takes(.Missions(f.missions.clone()))
+    r.takes(.Missions(missions_page.clone()))
     assert r.says().contains("Plan graph")
     let pages = r.a.s.pages.web()
     assert pages.len() == 1 && r.a.s.pages.web_html(pages[0].slot).contains("clawban.diagram") && r.a.s.pages.web_html(pages[0].slot).contains("Lay the hoses")
@@ -375,8 +385,8 @@ test "a mission plan approval in Bridge shows the shared synthesized plan graph 
 
     // When a published canvas is attached and arrives, Bridge displays it and falls back on error.
     let cid = base.TextId<base.of.Canvas> { text: "beds-bridge" }
-    f.missions.missions[0].mission.canvas_id = .Some(cid.clone())
-    r.takes(.Missions(f.missions.clone()))
+    missions_page.missions[0].mission.canvas_id = .Some(cid.clone())
+    r.takes(.Missions(missions_page.clone()))
     assert r.a.s.reads().contains(.Canvas { canvas: cid.clone(), minutes: 0 }) && r.a.s.reads().contains(.Board(board))
     r.takes(.Canvas(data.CanvasPage { canvas: data.Canvas { id: cid.clone(), title: "Bridge blueprint", updated_at: base.Moment { ms: NOW }, version: 1 }, html: "<p>Bridge Canvas</p>" }))
     let pub = r.a.s.pages.web()

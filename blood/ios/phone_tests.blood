@@ -625,8 +625,7 @@ test "an answer typed in the Inbox goes out once, also words that an input metho
     r.input(.Commit { text: "你好", composed: true })
     r.input(.Commit { text: "!!" })
     r.input(.Key { key: .Backspace })
-    // `speak` has a question mark for each byte of another script.
-    assert r.says("text field, ??????!") && !r.says("!!") && !r.says("nih") && r.made.missions[2].1.mission.questions.len() == 1
+    assert r.says("text field, 你好!") && !r.says("!!") && !r.says("nih") && r.made.missions[2].1.mission.questions.len() == 1
     r.input(.Key { key: .Enter })
     r.input(.Key { key: .Enter })
     let m = r.made.missions[2].1.mission.clone()

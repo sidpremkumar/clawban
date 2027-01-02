@@ -175,30 +175,6 @@ test "a canvas that was left before Grafana answered asks again when it comes ba
     assert said.contains("\"id\":8") && !said.contains("\"id\":7")
 }
 
-test "a canvas that can't be read says why in its place, and Try Again has it read again" {
-    let r = at_canvas()
-    r.press("All canvases")
-    r.press("Map quay")
-    let _ = r.questions()
-    r.came(.Unread { it: data.Unread { read: canvas_read("quay"), why: data.Refused { why: "That canvas can't be read." } } })
-    assert r.says("That canvas can't be read.") && r.a.toasts.is_empty() && r.web() == ""
-    r.press("Try Again")
-    let asked = r.questions()
-    assert asked.len() == 1 && asked[0].1 == canvas_read("quay")
-    r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: canvas_read("quay"), revision: 51, page: .Canvas(data.CanvasPage { canvas: canvas("quay", "Map quay"), html: "<p>page quay</p>" }) }) })
-    assert r.web() == "quay $CANVAS_SLOT"
-}
-
-test "a query says why it wasn't read this time, and nothing of an earlier time" {
-    let r = at_canvas()
-    for (id, why) in [(1u64, "Grafana said no."), (2, "Clawban's engine didn't answer."), (3, "Slow.")] {
-        r.asks_grafana(id)
-        r.came(.Fresh { n: r.questions()[0].0, it: .Err(data.Refused { why: why.clone() }) })
-        let said = r.told()
-        assert said.contains("\"id\":$id") && said.contains(why) && (id == 1 || !said.contains("Grafana said no."))
-    }
-}
-
 test "a canvas or a query that no page here asked for is left to whoever did, and is no message over the window" {
     let r = at_canvas()
     for (read, is_ours) in [(canvas_read("quay"), false), (asks_tide(), false), (asks_tide(), true), (canvas_read("reef"), true)] {

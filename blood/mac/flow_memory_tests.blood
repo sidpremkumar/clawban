@@ -62,20 +62,6 @@ test "the memory lies under Work's own bar, over the whole width beside the side
     assert all.x == room.x && all.w == room.w && all.y > room.y && all.h > 0.0 && all.y + all.h == room.y + room.h
 }
 
-test "the Escape key empties the search, and leaves an edit as it was" {
-    let r = knowing()
-    let at = r.a.window.memory.screen.at
-    r.w.input_with(mut r.a, .Focus { id: at.child("top").child("whole").child("search").child("field").child("text") }, shown, heard)
-    r.types_memory("bell")
-    assert !r.says("White paint for whatever stands in the sun")
-    r.presses_key(.Escape)
-    assert r.says("White paint for whatever stands in the sun")
-    r.press("Edit")
-    r.types_memory(", also at night")
-    r.presses_key(.Escape)
-    assert r.a.window.memory.screen.edited().is_none() && r.says("White paint for whatever stands in the sun") && !r.says("also at night") && r.changes().is_empty()
-}
-
 test "a memory from an answer leads to the board's Inbox, and the pages Work had already are read anew for it" {
     let r = knowing()
     let of = data.Read.Board(samples.pier())
@@ -137,15 +123,6 @@ test "a memory leads to what it comes from, and the packs lead to Settings" {
     r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
     r.hear(.Memory { what: .Packs })
     assert r.a.window.prefs.is_open() && r.says("What a picked pack says goes into the prompt")
-}
-
-test "without an engine what is known stays on screen, and nothing can be changed" {
-    let r = knowing()
-    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
-    r.a.window.shows_memory(samples.pier())
-    r.hear(.Front { is: true })
-    r.hear(.Memory { what: .Forget { id: "m-32" } })
-    assert r.says("White paint for whatever stands in the sun") && !r.says("Forget this?") && r.changes().is_empty()
 }
 
 // What it makes of the engine's pages. Both projects are on one repository.

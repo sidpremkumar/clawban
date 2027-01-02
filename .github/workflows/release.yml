@@ -76,15 +76,14 @@ jobs:
             blood/scripts/pack/space.sh 8
           fi
 
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      # Blood for what is checked out, in a stable folder shared across runs via scripts/ci-blood.sh (holds $at.using until Clean up).
       - name: Blood
         id: blood
         timeout-minutes: 10
         run: |
-          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
-          echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+          at="$(scripts/ci-blood.sh --hold-pid "$RUNNER_TEMP/blood-check.using.pid")"
+          echo "folder=$at" >> "$GITHUB_OUTPUT"
+          echo "$at/bin" >> "$GITHUB_PATH"
 
       - name: Check
         # Up to 50 minutes of waiting for a place beside other checkouts' checks, and then its own time.
@@ -145,8 +144,16 @@ jobs:
           cd "$RUNNER_TEMP"
           R="repos/$GITHUB_REPOSITORY"
           while read -r file hours name; do
-            last=$(gh api "$R/actions/workflows/$file/runs?branch=main&status=completed&per_page=100" \
-              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.updated_at)"') || continue
+            # Only count runs where the `check` job actually ran (not skipped whether-only runs whose workflow conclusion is "success").
+            last=""
+            candidates=$(gh api "$R/actions/workflows/$file/runs?branch=main&status=completed&per_page=100" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][:20][] | "\(.id) \(.head_sha) \(.updated_at)"') || continue
+            while read -r run_id rhead rat; do
+              [ -n "$run_id" ] || continue
+              check_done=$(gh api "$R/actions/runs/$run_id/jobs?per_page=10" \
+                --jq '[.jobs[] | select(.name == "check" and (.conclusion == "success" or .conclusion == "failure"))] | length') || continue
+              if [ "${check_done:-0}" -gt 0 ]; then last="$rhead $rat"; break; fi
+            done <<< "$candidates"
             if [ -n "$last" ]; then
               read -r head at <<< "$last"
               age=$(( ($(date -u +%s) - $(date -u -j -f %Y-%m-%dT%H:%M:%SZ "$at" +%s)) / 3600 ))
@@ -173,17 +180,10 @@ jobs:
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
         timeout-minutes: 5
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
-          # What the check built. This comes to several GB in each checkout.
-          # Both are tried, whatever becomes of the first.
-          cleared=0
-          blood/scripts/pack/clear.sh blood/build || cleared=1
-          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
-          chmod -R u+w "$FOLDER" || true
-          rm -rf "$FOLDER"
-          exit "$cleared"
+          # What the check built. This comes to several GB in each checkout. Release the toolchain lock; it stays in bloods/ for reuse.
+          scripts/ci-blood.sh --release "$RUNNER_TEMP/blood-check.using.pid"
+          blood/scripts/pack/clear.sh blood/build
 
   # The only job that can write to the repo.
   release:
@@ -225,7 +225,7 @@ jobs:
         timeout-minutes: 5
         run: blood/scripts/pack/space.sh 8
 
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
+      # Blood for what is checked out, in a stable toolchain folder via scripts/ci-blood.sh (holds $at.using and prunes >7d), plus a short temp folder for signed.sh's sockets.
       - name: Blood
         id: blood
         if: needs.check.outputs.plan == 'release'
@@ -233,8 +233,8 @@ jobs:
         run: |
           folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
           echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
+          at="$(scripts/ci-blood.sh --dir "${CLAWBAN_RELEASE_BLOODS:-$HOME/Library/Caches/clawban-blood-toolchains}" --hold-pid "$folder/blood.using.pid")"
+          echo "$at/bin" >> "$GITHUB_PATH"
 
       # As in the dry run, with the certificate that the beta gets: an engine signed for a release takes its own app and nobody else's. If it doesn't,
       # nothing after this step runs. The log says neither the certificate nor the team, and nothing here sees the job's token.
@@ -258,9 +258,9 @@ jobs:
         if: needs.check.outputs.plan == 'release'
         timeout-minutes: 45
         run: |
-          # What an earlier run built isn't used.
+          # What an earlier run packed isn't used; reuse the clean DB from this job's signed.sh build when present.
           rm -rf "${GITHUB_WORKSPACE:?}/blood/build/pack"
-          BLOOD="$(command -v blood)" blood/pack/publish.sh
+          CLAWBAN_PACK_DB="$GITHUB_WORKSPACE/blood/build/db/build" BLOOD="$(command -v blood)" blood/pack/publish.sh
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
             --jq '[.[] | select(.tag_name | startswith("v"))][0] | "Published beta [\(.tag_name)](\(.html_url))"' >> "$GITHUB_STEP_SUMMARY"
 
@@ -280,6 +280,7 @@ jobs:
         run: |
           # What this job built. This comes to several GB in each checkout.
           # Both are tried, whatever becomes of the first.
+          scripts/ci-blood.sh --release "$FOLDER/blood.using.pid" || true
           cleared=0
           blood/scripts/pack/clear.sh blood/build || cleared=1
           case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac

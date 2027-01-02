@@ -1,7 +1,7 @@
 namespace engine
 
 test "a late answer goes to everybody who still waits for it, and what it is about is begun once" {
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -53,7 +53,7 @@ test "a late answer goes to everybody who still waits for it, and what it is abo
 test "what is done outside is answered once it is over, asked twice it is done once, and all else is answered at the save" {
     let works: Works = Works.open()
     defer works.release()
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?

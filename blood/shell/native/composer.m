@@ -227,12 +227,14 @@ static NSURL *drop_folder(void) {
         NSString *name = file.lastPathComponent;
         NSURL *at = error || !name.length || [name hasPrefix:@"."] || [name containsString:@"/"] ? nil : [folder URLByAppendingPathComponent:name isDirectory:NO];
         struct stat is;
-        bool there = at && !lstat(at.fileSystemRepresentation, &is) && S_ISREG(is.st_mode);
+        char at_path[PATH_MAX];
+        bool there = [at getFileSystemRepresentation:at_path maxLength:sizeof at_path] && !lstat(at_path, &is) && S_ISREG(is.st_mode);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (over) {
                 if (there) [NSFileManager.defaultManager removeItemAtURL:at error:NULL];
                 // Only an empty one goes.
-                rmdir(folder.fileSystemRepresentation);
+                char folder_path[PATH_MAX];
+                if ([folder getFileSystemRepresentation:folder_path maxLength:sizeof folder_path]) rmdir(folder_path);
                 return;
             }
             if (there) [written addObject:at];

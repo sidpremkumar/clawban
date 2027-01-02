@@ -7,7 +7,7 @@
 # checks against package.lock itself. Without them, or where they don't do, all is fetched as before. Unused for 7 days, they go; space.sh can
 # take them away at once.
 set -euo pipefail
-version=0.0.28 sum=67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+version=0.0.30 sum=302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed
 die() { echo "toolchain: $*" >&2; exit 1; }
 root="$(cd "$(dirname "$0")/.." && pwd)" folder="${1:?usage: toolchain.sh FOLDER}"
 grep -qxF "WANTED=\"blood $version \"" "$root/scripts/check.sh" || die "scripts/check.sh wants another Blood than $version"

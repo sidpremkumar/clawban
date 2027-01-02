@@ -127,7 +127,7 @@ test "what an agent's app is asked to do has more time than the app takes, and l
 }
 
 test "every call comes back, and what does something outside is done once, whatever becomes of the engine" {
-    provide { std.sys.Host, Codes, Titles, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, Codes, Titles, std.tasks.PoolTasks } {
         // What is asked, what the engine does with each connection, what the caller hears, and how often it was done outside.
         let cases: Vec<(str, Vec<Plays>, str, u64)> = [
             ("title", [Plays.Answers], "answered", 1), ("title", [.Dies, .Answers], "answered", 1), ("title", [.Halves, .Answers], "answered", 1), ("title", [.Other, .Answers], "answered", 1)
@@ -160,7 +160,7 @@ test "every call comes back, and what does something outside is done once, whate
 }
 
 test "without an engine a call says so soon, and a line that is too long isn't sent" {
-    provide { std.sys.Host, Codes } { provide { Beside("/tmp/clawban-no-such/engine.sock", "7", SOON) } {
+    provide { std.sys.Host, std.os.Libc, Codes } { provide { Beside("/tmp/clawban-no-such/engine.sock", "7", SOON) } {
         for what in ["send", "read", "news"] { assert hears(what) == "nothing" }
         let long: data.Ask = data.Ask { change: "c", by: .Agent, command: titled(FIRST, "x".repeat(MOST_BYTES)) }
         assert try { let _ = data.Engine.act(long)?; false } catch { data.Refused { .. } => true, data.Gone { .. } => false }
@@ -168,7 +168,7 @@ test "without an engine a call says so soon, and a line that is too long isn't s
 }
 
 /// The app, which starts the engine itself: each is one try.
-priv fn app_hears(what: str, path: str, ms: u64) -> str needs { data.Engine, std.sys.Net, std.sys.Poll, std.sys.Clock, Codes } {
+priv fn app_hears(what: str, path: str, ms: u64) -> str needs { data.Engine, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, Codes } {
     try {
         match what {
             "hello" => { return build_there(path, "7", ms) ?? "nobody" }
@@ -189,7 +189,7 @@ test "the app hears of each try by itself, and may end an engine of another buil
         ("quit", [.Answers], "done", 0), ("quit", [.OtherAnswers], "done", 0), ("quit", [.Newer], new.clone(), 0), ("quit", [.Deaf], "may have", 0), ("quit", [], "nothing", 0)
         ("granted", [.Answers], "Not now.", 0), ("granted", [.Other], new, 0)
     ]
-    provide { std.sys.Host, Codes, Titles, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, Codes, Titles, std.tasks.PoolTasks } {
         for (what, script, want, times) in cases {
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
             defer std.r#test.TempDir.close_quiet(move dir)

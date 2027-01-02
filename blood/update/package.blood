@@ -4,6 +4,17 @@ Package {
     deps: []
     ffi: Ffi {
         symbols: ["update_*"]
-        macos: Link { c_sources: ["native/sparkle.m"], c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"], frameworks: ["AppKit", "Security", "ServiceManagement"] }
+        links: [
+            Link {
+                target: "macos"
+                c_sources: ["native/sparkle.m"]
+                c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+                frameworks: ["AppKit", "Security", "ServiceManagement"]
+            }
+        ]
     }
+    batches: [
+        Batch { name: "lib", include: ["update/*.blood"], exclude: ["update/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["update/*_tests.blood"] }
+    ]
 }

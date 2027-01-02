@@ -4,19 +4,19 @@ namespace linear
 /// Opens the redirect as a browser would, and says how the page answered by itself later on.
 struct Browser { fds: Vec<i32> = [], shown: Vec<str> = [], extra: str = "", opens: bool = true, late: Option<u64> = .None, waits: u64 = 0, rest: str = "" }
 
-priv fn dial(port: u16, text: str) -> i32 needs { std.sys.Net } {
+priv fn dial(port: u16, text: str) -> i32 needs { std.sys.Net, std.os.Libc } {
     let .Ok(fd) = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) else { return -1 }
     let raw: i32 = std.os.into_raw(move fd)
     if !text.is_empty() { tell(raw, text) }
     raw
 }
-priv fn tell(raw: i32, text: str) needs { std.sys.Net } {
+priv fn tell(raw: i32, text: str) needs { std.sys.Net, std.os.Libc } {
     let fd: std.os.Fd = std.os.from_raw(raw)
     let _ = try std.sys.Net.send(fd, std.bytes.of_str(text))
     let _ = std.os.into_raw(move fd)
 }
 /// All that comes until the other end closes.
-priv fn page(raw: i32) -> str needs { std.sys.Net } {
+priv fn page(raw: i32) -> str needs { std.sys.Net, std.os.Libc } {
     let (fd, got): (std.os.Fd, std.bytes.Bytes) = (std.os.from_raw(raw), std.bytes.Bytes.new())
     loop {
         let count: u64 = std.sys.Net.recv(fd, mut got) catch { e => { got.push_str("[broke off: ${e.kind}]"); 0 } }
@@ -39,7 +39,7 @@ priv fn field(text: str, name: str) -> str {
     ""
 }
 
-layer Opens(state: Shared<std.sync.Mutex<Browser>>): outside.Desktop needs { std.sys.Net } {
+layer Opens(state: Shared<std.sync.Mutex<Browser>>): outside.Desktop needs { std.sys.Net, std.os.Libc } {
     fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
         let data.Wish.Show { what, .. } = wish else { return false }
         Shared.with_mutex(state) { mut b =>
@@ -55,7 +55,7 @@ layer Opens(state: Shared<std.sync.Mutex<Browser>>): outside.Desktop needs { std
 }
 
 /// The bytes of a real browser come when they come, so the waits for them don't count here. A `late` one speaks only in that wait.
-layer Still(state: Shared<std.sync.Mutex<Browser>>): std.sys.Clock needs { std.sys.Net } {
+layer Still(state: Shared<std.sync.Mutex<Browser>>): std.sys.Clock needs { std.sys.Net, std.os.Libc } {
     fn now() -> u64 { 0 }
     fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
     fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
@@ -84,7 +84,7 @@ test "signing in trades the browser's code for tokens, and only the one who open
         let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(signed_in("old", HOUR)), Shared.new_mutex<Browser>(Browser { extra: "code=abc%2B1", late }))
         defer Shared.release_mutex<Server>(move state)
         defer Shared.release_mutex<Browser>(move browser)
-        provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, Still(browser), Made(state) } { provide { Opens(browser) } {
+        provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, std.os.Libc, Still(browser), Made(state) } { provide { Opens(browser) } {
             let (tokens, name): (outside.Secret, str) = sign_in({ => true })?
             assert name == "Ada" && tokens.expose() == r#"{"accessToken":"fresh","expiresAt":"1970-01-01T01:00:00Z","clientID":"client-9"}"#
             // It isn't kept yet: the user may have called it off.
@@ -118,7 +118,7 @@ test "every sign-in has a check value and a verifier of its own, and nothing lis
     defer Shared.release_mutex<Wait>(move clock)
     // The last browser asks without the check value, so the wait goes on until its end.
     for (goes_on, extra, takes, wanted) in [(true, "code=abc", TICK, "Ada"), (false, "code=abc", TICK, "NotReady: The Linear sign-in was called off."), (true, "code=abc HTTP/1.1\r\nX: ", PATIENCE_NS, LATE_NOW)] {
-        provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, Waits(clock), Made(state) } { provide { Opens(browser) } {
+        provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, std.os.Libc, Waits(clock), Made(state) } { provide { Opens(browser) } {
             Shared.with_mutex(clock) { mut w => w = Wait { takes } }
             Shared.with_mutex(browser) { mut b => b.extra = extra.clone() }
             let got: str = match (try sign_in({ => goes_on })) { .Ok(end) => end.1, .Err(why) => told_failure(why) }
@@ -139,7 +139,7 @@ test "a server that won't register Clawban or trade the code says why, and nothi
     let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(a_server()), Shared.new_mutex<Browser>(Browser { extra: "code=tops%2B3cret" }))
     defer Shared.release_mutex<Server>(move state)
     defer Shared.release_mutex<Browser>(move browser)
-    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Test, Made(state) } { provide { Opens(browser) } {
+    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, std.os.Libc, std.sys.Clock.Test, Made(state) } { provide { Opens(browser) } {
         for (status, body, wanted) in [
             (400u32, r#"{"error":"invalid","error_description":"Not today."}"#, "Refused: Linear sign-in failed. | Not today."), (404, "<html>", "Refused: Linear sign-in failed. | HTTP 404")
             (502, "", "Unreachable: Linear's sign-in server returned HTTP 502."), (200, "{}", "Refused: Linear sign-in failed. | HTTP 200")
@@ -264,7 +264,7 @@ test "a dry run asks with a sign-in that still holds, renews none and changes no
     defer Shared.release_mutex<outside.System>(move state)
     let saved: str = signed_in("fresh", HOUR).secrets.lookup("linear-oauth") ?? ""
     let old: str = signed_in("old", "1969-12-31T23:59:50Z").secrets.lookup("linear-oauth") ?? ""
-    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, outside.FakeSystem(state), std.sys.Clock.Test } { provide { outside.DryRun(.Dry) } { provide { Live } {
+    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, std.os.Libc, outside.FakeSystem(state), std.sys.Clock.Test } { provide { outside.DryRun(.Dry) } { provide { Live } {
         for (sign_in, asks) in [(saved, 1u64), (old, 0)] {
             Shared.with_mutex(state) { mut s => { s.secrets.insert("linear-oauth", sign_in.clone()); s.asked = [] } }
             let read: str = told_who()
@@ -284,7 +284,7 @@ test "a dry run asks with a sign-in that still holds, renews none and changes no
 
 /// A clock on which each look at it after a wait is `takes` later, and in the first wait `half` says the rest of its request.
 @derive(Copy) struct Wait { looks: u64 = 0, takes: u64 = TICK, half: Option<i32> = .None }
-layer Waits(state: Shared<std.sync.Mutex<Wait>>): std.sys.Clock needs { std.sys.Net } {
+layer Waits(state: Shared<std.sync.Mutex<Wait>>): std.sys.Clock needs { std.sys.Net, std.os.Libc } {
     fn now() -> u64 { Shared.with_mutex(state) { mut w => w.looks * w.takes } }
     fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
     fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
@@ -298,7 +298,7 @@ layer Waits(state: Shared<std.sync.Mutex<Wait>>): std.sys.Clock needs { std.sys.
 }
 
 /// Has the listener take what `callers` say, which is there before it looks: what each was shown, and how it ended.
-priv fn catches(state: Shared<std.sync.Mutex<Wait>>, callers: Vec<str>, takes: u64, goes_on: bool) -> (Vec<str>, str) needs { std.sys.Net, std.sys.Clock } {
+priv fn catches(state: Shared<std.sync.Mutex<Wait>>, callers: Vec<str>, takes: u64, goes_on: bool) -> (Vec<str>, str) needs { std.sys.Net, std.sys.Clock, std.os.Libc } {
     let .Ok(listener) = try listen() else { return ([], "no listener") }
     let port: u16 = std.sys.Net.local_port(listener) ?? 0
     let fds: Vec<i32> = [dial(port, text) for text in callers]
@@ -315,7 +315,7 @@ const TICK: u64 = 20_000_000
 test "only a request with the right check value ends the wait, and the page repeats nothing of it" {
     let clock: Shared<std.sync.Mutex<Wait>> = Shared.new_mutex<Wait>(Wait {})
     defer Shared.release_mutex<Wait>(move clock)
-    provide { std.sys.Net.Live } { provide { Waits(clock) } {
+    provide { std.sys.Net.Live, std.os.Libc } { provide { Waits(clock) } {
         let one: std.os.Fd = listen()?
         defer std.sys.Net.close_quiet(move one)
         let two: std.os.Fd = listen()?
@@ -355,7 +355,7 @@ test "only a request with the right check value ends the wait, and the page repe
 test "a slow, silent or endless request holds up nobody, and the wait has an end" {
     let clock: Shared<std.sync.Mutex<Wait>> = Shared.new_mutex<Wait>(Wait {})
     defer Shared.release_mutex<Wait>(move clock)
-    provide { std.sys.Net.Live } { provide { Waits(clock) } {
+    provide { std.sys.Net.Live, std.os.Libc } { provide { Waits(clock) } {
         let good: str = get("/callback?code=abc&state=xyz")
         assert catches(clock, ["GET /callback?code=half"], TICK, true).1 == "half" && catches(clock, ["", "x".repeat(20_000), good.clone()], TICK, true).1 == "abc"
         // All places are taken by silent ones until their time is up.

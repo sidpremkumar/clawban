@@ -13,6 +13,10 @@ Package {
     ]
     test_deps: [
         Dep { name: "hands", source: .Path { path: "../scripts/hands" }, caps: [] }
-        Dep { name: "parts", source: .Path { path: "../scripts/parts" }, allow_ffi: true }
+    ]
+    batches: [
+        Batch { name: "lib", include: ["kit/*.blood"], exclude: ["kit/*_tests.blood"] }
+        Batch { name: "fakes", include: ["kit/webview/document_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["kit/*_tests.blood"], exclude: ["kit/webview/document_tests.blood"] }
     ]
 }

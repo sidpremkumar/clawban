@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
+#include <limits.h>
 #include <stdint.h>
 
 // Exported by Blood 0.0.24 (pkg/ui/mac/ui_abi.h).
@@ -47,8 +48,9 @@ static inline NSData *shell_paths(NSArray<NSURL *> *files) {
     NSMutableData *all = [NSMutableData new];
     for (NSURL *file in files) {
         // One from the Finder may name the file by its number.
-        const char *path = file.fileURL ? file.filePathURL.fileSystemRepresentation : NULL;
-        if (path) [all appendBytes:path length:strlen(path) + 1];
+        char path[PATH_MAX];
+        if (file.fileURL && [file.filePathURL getFileSystemRepresentation:path maxLength:sizeof path])
+            [all appendBytes:path length:strlen(path) + 1];
     }
     return all;
 }

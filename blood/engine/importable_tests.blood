@@ -68,7 +68,7 @@ test "only the app gets what can be imported, and nothing is asked for anybody e
     let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move asked)
     for (program, count) in [(data.Program.Server, 0u64), (.App, 1)] {
-        provide { std.Log.Null, std.sys.Host, Titles, From(.Some(program)), Far(asked), NoBearers } {
+        provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(program)), Far(asked), NoBearers } {
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

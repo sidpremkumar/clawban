@@ -89,7 +89,9 @@ static NSData *png_of(CGImageRef image, size_t w, size_t h, const double *back) 
 
 // Only a new file, for the user alone, and none that is cut off.
 static bool save(NSData *png, NSString *path) {
-    int file = open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    char at_path[PATH_MAX];
+    if (![path getFileSystemRepresentation:at_path maxLength:sizeof at_path]) return false;
+    int file = open(at_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
     if (file < 0) return false;
     const uint8_t *at = png.bytes;
     size_t left = png.length;
@@ -99,7 +101,7 @@ static bool save(NSData *png, NSString *path) {
         if (did <= 0) break;
         at += did, left -= (size_t)did;
     }
-    if (close(file) || left) return unlink(path.fileSystemRepresentation), false;
+    if (close(file) || left) return unlink(at_path), false;
     return true;
 }
 

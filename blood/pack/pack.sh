@@ -82,16 +82,38 @@ if [ -z "$built" ]; then
     tar -xf "$work/source.tar" -C "$source"
     rm "$work/source.tar"
     line='pub const BUILD: str = "dev"'
-    [ "$(grep -cxF "$line" "$source/blood/data/engine.blood")" = 1 ] || die "data/engine.blood has no line for the build"
-    sed -i '' "s/^$line\$/pub const BUILD: str = \"$version ($build)\"/" "$source/blood/data/engine.blood"
+    [ "$(grep -cxF "$line" "$source/blood/build_id/build_id.blood")" = 1 ] || die "build_id/build_id.blood has no line for the build"
+    sed -i '' "s/^$line\$/pub const BUILD: str = \"$version ($build)\"/" "$source/blood/build_id/build_id.blood"
     # Blood clears its cache of packages by itself. What is there already isn't loaded again.
     (cd "$source/blood" && "$blood" pkg fetch >/dev/null) || die "the packages can't be fetched"
-    # The only one in Swift.
-    "$source/blood/link/build.sh" "$work/link" "$built/clawban-gate" || die "clawban-gate doesn't build"
-    for one in "${programs[@]}"; do
-        [ "${one#*:}" != link ] || continue
-        (cd "$source/blood" && nice "$blood" --db "$work/db" build "${one#*:}.main" -o "$built/${one%%:*}") || die "${one#*:} doesn't build"
+    # Build Swift clawban-gate and 3 balanced Blood lanes concurrently; each lane gets its own --db (seeded via APFS clone from CLAWBAN_PACK_DB when set).
+    logs="$work/logs"
+    rm -rf "$logs" && mkdir -p "$logs"
+    build_lane() {
+        local slot="$1"; shift
+        local db="$work/db-$slot" one
+        if [ -n "${CLAWBAN_PACK_DB:-}" ] && [ -d "${CLAWBAN_PACK_DB}" ] && [ ! -d "$db" ]; then
+            cp -cRp "$CLAWBAN_PACK_DB" "$db" 2>/dev/null || rm -rf "$db"
+        fi
+        for one in "$@"; do
+            (cd "$source/blood" && "$blood" --db "$db" build "${one#*:}.main" -o "$built/${one%%:*}") || { echo "${one#*:} doesn't build" >&2; return 1; }
+        done
+    }
+    pids=() names=()
+    "$source/blood/link/build.sh" "$work/link" "$built/clawban-gate" >"$logs/link.log" 2>&1 & pids+=($!) names+=("clawban-gate")
+    build_lane 1 clawban:mac clawban-guard:recover.beside >"$logs/lane1.log" 2>&1 & pids+=($!) names+=("lane1")
+    build_lane 2 clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge >"$logs/lane2.log" 2>&1 & pids+=($!) names+=("lane2")
+    build_lane 3 clawban-workshop:workshop.main clawban-rex-hook:rex.hook >"$logs/lane3.log" 2>&1 & pids+=($!) names+=("lane3")
+    failed=""
+    for i in "${!pids[@]}"; do
+        if ! wait "${pids[$i]}"; then
+            [ -n "$failed" ] || failed="${names[$i]}"
+        fi
     done
+    if [ -n "$failed" ]; then
+        for f in "$logs"/*.log; do [ ! -s "$f" ] || cat "$f" >&2; done
+        die "$failed doesn't build"
+    fi
 fi
 
 sparkle="$("$root/pack/sparkle.sh")/Sparkle.framework"

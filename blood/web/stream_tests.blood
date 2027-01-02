@@ -39,7 +39,7 @@ test "stream_ask refuses redirects on POST and authenticated GET" {
 }
 
 test "stream_ask delivers incremental chunks and supports early stop" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})) else { assert false; return }
         let raw_fd = std.os.into_raw(move listener)
         defer std.sys.Net.close_quiet(std.os.from_raw(raw_fd))

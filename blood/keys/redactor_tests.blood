@@ -84,3 +84,53 @@ test "any text is fine, and what stays of it is still text" (seed: u64) {
         assert is_whole
     }
 }
+
+test "Redacted.truncate strips built-in and registered secrets before cutting across truncation boundaries" {
+    let redactor = Redactor.new()
+    let custom = "my-boundary-secret-token-987654"
+    redactor.register(custom)
+
+    // Built-in GitHub token spanning the truncation boundary at max_chars = 14:
+    // Naive truncate-then-redact would slice to "GH=ghp_1234567" and leak 11 chars of the token.
+    let gh_raw = "GH=ghp_${"1234567890abcdefghijklmnopQRSTUV"} tail"
+    let gh_trunc = redactor.clean_text(gh_raw).truncate(14)
+    assert gh_trunc.as_str() == "GH=[REDACTED] "
+    assert !gh_trunc.as_str().contains("ghp_") && !gh_trunc.as_str().contains("1234567")
+
+    // Truncating even inside the "[REDACTED]" placeholder itself never leaks any secret bytes.
+    let gh_tight = redactor.clean_text(gh_raw).truncate(8)
+    assert gh_tight.as_str() == "GH=[REDA"
+    assert !gh_tight.as_str().contains("ghp_")
+
+    // Built-in AWS key, Bearer token, and PEM private key spanning truncation boundaries.
+    let aws_raw = "key=AKIA${"IOSFODNN7EXAMPLE"}!"
+    let aws_trunc = redactor.clean_text(aws_raw).truncate(10)
+    assert aws_trunc.as_str() == "key=[REDAC" && !aws_trunc.as_str().contains("AKIA")
+
+    let bearer_raw = "Authorization: Bearer abcdefghijklmnop.secret.jwt"
+    let bearer_trunc = redactor.clean_text(bearer_raw).truncate(28)
+    assert bearer_trunc.as_str() == "Authorization: Bearer [REDAC" && !bearer_trunc.as_str().contains("abcdef")
+
+    let pem_raw = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"
+    let pem_trunc = redactor.clean_text(pem_raw).truncate(15)
+    assert pem_trunc.as_str() == "[REDACTED PEM P" && !pem_trunc.as_str().contains("BEGIN") && !pem_trunc.as_str().contains("MIIE")
+
+    // Registered custom secret spanning the truncation boundary, including hidden ANSI + zero-width obfuscation.
+    let custom_raw = "val=my-boundary-\u{1b}[31m\u{200B}secret-token-987654 end"
+    let custom_trunc = redactor.clean_text(custom_raw).truncate(12)
+    assert custom_trunc.as_str() == "val=[REDACTE"
+    assert !custom_trunc.as_str().contains("boundary") && !custom_trunc.as_str().contains("987654")
+
+    // clean_line collapses newlines/hidden chars and redacts BEFORE truncating.
+    let line_raw = "first line\nsecond my-boundary-secret-token-987654\nthird"
+    let line_trunc = redactor.clean_line(line_raw).truncate(22)
+    assert line_trunc.as_str() == "first line second [RED"
+    assert !line_trunc.as_str().contains("\n") && !line_trunc.as_str().contains("boundary")
+
+    // Redacted.literal, Unicode boundaries, max_chars = 0, and max_chars >= length.
+    let lit = Redacted.literal("café 🌿 done")
+    assert lit.truncate(0).as_str() == ""
+    assert lit.truncate(6).as_str() == "café 🌿"
+    assert !lit.truncate(6).as_str().contains("\u{fffd}")
+    assert lit.truncate(100).as_str() == "café 🌿 done"
+}

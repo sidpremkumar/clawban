@@ -52,7 +52,7 @@ pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
 }
 
 priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves } fails { data.Refused } {
-    let bytes: Option<Vec<u8>> = Keeper.doc(o.home, store.RUST_OUTBOX)?
+    let bytes: Option<Vec<u8>> = Keeper.doc(o.home, .RustOutbox)?
     let batches: Vec<RustBatch> = if bytes is .Some(there) { read(there)? } else { [] }
     if batches.is_empty() { o.forget_taken(at); return }
     let next: json.Kept<data.Workspace> = o.boards.clone()
@@ -76,7 +76,7 @@ priv fn Owner.take(mut o: Owner, at: base.Moment) needs { Rules, Saves } fails {
     if next != o.boards && o.commit(next, at) is .Some(why) { fail why }
     // It goes only once there is a line for all of it that wasn't taken over.
     if !lost.write(o.home) { fail data.Refused { why: "$RUSTS stays, because logs/moves.log can't be written: it has messages for a thread that no board has any more." } }
-    Keeper.keep(o.home, [store.Change { key: store.RUST_OUTBOX }])?
+    Keeper.keep(o.home, [store.Change.remove(.RustOutbox)])?
     o.forget_taken(at)
 }
 

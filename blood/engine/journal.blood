@@ -366,7 +366,7 @@ fn Owner.marks_seen(mut o: Owner, asks: Vec<data.Ask>, mut chosen: Map<u64, Resu
         let came: Result<(), data.Refused> = try {
             if asks[i].by != .User { fail data.Refused { why: "Only the user says what they saw." } }
             if o.diary.journal.mark_seen(through_seq, ranges) {
-                Keeper.keep(o.home, [store.Change { key: store.SEEN, value: .Some(o.diary.journal.seen_bytes()) }])?
+                Keeper.keep(o.home, [store.Change.put(.Seen, o.diary.journal.seen_bytes())])?
                 o.tell([.Journal])
             }
         }

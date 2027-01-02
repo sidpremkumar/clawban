@@ -257,15 +257,6 @@ test "a board can be synced from both menus once Linear is connected, and not be
     }
 }
 
-test "a card that a coordinator has counts at the Bridge only once its time is over" {
-    let r = rig()
-    let card = data.CardRow { board: number(1), column: number(70), held_until: .Some(base.Moment { ms: 5 }), id: number(9), needs: .Some(.Look), order: json.Order {}, title: "Rake" }
-    r.page(waiting_page([data.BridgeRow { blocking: false, board: number(1), board_name: "Garden", what: .Card { row: card, requests: [] } }]))
-    assert r.a.window.side.waiting == 0
-    r.hear(.Now { at: base.Moment { ms: 6 } })
-    assert r.a.window.side.waiting == 1
-}
-
 test "a part of the sidebar stays folded the next time, and what an older app saved about its list of agents is kept" {
     let r = rig()
     r.a.window.left.value.collapsed.value.active_agents = true

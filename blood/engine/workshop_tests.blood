@@ -51,7 +51,7 @@ test "WorkshopState reconciles crash/restart, preserves approved repos across re
 }
 
 test "engine server lets Program.Workshop send Heartbeat/PollOrders and Read.Workshop, while refusing board mutations" {
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -141,10 +141,8 @@ test "caller.c caches verified CDHash per live (pid, start_time, audit_token) an
         cmd.args = ["-c", "sleep 10 | ./the-app >/dev/null 2>&1"]
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
         defer std.sys.IoChild.abort(move child)
-        let peer_fd: std.os.Fd = loop {
-            if move (try std.sys.Unix.accept(at.listener)) is .Ok(fd) { break move fd }
-            std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
-        }
+        assert Codes.socket_timeout(at.listener.borrow().raw_fd(), 10_000) == 1
+        let peer_fd: std.os.Fd = std.sys.Unix.accept(at.listener)?
         defer std.sys.Net.close_quiet(move peer_fd)
         provide { Callers(own) } {
             let p1 = Who.is_there(peer_fd.borrow())
@@ -173,7 +171,7 @@ test "caller.c caches verified CDHash per live (pid, start_time, audit_token) an
 }
 
 test "Server.workshop_called allows GraphOwner-populated check_digest on FreezeCapsule ops and blocks tampered heartbeats from overwriting w.ops" {
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.Workshop)), Quiet, NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?

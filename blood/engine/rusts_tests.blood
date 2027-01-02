@@ -200,7 +200,7 @@ test "without a line for what isn't taken over the file stays" {
 
 test "an engine that starts takes the older app's messages, and a quiet one and a dry run never do" {
     for (is_quiet, is_dry_run) in [(false, false), (true, false), (false, true)] {
-        provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
+        provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.App)), Quiet, NoBearers } {
             let at: Place = place()?
             defer Place.close(move at)
             std.sys.write_text(at.dir.join(RUSTS)?, THEIRS)?

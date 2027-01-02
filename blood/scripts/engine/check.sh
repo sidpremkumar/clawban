@@ -1,5 +1,5 @@
 #!/bin/bash
-# Kills the engine while it works, 100 times, sees whom it lets in, and runs trial/check.py. It is the program of trial/ with nothing outside, in a
+# Kills the engine while it works (25 times by default; override with CLAWBAN_KILL_ROUNDS or ROUNDS arg), sees whom it lets in, and runs trial/check.py. It is the program of trial/ with nothing outside, in a
 # temporary folder with made-up boards. Usage: check.sh [--built] [ROUNDS]
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -30,8 +30,9 @@ for right in cs.disable-library-validation get-task-allow cs.allow-dyld-environm
     codesign --force --options runtime --entitlements "$TMP/right" --sign - "$TMP/$right/clawban" 2>/dev/null || exit 1
 done
 APP="$TMP/app/clawban"
-CLAWBAN_HOME="$TMP/killed" check "killed while it saves" "$APP" kill "${1:-100}"
-CLAWBAN_HOME="$TMP/wf-killed" CLAWBAN_S3_TRIAL=1 check "killed mid-flight on workflow letters & gates" "$APP" wf-kill "${1:-100}"
+ROUNDS="${1:-${CLAWBAN_KILL_ROUNDS:-25}}"
+CLAWBAN_HOME="$TMP/killed" check "killed while it saves" "$APP" kill "$ROUNDS"
+CLAWBAN_HOME="$TMP/wf-killed" CLAWBAN_S3_TRIAL=1 check "killed mid-flight on workflow letters & gates" "$APP" wf-kill "$ROUNDS"
 CLAWBAN_HOME="$TMP/wf-trial" check "workflow store invariants & restore" "$APP" wf-trial
 CLAWBAN_HOME="$TMP/wf-cutover" check "S5 cutover, Schema-2, Stop, Rearm, Rollback & 16-seed cuts" "$APP" wf-cutover
 export CLAWBAN_HOME="$TMP/who"

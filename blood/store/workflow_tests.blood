@@ -32,18 +32,26 @@ test "generic Held.doc, Held.keep, prefix replacements, and AppDb.commit refuse 
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes, outside.CommonCrypto } { provide { outside.AppleHashes } {
         let h = open_fresh_held(WF_AT)?
         defer h.release()
-        assert (try h.doc("wf:meta")) is .Err(.Reserved { .. })
-        assert (try h.doc("wf:run:1")) is .Err(.Reserved { .. })
-        assert (try h.keep([put_text("wf:run:1", "{}")])) is .Err(.Reserved { .. })
-        assert (try h.keep([], "wf:")) is .Err(.Reserved { .. })
-        assert (try h.keep([], "wf:run:")) is .Err(.Reserved { .. })
-        assert (try h.keep([], "wf")) is .Err(.Reserved { .. })
-        assert (try h.keep([], "w")) is .Err(.Reserved { .. })
+        // Typed AppKey.parse refuses wf: and reserved/unknown keys at the boundary.
+        assert AppKey.parse("wf:meta").is_none()
+        assert AppKey.parse("wf:run:1").is_none()
+        assert AppKey.parse("about").is_none()
+        assert !AppKey.Settings.as_str().starts_with(WF_PREFIX)
+        assert !AppKey.Canvas(base.TextId<base.of.Canvas> { text: "wf:run:1" }).as_str().starts_with(WF_PREFIX)
+        assert !AppKey.CanvasFile("wf:run:1").as_str().starts_with(WF_PREFIX)
+        // Runtime defense-in-depth inside Held and AppDb still rejects raw wf: keys and overlapping prefixes.
+        assert (try doc_raw(h, "wf:meta")) is .Err(.Reserved { .. })
+        assert (try doc_raw(h, "wf:run:1")) is .Err(.Reserved { .. })
+        assert (try keep_under(mut h, [put_text("wf:run:1", "{}")])) is .Err(.Reserved { .. })
+        assert (try keep_under(mut h, [], "wf:")) is .Err(.Reserved { .. })
+        assert (try keep_under(mut h, [], "wf:run:")) is .Err(.Reserved { .. })
+        assert (try keep_under(mut h, [], "wf")) is .Err(.Reserved { .. })
+        assert (try keep_under(mut h, [], "w")) is .Err(.Reserved { .. })
         assert (try h.db.commit([put_text("wf:meta", "{}")])) is .Err(.Reserved { .. })
         assert (try h.db.rebuild([put_text("wf:run:raw", "{}")])) is .Err(.Reserved { .. })
-        // Non-overlapping generic keys still work normally.
-        h.keep([put_text("settings", "{\"schema\":1}")])?
-        assert h.doc("settings")? == .Some(std.bytes.of_str("{\"schema\":1}"))
+        // Non-overlapping typed generic keys still work normally.
+        h.keep([Change.put_text(.Settings, "{\"schema\":1}")])?
+        assert h.doc(.Settings)? == .Some(std.bytes.of_str("{\"schema\":1}"))
     } }
 }
 
@@ -616,7 +624,7 @@ test "wf_get_raw, wf_keys, wf_plan_board_rollback, save_request, and save_reply 
         assert Shared.with_mutex(shared) { h => try h.wf_plan_board_rollback_chunks(board_id, 2u64, WF_NOW_MS + 100i64, redactor) } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.verified_backup("frozen.bak.bdb") } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.export_copy("frozen.exp.bdb") } is .Err(.Db(.Frozen { .. }))
-        assert Shared.with_mutex(shared) { h => try h.doc(SETTINGS) } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.doc(.Settings) } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.words() } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => h.journal([board_id], .None).2 } == [board_id]
         provide { BloodDbMessageStorageLayer(shared, redactor) } {
@@ -643,7 +651,7 @@ test "wf_get_raw, wf_keys, wf_plan_board_rollback, save_request, and save_reply 
         assert Shared.with_mutex(shared) { h => try h.wf_plan_board_rollback(board_id, 2u64, WF_NOW_MS + 100i64, redactor) } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.verified_backup("frozen-open.bak.bdb") } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.export_copy("frozen-open.exp.bdb") } is .Err(.Db(.Frozen { .. }))
-        assert Shared.with_mutex(shared) { h => try h.doc(SETTINGS) } is .Err(.Db(.Frozen { .. }))
+        assert Shared.with_mutex(shared) { h => try h.doc(.Settings) } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => try h.words() } is .Err(.Db(.Frozen { .. }))
         assert Shared.with_mutex(shared) { h => h.journal([board_id], .None).2 } == [board_id]
     } }

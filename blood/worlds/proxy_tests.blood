@@ -99,12 +99,8 @@ test "front-door reverse proxy rejects unauthenticated/CSRF/DNS-rebinding with 4
             defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
 
             // Wait until the synthetic demo app is ready on 127.0.0.1:<app_port>.
-            let ready = false
-            for _ in 0..200u64 {
-                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) {
-                    if res.ready { ready = true; break }
-                }
-                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            let ready = std.test.wait_until(std.time.seconds(10), std.time.millis(20)) {
+                (try outside.Worlds.step(.Probe { host: "127.0.0.1", port: app_port, port_allocated: true, path: "/api/health", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) && res.ready
             }
             assert ready
 
@@ -350,10 +346,8 @@ test "front door hands the app its own Authorization whole, and never the World'
                 program: "/usr/bin/python3", args: ["-c", ECHO_SERVER.clone()], host: "127.0.0.1", port, port_allocated: true, approved: true
             })?
             defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
-            let ready = false
-            for _ in 0..100u64 {
-                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: "/", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) && res.ready { ready = true; break }
-                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            let ready = std.test.wait_until(std.time.seconds(10), std.time.millis(20)) {
+                (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: "/", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) && res.ready
             }
             assert ready
             let door = ProxyService.start(port)?

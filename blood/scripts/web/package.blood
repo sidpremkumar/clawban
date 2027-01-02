@@ -7,10 +7,17 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["webt_*"]
-        macos: Link {
-            c_sources: ["trusting.m"]
-            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
-            frameworks: ["Foundation", "Network", "Security"]
-        }
+        links: [
+            Link {
+                target: "macos"
+                c_sources: ["trusting.m"]
+                c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
+                frameworks: ["Foundation", "Network", "Security"]
+            }
+        ]
     }
+    batches: [
+        Batch { name: "lib", include: ["scripts/web/*.blood"], exclude: ["scripts/web/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["scripts/web/*_tests.blood"] }
+    ]
 }

@@ -226,7 +226,7 @@ priv fn GraphOwner.write_l2_clean(g: GraphOwner, l2: data.L2TraceInfo, raw_body:
 pub fn GraphOwner.remembers(mut g: GraphOwner, orders: Vec<data.WorkshopOrder>, socket: str) needs { std.sys.Fs, std.sys.Random, files.Notes, engine.Wire } {
     let done: graph.Done = graph.remembers(g.folder.place(), orders, g.redactor)
     for code in done.failed { g.last_error = "$code: a board's memory"; g.cached_status.error = g.last_error.clone() }
-    for told in done.answers { let _ = engine.tell_memory(socket, data.BUILD, told, CALL_MS) }
+    for told in done.answers { let _ = engine.tell_memory(socket, build_id.BUILD, told, CALL_MS) }
 }
 
 /// Applies a World Graph, Repo Learn, Capsule, MCP, or Multiverse order. Returns `true` when state changed.

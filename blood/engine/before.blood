@@ -4,7 +4,7 @@ namespace engine
 
 /// In the same save as the first start, so that one that is cut off is a first start again. What an older Clawban had begun to send
 /// may have arrived, so that a message says so if the user sends it.
-priv fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
+pub fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
     let old: data.Before = data.Before { since: at }
     let pulls: Set<str> = Set.new()
     for card in boards.value.cards {
@@ -55,7 +55,7 @@ priv fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
 }
 
 /// What still waits, in the order it is shown.
-priv fn waiting(boards: data.Workspace) -> Vec<data.BeforeRow> {
+pub fn waiting(boards: data.Workspace) -> Vec<data.BeforeRow> {
     let rows: Vec<data.BeforeRow> = []
     let .Some(old) = boards.before else { return rows }
     for l in boards.outbox {
@@ -79,7 +79,7 @@ priv fn waiting(boards: data.Workspace) -> Vec<data.BeforeRow> {
     rows
 }
 
-fn Owner.before_page(o: Owner) -> data.BeforePage {
+pub fn Owner.before_page(o: Owner) -> data.BeforePage {
     let is_closed: bool = if o.boards.value.before is .Some(old) { old.value.is_closed } else { true }
     let hold_dismissed: bool = if o.boards.value.before is .Some(old) { old.value.hold_dismissed } else { false }
     // What was given up may have a secret in it.
@@ -143,7 +143,7 @@ priv fn rearm_board_or_stopped(mut board: data.Board, stopped_boards: [base.Id<b
 }
 
 /// The user's word on one of them.
-priv fn do_with_before(mut boards: data.Workspace, act: data.BeforeAct, at: base.Moment, stopped_boards: [base.Id<base.of.Board>] = []) fails { data.Refused } {
+pub fn do_with_before(mut boards: data.Workspace, act: data.BeforeAct, at: base.Moment, stopped_boards: [base.Id<base.of.Board>] = []) fails { data.Refused } {
     let gone: data.Refused = data.Refused { why: "That doesn't wait any more." }
     match act {
         .RearmDurable(board_id) => {

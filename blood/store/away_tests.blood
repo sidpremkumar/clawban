@@ -128,12 +128,12 @@ test "settings that iCloud takes away before they are taken over can't be read, 
             for is_renamed in [false, true] {
                 if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(gone) { mut g => g.push(path.clone()) } }
                 let was = all_of(dir.path())?
-                let is_read = try { let _ = held.prefs<data.Settings>("settings", now())?; true } catch { e => { assert e is .Disk(_); false } }
+                let is_read = try { let _ = held.prefs<data.Settings>(.Settings, now())?; true } catch { e => { assert e is .Disk(_); false } }
                 assert !is_read && all_of(dir.path())? == was
                 Shared.with_mutex(gone) { mut g => g.clear() }
             }
             std.sys.Fs.rename(placeholder, path)?
-            assert held.prefs<data.Settings>("settings", now())?.file.value.app.value.beta_updates
+            assert held.prefs<data.Settings>(.Settings, now())?.file.value.app.value.beta_updates
             assert Shared.with_mutex(waited, { mut w => w.is_empty() })
         }
     }
@@ -196,11 +196,11 @@ test "a broken file's copy that only iCloud has stays, and the next copy gets an
             let held = Held.take(place, .Engine)?
             defer held.release()
             std.sys.write_text("${place.path()}/settings.json", "{ not json")?
-            for _ in 0..2u64 { let _ = held.prefs<data.Settings>("settings", now())? }
+            for _ in 0..2u64 { let _ = held.prefs<data.Settings>(.Settings, now())? }
             let first = broken(place)
             assert first.len() == 1
             Shared.with_mutex(gone) { mut g => g.push("${place.path()}/${first[0]}") }
-            let _ = held.prefs<data.Settings>("settings", now())?
+            let _ = held.prefs<data.Settings>(.Settings, now())?
             assert broken(place).len() == 2 && broken(place).contains(first[0]) && Shared.with_mutex(waited, { mut w => w.is_empty() })
         }
     }

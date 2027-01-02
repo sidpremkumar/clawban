@@ -40,7 +40,7 @@ priv fn expired() -> outside.Failed { outside.failed(.NotReady, "Your Linear sig
 /// tokens. Gives what to keep under `linear-oauth`, and the user's name. It isn't kept here: the user may have called it off
 /// meanwhile, which `goes_on` tells while it waits. It takes its time, so never call it where something else waits.
 pub fn sign_in(goes_on: || -> bool) -> (outside.Secret, str)
-    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, std.sys.Net, std.sys.Random, std.sys.Clock } fails { outside.Failed } {
+    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, std.sys.Net, std.sys.Random, std.sys.Clock, std.os.Libc } fails { outside.Failed } {
     // Secrets that can't be read couldn't take the sign-in, so that is said before the user goes through it.
     let _ = outside.Secrets.get(outside.LINEAR_SIGN_IN)?
     let (tokens, name): (Tokens, str) = agreed_to(goes_on)?
@@ -48,7 +48,7 @@ pub fn sign_in(goes_on: || -> bool) -> (outside.Secret, str)
 }
 
 priv fn agreed_to(goes_on: || -> bool) -> (Tokens, str)
-    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Net, std.sys.Random, std.sys.Clock } fails { outside.Failed } {
+    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Net, std.sys.Random, std.sys.Clock, std.os.Libc } fails { outside.Failed } {
     let listener: std.os.Fd = listen()?
     let got: Result<(str, str, str, str), outside.Failed> = try code_by(listener, goes_on)
     // Nothing gets in any more, however it went.
@@ -61,7 +61,7 @@ priv fn agreed_to(goes_on: || -> bool) -> (Tokens, str)
 
 /// The code, and the redirect, client and verifier it goes with.
 priv fn code_by(listener: std.os.Fd, goes_on: || -> bool) -> (str, str, str, str)
-    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Net, std.sys.Random, std.sys.Clock } fails { outside.Failed } {
+    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Net, std.sys.Random, std.sys.Clock, std.os.Libc } fails { outside.Failed } {
     let redirect: str = redirect_to(listener)?
     let (client, verifier, state): (str, str, str) = show_page(redirect)?
     (caught(listener, state, goes_on)?.expose(), redirect, client, verifier)

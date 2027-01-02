@@ -235,14 +235,14 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
     fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } {
         try { folder_at(home, which)?.save(name, bytes)? } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
     }
-    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } {
-        let (folder, name) = plain_file(home, key)
+    fn doc(home: str, key: store.AppKey) -> Option<Vec<u8>> fails { data.Refused } {
+        let (folder, name) = plain_file(home, key.as_str())
         try { provide { files.NoNotes } { files.Folder.open(folder)?.load_here(name, MOST_BYTES)? } } catch { e => fail data.Refused { why: e.text() } }
     }
     fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } {
         for one in changes {
-            let (folder, name) = plain_file(home, one.key)
-            try { let there = files.Folder.open(folder)?; if one.value is .Some(bytes) { there.save(name, bytes)? } else { there.remove(name)? } } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
+            let (folder, name) = plain_file(home, one.key_str())
+            try { let there = files.Folder.open(folder)?; if one.value() is .Some(bytes) { there.save(name, bytes)? } else { there.remove(name)? } } catch { e => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
         }
     }
     fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries {
@@ -284,8 +284,8 @@ layer Plain: Keeper needs { std.sys.Fs, std.sys.Random } {
 
 /// Of the files called `name` this Mac has only the names.
 layer InCloud(name: str): Keeper needs { Keeper } {
-    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } {
-        if plain_file(home, key).1 == name { fail data.Refused { why: "$name can't be read: ${files.AWAY}" } }
+    fn doc(home: str, key: store.AppKey) -> Option<Vec<u8>> fails { data.Refused } {
+        if plain_file(home, key.as_str()).1 == name { fail data.Refused { why: "$name can't be read: ${files.AWAY}" } }
         Keeper.doc(home, key)?
     }
     fn read(folder: files.Folder, file: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } {

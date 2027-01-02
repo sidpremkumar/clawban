@@ -36,8 +36,8 @@ impl ui.App<In> for Seat {
     }
     fn on(mut a: Self, msg: In, mut cmds: ui.Cmds<In>) { a.s.on(msg.clone(), mut cmds) }
 }
-/// Blood's `speak` writes a letter that isn't ASCII as a `?` for each of its bytes.
-priv fn plain(words: str) -> str { words.replace("“", "???").replace("”", "???").replace("…", "???") }
+/// Words as Blood's `speak` gives them back (UTF-8 since Blood 0.0.30).
+priv fn plain(words: str) -> str { words.clone() }
 /// What a screen reader finds in a window that is high enough for all of it.
 priv fn Seat.has(mut a: Seat, words: str) -> bool {
     let (scene, sh) = (ui.Scene.open<In>(8192, 1000.0, 3000.0), ui.Window.headless(.Dark))

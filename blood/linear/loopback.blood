@@ -29,7 +29,7 @@ priv fn redirect_to(listener: std.os.Fd) -> str needs { std.sys.Net } fails { ou
 
 /// The code the redirect brings. `state` is what only the page that Clawban opened knows: without it a request gets a short no and
 /// the wait goes on, so nobody else can bring a code or end the sign-in. `goes_on` is asked all the time; false calls it off.
-priv fn caught(listener: std.os.Fd, state: str, goes_on: || -> bool) -> outside.Secret needs { std.sys.Net, std.sys.Clock } fails { outside.Failed } {
+priv fn caught(listener: std.os.Fd, state: str, goes_on: || -> bool) -> outside.Secret needs { std.sys.Net, std.sys.Clock, std.os.Libc } fails { outside.Failed } {
     std.sys.Net.set_nonblocking(listener, true) catch { _ => fail cant_listen() }
     let callers: Vec<Caller> = []
     defer hang_up_all(callers)
@@ -69,7 +69,7 @@ priv fn caught(listener: std.os.Fd, state: str, goes_on: || -> bool) -> outside.
 fn Caller.is_whole(c: Caller) -> bool { std.text.from_utf8_lossy(c.sent).contains("\r\n\r\n") }
 
 /// Reads what has come. False when the caller is gone or says too much.
-fn Caller.hear(mut c: Caller) -> bool needs { std.sys.Net } {
+fn Caller.hear(mut c: Caller) -> bool needs { std.sys.Net, std.os.Libc } {
     let fd: std.os.Fd = std.os.from_raw(c.fd)
     let count: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut c.sent, MOST_REQUEST)?) } catch {
         e => if e.kind is .WouldBlock || e.is_interrupted() { .None } else { .Some(0) }
@@ -78,11 +78,11 @@ fn Caller.hear(mut c: Caller) -> bool needs { std.sys.Net } {
     count != .Some(0) && (c.sent.len() <= MOST_REQUEST || c.is_whole())
 }
 
-priv fn hang_up_all(callers: Vec<Caller>) needs { std.sys.Net } { for c in callers { hang_up(c.fd) } }
-priv fn hang_up(raw: i32) needs { std.sys.Net } { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
+priv fn hang_up_all(callers: Vec<Caller>) needs { std.sys.Net, std.os.Libc } { for c in callers { hang_up(c.fd) } }
+priv fn hang_up(raw: i32) needs { std.sys.Net, std.os.Libc } { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
 
 /// A page this short goes out at once. The browser may have left already; the sign-in goes on either way.
-priv fn say(raw: i32, status: str, text: str) needs { std.sys.Net } {
+priv fn say(raw: i32, status: str, text: str) needs { std.sys.Net, std.os.Libc } {
     let page: str = "<!doctype html><meta charset=utf-8><title>Clawban</title><body style=\"font:15px -apple-system;padding:40px\">$text</body>"
     let answer: std.bytes.Bytes = std.bytes.Bytes.new()
     answer.push_str("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page")

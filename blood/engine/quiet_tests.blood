@@ -98,7 +98,7 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
 test "a quiet engine tells everybody that it is, takes nothing for later, and still shows the boards" {
     let count: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(0)
     defer Shared.release_mutex<u64>(move count)
-    provide { std.Log.Null, std.sys.Host, Titles, Stranger, Counts(count), NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, Stranger, Counts(count), NoBearers } {
         let at: Place = place()?
         defer Place.close(move at)
         let b: Bench = bench(at.dir.path(), at.listener)?
@@ -144,7 +144,7 @@ test "a quiet engine writes no page of a canvas and no picture, neither for a co
                     continue
                 }
                 let before: Vec<(str, str, i64)> = all_in(place.path())?
-                for id in ["plan", "beds"] { assert Keeper.doc(place.path(), store.canvas_key("$id.html"))? == .Some(b"<p>One</p>"[..].to_vec()) }
+                for id in ["plan", "beds"] { assert Keeper.doc(place.path(), .CanvasFile("$id.html"))? == .Some(b"<p>One</p>"[..].to_vec()) }
                 for by in [data.Caller.User, .Captain { board: HOME }] {
                     for id in ["plan", "new"] { assert (try o.act(data.Ask { by, ..drawn_on("b $id", id, "<p>Two</p>") }, AT)) is .Err(why) && why.why == IS_QUIET }
                 }
@@ -178,7 +178,7 @@ test "a quiet engine leaves settings that can't be read alone, and the next ordi
             let before: Vec<(str, str, i64)> = all_in(place.path())?
             provide { InStore(place, held) } {
                 let o: Owner = Owner.start(how, place, held, seen(), data.Workspace {}, how == "quiet")?
-                if how == "first" { Keeper.keep(place.path(), [store.put_text(store.SETTINGS, "{\"half\":")])? }
+                if how == "first" { Keeper.keep(place.path(), [store.Change.put_text(.Settings, "{\"half\":")])? }
                 if how == "quiet" { assert o.settings.value == data.Settings {} && all_in(place.path())? == before }
             }
             let copies: u64 = all_in(place.path())?.count({ one => one.0.contains("/settings.unreadable-") && one.1 == "{\"half\":" })

@@ -52,12 +52,9 @@ test "ProbeLearn sends nothing to another repo's World, only GET to its own, and
                 mgr.approve_repo(repo, steps)
                 let _ = mgr.request_boot(id, repo, repo, root, steps)
             }
-            for _ in 0..200u64 {
-                if mgr.summaries().all({ w => w.state is .Live }) { break }
-                let _ = mgr.tick(20)
-                std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+            assert std.test.wait_until(std.time.seconds(10), std.time.millis(20)) {
+                if mgr.summaries().all({ w => w.state is .Live }) { true } else { let _ = mgr.tick(20); mgr.summaries().all({ w => w.state is .Live }) }
             }
-            assert mgr.summaries().all({ w => w.state is .Live })
             assert owner.apply_order(.StartLearn { repo: mine.clone(), extra_routes: [] }, mut mgr) && owner.learn_state.error == ""
 
             // Another repo's World, though its id is given: both repos are named, and neither server hears a thing.
@@ -130,7 +127,9 @@ test "Learn proposes steps only without a recipe, Probe asks only the routes of 
             mgr.approve_repo(repo, [web.clone()])
             let id = data.WorldId.new("w-shop")
             let _ = mgr.request_boot(id, repo, repo, dir.path(), [web.clone()])
-            for _ in 0..200u64 { if mgr.summaries().all({ w => w.state is .Live }) { break }; let _ = mgr.tick(20); std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 }) }
+            assert std.test.wait_until(std.time.seconds(10), std.time.millis(20)) {
+                if mgr.summaries().all({ w => w.state is .Live }) { true } else { let _ = mgr.tick(20); mgr.summaries().all({ w => w.state is .Live }) }
+            }
             assert owner.apply_order(.ProbeLearn { world_id: id }, mut mgr) && owner.learn_state.error == ""
             // This server would say 200 to all three: only the first is really its page.
             assert learned(owner, "route:GET:/orders") is .Proven { .. }

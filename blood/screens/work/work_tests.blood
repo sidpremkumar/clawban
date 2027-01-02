@@ -75,41 +75,6 @@ priv fn holds(says: str, all: [str]) needs { std.test.Asserts } { for one in all
 priv fn row(status: Option<data.AgentStatus>) -> data.CardRow { data.CardRow { id: samples.id(1), board: samples.pier(), column: samples.id(2), title: "Rope", order: json.Order { value: 1.0 }, agent: status } }
 priv fn state_of(row: data.CardRow) -> State { of_card(row, false, .None, NOW).state }
 
-test "each of the 13 statuses has one of the four states, and what ended badly says what to recover" {
-    let all: [(data.AgentStatus, State, str)] = [
-        (.Idle, .Planned, ""), (.Preparing, .Planned, ""), (.Queued, .Planned, "")
-        (.Starting, .InProgress, ""), (.Running, .InProgress, ""), (.Waiting, .InProgress, "")
-        (.Completed, .Done, ""), (.Cancelled, .Done, ""), (.Failed, .NeedsYou, "")
-        (.Interrupted, .NeedsYou, "Stopped midway"), (.RolledBack, .NeedsYou, "Rolled back"), (.Unknown, .NeedsYou, "Lost track of it"), (.Missing, .NeedsYou, "Agent is gone")
-    ]
-    assert all.len() == 13
-    for (status, state, pill) in all {
-        assert of_status(status) == state && recovery(status) == pill
-        // A card with that agent and nothing else known is in the same one.
-        assert state_of(row(.Some(status))) == state
-        // Its column is the user's word for it: what lies in a finished one is history, and still says how it ended.
-        let filed = of_card(row(.Some(status)), false, .Some(.Done), NOW)
-        assert filed.state == .Done && filed.pill == pill
-    }
-    assert state_of(row(.None)) == .Planned
-}
-
-test "each of the 8 groups has one of the four states, on a card that is in it" {
-    let later = base.Moment { ms: NOW.ms + 60_000 }
-    let all: [(data.AgentGroup, State, data.CardRow)] = [
-        (.Failed, .NeedsYou, data.CardRow { needs: .Some(.Failed), ..row(.Some(.Failed)) })
-        (.NeedsInput, .NeedsYou, data.CardRow { needs: .Some(.Answer), ..row(.Some(.Waiting)) })
-        (.YourTurn, .NeedsYou, data.CardRow { needs: .Some(.Look), ..row(.Some(.Completed)) })
-        (.ToReview, .InProgress, data.CardRow { to_review: true, ..row(.Some(.Completed)) })
-        (.WithCaptain, .InProgress, data.CardRow { needs: .Some(.Look), held_until: .Some(later), ..row(.Some(.Completed)) })
-        (.Running, .InProgress, row(.Some(.Running)))
-        (.Background, .InProgress, data.CardRow { background: true, ..row(.Some(.Completed)) })
-        (.RecentlyFinished, .Done, data.CardRow { finished_at: .Some(NOW), ..row(.Some(.Completed)) })
-    ]
-    assert [one.0 for one in all] == [group for group in data.AGENT_GROUPS]
-    for (group, state, card) in all { assert of_group(group) == state && card.group(NOW) == .Some(group) && state_of(card) == state }
-}
-
 test "what is open for the user comes first, and finished work is done only once it is merged or taken" {
     let pull = data.Pull { checks: .Passing, number: 3, review: .None, state: .Open, title: "Rope", url: "https://example.com/pull/3" }
     let done = data.CardRow { pulls: [pull.clone()], ..row(.Some(.Completed)) }

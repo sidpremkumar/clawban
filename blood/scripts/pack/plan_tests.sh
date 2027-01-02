@@ -254,7 +254,7 @@ is "  when all of the iPhone's changes opt out, there is none" "$(iphone)" none
 B="$T/bundle" && mkdir -p "$B/seed/scripts" "$B/seed/blood/scripts/pack" "$B/seed/blood/pack" || exit 1
 # Blood stays from one run to the next: here in the folder that each case makes anew.
 export CLAWBAN_BLOODS="$B/folder/bloods"
-cp scripts/ci-bundle.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B/seed/blood/scripts/pack/" || exit 1
+cp scripts/ci-bundle.sh scripts/ci-blood.sh "$B/seed/scripts/" && cp blood/scripts/pack/clear.sh "$B/seed/blood/scripts/pack/" || exit 1
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$B/seed/$1" && chmod +x "$B/seed/$1"; }
 stub blood/scripts/check.sh 'echo "check $* $(git rev-parse HEAD) $(cat blood/prs/* 2>/dev/null | tr "\n" " ")with $(command -v blood)" >>"$CALLS"
 echo "reach ${CLAWBAN_CHECK_REACH:-}" >>"$CALLS.reach"

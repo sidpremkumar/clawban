@@ -12,7 +12,13 @@ pub fn main() -> u8 {
 priv fn traced() -> u8 needs { Mac, std.sys.Dns, std.sys.TlsRoots } {
     let wanted = !(std.sys.Env.var("OTEL_EXPORTER_OTLP_ENDPOINT") ?? "").trim().is_empty() && (std.sys.Env.var("OTEL_TRACES_EXPORTER") ?? "otlp") != "none"
     if !wanted { return provide { std.Log.Null } { begin() } }
-    let .Ok(config) = (try { Result<otel.http.LogSink.Config, bool>.Ok(otel.http.LogSink.Config.from_env("clawban-engine")?) } catch { _ => .Err(false) }) else { return provide { std.Log.Null } { begin() } }
+    let .Ok(config) = (try {
+        let c: otel.http.LogSink.Config = otel.http.LogSink.Config.from_env()?
+        if (std.sys.Env.var("OTEL_SERVICE_NAME") ?? "").trim().is_empty() && !(std.sys.Env.var("OTEL_RESOURCE_ATTRIBUTES") ?? "").contains("service.name=") {
+            c.resource = c.resource.merge(otel.Resource.with_service_name("clawban-engine"))
+        }
+        Result<otel.http.LogSink.Config, bool>.Ok(c)
+    } catch { _ => .Err(false) }) else { return provide { std.Log.Null } { begin() } }
     let .Ok(queue) = try otel.http.Queue.new() else { return provide { std.Log.Null } { begin() } }
     // The exporter's own client is outside it: a client inside would trace its own sends.
     let code: u8 = provide { std.Log.Null, tls.Disabled, http.DnsLookup, http.ClientFetch(config.client_fetch_config()) } {
@@ -31,7 +37,7 @@ priv fn begin() -> u8 needs { std.Log, Mac } {
     std.sys.Process.ignore_sigpipe()
     if engine.order.is_led_astray() { return 1 }
     provide { outside.AppleHashes, engine.MacZone, engine.OnThisMac } { provide { rules.Rules, missions.Rules, linear.Sync, store.FileNotes } {
-        let b: engine.order.Begun = engine.order.begun(data.BUILD) catch { why => return refused(why) }
+        let b: engine.order.Begun = engine.order.begun(build_id.BUILD) catch { why => return refused(why) }
         let own: Own = Own.of(b.place, b.held) catch { why => {
             b.release()
             return refused(why)

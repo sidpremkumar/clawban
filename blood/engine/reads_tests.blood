@@ -36,7 +36,7 @@ fn after_ms(ms: i64) -> base.Moment { AT.plus(base.Span { ms }) }
 test "whoever wants a page from outside waits for it, nobody else does, and who asks once it is begun gets a later one" {
     let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move asked)
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.App)), Far(asked), NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.App)), Far(asked), NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -97,7 +97,7 @@ test "Refresh has the lists read anew at the next look, asks nothing more while 
     defer Shared.release_mutex<Vec<str>>(move asked)
     let list: data.PullsPage = data.PullsPage { rest: [pull_row(pull_at(7))] }
     for program in [data.Program.App, .Server] {
-        provide { std.Log.Null, std.sys.Host, Titles, From(.Some(program)), Far(asked), NoBearers } {
+        provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(program)), Far(asked), NoBearers } {
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
             defer std.r#test.TempDir.close_quiet(move dir)
             let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -142,7 +142,7 @@ test "Refresh has the lists read anew at the next look, asks nothing more while 
 test "who searches in the threads while they are read waits for that one reading, and each gets what fits their own words" {
     let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move asked)
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.App)), Far(asked), NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.App)), Far(asked), NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
@@ -194,7 +194,7 @@ priv layer NoKeeper: Keeper {
     fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { fail data.Refused { why: "No folder." } }
     fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "No folder." } }
     fn put(home: str, which: Which, name: str, bytes: [u8]) fails { data.Refused } { fail data.Refused { why: "No folder." } }
-    fn doc(home: str, key: str) -> Option<Vec<u8>> fails { data.Refused } { .None }
+    fn doc(home: str, key: store.AppKey) -> Option<Vec<u8>> fails { data.Refused } { .None }
     fn keep(home: str, changes: Vec<store.Change>) fails { data.Refused } {}
     fn journal(home: str, boards: Vec<base.Id<base.of.Board>>, last: Option<u64>) -> Diaries { Diaries {} }
     fn add_rows(home: str, rows: Vec<data.JournalEntry>) fails { data.Refused } {}
@@ -538,7 +538,7 @@ test "Refresh on a board has its open pull requests looked at, and not again rig
 test "an agent has only the chats of coordinators and of agents on cards that are theirs, and nothing is read for any other" {
     let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     defer Shared.release_mutex<Vec<str>>(move asked)
-    provide { std.Log.Null, std.sys.Host, Titles, From(.Some(.Server)), Far(asked), NoBearers } {
+    provide { std.Log.Null, std.sys.Host, std.os.Libc, Titles, From(.Some(.Server)), Far(asked), NoBearers } {
         let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?

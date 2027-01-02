@@ -55,14 +55,14 @@ test "work card page requests and displays active lifecycle hooks metadata and f
     a.s.take(.Hooks { board: row.board, card: .Some(id) }, .Own(.Hooks(eff)), 2)
 
     let spoken = hooks_says(mut a)
-    for want in ["Lifecycle hooks", "Trusted", "Strict ?? board", "250,000 tokens ?? $6.00 ?? warn at 80% (repo)", "verify-web (required) ?? /ferry (repo)"] {
+    for want in ["Lifecycle hooks", "Trusted", "Strict · board", "250,000 tokens · $6.00 · warn at 80% (repo)", "verify-web (required) · /ferry (repo)"] {
         std.test.assert_eq(want, spoken.contains(want), true)
     }
 
     // Also surfaced on Plan tab
     a.s.on(.Tab { pick: kit.Pick { ix: 1, focus: .None } }, mut a.cmds)
     let plan_spoken = hooks_says(mut a)
-    for want in ["Lifecycle hooks", "Strict ?? board"] {
+    for want in ["Lifecycle hooks", "Strict · board"] {
         std.test.assert_eq(want, plan_spoken.contains(want), true)
     }
 }

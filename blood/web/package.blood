@@ -6,10 +6,17 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["web_*"]
-        macos: Link {
-            c_sources: ["native/web.m"]
-            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
-            frameworks: ["Foundation", "Network", "Security"]
-        }
+        links: [
+            Link {
+                target: "macos"
+                c_sources: ["native/web.m"]
+                c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
+                frameworks: ["Foundation", "Network", "Security"]
+            }
+        ]
     }
+    batches: [
+        Batch { name: "lib", include: ["web/*.blood"], exclude: ["web/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["web/*_tests.blood"] }
+    ]
 }

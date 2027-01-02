@@ -46,3 +46,34 @@ pub fn Redactor.clean(r: Redactor, text: str) -> str {
 /// The same on one line without characters that nobody sees, for a log, a notification and a debug text. Give it the whole text, and cut
 /// what comes back.
 pub fn Redactor.line(r: Redactor, text: str) -> str { r.clean(base.in_a_line(r.clean(base.seen(r.clean(text))))) }
+
+/// Opaque text guaranteed to have passed through `Redactor` (or a static safe literal) before any truncation.
+/// `@sealed` + `priv text` prevents external packages from constructing or destructuring `Redacted` directly,
+/// enforcing redact-before-truncate by construction so split secrets can never leak.
+@sealed
+@derive(Eq)
+pub struct Redacted { priv text: str }
+
+/// Wraps a known-safe static literal string without running secret scanning.
+pub fn Redacted.literal(s: str) -> Redacted { Redacted { text: s.clone() } }
+
+/// Returns the redacted string value.
+pub fn Redacted.as_str(r: Redacted) -> str { r.text.clone() }
+
+/// Safe post-redaction truncation to at most `max_chars` Unicode scalar characters.
+/// Because `Redacted` can only be constructed after full redaction, secrets spanning the
+/// truncation boundary are stripped BEFORE cutting and can never leak partially.
+pub fn Redacted.truncate(r: Redacted, max_chars: u64) -> Redacted {
+    Redacted { text: base.first_chars(r.text, max_chars) }
+}
+
+/// Safe post-redaction cut to at most `most` Unicode scalar characters (with `…` when cut, matching `base.cut`).
+pub fn Redacted.cut(r: Redacted, most: u64) -> Redacted {
+    Redacted { text: base.cut(r.text, most) }
+}
+
+/// Redacts secrets and terminal codes from `raw`, returning a sealed `Redacted` value.
+pub fn Redactor.clean_text(r: Redactor, raw: str) -> Redacted { Redacted { text: r.clean(raw) } }
+
+/// Redacts secrets and normalizes `raw` to a single printable line, returning a sealed `Redacted` value.
+pub fn Redactor.clean_line(r: Redactor, raw: str) -> Redacted { Redacted { text: r.line(raw) } }

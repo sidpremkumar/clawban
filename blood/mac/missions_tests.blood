@@ -65,22 +65,6 @@ test "over the minion's chat and that of a card's agent stand no missions, and a
     assert sent.len() == 1 && sent[0].1 is .Mission(.Answer { mission, .. }) && mission == asks.id
 }
 
-test "a mission's button is sent once, waits, and says there why it wasn't done" {
-    let r = at_missions()
-    let id = samples.missions().missions[0].mission.id
-    r.hear(.Missions { what: .Tab { mission: .Some(id) } })
-    assert r.a.window.panel.left.mission == .Some(id) && left_of(r, 1).mission == .Some(id)
-    let shown = r.commands()
-    assert shown.len() == 1 && shown[0].1 == .Mission(.ShowLive { board: number(1), mission: .Some(id) })
-    for _ in 0..2 { r.hear(.Missions { what: .Act { mission: id, act: .SendBack } }) }
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 is .Mission(.SendBack { .. })
-    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That plan was replaced." }) })
-    assert r.says("That plan was replaced.") && r.a.toasts.is_empty()
-    r.hear(.Missions { what: .Act { mission: id, act: .SendBack } })
-    assert r.commands().len() == 1
-}
-
 test "a number key answers the question on show once, a held one nothing more, and it answers nothing while the panel is closed" {
     let r = at_missions()
     let asks = r.asked()

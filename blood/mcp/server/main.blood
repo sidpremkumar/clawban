@@ -5,7 +5,7 @@ namespace mcp.server
 struct Stop { why: str }
 bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, std.tasks.Tasks, engine.Codes, mcp.Same, outside.CommonCrypto }
 
-layer ToEngine(socket: str): mcp.Notes needs { std.sys.Net, std.sys.Poll, std.sys.Clock, engine.Codes } { fn denied(what: data.Denial) { engine.tell_denied(socket, data.BUILD, what) } }
+layer ToEngine(socket: str): mcp.Notes needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc, engine.Codes } { fn denied(what: data.Denial) { engine.tell_denied(socket, build_id.BUILD, what) } }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, engine.Codes, mcp.Same, outside.CommonCrypto } {
@@ -21,7 +21,13 @@ pub fn main() -> u8 {
 priv fn traced() -> u8 needs { Needs, outside.Hashes, store.Attributes, std.sys.Dns, std.sys.TlsRoots } {
     let wanted = !(std.sys.Env.var("OTEL_EXPORTER_OTLP_ENDPOINT") ?? "").trim().is_empty() && (std.sys.Env.var("OTEL_TRACES_EXPORTER") ?? "otlp") != "none"
     if !wanted { return provide { std.Log.Null } { serve_all() } }
-    let .Ok(config) = (try { Result<otel.http.LogSink.Config, bool>.Ok(otel.http.LogSink.Config.from_env("clawban-mcp-server")?) } catch { _ => .Err(false) }) else { return provide { std.Log.Null } { serve_all() } }
+    let .Ok(config) = (try {
+        let c: otel.http.LogSink.Config = otel.http.LogSink.Config.from_env()?
+        if (std.sys.Env.var("OTEL_SERVICE_NAME") ?? "").trim().is_empty() && !(std.sys.Env.var("OTEL_RESOURCE_ATTRIBUTES") ?? "").contains("service.name=") {
+            c.resource = c.resource.merge(otel.Resource.with_service_name("clawban-mcp-server"))
+        }
+        Result<otel.http.LogSink.Config, bool>.Ok(c)
+    } catch { _ => .Err(false) }) else { return provide { std.Log.Null } { serve_all() } }
     let .Ok(queue) = try otel.http.Queue.new() else { return provide { std.Log.Null } { serve_all() } }
     // The exporter's own client is outside it: a client inside would trace its own sends.
     let code: u8 = provide { std.Log.Null, tls.Disabled, http.DnsLookup, http.ClientFetch(config.client_fetch_config()) } {
@@ -43,7 +49,7 @@ priv fn run() needs { Needs, files.Notes, std.Log } fails { Stop } {
     let socket: str = std.path.join(place.path(), engine.SOCKET)
     let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
     let listener: std.os.Fd = mcp.listen() catch { e => fail Stop { why: "It can't listen on this Mac: ${e.kind.message()}" } }
-    provide { outside.AppleHashes, ToEngine(socket), engine.Beside(socket, data.BUILD, engine.Patience {}) } { provide { Tools(place.path(), home) } {
+    provide { outside.AppleHashes, ToEngine(socket), engine.Beside(socket, build_id.BUILD, engine.Patience {}) } { provide { Tools(place.path(), home) } {
         mcp.serve(move listener, folder, mcp.Limits {}, true) catch { e => fail Stop { why: e.why } }
     } }
 }

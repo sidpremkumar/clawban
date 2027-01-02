@@ -21,7 +21,7 @@ pub layer InDrawer(desk: std.sync.Sink<Question>, bell: std.sys.Waker, user_home
 }
 
 priv fn page_of(home: str, canvas: base.TextId<base.of.Canvas>) -> str needs { Keeper } fails { outside.Failed } {
-    let page: Option<Vec<u8>> = Keeper.doc(home, store.canvas_key("${canvas.text}.html")) catch { data.Refused { .. } => fail outside.refused("The canvas's page can't be read.") }
+    let page: Option<Vec<u8>> = Keeper.doc(home, .Canvas(canvas.clone())) catch { data.Refused { .. } => fail outside.refused("The canvas's page can't be read.") }
     std.text.from_utf8_lossy(page ?? fail outside.refused("The canvas's page isn't there any more."))
 }
 

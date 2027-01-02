@@ -9,4 +9,8 @@ Package {
         Dep { name: "blood_cluster_core", source: .Path { path: "../third_party/blood_cluster_core" }, caps: [], allow_ffi: true }
     ]
     test_deps: [Dep { name: "json", source: .Path { path: "../json" }, caps: [] }]
+    batches: [
+        Batch { name: "lib", include: ["workflows/*.blood"], exclude: ["workflows/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["workflows/*_tests.blood"] }
+    ]
 }

@@ -1,0 +1,61 @@
+/// Blood 0.0.30 `@budget` allocation & step regression tests for `kit.Theme`.
+/// Putting `@budget(max_heap_allocs: 0, max_buffer_copies: 0)` on private hot-path wrappers
+/// turns any accidental heap allocation inside draw loops into an immediate test trap.
+namespace kit
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_color(t: Theme, tone: Tone) -> ui.Color { t.color(tone) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_shade(t: Theme, tone: Tone) -> Srgb { t.shade(tone) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_laid(t: Theme, c: Srgb, by: f64) -> ui.Color { t.laid(c, by) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_written(t: Theme, c: Srgb, by: f64) -> ui.Color { t.written(c, by) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_wash(t: Theme, opacity: f64) -> ui.Color { t.wash(opacity) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_shadow(t: Theme, on_dark: f64) -> ui.Color { t.shadow(on_dark) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn hot_theme_metrics(t: Theme) -> f32 {
+    t.scaled(14.0) + t.icon(.Body) + t.icon_button() + t.drawn() + t.touch() + t.bar(.Header)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0, max_steps: 20_000)
+priv fn hot_draw_loop_tones(t: Theme, tones: [Tone]) -> f32 {
+    let acc: f32 = 0.0
+    for tone in tones {
+        let raw = t.color(tone)
+        acc = acc + raw.r + raw.g + raw.b + raw.a
+    }
+    acc
+}
+
+test "budget: Theme hot-path color, laid, written, and wash lookups do zero heap allocs" {
+    let all_tones = std.Variants.values<Tone>()
+    for look in [Look.Dark, .Light] {
+        for contrast in [false, true] {
+            let t = Theme.new(look, .Mac, Zoom.actual(), contrast)
+            let accent = hot_theme_shade(t, .Accent)
+            let text_srgb = hot_theme_shade(t, .Text)
+
+            let card = hot_theme_color(t, .Card)
+            let laid = hot_theme_laid(t, accent, 0.35)
+            let written = hot_theme_written(t, text_srgb, 0.85)
+            let wash = hot_theme_wash(t, 0.12)
+            let shadow = hot_theme_shadow(t, 0.25)
+
+            assert card.a >= 0.0 && laid.a >= 0.0 && written.a >= 0.0 && wash.a >= 0.0
+            assert shadow.a >= 0.0 && shadow.a <= 1.0
+            assert hot_theme_metrics(t) > 0.0
+
+            let sweep = hot_draw_loop_tones(t, all_tones)
+            assert sweep > 0.0
+        }
+    }
+}

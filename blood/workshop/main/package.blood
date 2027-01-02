@@ -4,6 +4,7 @@ Package {
     name: "workshop.main", entry: "workshop.main.main"
     deps: [
         Dep { name: "base", source: .Path { path: "../../base" }, caps: [] }
+        Dep { name: "build_id", source: .Path { path: "../../build_id" }, caps: [] }
         Dep { name: "capsules", source: .Path { path: "../../capsules" }, caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }
         Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
         Dep { name: "engine", source: .Path { path: "../../engine" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
@@ -21,4 +22,8 @@ Package {
         Dep { name: "workshop", source: .Path { path: ".." }, caps: [] }
     ]
     ffi: Ffi { symbols: ["engine_*", "worlds_*", "work_*", "web_*", "CC_SHA256"] }
+    batches: [
+        Batch { name: "lib", include: ["workshop/main/*.blood"], exclude: ["workshop/main/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["workshop/main/*_tests.blood"] }
+    ]
 }

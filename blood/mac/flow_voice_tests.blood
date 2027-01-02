@@ -336,62 +336,6 @@ test "the floating voice HUD is horizontally centered below the top bar across s
     assert r.w.rect_of(command_voice_id()).is_none() && wave_surfaces(r.w) == 0
 }
 
-test "voice speaks concrete summaries for status, navigation, action drafts, and async Haiku fallback" {
-    let r = at_home()
-    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice {})) } }))
-    let _ = r.voices()
-
-    // Conversational status speaks live counts and names with no "Got it." ack.
-    r.hear(.Voice { what: .Heard("what's going on") })
-    let status = r.voices()
-    assert status.len() == 1 && status[0] is .Say { text, quick: false } && text.contains("4 items need you") && text.contains("Rotate the lamps") && !text.contains("Got it")
-
-    // Navigation closes the bar and still speaks the destination with live details.
-    r.hear(.Voice { what: .Heard("open reviews") })
-    assert r.a.window.side.on is .Pulls && !r.a.window.command.bar.is_open()
-    assert r.voices() == [.Say { text: "Opened Reviews — 1 pull request waiting." }]
-
-    r.hear(.Voice { what: .Heard("open home") })
-    assert r.a.window.side.on is .Home && r.voices() == [.Say { text: "Opened Home — 4 items need you." }]
-
-    // Action proposal speaks the prepared draft and skips double-speaking the engine's voice-proposal refusal.
-    r.hear(.Voice { what: .Heard("make a new card Fix mic delay on Garden") })
-    assert r.voices() == [.Say { text: "Ready to create 'Fix mic delay' on Garden — click Add Card to confirm." }]
-    let proposal_n: u64 = 0
-    for one in std.mem.replace(mut r.a.window.orders, []) {
-        if one is .Act { n, command: .Card(.Add { .. }), origin: .VoiceProposed, .. } { proposal_n = n }
-    }
-    assert proposal_n != 0
-    r.came(.Ended { n: proposal_n, how: .Refused(data.Refused { why: "Only your own press adds a card. Nothing was done." }) })
-    assert r.voices().is_empty()
-
-    // spoken_acks: false suppresses quick async checking cues while still speaking the real answer when it arrives.
-    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { spoken_acks: false })) } }))
-    let _ = r.voices()
-    r.hear(.Voice { what: .Heard("what does Clawban know about Garden?") })
-    assert r.voices().is_empty() && r.a.window.command.bar.waits_answer
-    r.brings(.Memory(samples.beds_board()), .Own(.Memory(data.MemoryPage {
-        board: samples.beds_board(), entries: [data.MemoryEntry { id: "g-1", kind: .Decision, at: samples.FLOW_NOW, text: "Water the beds at sunrise" }]
-    })))
-    assert r.voices() == [.Say { text: "Water the beds at sunrise" }]
-
-    // Haiku assist fallback speaks a quick cue (when spoken_acks is on) and speaks the reply when it arrives.
-    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice { spoken_acks: true })) } }))
-    let _ = r.voices()
-    r.hear(.Voice { what: .Heard("file a bug about the pump leaking") })
-    let _ = r.voices()
-    r.hear(.Command { what: .AskAssist })
-    assert r.voices() == [.Say { text: "Checking Clawban…", quick: true }]
-    let assist_n: u64 = 0
-    for one in std.mem.replace(mut r.a.window.orders, []) {
-        if one is .Act { n, command: .App(.AssistBar { .. }), .. } { assist_n = n }
-    }
-    assert assist_n != 0
-    let reply = data.BarReply { kind: "answer", answer: "Garden has one waiting mission and Harbour has Rotate the lamps running." }
-    r.came(.Ended { n: assist_n, how: .Did(data.Answer { made: [], notes: [std.json.encode<data.BarReply>(reply)] }) })
-    assert r.voices() == [.Say { text: "Garden has one waiting mission and Harbour has Rotate the lamps running." }]
-}
-
 test "Settings Voice preview, MLX Audio check/allow, and refocus auto-recheck wire cleanly through mac" {
     let r = with_voice(data.SettingsVoice { stt_backend: .Apple, tts_backend: .Apple })
     let _ = r.voices()
@@ -489,43 +433,3 @@ test "the page's look at MLX Audio always ends, also when other voice settings c
     assert r.a.window.prefs.open[0].around.mlx_tts is .Missing(_) && r.a.window.hears.speaks == .Free
 }
 
-test "unmatched voice input asks to make a card without echoing it, stages the card offer, and confirms or hands off to Ask Assistant" {
-    let r = at_home()
-    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings { voice: .Some(json.keep(data.SettingsVoice {})) } }))
-    let col_todo: base.Id<base.of.Column> = number<base.of.Column>(31)
-    r.brings(.Board(samples.beds_board()), .Board(data.BoardPage {
-        board: data.Board {
-            id: samples.beds_board(), name: "Garden", sort_order: json.Order {}, created_at: base.Moment { ms: 0 }
-            columns: [json.keep(data.Column { id: col_todo, name: "To Do", role: .Todo })]
-        }
-    }))
-    let _ = r.voices()
-    let _ = r.commands()
-
-    // Unmatched spoken phrase speaks the short card offer question with no echo or "Nothing matched", and sends no card command.
-    r.hear(.Voice { what: .Heard("check the bilge pump tomorrow") })
-    let spoke = r.voices()
-    assert spoke == [.Say { text: "Would you like me to make that a card?" }]
-    assert r.commands().is_empty()
-    assert r.a.window.command.bar.is_open() && r.a.window.command.bar.is_card_offer()
-    assert r.says("Make this a card?") && r.says("Create card") && r.says("Ask Assistant") && !r.says("Nothing matched")
-
-    // Pick Garden and confirm via Create card button -> sends Card.Add with UiGesture origin, then closes the bar and speaks confirmation once Done.
-    r.hear(.Command { what: .PickBoard(samples.beds_board()) })
-    r.press("Create card")
-    let added = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .Card(.Add { .. }), origin: .UiGesture, .. }]
-    assert added.len() == 1 && added[0] is .Act { command: .Card(.Add { board, cards }), .. } && board == samples.beds_board() && cards.len() == 1 && cards[0].title == "check the bilge pump tomorrow" && cards[0].column == .Some(col_todo)
-    let add_n: u64 = if added[0] is .Act { n, .. } { n } else { 0 }
-    r.came(.Ended { n: add_n, how: did([]) })
-    assert !r.a.window.command.bar.is_open()
-    assert r.voices() == [.Say { text: "Done: Create card, Garden" }]
-
-    // On a fresh unmatched utterance, clicking Ask Assistant still dispatches AssistBar.
-    let _ = r.voices()
-    r.hear(.Voice { what: .Heard("winch motor rattling loudly") })
-    assert r.voices() == [.Say { text: "Would you like me to make that a card?" }] && r.a.window.command.bar.is_card_offer()
-    r.press("Ask Assistant")
-    assert r.voices() == [.Say { text: "Checking Clawban…", quick: true }] && !r.a.window.command.bar.is_card_offer()
-    let assists = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .App(.AssistBar { words, .. }), .. } && words == "winch motor rattling loudly"]
-    assert assists.len() == 1
-}

@@ -455,7 +455,8 @@ static NSString *in_folder(NSString *name) { return [g_folder stringByAppendingP
 static bool write_sound(NSData *sound, NSString *path) {
     struct __attribute__((packed)) { char riff[4]; uint32_t rest; char wave[8]; uint32_t part; uint16_t plain, channels; uint32_t rate, bytes; uint16_t block, bits; char data[4]; uint32_t length; } head = {
         { 'R', 'I', 'F', 'F' }, (uint32_t)sound.length + 36, { 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ' }, 16, 1, 1, RATE, RATE * 2, 2, 16, { 'd', 'a', 't', 'a' }, (uint32_t)sound.length };
-    const char *at = path.fileSystemRepresentation;
+    char at[PATH_MAX];
+    if (![path getFileSystemRepresentation:at maxLength:sizeof at]) return false;
     unlink(at);
     int file = open(at, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (file < 0) return false;
@@ -919,7 +920,8 @@ void shell_voice_play(void) {
     NSString *path = in_folder(@"says.wav");
     NSData *sound = g_on ? [NSData dataWithContentsOfFile:path] : nil;
     if (!g_on) return;
-    unlink(path.fileSystemRepresentation);
+    char at[PATH_MAX];
+    if ([path getFileSystemRepresentation:at maxLength:sizeof at]) unlink(at);
     if (!sound || g_open || g_down || NSWorkspace.sharedWorkspace.voiceOverEnabled) return;
     shell_voice_hush();
     g_player = [[AVAudioPlayer alloc] initWithData:sound error:nil];
@@ -948,8 +950,10 @@ void shell_voice_rules(uint64_t hears, uint64_t speaks, uint64_t key) {
     static bool is_clean;
     if (!is_clean) {
         // What a run that ended in the middle left behind.
-        for (NSString *name in @[@"heard.wav", @"says.wav"]) unlink(in_folder(name).fileSystemRepresentation);
-        is_clean = mkdir(g_folder.fileSystemRepresentation, 0700) == 0 || errno == EEXIST;
+        char at[PATH_MAX];
+        for (NSString *name in @[@"heard.wav", @"says.wav"])
+            if ([in_folder(name) getFileSystemRepresentation:at maxLength:sizeof at]) unlink(at);
+        is_clean = [g_folder getFileSystemRepresentation:at maxLength:sizeof at] && (mkdir(at, 0700) == 0 || errno == EEXIST);
     }
     if (!g_speaks) return shell_voice_hush();
     if (g_speaker) return;
@@ -1006,7 +1010,9 @@ static bool hex_settings_uses_option(NSData *data) {
 static NSData *read_hex_settings(void) {
     enum { MAX_HEX_SETTINGS = 65536 };
     NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Hex/settings.json"];
-    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    char at[PATH_MAX];
+    if (![path getFileSystemRepresentation:at maxLength:sizeof at]) return nil;
+    int fd = open(at, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return nil;
     struct stat st;
     NSData *out = nil;

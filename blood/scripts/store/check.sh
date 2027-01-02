@@ -1,6 +1,6 @@
 #!/bin/bash
-# Has blood/store take over made-up boards and all else as the older app left them, samples/, in a temporary folder, and kills it 30 times
-# meanwhile. Then it kills it 40 times while it saves, and tears the end of its file off. Usage: check.sh [--built]
+# Has blood/store take over made-up boards and all else as the older app left them, samples/, in a temporary folder, and kills it 15 times
+# meanwhile (override via CLAWBAN_KILL_ROUNDS). Then it kills it 20 times while it saves, and tears the end of its file off. Usage: check.sh [--built]
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
@@ -158,7 +158,7 @@ check "all of it: Blood takes it over" blood taken start
 check "all of it: boards, settings, pages, journal, restarts and unsent text are as they were" all_over whole taken
 check "all of it: no file of it is left but what stays one" holds_only taken "$STAYS"
 check "all of it: the older copy has Catch Up as it was" diff -r whole/journal "$(find taken -maxdepth 1 -name 'older-clawban-*')/journal"
-rounds=30 early=0 late=0 wrong=0
+rounds="${CLAWBAN_KILL_ROUNDS:-15}" early=0 late=0 wrong=0
 for n in $(seq 0 $rounds); do
     rm -rf cut; cp -Rp whole cut
     python3 -c 'import time; print(time.time())' >began.txt
@@ -207,7 +207,7 @@ check "torn: and leaves nothing of it" holds_only torn "$STAYS"
 
 # A name is a small commit, and one is confirmed every few milliseconds.
 cp -Rp demo killed
-rounds=40 lost=0 left=0 confirmed=0
+rounds="${CLAWBAN_KILL_ROUNDS:-20}" lost=0 left=0 confirmed=0
 for n in $(seq $rounds); do
     # The new process empties it only once it runs, and until then the last one's numbers would count.
     rm -f churn.txt

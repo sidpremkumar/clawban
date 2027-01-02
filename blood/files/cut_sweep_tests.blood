@@ -1,0 +1,74 @@
+/// Deterministic crash-safety sweep for `Folder.save` across every mutating Fs edge via `std.sim.sim_fs_cut_sweep`.
+namespace files
+
+priv const OLD_BYTES: str = "{\"version\":1,\"title\":\"Original\",\"items\":[1,2,3]}\n"
+priv const NEW_BYTES: str = "{\"version\":2,\"title\":\"Replaced\",\"items\":[1,2,3,4,5,6]}\n"
+
+priv fn fail_io(e: Failed) -> std.sys.IoError {
+    let kind: std.sys.IoKind = match e.why {
+        .Gone => .NotFound
+        .NotAllowed => .Denied
+        .DiskFull => .Other { code: std.os.ENOSPC }
+        .Other { code } => .Other { code }
+        _ => .Other { code: 5 }
+    }
+    std.sys.io(kind, e.name)
+}
+
+priv fn only_target_or_leftovers(dir: str, target: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name != target && !is_leftover(entry.name) { return false }
+    }
+    true
+}
+
+/// Replaces an existing durable file (`state.json`) using `Folder.save(..., sync)`.
+priv layer ReplaceTarget(sync: std.os.SyncMode): std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Random } {
+    fn setup() fails { std.sys.IoError } {
+        let f = Folder.open("/data") catch { e => fail fail_io(e) }
+        f.save("state.json", OLD_BYTES, .Stable) catch { e => fail fail_io(e) }
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("/"))?
+    }
+    fn run() fails { std.sys.IoError } {
+        let f = Folder.open("/data") catch { e => fail fail_io(e) }
+        f.save("state.json", NEW_BYTES, sync) catch { e => fail fail_io(e) }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let f = Folder.open("/data") catch { e => fail fail_io(e) }
+        let bytes = f.load("state.json", 4096) catch { e => fail fail_io(e) }
+        let ok_content = bytes == .Some(std.bytes.of_str(OLD_BYTES)) || bytes == .Some(std.bytes.of_str(NEW_BYTES))
+        ok_content && only_target_or_leftovers("/data", "state.json")?
+    }
+}
+
+/// Creates a brand-new file (`fresh.json`) using `Folder.save(..., .Stable)`.
+priv layer CreateTarget: std.sim.CutSweepTarget needs { std.sys.Fs, std.sys.Random } {
+    fn setup() fails { std.sys.IoError } {
+        let _ = Folder.open("/data") catch { e => fail fail_io(e) }
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("/data"))?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("/"))?
+    }
+    fn run() fails { std.sys.IoError } {
+        let f = Folder.open("/data") catch { e => fail fail_io(e) }
+        f.save("fresh.json", NEW_BYTES, .Stable) catch { e => fail fail_io(e) }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let f = Folder.open("/data") catch { e => fail fail_io(e) }
+        let bytes = f.load("fresh.json", 4096) catch { e => fail fail_io(e) }
+        let ok_content = bytes.is_none() || bytes == .Some(std.bytes.of_str(NEW_BYTES))
+        ok_content && only_target_or_leftovers("/data", "fresh.json")?
+    }
+}
+
+test "Folder.save is atomic under power-loss cuts at every mutating Fs edge" {
+    for sync in [std.os.SyncMode.Stable, .Ordered] {
+        let sweep = provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Random.Fixed, ReplaceTarget(sync) } {
+            std.sim.sim_fs_cut_sweep()?
+        }
+        assert sweep.baseline_ok && sweep.passed && sweep.edges >= 3 && sweep.checks > 0
+    }
+    let created = provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Random.Fixed, CreateTarget } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert created.baseline_ok && created.passed && created.edges >= 3 && created.checks > 0
+}

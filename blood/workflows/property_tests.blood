@@ -1,0 +1,266 @@
+/// Blood 0.0.30 tape-driven property tests for `workflows`:
+/// deterministic & injective idempotency keys, retry backoff monotonicity/bounds,
+/// authority & epoch fencing monotonicity, and deferred gate generation fencing.
+namespace workflows
+
+priv fn draw_workflow_kind(mut t: std.Tape) -> WorkflowKind {
+    match t.pick(4) {
+        0 => .MissionWave
+        1 => .ClosingSweep
+        2 => .CardExecution
+        _ => .OutboxDelivery
+    }
+}
+
+priv fn other_workflow_kind(k: WorkflowKind) -> WorkflowKind {
+    match k {
+        .MissionWave => .ClosingSweep
+        .ClosingSweep => .CardExecution
+        .CardExecution => .OutboxDelivery
+        .OutboxDelivery => .MissionWave
+    }
+}
+
+priv fn draw_slug(mut t: std.Tape, min_len: u64, max_len: u64) -> str {
+    let alphabet = "abcdefghijklmnopqrstuvwxyz0123456789-_"
+    let len = t.uint_span(min_len, max_len)
+    let out: str = ""
+    for _ in 0..len {
+        let i = t.pick(alphabet.len())
+        out.push(alphabet[i..i + 1])
+    }
+    out
+}
+
+priv fn prop_board(board_id: base.Id<base.of.Board>, wf: Option<data.BoardWorkflowConfig>) -> data.Board {
+    data.Board {
+        created_at: base.Moment { ms: 1_760_000_000_000i64 }
+        id: board_id
+        name: "Prop Board"
+        sort_order: json.Order { value: 1.0 }
+        workflow: wf.clone().map({ move cfg => json.keep(cfg) })
+    }
+}
+
+test "property: workflow idempotency keys and shards are deterministic, injective, and bounded" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        for _ in 0..20 {
+            let board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: t.pick_any(), lo: t.pick_any() } }
+            let other_board = base.Id<base.of.Board> { uuid: std.Uuid { hi: board_id.uuid.hi, lo: board_id.uuid.lo ^ 1u64 } }
+            let wf = draw_workflow_kind(mut t)
+            let run_id = draw_slug(mut t, 1, 24)
+            let step_name = draw_slug(mut t, 1, 16)
+            let epoch = t.uint_span(1, 1_000_000)
+            let attempt = t.uint_span(1, 50).to_u32()
+
+            let spec = StepSpec {
+                run_id: run_id.clone()
+                board_id
+                workflow: wf
+                step_name: step_name.clone()
+                attempt
+                max_attempts: 50u32
+                epoch
+            }
+
+            // Determinism of primary key and shard slot
+            let key = step_primary_key(spec)
+            assert key == step_primary_key(spec)
+            let shard = board_shard(board_id)
+            assert shard == board_shard(board_id)
+            assert shard.group == "clawban:board" && shard.id >= 0i32 && shard.id < 256i32
+
+            // Injectivity across every single dimension of StepSpec
+            assert step_primary_key(StepSpec { board_id: other_board, ..spec.clone() }) != key
+            assert step_primary_key(StepSpec { epoch: epoch + 1u64, ..spec.clone() }) != key
+            assert step_primary_key(StepSpec { workflow: other_workflow_kind(wf), ..spec.clone() }) != key
+            assert step_primary_key(StepSpec { run_id: "${run_id}x", ..spec.clone() }) != key
+            assert step_primary_key(StepSpec { step_name: "${step_name}x", ..spec.clone() }) != key
+            assert step_primary_key(StepSpec { attempt: attempt + 1u32, ..spec.clone() }) != key
+
+            // Bounded message_id: <= 255B plaintext stays verbatim; > 255B hashes to 64-hex SHA-256
+            let mid = step_message_id(spec)
+            assert mid == step_message_id(spec)
+            assert mid.len() <= 255u64
+            if key.len() <= 255u64 {
+                assert mid == key
+            } else {
+                assert mid.len() == 64u64 && data.is_hex_64(mid)
+            }
+
+            // Long run_id forces > 255B key -> always bounded to 64-hex SHA-256
+            let long_spec = StepSpec { run_id: "${"r".repeat(260)}$run_id", ..spec }
+            let long_mid = step_message_id(long_spec)
+            assert long_mid.len() == 64u64 && data.is_hex_64(long_mid)
+        }
+    } }
+}
+
+test "property: retry_deliver_at and after_transient_failure are monotonic and bounded" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 7, lo: 77 } }
+    for _ in 0..24 {
+        let now_ms: i64 = t.int_span(0, 4_000_000_000_000)
+        let a1: u32 = t.uint_span(0, 40).to_u32()
+        let a2: u32 = t.uint_span(0, 40).to_u32()
+        let lo_a: u32 = if a1 <= a2 { a1 } else { a2 }
+        let hi_a: u32 = if a1 <= a2 { a2 } else { a1 }
+
+        let d_lo = retry_deliver_at(now_ms, lo_a)
+        let d_hi = retry_deliver_at(now_ms, hi_a)
+
+        // Bounds: always in [now_ms + BASE_BACKOFF_MS, now_ms + MAX_BACKOFF_MS]
+        assert d_lo >= now_ms + BASE_BACKOFF_MS && d_lo <= now_ms + MAX_BACKOFF_MS
+        assert d_hi >= now_ms + BASE_BACKOFF_MS && d_hi <= now_ms + MAX_BACKOFF_MS
+
+        // Monotonicity in attempt number
+        assert d_lo <= d_hi
+
+        // Bounded termination & monotonic backoff sequence for after_transient_failure
+        let max_attempts: u32 = t.uint_span(1, 12).to_u32()
+        let cur = StepSpec {
+            run_id: "prop-retry"
+            board_id
+            workflow: .CardExecution
+            step_name: "run"
+            attempt: 1u32
+            max_attempts
+            epoch: 1u64
+        }
+        let prev_delay: i64 = 0i64
+        let steps: u32 = 0u32
+        loop {
+            steps += 1u32
+            assert steps <= max_attempts
+            match after_transient_failure(cur, now_ms, "transient") {
+                .RetryAt { next_attempt, deliver_at_ms } => {
+                    assert next_attempt == cur.attempt + 1u32
+                    let delay = deliver_at_ms - now_ms
+                    assert delay >= BASE_BACKOFF_MS && delay <= MAX_BACKOFF_MS
+                    assert delay >= prev_delay
+                    prev_delay = delay
+                    cur = StepSpec { attempt: next_attempt, ..cur }
+                }
+                .Terminal { succeeded, .. } => {
+                    assert !succeeded && cur.attempt == max_attempts
+                    break
+                }
+                _ => {
+                    std.test.fail_msg("after_transient_failure returned unexpected variant")
+                    break
+                }
+            }
+        }
+        assert steps == max_attempts
+    }
+}
+
+test "property: authority and epoch fencing are monotonic and fail-closed" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    provide { outside.CommonCrypto } { provide { outside.AppleHashes } {
+        for _ in 0..20 {
+            let board_id = base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: t.pick_any() } }
+            let now_ms: i64 = t.int_span(1_000_000, 4_000_000_000_000)
+            let epoch: u64 = t.uint_span(1, 100_000)
+            let bump: u64 = t.uint_span(1, 1_000)
+            let next_epoch: u64 = epoch + bump
+            let max_attempts: u32 = t.uint_span(1, 10).to_u32()
+            let attempt: u32 = t.uint_span(0, 12).to_u32()
+            let is_durable = t.bool()
+            let is_active = t.bool()
+            let has_wf = t.bool()
+
+            let wf: Option<data.BoardWorkflowConfig> = if !has_wf {
+                .None
+            } else {
+                .Some(data.BoardWorkflowConfig {
+                    mode: if is_durable { .Durable } else { .Legacy }
+                    authority: if is_active { .Active } else { .Suspended }
+                    epoch
+                })
+            }
+            let board = prop_board(board_id, wf)
+            let spec_epoch: u64 = if t.bool() { epoch } else { t.uint_span(0, epoch + 5) }
+            let spec = StepSpec {
+                run_id: "r-${t.pick(1000)}"
+                board_id
+                workflow: draw_workflow_kind(mut t)
+                step_name: "step"
+                attempt
+                max_attempts
+                epoch: spec_epoch
+            }
+
+            let decision = admit_step(board, spec, now_ms)
+            let should_run = has_wf && is_durable && is_active && spec_epoch == epoch && attempt >= 1u32 && attempt <= max_attempts
+            if should_run {
+                assert decision is .Run { shard, primary_key, deliver_at_ms }
+                    && shard == board_shard(board_id)
+                    && primary_key == step_primary_key(spec)
+                    && deliver_at_ms == now_ms
+            } else if has_wf && is_durable && is_active && spec_epoch == epoch {
+                assert decision is .Terminal { succeeded: false, .. }
+            } else {
+                assert decision is .Refused { .. }
+            }
+
+            // Monotonic epoch rotation: advancing board epoch to next_epoch > epoch refuses all older epochs!
+            let rotated = prop_board(board_id, .Some(data.BoardWorkflowConfig {
+                mode: .Durable
+                authority: .Active
+                epoch: next_epoch
+            }))
+            let stale_spec = StepSpec { attempt: 1u32, max_attempts: 5u32, epoch, ..spec.clone() }
+            let fresh_spec = StepSpec { attempt: 1u32, max_attempts: 5u32, epoch: next_epoch, ..spec }
+            assert admit_step(rotated, stale_spec, now_ms) is .Refused { .. }
+            assert admit_step(rotated, fresh_spec, now_ms) is .Run { .. }
+
+            // Deferred gate generation fencing: bumping generation invalidates older generation,
+            // and first authenticated writer wins with idempotent replay.
+            let g0_ref = data.AttentionGate {
+                board: board_id
+                execution: "exec-${t.pick(1000)}"
+                kind: .TrialDecision
+                generation: "gen-$epoch"
+                target: "target-${t.pick(1000)}"
+            }
+            let g0 = open_deferred(g0_ref, "Gate", "Summary", now_ms, .Some(now_ms + 60_000i64))
+            let (g1, bumped) = bump_deferred_generation(g0, "gen-$next_epoch")
+            assert bumped && g1.gate.generation == "gen-$next_epoch"
+
+            // Older generation is fenced as Stale
+            let stale_in = GateResolveInput {
+                gate: g0_ref
+                approved: t.bool()
+                change_id: "chg-stale-${t.pick(1000)}"
+                program: .Some(.App)
+                by: .User
+                origin: .UiGesture
+                at_ms: now_ms + 1_000i64
+            }
+            assert resolve_deferred(g1, stale_in) is .Stale { .. }
+
+            // Current generation wins once; same change_id replays idempotently; different change_id is Stale
+            let win_chg = "chg-win-${t.pick(10_000)}"
+            let win_in = GateResolveInput {
+                gate: g1.gate.clone()
+                approved: t.bool()
+                change_id: win_chg.clone()
+                program: .Some(.App)
+                by: .User
+                origin: if t.bool() { .UiGesture } else { .KeyboardShortcut }
+                at_ms: now_ms + 2_000i64
+            }
+            let .Won { next: settled, receipt_id, successor_id } = resolve_deferred(g1, win_in) else {
+                std.test.fail_msg("expected winning deferred gate resolution")
+                return
+            }
+            assert resolve_deferred(settled, win_in) == .IdempotentReplay { receipt_id, successor_id }
+            let rival_in = GateResolveInput { change_id: "${win_chg}-other", ..win_in }
+            assert resolve_deferred(settled, rival_in) is .Stale { .. }
+            assert !timeout_deferred(settled, now_ms + 120_000i64).1
+            assert !cancel_deferred(settled, "late", now_ms + 120_000i64).1
+        }
+    } }
+}

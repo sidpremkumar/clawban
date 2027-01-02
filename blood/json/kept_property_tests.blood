@@ -1,0 +1,240 @@
+/// Blood 0.0.30 tape-driven property tests for `json.Kept<T>` unknown-key preservation.
+/// Proves arbitrary unknown fields (including nested records and special-char keys/values)
+/// are never dropped or corrupted across round-trips, mutations, and key reorderings.
+namespace json
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+struct PropChild {
+    @std.Json(omit_empty: true) tag: Option<str>
+    order: Order
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+struct PropRecord {
+    id: u64
+    label: str
+    @std.Json(omit_empty: true) note: Option<str>
+    order: Order
+    @std.Json(default: true) children: Vec<Kept<PropChild>>
+}
+
+priv fn draw_safe_str(mut t: std.Tape, max_len: u64) -> str {
+    let mode = t.pick(3)
+    if mode == 0 {
+        t.ascii(max_len)
+    } else if mode == 1 {
+        t.utf8(max_len)
+    } else {
+        // Adversarial characters for JSON string escaping (quotes, backslashes, tabs, Unicode).
+        let pool: Vec<str> = ["a", "Z", "0", "_", "-", " ", "\"", "\\", "/", "\n", "\t", "é", "😀", "日本語"]
+        let len = t.uint_span(0, max_len)
+        let out: str = ""
+        for _ in 0..len {
+            out.push(pool[t.pick(pool.len())])
+        }
+        out
+    }
+}
+
+priv fn draw_unknown_key(mut t: std.Tape, idx: u64) -> str {
+    // Prefix with "ext_" + index so keys are always unique and distinct from known schema fields.
+    let tail = draw_safe_str(mut t, 10)
+    "ext_${idx}_$tail"
+}
+
+priv fn encode_json_str(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn draw_non_null_json_raw(mut t: std.Tape) -> str {
+    match t.pick(6) {
+        0 => if t.bool() { "true" } else { "false" }
+        1 => "${t.int_span(-100_000, 100_000)}"
+        2 => encode_json_str(draw_safe_str(mut t, 18))
+        3 => {
+            let n = t.uint_span(0, 4)
+            let items: Vec<str> = []
+            for _ in 0..n {
+                items.push("${t.int_span(-50, 50)}")
+            }
+            "[${std.text.join(items, ",")}]"
+        }
+        4 => {
+            // Nested object with its own internal keys (including null inside nested unknown).
+            let inner_s = encode_json_str(draw_safe_str(mut t, 10))
+            "{\"k\":$inner_s,\"n\":null,\"v\":${t.int_span(0, 999)}}"
+        }
+        _ => "[]"
+    }
+}
+
+priv fn raw_object_shuffled(mut t: std.Tape, move entries: Vec<(str, str)>) -> str {
+    let pool: Vec<(str, str)> = entries
+    // Fisher-Yates shuffle driven by the tape so unknown keys appear in any position.
+    let n = pool.len()
+    if n > 1 {
+        for i in 0..(n - 1) {
+            let j = i + t.pick(n - i)
+            if i != j {
+                let tmp = pool[i].clone()
+                pool[i] = pool[j].clone()
+                pool[j] = tmp
+            }
+        }
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte('{')
+    for i in 0..pool.len() {
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, pool[i].0)
+        out.push_byte(':')
+        out.push_str(pool[i].1)
+    }
+    out.push_byte('}')
+    std.text.from_utf8_lossy(out)
+}
+
+test "property: json.Kept preserves all random unknown keys and values across round-trips" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0..3 {
+        let id = t.uint_span(0, 1_000_000)
+        let label = draw_safe_str(mut t, 16)
+        let has_note = t.bool()
+        let note_val = draw_safe_str(mut t, 14)
+        let order_int = t.int_span(-1000, 1000)
+
+        // Build 0..3 nested Kept<PropChild> objects, each with random unknown keys
+        // (including an inner key named "label" that collides with the outer schema!).
+        let child_count = t.uint_span(0, 3)
+        let child_jsons: Vec<str> = []
+        let expected_child_extras: Vec<Vec<Extra>> = []
+        for ci in 0..child_count {
+            let c_entries: Vec<(str, str)> = []
+            let c_extras: Vec<Extra> = []
+            let c_order = t.int_span(0, 500)
+            c_entries.push(("order", "${c_order}.0"))
+            if t.bool() {
+                c_entries.push(("tag", encode_json_str(draw_safe_str(mut t, 8))))
+            }
+            if t.bool() {
+                let outer_shadow = draw_non_null_json_raw(mut t)
+                c_entries.push(("label", outer_shadow.clone()))
+                c_extras.push(Extra { key: "label", raw: outer_shadow })
+            }
+            let c_extra_n = t.uint_span(0, 2)
+            for ei in 0..c_extra_n {
+                let k = draw_unknown_key(mut t, ci * 10 + ei)
+                let v = draw_non_null_json_raw(mut t)
+                c_entries.push((k.clone(), v.clone()))
+                c_extras.push(Extra { key: k, raw: v })
+            }
+            child_jsons.push(raw_object_shuffled(mut t, move c_entries))
+            expected_child_extras.push(move c_extras)
+        }
+
+        // Build outer record entries: known + random non-null unknowns + optional null unknown.
+        let entries: Vec<(str, str)> = [
+            ("id", "$id")
+            ("label", encode_json_str(label))
+            ("order", "${order_int}.0")
+            ("children", "[${std.text.join(child_jsons, ",")}]")
+        ]
+        if has_note {
+            entries.push(("note", encode_json_str(note_val)))
+        } else if t.bool() {
+            entries.push(("note", "null"))
+        }
+
+        let extra_count = t.uint_span(0, 6)
+        let expected_extras: Vec<Extra> = []
+        for i in 0..extra_count {
+            let k = draw_unknown_key(mut t, 100 + i)
+            let v = draw_non_null_json_raw(mut t)
+            entries.push((k.clone(), v.clone()))
+            expected_extras.push(Extra { key: k, raw: v })
+        }
+        // Null unknown key must be omitted rather than retained.
+        let null_key = "ext_null_${t.pick(1000)}"
+        entries.push((null_key.clone(), "null"))
+
+        let raw_in = raw_object_shuffled(mut t, move entries)
+        let decoded: Kept<PropRecord> = std.json.decode<Kept<PropRecord>>(raw_in)?
+
+        // 1. Known fields match.
+        assert decoded.value.id == id
+        assert decoded.value.label == label
+        assert decoded.value.note == (if has_note { .Some(note_val) } else { .None })
+        assert decoded.value.order == Order { value: order_int.to_f64() }
+        assert decoded.value.children.len() == child_count
+
+        // 2. Every non-null unknown key is preserved verbatim, and null unknown is dropped.
+        assert decoded.extras.len() == expected_extras.len()
+        for want in expected_extras {
+            assert decoded.extras.any({ got => got.key == want.key && got.raw == want.raw })
+        }
+        assert !decoded.extras.any({ got => got.key == null_key })
+
+        // 3. Nested children kept their own unknown keys (including outer-colliding "label").
+        for ci in 0..child_count {
+            let got_child = decoded.value.children[ci]
+            let want_child = expected_child_extras[ci]
+            assert got_child.extras.len() == want_child.len()
+            for want in want_child {
+                assert got_child.extras.any({ got => got.key == want.key && got.raw == want.raw })
+            }
+        }
+
+        // 4. Encode -> decode -> encode is byte-for-byte canonical and lossless
+        //    (re-encoding sorts keys alphabetically, so compare canonical extras by key).
+        let encoded1 = std.json.encode<Kept<PropRecord>>(decoded)
+        let decoded2: Kept<PropRecord> = std.json.decode<Kept<PropRecord>>(encoded1)?
+        assert decoded2.value.id == decoded.value.id
+        assert decoded2.value.label == decoded.value.label
+        assert decoded2.value.note == decoded.value.note
+        assert decoded2.value.order == decoded.value.order
+        assert decoded2.value.children.len() == decoded.value.children.len()
+        assert decoded2.extras.len() == decoded.extras.len()
+        for want in decoded.extras {
+            assert decoded2.extras.any({ got => got.key == want.key && got.raw == want.raw })
+        }
+        for ci in 0..child_count {
+            let c1 = decoded.value.children[ci]
+            let c2 = decoded2.value.children[ci]
+            assert c2.value == c1.value && c2.extras.len() == c1.extras.len()
+            for want in c1.extras {
+                assert c2.extras.any({ got => got.key == want.key && got.raw == want.raw })
+            }
+        }
+        let encoded2 = std.json.encode<Kept<PropRecord>>(decoded2)
+        assert encoded2 == encoded1
+        let decoded3: Kept<PropRecord> = std.json.decode<Kept<PropRecord>>(encoded2)?
+        assert decoded3 == decoded2
+
+        // 5. Mutating a known field never drops or corrupts unknown extras.
+        let edited = decoded2.clone()
+        edited.value.id = id + 1
+        let after_edit: Kept<PropRecord> = std.json.decode<Kept<PropRecord>>(std.json.encode<Kept<PropRecord>>(edited))?
+        assert after_edit.value.id == id + 1
+        assert after_edit.extras == decoded2.extras
+    }
+}
+
+test "property: json.Kept always refuses duplicate keys" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    for _ in 0..4 {
+        let dup_key = if t.bool() { draw_unknown_key(mut t, t.pick(50)) } else { "label" }
+        let v1 = encode_json_str(draw_safe_str(mut t, 8))
+        let v2 = encode_json_str(draw_safe_str(mut t, 8))
+        let entries: Vec<(str, str)> = [
+            ("id", "1")
+            ("label", "\"ok\"")
+            ("order", "1.0")
+            (dup_key.clone(), v1)
+            (dup_key, v2)
+        ]
+        let raw = raw_object_shuffled(mut t, move entries)
+        assert (try std.json.decode<Kept<PropRecord>>(raw)).is_err()
+    }
+}

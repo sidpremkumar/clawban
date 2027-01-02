@@ -2,7 +2,7 @@
 namespace mac
 
 test "the made-up pull requests of the window cases are ones that the app reads" {
-    provide { std.sys.Host, engine.Codes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let socket = dir.join(engine.SOCKET)?
@@ -12,7 +12,7 @@ test "the made-up pull requests of the window cases are ones that the app reads"
         defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
         let starts = Shared.new_mutex<Starts>(Starts {})
         defer Shared.release_mutex<Starts>(move starts)
-        provide { files.NoNotes, engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+        provide { files.NoNotes, engine.Beside(socket, build_id.BUILD, engine.Patience {}), Beside(socket, build_id.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
             data.EngineHost.start()?
             let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
             let mine = page.boards[2].id
@@ -48,7 +48,7 @@ test "the made-up pull requests of the window cases are ones that the app reads"
 }
 
 test "the engine that the window cases play with speaks the app's words" {
-    provide { std.sys.Host, engine.Codes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let socket = dir.join(engine.SOCKET)?
@@ -58,7 +58,7 @@ test "the engine that the window cases play with speaks the app's words" {
         defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
         let starts = Shared.new_mutex<Starts>(Starts {})
         defer Shared.release_mutex<Starts>(move starts)
-        provide { files.NoNotes, engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+        provide { files.NoNotes, engine.Beside(socket, build_id.BUILD, engine.Patience {}), Beside(socket, build_id.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
             data.EngineHost.start()?
             let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
             let .Board(first) = data.Engine.read(.Board(page.boards[0].id))? else { assert false; return }
@@ -102,7 +102,7 @@ test "the engine that the window cases play with speaks the app's words" {
             let .Chat(after) = data.Engine.read(read)? else { assert false; return }
             assert [i.text.clone() for i in after.items[8..]] == ["Light the lamp", "I read 3 words."]
             data.EngineHost.end()?
-            assert data.EngineHost.hello(data.BUILD) is .None
+            assert data.EngineHost.hello(build_id.BUILD) is .None
         }
     }
 }
@@ -199,7 +199,7 @@ priv fn Rig.writes_review(mut r: Rig, words: str) {
 }
 
 /// What these window cases ask for that isn't there with the made-up engine: an item, a button or a word.
-priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, files.Failed, data.Refused } {
+priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, std.os.Libc, engine.Codes, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, files.Failed, data.Refused } {
     let missing: Vec<str> = []
     // What a case does by its place in the window, or in a box, only a real window can play, unless it has the size of the test's: there its
     // reading ends.
@@ -219,7 +219,7 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
             let starts = Shared.new_mutex<Starts>(Starts {})
             defer Shared.release_mutex<Starts>(move starts)
             let is_sized = script.contains("\nsize 1280 800\n")
-            provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+            provide { engine.Beside(socket, build_id.BUILD, engine.Patience {}), Beside(socket, build_id.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
                 data.EngineHost.start()?
                 let (r, n) = (home_rig(), 0u64)
                 r.a.window.restore(std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?)
@@ -278,57 +278,57 @@ priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.t
 }
 
 test "each item, button and word that the window cases of the review board, the drawings and the seats ask for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["queue", "drawn", "seat"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["queue", "drawn", "seat"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window cases of the chats ask for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["claw", "write", "text"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["claw", "write", "text"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window case of deleting asks for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["delete-card"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["delete-card"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window case of light asks for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["light"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["light"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window cases of no board and of a board's settings ask for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["no-board", "board-settings"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["no-board", "board-settings"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window cases of the settings ask for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["settings"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["settings"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window cases of a card, of making things and of the yard ask for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["card", "making", "yard"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["card", "making", "yard"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window cases of the canvases and the inbox ask for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["canvases", "inbox", "panes"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["canvases", "inbox", "panes"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window cases of the board and its missions ask for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["board", "board-acts", "missions"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["board", "board-acts", "missions"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window cases of the menus and the frames ask for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["menus", "frames", "press"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["menus", "frames", "press"])? }
     assert gone == ""
 }
 
 test "the made-up three hours away are what the scenes have, and each word that their window case asks for is there" {
-    let gone = provide { std.sys.Host, engine.Codes } {
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } {
         assert std.json.decode<samples.Flow>(std.sys.Fs.read_text("scripts/drive/cases/mac/flow.json")?)? == samples.flow()
         missed(["flow-home"])?
     }
@@ -336,26 +336,26 @@ test "the made-up three hours away are what the scenes have, and each word that 
 }
 
 test "each item, button and word that the window case of where the agents at work are asks for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-agents"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["flow-agents"])? }
     std.test.assert_eq(gone, gone == "", true)
 }
 
 test "each item, button and word that the window case of Work asks for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-work"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["flow-work"])? }
     std.test.assert_eq(gone, gone == "", true)
 }
 
 test "each item, button and word that the window case of Reviews asks for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-reviews"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["flow-reviews"])? }
     assert gone == ""
 }
 
 test "each item, button and word that the window case of the Clawban bar asks for is there with the made-up engine" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-command"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["flow-command"])? }
     std.test.assert_eq(gone, gone == "", true)
 }
 
 test "each item, button and word that the window case of What Clawban Knows asks for is there with the made-up engine, and what is forgotten is in no file" {
-    let gone = provide { std.sys.Host, engine.Codes } { missed(["flow-memory"])? }
+    let gone = provide { std.sys.Host, std.os.Libc, engine.Codes } { missed(["flow-memory"])? }
     std.test.assert_eq(gone, gone == "", true)
 }

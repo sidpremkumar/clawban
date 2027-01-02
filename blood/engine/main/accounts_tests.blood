@@ -68,7 +68,7 @@ layer Outdoors(town: Shared<std.sync.Mutex<Town>>, signing_in: Shared<std.sync.M
 /// What came of `what` in `town`, and the town after it.
 priv enum Step { Whose(str, str), SignIn, Connect, Look, Needs }
 
-priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, Town) needs { std.sys.Net, std.sys.Random } {
+priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, Town) needs { std.sys.Net, std.sys.Random, std.os.Libc } {
     let kept: Shared<std.sync.Mutex<Town>> = Shared.new_mutex<Town>(move town)
     defer Shared.release_mutex<Town>(move kept)
     let secrets: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
@@ -92,7 +92,7 @@ priv fn runtime() -> Map<str, Vec<u8>> {
 }
 
 priv fn answers(step: Step, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>) -> Vec<str>
-    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, std.sys.Net, std.sys.Random, std.sys.Clock } {
+    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, std.sys.Net, std.sys.Random, std.sys.Clock, std.os.Libc } {
     provide { linear.Live } { provide { OwnAccounts("/h", secrets, signing_in) } {
         match step {
             .Whose(name, address) => [told(try outside.Accounts.whose(name, address, outside.Secret.new(KEY)))]
@@ -114,7 +114,7 @@ priv fn answers(step: Step, secrets: Shared<std.sync.Mutex<keys.Redactor>>, sign
 priv fn told(came: Result<str, outside.Failed>) -> str { match came { .Ok(who) => who.clone(), .Err(why) => "${if why.fault == .DryRun { "held: " } else { "no: " }}${why.why}" } }
 
 test "a key that was just typed goes to its own service alone, with no redirect, and is hidden from then on" {
-    provide { std.sys.Net.Live, std.sys.Random.Live } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.os.Libc } {
         let one: (Vec<str>, Town) = came(Town {}, .Whose(data.LINEAR_KEY, ""))
         assert one.0 == ["Ada"] && one.1.sent == ["POST https://api.linear.app/graphql $KEY 0"]
         let grafana: Step = .Whose(data.GRAFANA_TOKEN, "g.example.com")
@@ -137,7 +137,7 @@ test "a key that was just typed goes to its own service alone, with no redirect,
 }
 
 test "each service says how it stands, and what is missing" {
-    provide { std.sys.Net.Live, std.sys.Random.Live } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.os.Libc } {
         let town: Town = Town { has_t3: false, has_rex: false }
         let one: (Vec<str>, Town) = came(town.clone(), .Look)
         assert one.0[0] == "\"needsSetup\" T3 Code's command wasn't found (~/.t3/bin/t3)." && one.0[1].starts_with("\"needsSetup\" Rex CLI not found")
@@ -174,7 +174,7 @@ test "each service says how it stands, and what is missing" {
 }
 
 test "when every service answers in the last moment, one look at all of them still ends in time" {
-    provide { std.sys.Net.Live, std.sys.Random.Live } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.os.Libc } {
         let town: Town = Town { slow: true }
         for (name, key) in [(data.LINEAR_SIGN_IN, EXPIRED), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
         let one: (Vec<str>, Town) = came(town.clone(), .Look)
@@ -185,7 +185,7 @@ test "when every service answers in the last moment, one look at all of them sti
 }
 
 test "a look that fails or finds nobody asks each service once, and signs nobody out" {
-    provide { std.sys.Net.Live, std.sys.Random.Live } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.os.Libc } {
         let token: str = "https://mcp.linear.app/token"
         for says in [Vec<(str, u32, str)>.new(), [(token.clone(), 503u32, "")], [(token.clone(), 400, "{\"error\":\"invalid_grant\"}")]] {
             let town: Town = Town { says: says.clone() }
@@ -198,7 +198,7 @@ test "a look that fails or finds nobody asks each service once, and signs nobody
 }
 
 test "a sign-in ends when the user gives it up, and a dry run neither signs in nor connects" {
-    provide { std.sys.Net.Live, std.sys.Random.Live } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.os.Libc } {
         let (said, _): (Vec<str>, Town) = came(Town { gives_up: true }, .SignIn)
         assert said == ["no: The Linear sign-in was called off."]
         for step in [Step.SignIn, .Connect] {
@@ -210,7 +210,7 @@ test "a sign-in ends when the user gives it up, and a dry run neither signs in n
 }
 
 test "a program that hangs costs its own row alone, and a dry run starts none" {
-    provide { std.sys.Net.Live, std.sys.Random.Live } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.os.Libc } {
         let (rows, town): (Vec<str>, Town) = came(Town { slow: true }, .Needs)
         assert rows[0].starts_with("\"needsSetup\" Rex took too long") && rows[1].starts_with("Rex CLI: Rex took too long") && rows[2] == "Rex Server & Remote Control: Not known: Rex didn't answer in time."
         assert rows[3] == "Clove: Clove didn't answer in time." && rows[4..] == ["Claude Code CLI: /bin/claude", "Codex CLI: /bin/codex", "Antigravity CLI: /bin/agy"]

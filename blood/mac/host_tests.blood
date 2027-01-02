@@ -28,7 +28,7 @@ priv fn put_program(program: str, text: str, socket: str, is_quiet: bool = false
 }
 
 /// What becomes of a start with `text` as the engine's program, or with none, and then of its end.
-priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs { std.sys.Host, std.os.Libc, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket) = (dir.join("engine")?, dir.join(engine.SOCKET)?)
@@ -51,11 +51,11 @@ priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs {
 }
 
 test "the app starts its engine, and has ended it when it quits" {
-    provide { std.sys.Host, engine.Codes } { assert how_it_goes(ANSWERS)? == ["up", "7", "over", "nobody", ""] }
+    provide { std.sys.Host, std.os.Libc, engine.Codes } { assert how_it_goes(ANSWERS)? == ["up", "7", "over", "nobody", ""] }
 }
 
 test "the app says why its engine can't begin, or that it can't be started" {
-    provide { std.sys.Host, engine.Codes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes } {
         let why = "Your boards are from an older Clawban."
         assert how_it_goes("#!/bin/sh\necho '${std.json.encode<data.Refused>(data.Refused { why: why.clone() })}'\n")? == [why, "nobody", "over", "nobody", ""]
         assert how_it_goes("")?[0] == "Clawban's engine can't be started. Install Clawban again."
@@ -63,7 +63,7 @@ test "the app says why its engine can't begin, or that it can't be started" {
 }
 
 test "an engine that never ends by itself is ended when its own app quits, and by no other" {
-    provide { std.sys.Host, engine.Codes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes } {
         let hangs = ANSWERS.replace("/Quit/", "/never/")
         let short = Waits { down_ms: 200, alone_ms: 200 }
         assert how_it_goes(hangs, .Some(short))? == ["up", "7", "over", "nobody", HELD]
@@ -71,7 +71,7 @@ test "an engine that never ends by itself is ended when its own app quits, and b
 }
 
 test "an engine gets nothing that the app has open" {
-    provide { std.sys.Host, engine.Codes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes } {
         let mine = std.r#test.TempDir.new_in("/tmp", "open")?
         defer std.r#test.TempDir.close_quiet(move mine)
         let listener = std.sys.Unix.listen(mine.join("socket")?, 1)?
@@ -87,7 +87,7 @@ priv fn text_in(path: str) -> str needs { std.sys.Fs } {
 
 /// Quits the app while another thread starts the engine, which takes a second to come up. `before` starts were just now. It gives what the
 /// program wrote down, and whether that took less than ten seconds: one that hears nothing is ended by force after thirty.
-priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, std.os.Libc, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
@@ -118,7 +118,7 @@ priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, engine.Co
 }
 
 test "an engine that only comes up when the app quits is told so, and in the pause before a start none is started" {
-    provide { std.sys.Host, engine.Codes, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, std.tasks.PoolTasks } {
         assert how_it_quits(0)? == ("started, told to quit", true)
         // The fifth start waits eight seconds.
         assert how_it_quits(4)? == ("", true)
@@ -132,7 +132,7 @@ unlink 'SOCKET'; my $first = !-s 'NOTES'; open my $f, '>>', 'NOTES'; print $f ($
 
 /// What becomes of an engine that ends with `end`, after `before` deaths in a row: how each start was, and the count afterwards. With `is_up` it
 /// ends only once it is up. `can_note`: whether the count can be written.
-priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool = true) -> (str, Count) needs { std.sys.Host, engine.Codes, files.Notes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool = true) -> (str, Count) needs { std.sys.Host, std.os.Libc, engine.Codes, files.Notes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
@@ -171,44 +171,44 @@ priv fn assert_same(one: Count, other: Count) { assert one == other }
 
 /// The third death in a row makes the next start quiet, until the user ends that, and the second doesn't. Each has a test of its own, as each starts
 /// several programs.
-priv fn the_third(end: str, is_up: bool) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn the_third(end: str, is_up: bool) needs { std.sys.Host, std.os.Libc, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     provide { files.NoNotes } { assert how_it_counts(end, 2, is_up)? == ("usual quiet quiet usual ", Count { deaths: 3, calm: .Some(.Died) }) }
 }
-priv fn the_second(end: str) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn the_second(end: str) needs { std.sys.Host, std.os.Libc, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     provide { files.NoNotes } { assert how_it_counts(end, 1)? == ("usual usual usual ", Count { deaths: 2 }) }
 }
 priv const KILLED: str = "kill 9, $$$$; sleep 9"
 
-test "an engine that is killed before it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, engine.Codes } { the_third(KILLED, false)? } }
-test "an engine that is killed once it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, engine.Codes } { the_third(KILLED, true)? } }
-test "an engine that fails before it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, engine.Codes } { the_third("exit 3", false)? } }
-test "an engine that fails once it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, engine.Codes } { the_third("exit 3", true)? } }
-test "an engine that is killed counts, and the second in a row leaves the next start as usual" { provide { std.sys.Host, engine.Codes } { the_second(KILLED)? } }
-test "an engine that fails counts, and the second in a row leaves the next start as usual" { provide { std.sys.Host, engine.Codes } { the_second("exit 3")? } }
+test "an engine that is killed before it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, std.os.Libc, engine.Codes } { the_third(KILLED, false)? } }
+test "an engine that is killed once it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, std.os.Libc, engine.Codes } { the_third(KILLED, true)? } }
+test "an engine that fails before it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, std.os.Libc, engine.Codes } { the_third("exit 3", false)? } }
+test "an engine that fails once it is up counts, the third in a row makes the next start quiet, and the user ends that" { provide { std.sys.Host, std.os.Libc, engine.Codes } { the_third("exit 3", true)? } }
+test "an engine that is killed counts, and the second in a row leaves the next start as usual" { provide { std.sys.Host, std.os.Libc, engine.Codes } { the_second(KILLED)? } }
+test "an engine that fails counts, and the second in a row leaves the next start as usual" { provide { std.sys.Host, std.os.Libc, engine.Codes } { the_second("exit 3")? } }
 
 /// Ends with `end` once it is up, which nobody counts.
-priv fn counts_for_nothing(end: str) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn counts_for_nothing(end: str) needs { std.sys.Host, std.os.Libc, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     provide { files.NoNotes } { assert how_it_counts(end, 2, true)? == ("usual usual usual ", Count { deaths: 2 }) }
 }
-test "an engine that ended as it should counts for nothing" { provide { std.sys.Host, engine.Codes } { counts_for_nothing("exit 0")? } }
-test "an engine that macOS ended counts for nothing" { provide { std.sys.Host, engine.Codes } { counts_for_nothing("kill 15, $$$$; sleep 9")? } }
+test "an engine that ended as it should counts for nothing" { provide { std.sys.Host, std.os.Libc, engine.Codes } { counts_for_nothing("exit 0")? } }
+test "an engine that macOS ended counts for nothing" { provide { std.sys.Host, std.os.Libc, engine.Codes } { counts_for_nothing("kill 15, $$$$; sleep 9")? } }
 
 test "an engine that said why it can't begin counts for nothing" {
-    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, files.NoNotes } {
         let why = std.json.encode<data.Refused>(data.Refused { why: "The disk is full." })
         assert how_it_counts("print '$why'; exit 1", 2)? == ("usual usual ", Count { deaths: 2 })
     }
 }
 
 test "every start is quiet as long as nobody could know how often one died" {
-    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, files.NoNotes } {
         assert how_it_counts("exit 0", 0, false, false)?.0 == "quiet quiet quiet "
     }
 }
 
 /// Starts `text` as the engine when `calm` is what the app has noted, asks why it is quiet, and then starts one as if nobody had answered. It gives that,
 /// what the app would say without an engine, how often one was started, and the deaths counted.
-priv fn how_it_stays(text: str, is_quiet: bool, calm: Option<Calm>) -> (str, str, u64, u32) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn how_it_stays(text: str, is_quiet: bool, calm: Option<Calm>) -> (str, str, u64, u32) needs { std.sys.Host, std.os.Libc, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
@@ -229,7 +229,7 @@ priv fn how_it_stays(text: str, is_quiet: bool, calm: Option<Calm>) -> (str, str
 }
 
 test "an engine that was only slow stays, and one that hangs is ended and counts" {
-    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, files.NoNotes } {
         assert how_it_stays(ANSWERS, false, .None)? == ("", "", 1, 0)
         // The first answers once and never again.
         let hangs = ANSWERS.replace("    $$s->autoflush", "    if ($$first && $$n++) { sleep 60 }\n    $$s->autoflush")
@@ -240,7 +240,7 @@ test "an engine that was only slow stays, and one that hangs is ended and counts
 
 /// Has an engine that hangs asked once more, and `quits` while it is. The next one takes a second to come up. It gives what the two wrote down,
 /// whether one was up in the end, and how many starts and deaths were counted.
-priv fn how_it_asks(quits: bool) -> (str, bool, u64, u32) needs { std.sys.Host, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn how_it_asks(quits: bool) -> (str, bool, u64, u32) needs { std.sys.Host, std.os.Libc, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
@@ -267,15 +267,15 @@ priv fn how_it_asks(quits: bool) -> (str, bool, u64, u32) needs { std.sys.Host, 
 }
 
 test "an engine in place of one that hangs has all its time to come up" {
-    provide { std.sys.Host, engine.Codes, files.NoNotes, std.tasks.PoolTasks } { assert how_it_asks(false)? == ("usual asked usual ", true, 2, 1) }
+    provide { std.sys.Host, std.os.Libc, engine.Codes, files.NoNotes, std.tasks.PoolTasks } { assert how_it_asks(false)? == ("usual asked usual ", true, 2, 1) }
 }
 
 test "in place of one that hangs none is started, nor a death counted, once the user quits" {
-    provide { std.sys.Host, engine.Codes, files.NoNotes, std.tasks.PoolTasks } { assert how_it_asks(true)? == ("usual asked ", false, 1, 0) }
+    provide { std.sys.Host, std.os.Libc, engine.Codes, files.NoNotes, std.tasks.PoolTasks } { assert how_it_asks(true)? == ("usual asked ", false, 1, 0) }
 }
 
 test "whether it is quiet the engine that runs says, not what the app has noted" {
-    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, files.NoNotes } {
         // A new app beside a quiet engine: it noted nothing, and the button has to be there.
         let (says, without, _, _) = how_it_stays(ANSWERS, true, .None)?
         assert says.starts_with("Something was wrong with Clawban's engine. So it is quiet now") && without == ""

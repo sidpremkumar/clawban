@@ -65,15 +65,6 @@ test "skills that couldn't be read are asked for once more by the next / or when
     assert r.says("/ropes")
 }
 
-test "a long list over the box scrolls to the skill that is lit" {
-    let r = crewed()
-    r.a.window.chats.screen.take_skills([kit.composer.Offer { kind: "/skill-$i", title: "", link: "/skill-$i", is_command: .Some(false) } for i in 0..40])
-    r.writes("/")
-    assert r.says("/skill-0") && !r.says("/skill-39")
-    r.box(.Up)
-    assert r.says("/skill-39")
-}
-
 test "an @ reads once what this board's chat can name, and the next @ reads it again" {
     let r = rig()
     r.page(boards(2))

@@ -53,9 +53,14 @@ priv fn run(mut held: store.Held, boards: json.Kept<data.Workspace>, args: Vec<s
         // One JSON object: the text of each value by its key, and the rows of the journal.
         let all: Map<str, str> = Map.new()
         all.insert("workspace", held.words() catch { e => fail Stop { why: e.text() } })
-        let keys: Vec<str> = [store.SETTINGS, store.SEEN, store.RUST_OUTBOX, store.RESTARTS]
-        for n in 1..args.len() { keys.push(args[n].clone()) }
-        for key in keys { let had = held.doc(key) catch { e => fail Stop { why: e.text() } }; if had is .Some(bytes) { all.insert(key.clone(), std.text.from_utf8_lossy(bytes)) } }
+        let keys: Vec<(str, store.AppKey)> = [
+            (store.SETTINGS, .Settings), (store.SEEN, .Seen), (store.RUST_OUTBOX, .RustOutbox), (store.RESTARTS, .Restarts)
+        ]
+        for n in 1..args.len() {
+            let parsed = store.AppKey.parse(args[n]) ?? fail Stop { why: "unknown or reserved key: ${args[n]}" }
+            keys.push((args[n].clone(), parsed))
+        }
+        for (label, key) in keys { let had = held.doc(key) catch { e => fail Stop { why: e.text() } }; if had is .Some(bytes) { all.insert(label.clone(), std.text.from_utf8_lossy(bytes)) } }
         let (journal, _, unread) = held.journal([b.value.id for b in boards.value.boards], .None)
         if !unread.is_empty() { fail Stop { why: "a journal can't be read" } }
         let rows: Vec<data.JournalEntry> = []
@@ -72,7 +77,7 @@ priv fn run(mut held: store.Held, boards: json.Kept<data.Workspace>, args: Vec<s
         save(mut held, next)?
     } else if what == "prefs" {
         if held.needs_save() { save(mut held, boards)? }
-        let settings = held.prefs<data.Settings>("settings", base.Moment.at(std.sys.Clock.wall())) catch { e => fail Stop { why: e.text() } }
+        let settings = held.prefs<data.Settings>(.Settings, base.Moment.at(std.sys.Clock.wall())) catch { e => fail Stop { why: e.text() } }
         held.save_prefs<data.Settings>(settings) catch { e => fail Stop { why: e.text() } }
     } else if what == "first" {
         // What the engine writes at a first start, with one of each of what may wait.

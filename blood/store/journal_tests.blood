@@ -145,7 +145,7 @@ test "a journal in the file comes back with its rows, and what was forgotten or 
             held.save(json.keep(data.Workspace {}))?
             held.add_rows([told(mut j, POND, "Dig"), told(mut j, LAKE, "Fill"), told(mut j, POND, "SENTINEL-77")])?
             let _ = j.mark_seen(2, [])
-            held.keep([Change { key: SEEN, value: .Some(j.seen_bytes()) }])?
+            held.keep([Change.put(.Seen, j.seen_bytes())])?
         }
         let held = Held.take(place, .Engine)?
         defer held.release()

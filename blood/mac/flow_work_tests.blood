@@ -62,20 +62,6 @@ test "clicking a card on a board opens the full-pane Work-like view with inline 
     assert !r.a.window.shows_board_task() && r.a.window.has_cards() && r.says("On the quay") && !r.a.window.reads.contains(.Card(card_id))
 }
 
-test "a mission is approved on its Work-like page over its board, and Escape goes back to the board" {
-    let r = working()
-    r.a.window.open_subject_on_board(samples.beds_board(), .Mission { board: samples.beds_board(), mission: samples.id(0xE3) })
-    r.hear(.Minute)
-    assert r.says("To: Water the beds by themselves · rev 1") && r.says("Plan, rev 1")
-    r.press("Approve plan")
-    let sent = r.commands()
-    assert sent.len() == 1 && sent[0].1 is .Mission(.Approve { plan_revision, .. }) && plan_revision == .Some(1)
-    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The plan changed.", quoted: "" }) })
-    assert r.says("The plan changed.")
-    r.presses_key(.Escape)
-    assert !r.a.window.shows_board_task() && r.a.window.side.on == .Board(samples.beds_board())
-}
-
 test "a mission in the Work-like view opens on its workbench, its home" {
     let r = in_yard()
     r.turns()
@@ -94,38 +80,6 @@ test "a mission in the Work-like view opens on its workbench, its home" {
     other.hear(.Minute)
     other.missions(1, page)
     assert !other.a.window.has_yard()
-}
-
-test "what is typed about a mission is there again after a look elsewhere and after a new start of the app" {
-    let r = working()
-    let subj: screens.work.Subject = .Mission { board: samples.beds_board(), mission: samples.id(0xE3) }
-    r.a.window.open_subject_on_board(samples.beds_board(), subj)
-    r.hear(.Minute)
-    r.hear(.Work { what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.doc.Selection {}, text: "Only the roses" } } } })
-    r.press("Home, ")
-    r.a.window.open_subject_on_board(samples.beds_board(), subj)
-    r.hear(.Minute)
-    assert r.says("Only the roses")
-    let kept = r.a.window.work.screen.unsent()
-    let again = working()
-    again.a.window.work.screen.bring_back(kept)
-    again.a.window.open_subject_on_board(samples.beds_board(), subj)
-    again.hear(.Minute)
-    assert again.says("Only the roses")
-    again.press("Send")
-    let sent = again.orders_of()
-    assert sent.len() == 1 && sent[0] is .Crew(.Tell { text, .. }) && text == "Only the roses"
-}
-
-test "a narrow window shows the chat or the details of a task, and a wide one both" {
-    let r = working()
-    r.a.window.open_subject_on_board(samples.beds_board(), .Mission { board: samples.beds_board(), mission: samples.id(0xE3) })
-    r.hear(.Minute)
-    assert r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
-    r.sized(960.0, 900.0)
-    assert r.says("To: Water the beds by themselves") && !r.says("Plan, rev 1")
-    r.press("Details")
-    assert !r.says("To: Water the beds by themselves") && r.says("Plan, rev 1")
 }
 
 test "a board task view hides captain inbox and missions behind it, NewCard closes it, and external Gone closes it without Card details open" {

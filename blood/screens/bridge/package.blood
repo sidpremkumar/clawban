@@ -15,7 +15,10 @@ Package {
     ]
     test_deps: [
         Dep { name: "hands", source: .Path { path: "../../scripts/hands" }, caps: [] }
-        Dep { name: "samples", source: .Path { path: "../../scripts/samples" }, allow_ffi: true }
         Dep { name: "ui.doc", source: .Blood }
+    ]
+    batches: [
+        Batch { name: "lib", include: ["screens/bridge/*.blood"], exclude: ["screens/bridge/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["screens/bridge/*_tests.blood"] }
     ]
 }

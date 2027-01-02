@@ -320,7 +320,7 @@ priv fn begin() -> u8 needs { Needs } {
     std.sys.Process.ignore_sigpipe()
     if engine.order.is_led_astray() { return 1 }
     provide { rules.Rules, missions.Rules, linear.Sync, engine.OnThisMac, Utc } {
-        let b: engine.order.Begun = engine.order.begun(data.BUILD) catch { why => {
+        let b: engine.order.Begun = engine.order.begun(build_id.BUILD) catch { why => {
             let _ = (try std.sys.Stdio.write_out(engine.order.said(why))).is_ok()
             return 1
         } }

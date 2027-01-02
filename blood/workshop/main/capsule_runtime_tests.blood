@@ -367,10 +367,8 @@ test "an answer that trickles ends at its timeout, and one split inside a letter
             })?
             defer stop_quiet(proc.handle, 200)
             let world = capsules.BootedWorld { front_door_port: port, auth_token: "t" }
-            let is_up = false
-            for _ in 0..100u64 {
-                if front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/ok" }, "", 1_000).body == "ok" { is_up = true; break }
-                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            let is_up = std.test.wait_until(std.time.seconds(10), std.time.millis(20)) {
+                front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/ok" }, "", 1_000).body == "ok"
             }
             assert is_up
             assert front_door_exchange(world, capsules.HttpExchangeReq { method: "GET", path: "/split" }, "", 5_000).body == "é"
@@ -444,13 +442,14 @@ test "Capsules run beside the loop: orders come back at once, an operation runs 
                 assert owner.apply_order(panel, mut mgr) && owner.capsule_state.error.contains("ERR_CAPSULE_BUSY")
 
                 let turns = 0u64
-                while owner.has_active_work() && std.sys.Clock.now() - t0 < 90_000_000_000 {
+                let _ = std.test.wait_until(std.time.seconds(90), std.time.millis(20)) {
+                    if !owner.has_active_work() { return true }
                     let at = std.sys.Clock.now()
                     let _ = owner.pass_capsules(jobs, told)
                     let took = std.sys.Clock.now() - at
                     if took > longest { longest = took }
                     turns += 1
-                    std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+                    !owner.has_active_work()
                 }
                 // Many turns of the loop went by during the 12 runs, and none of them waited for one.
                 assert turns > 20 && longest < 500_000_000
@@ -461,11 +460,7 @@ test "Capsules run beside the loop: orders come back at once, an operation runs 
 
                 // The program ends while a server doesn't come up (15 s): that run is given up and leaves nothing.
                 assert owner.apply_order(op_order("op-2", repo, "hang"), mut mgr) && owner.pass_capsules(jobs, told) && owner.ops[1].status == .Running
-                for _ in 0..200u64 {
-                    if worktree_count(repo) == 2 { break }
-                    std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
-                }
-                assert worktree_count(repo) == 2
+                assert std.test.wait_until(std.time.seconds(4), std.time.millis(20)) { worktree_count(repo) == 2 }
                 let end = std.sys.Clock.now()
                 jobs.close()
                 std.tasks.Task.join_ok(move worker)

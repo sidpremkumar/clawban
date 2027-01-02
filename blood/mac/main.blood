@@ -978,7 +978,7 @@ fn run_beside(
 
 /// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
 /// started. A second copy shows the first and is over, before it writes anything down about how it ran.
-priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, update.Sparkle } {
+priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.os.Libc, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, update.Sparkle } {
     let place = own_place() catch {
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
@@ -987,7 +987,7 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
         return say_why(word, e.refusal(place))
     } }
     defer held.release()
-    let (prefs, trouble): (Option<store.Prefs<Left>>, str) = try { (.Some(held.prefs<Left>("ui-state", base.Moment.at(std.sys.Clock.wall()))?), "") } catch { e => (.None, e.text()) }
+    let (prefs, trouble): (Option<store.Prefs<Left>>, str) = try { (.Some(held.prefs<Left>(.UiState, base.Moment.at(std.sys.Clock.wall()))?), "") } catch { e => (.None, e.text()) }
     let own = Shared.new_mutex<Own>(Own {})
     defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
     let starts = Shared.new_mutex<Starts>(Starts.open(held.folder))
@@ -1012,8 +1012,8 @@ priv fn open_app(word: str) needs { Screen, Live, Started, std.sys.Host, std.tas
     shell.Links.start()
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, held.folder.clone(), Waits {}), InFolder(try held.inner(.Attachments), shell.pasted_folder()), OnMain } {
-        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, link.workshop, logs, times)
+    provide { engine.Beside(socket, build_id.BUILD, engine.Patience {}), Beside(socket, build_id.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, held.folder.clone(), Waits {}), InFolder(try held.inner(.Attachments), shell.pasted_folder()), OnMain } {
+        run_beside(build_id.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.going, link.came, link.tries, link.workshop, logs, times)
     }
 }
 
@@ -1042,7 +1042,7 @@ priv fn began(word: str, move kept: recover.Keep) -> (Mac, Saving) needs { recov
 
 /// "stopped" is for the app's guard, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Room, shell.Waker, shell.Watch, shell.Composers, update.Sparkle, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Stages, shell.Room, shell.Waker, shell.Watch, shell.Composers, update.Sparkle, recover.Native, engine.Codes, std.tasks.PoolTasks, Live, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""

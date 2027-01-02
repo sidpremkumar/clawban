@@ -10,6 +10,16 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["work_*"]
-        macos: Link { c_sources: ["native/programs.c", "native/channels.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"] }
+        links: [
+            Link {
+                target: "macos"
+                c_sources: ["native/programs.c", "native/channels.c"]
+                c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"]
+            }
+        ]
     }
+    batches: [
+        Batch { name: "lib", include: ["work/*.blood"], exclude: ["work/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["work/*_tests.blood"] }
+    ]
 }

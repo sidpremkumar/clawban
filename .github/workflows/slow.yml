@@ -65,9 +65,16 @@ jobs:
           cd "$RUNNER_TEMP"
           set -euo pipefail
           R="repos/$GITHUB_REPOSITORY"
-          # The last run of this workflow that ended with a result: its head, and whether it passed.
-          read -r last conclusion < <(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=completed&per_page=100" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first // empty | "\(.head_sha) \(.conclusion)"') || true
+          # The last run of this workflow where the `check` job actually ran (not a skipped whether-only run): its head, and whether it passed.
+          last="" conclusion=""
+          candidates=$(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=completed&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][:20][] | "\(.id) \(.head_sha) \(.conclusion)"') || candidates=""
+          while read -r run_id rhead rconc; do
+            [ -n "$run_id" ] || continue
+            check_done=$(gh api "$R/actions/runs/$run_id/jobs?per_page=10" \
+              --jq '[.jobs[] | select(.name == "check" and (.conclusion == "success" or .conclusion == "failure"))] | length') || continue
+            if [ "${check_done:-0}" -gt 0 ]; then last="$rhead"; conclusion="$rconc"; break; fi
+          done <<< "$candidates"
           others=0
           for status in queued in_progress waiting pending requested; do
             many=$(gh api "$R/actions/runs?status=$status&per_page=100" --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID)] | length")
@@ -175,7 +182,6 @@ jobs:
           kept="$HOME/Library/Caches/clawban-blood-kept/now"
           if [ -s "$FOLDER/keep-gave-way" ]; then echo "Keeping gave way: the cones wait for the next run"; exit 0; fi
           if [ "$(cat "$kept/whole" 2>/dev/null)" != "$GITHUB_SHA" ] || [ -e "$kept/cones.json" ]; then echo "Nothing to list: what is kept isn't of ${GITHUB_SHA:0:7}, or has its cones"; exit 0; fi
-          blood/scripts/pack/clear.sh blood/build || true
           scripts/ci-gives-way.sh $$ "$CLAWBAN_CHECK_GIVES_WAY" </dev/null >/dev/null 2>&1 &
           exec scripts/ci-bundle.sh --cones
 
@@ -188,9 +194,9 @@ jobs:
           FOLDER: ${{ steps.folder.outputs.folder }}
         run: if [ -s "$FOLDER/keep-gave-way" ] || [ -s "$FOLDER/cones-gave-way" ]; then echo "gave=yes" >> "$GITHUB_OUTPUT"; fi
 
-      # The slow steps begin from nothing, whatever came of keeping.
+      # The slow steps begin from nothing when keeping actually built into blood/build (adopt never touches blood/build).
       - name: Clear what keeping built
-        if: "!cancelled() && needs.whether.outputs.keep != '' && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
+        if: "!cancelled() && needs.whether.outputs.keep == 'yes' && needs.whether.outputs.run == 'yes' && steps.folder.outputs.folder != ''"
         timeout-minutes: 5
         run: blood/scripts/pack/clear.sh blood/build || true
 
@@ -237,7 +243,14 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           R="repos/$GITHUB_REPOSITORY"
-          green=$(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || green=""
+          green=""
+          candidates=$(gh api "$R/actions/workflows/slow.yml/runs?branch=main&status=success&per_page=20" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"') || candidates=""
+          while read -r run_id rhead; do
+            [ -n "$run_id" ] || continue
+            check_done=$(gh api "$R/actions/runs/$run_id/jobs?per_page=10" \
+              --jq '[.jobs[] | select(.name == "check" and .conclusion == "success")] | length') || continue
+            if [ "${check_done:-0}" -gt 0 ]; then green="$rhead"; break; fi
+          done <<< "$candidates"
           since=""
           if [ -n "$green" ]; then
             since=$(gh api "$R/compare/$green...$GITHUB_SHA" --jq '.commits[] | "\(.sha[0:10]) \(.commit.message | split("\n")[0])"') || since=""

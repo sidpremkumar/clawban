@@ -33,7 +33,7 @@ BESIDE_DBS = ("groups.json", "test-times.json")
 # that begins from the copy runs only the tests whose cone isn't the same, unless `whole_why` says why all that it reaches run.
 CONES = "cones.json"
 # What it may come to, and what has to be free beside it then, in GB.
-KEPT_GB, KEPT_FREE_GB = 16, 12
+KEPT_GB, KEPT_FREE_GB = 40, 12
 # What green PR checks offer main beside what is kept (offer, adopt): the newest this many, and none older than a day.
 OFFERS = 2
 # How far back on main an offer may be taken from (adopt --behind): so many commits, first parents only.
@@ -74,7 +74,7 @@ READS = {"scripts/drive": {"mac"}, "pack/info.sh": {"store"}, "scripts/workshop/
 # No test reads any of these, but for what READS has. A file that belongs to no package and isn't in here runs all tests.
 # Of them, what is text: no test reads it, and no code is built from it, so that a change there leaves the tests to their cones (whole_why).
 TEXT = ("docs", "AGENTS.md", "PLAN.md")
-UNREAD = ("scripts", "pack", "link", "..", *TEXT)
+UNREAD = ("scripts", "pack", "link", "..", "blood-lint.json", *TEXT)
 # What isn't run on macOS 27 and later: STEP NAME, a line each.
 NOT_ON_27 = "scripts/not-on-27.txt"
 # What `check.sh --release` leaves out: the tests of the app, which a PR's check runs, the sanitizers, which main runs once a day, the iPhone's scripts and the link to it.
@@ -141,25 +141,11 @@ ACCEPTED = {
     ("screens.workshop.Screen.focus_proof", "swappable_str_params"): "the app has one call, with each value under the name it has here",
     ("screens.workshop.Screen.take_over", "swappable_str_params"): "the app has two calls, both with the fields of the same name",
     ("screens.workshop.proof_state", "swappable_str_params"): "both calls are in its own file, and it puts each value in the field of its name",
-    ("engine.caller.c caches verified CDHash per live (pid, start_time, audit_token) and socket_timeout unblocks stalled recv", "sleep_in_test"): "it looks every 20 ms for the file that a real program leaves",
-    ("engine.main.after a start on an older Clawban's folder its tokens and what was said in Rex stay for good, and what came later goes", "sleep_in_test"): "two files need times 20 ms apart, as the disk's own clock gives them",
     ("engine.main.whoever lets go of Rex's events ends the program that tells of them, though somebody waits for its next word", "sleep_in_test"): "it looks every 10 ms whether a real program is up or gone, and gives a waiter 50 ms to begin waiting",
-    ("learn.end-to-end live probe on workshop-demo rejects /api/does-not-exist, guarded merge promotes only Proven + snapshot time-travel + file-drift Stale + Clean export", "sleep_in_test"): "it looks every 50 ms whether a real server is up, and nothing tells when one is",
     ("shell.the watch sees how long the thread is busy and where, and that waiting for something is no silence", "sleep_in_test"): "how long the thread is busy is what it measures, 380 ms in all",
     ("work.LiveChannels F1 regressions: coalesced multi-line reads, >4 KiB dynamic buffer without 1 MiB alloc, and immediate cancel of blocked recv", "sleep_in_test"): "the reader needs 60 ms to begin waiting, and nothing tells that it does",
     ("work.a child that is made just when its program is ended goes too", "sleep_in_test"): "it ends a real program 10 ms into making children, which is what it tests, 12 times",
-    ("work.the last words of a program that was ended are read from both streams, however busy the Mac is, and a talking child holds up nobody", "sleep_in_test"): "it looks every 5 ms for the file that a real program leaves, as reading its output would spoil the test",
-    ("work.the two streams are read in turn, an exit is told of at once, and the one still open gets every look", "sleep_in_test"): "it looks every 5 ms for the file that a real program leaves, as reading its output would spoil the test",
     ("work.waiting for a line ends in time, and at once when the program is stopped or nobody waits any more", "sleep_in_test"): "the reader needs 50 ms to begin waiting, and nothing tells that it does",
-    ("workshop.main.Capsules run beside the loop: orders come back at once, an operation runs once, a frozen id keeps its check, and the end waits for no run", "sleep_in_test"): "it takes the loop's turns 20 ms apart while real runs go on, and counts them",
-    ("workshop.main.Learn proposes steps only without a recipe, Probe asks only the routes of the app that booted, and Export keeps the steps that did", "sleep_in_test"): "it looks every 20 ms whether a real server is up, and nothing tells when one is",
-    ("workshop.main.ProbeLearn sends nothing to another repo's World, only GET to its own, and a write only to the one route that was picked", "sleep_in_test"): "it looks every 20 ms whether a real server is up, and nothing tells when one is",
-    ("workshop.main.an answer that trickles ends at its timeout, and one split inside a letter comes whole", "sleep_in_test"): "it looks every 50 ms whether a real server is up, and nothing tells when one is",
-    ("worlds.both names of the front door open it with the same token and Origin rules, over IPv4 and IPv6, and any other name is refused", "sleep_in_test"): "it looks every 50 ms whether a real server is up, and nothing tells when one is",
-    ("worlds.front door hands the app its own Authorization whole, and never the World's secret", "sleep_in_test"): "it looks every 50 ms whether a real server is up, and nothing tells when one is",
-    ("worlds.front-door reverse proxy rejects unauthenticated/CSRF/DNS-rebinding with 403, captures 5/5 fixture requests via HttpOnly cookie, enforces 20/20 HTTP+SSE+WS races, and leaves 0 leaked sockets", "sleep_in_test"): "it looks every 50 ms whether a real server is up, and nothing tells when one is",
-    ("worlds.live local OTLP receiver refuses unauth with 401 and bad Host with 403, joins exact traceparent from front door, scrubs SQL literals, and leaves 0 leaked sockets", "sleep_in_test"): "it looks every 50 ms whether a real server is up, and nothing tells when one is; its spans come late too",
-    ("worlds.proxy F1 regressions: 70+ SSE client disconnects never hit 503, unconditional auth/cookie stripping, smuggling 400, chunked body, large-header 431, and UTF-8 auth safety", "sleep_in_test"): "it looks every 50 ms whether a real server is up, and nothing tells when one is",
 }
 # The steps of the plan that a row of the test map may wait for.
 STEPS = {"1", "2", "3", "5", "6", "7", "8", "9", "10", "11", "12"}
@@ -312,7 +298,10 @@ def placed(*command, locks=LOCKS, many=None, minutes=50, env=None):
     os.pwrite(9, (f"process {os.getpid()} in {ROOT}".replace(str(pathlib.Path.home()), "~") + (f", giving way: {gives_way}" if gives_way else "")).encode(), 0)
     if first is not None:
         os.close(first)
-    os.nice(10)
+    # Apply one gentle nice (target 5) without stacking toward 19/20 when already niced.
+    cur_nice = os.getpriority(os.PRIO_PROCESS, 0)
+    if cur_nice < 5:
+        os.nice(5 - cur_nice)
     os.execv(command[0], command)
 
 
@@ -367,9 +356,15 @@ def split_deps(text):
 
 
 def unseen_sheet(text):
-    """Whether a file covers what is under it without one of kit's sheets."""
-    return bool(re.search(r"\bdescribe_dialog\(|\bui\.kit\.(dialog|drawer)\(", text)
-                or re.search(r"\bblocks_input: (?!false)", text) and not re.search(r"\bkit\.((plain_)?sheet|question)\(", text))
+    """Whether a function covers what is under it without one of kit's sheets."""
+    cleaned = re.sub(r"(?<!:)//.*", "", text)
+    if re.search(r"\bdescribe_dialog\(|\bui\.kit\.(dialog|drawer)\(", cleaned):
+        return True
+    return any(
+        re.search(r"\bblocks_input:(?!\s*false\b)", part)
+        and not re.search(r"\bkit\.((plain_)?sheet|question)\(", part)
+        for part in re.split(r"(?m)^(?=\s*(?:@\w+\s+)*(?:pub\s+|priv\s+)?fn\b)", cleaned)
+    )
 
 
 # What writes a log, a notification or a debug text, or opens the folder of the logs. Who adds a place puts it in one of the two lists.
@@ -389,7 +384,7 @@ def unlisted_writers(texts):
         writes, listed = bool(WRITES.search(text)), f in CLEANED or f in OWN_WORDS
         if writes and not listed:
             bad.append(f"{f}: writes a log, a notification or a debug text. Put what others wrote through keys.Redactor, and the file into CLEANED or OWN_WORDS in scripts/facts.py")
-        elif f in CLEANED and not re.search(r"\bredactor\.(?:clean|line)\(|\bsecrets\.(?:clean|line)\(|\bRedactor\.new\(\)\.line\(", text):
+        elif f in CLEANED and not re.search(r"\bredactor\.(?:clean|clean_text|clean_line|line)\(|\bsecrets\.(?:clean|clean_text|clean_line|line)\(|\bRedactor\.new\(\)\.line\(", text):
             bad.append(f"{f}: is in CLEANED in scripts/facts.py and puts nothing through keys.Redactor")
         elif listed and not writes:
             bad.append(f"{f}: writes no log, notification or debug text any more, so take it out of scripts/facts.py")
@@ -397,7 +392,7 @@ def unlisted_writers(texts):
 
 
 # What cleans a text, and what shortens one.
-CLEANS = r"\b(?:redactor|secrets|Redactor\.new\(\))\.(?:clean|line)\(|\b(?:cleaned|masked|mask|shown)\("
+CLEANS = r"\b(?:redactor|secrets|Redactor\.new\(\))\.(?:clean|clean_text|clean_line|line)\(|\b(?:cleaned|masked|mask|shown)\("
 CUTS = re.compile(r"\bfirst_chars\(|\bbase\.cut\(|\bfirst_line\(|\bfloor_char_boundary\(|\bone_line\(.*, *\d+\)|\[\.\.")
 
 
@@ -418,6 +413,82 @@ def runs_as_press(text):
     """Whether native code runs a script in a page by itself. To WebKit that is a press of the user's, after which a page may copy."""
     rest = re.sub(r"^void shell_page_run\([^;{]*\{.*?^\}|^- \(void\)_evaluateJavaScript:[^;{]*;", "", text, flags=re.M | re.S)
     return bool(re.search(r"(evaluate|callAsync)JavaScript", rest))
+
+
+def unsafe_fs_rep(text):
+    """Whether Objective-C code calls NSString/NSURL.fileSystemRepresentation, which throws on long or NUL paths."""
+    cleaned = re.sub(r"/\*.*?\*/|//.*", "", text, flags=re.S)
+    return bool(re.search(r"\.fileSystemRepresentation\b|\bfileSystemRepresentation\s*\]", cleaned))
+
+
+def blood_enum_variants(text, name):
+    """Ordered variant names of `pub enum NAME { ... }` in a Blood file, or None when absent."""
+    cleaned = re.sub(r"//.*", "", text)
+    match = re.search(rf"\bpub\s+enum\s+{re.escape(name)}\s*\{{([^}}]*)\}}", cleaned, re.S)
+    if not match:
+        return None
+    return [tok for tok in re.split(r"[\s,]+", match[1].strip()) if tok]
+
+
+def motion_abi(texts):
+    """kit.Motion ordinals match shell.h C enum constants (WAVE_LISTENS..FORGE_LIVE) and Tone count fits in MOVING_TONES (<= 256)."""
+    if not texts:
+        return []
+    moving = texts.get("kit/moving.blood", "")
+    tones_text = texts.get("kit/theme/tones.blood", "")
+    header = texts.get("shell/native/shell.h", "")
+    motions = blood_enum_variants(moving, "Motion")
+    tones = blood_enum_variants(tones_text, "Tone")
+    if motions is None:
+        return ["kit/moving.blood: missing pub enum Motion"]
+    if tones is None:
+        return ["kit/theme/tones.blood: missing pub enum Tone"]
+    match = re.search(r"\benum\s*\{([^}]*\bWAVE_LISTENS\b[^}]*)\}", re.sub(r"//.*", "", header), re.S)
+    if not match:
+        return ["shell/native/shell.h: missing Motion enum starting at WAVE_LISTENS"]
+    consts, value = {}, -1
+    for item in match[1].split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" in item:
+            key, raw = (part.strip() for part in item.split("=", 1))
+            value = int(raw, 0)
+        else:
+            key = item
+            value += 1
+        consts[key] = value
+    expected = (
+        ("WAVE_LISTENS", "Listens"),
+        ("WAVE_THINKS", "Thinks"),
+        ("WAVE_SPEAKS", "Speaks"),
+        ("WAVE_SETTLES", "Settles"),
+        ("WAVE_LANDS", "Lands"),
+        ("FLAIR_MOTIONS", "Drop"),
+        ("AVATAR", "Avatar"),
+        ("CREW", "Crew"),
+        ("MEDALLION", "Medallion"),
+        ("MEDALLION_WORKS", "MedallionWorks"),
+        ("FORGE", "Forge"),
+        ("FORGE_LIVE", "ForgeLive"),
+    )
+    bad = []
+    index_of = {name: i for i, name in enumerate(motions)}
+    for c_name, variant in expected:
+        if c_name not in consts:
+            bad.append(f"shell/native/shell.h: missing {c_name} in Motion enum")
+        elif variant not in index_of:
+            bad.append(f"kit/moving.blood: missing Motion.{variant} (expected for {c_name})")
+        elif consts[c_name] != index_of[variant]:
+            bad.append(f"shell/native/shell.h {c_name} ({consts[c_name]}) != kit/moving.blood Motion.{variant} ({index_of[variant]})")
+    if "FORGE_LIVE" in consts and consts["FORGE_LIVE"] != len(motions) - 1:
+        bad.append(f"kit/moving.blood has {len(motions)} Motion variants, but shell/native/shell.h FORGE_LIVE ends at {consts['FORGE_LIVE']}")
+    moving_tones = consts.get("MOVING_TONES")
+    if moving_tones is None or moving_tones > 256:
+        bad.append(f"shell/native/shell.h: MOVING_TONES must be <= 256 (got {moving_tones})")
+    elif len(tones) > moving_tones or len(tones) > 256:
+        bad.append(f"kit/theme/tones.blood has {len(tones)} Tone variants, exceeding {min(moving_tones, 256)}")
+    return bad
 
 
 def slot_ranges(texts):
@@ -478,6 +549,11 @@ def deps():
             if f.startswith("shell/") and runs_as_press((ROOT / f).read_text(errors="replace"))]
     slot_files = ("kit/composer/view.blood", "kit/moving.blood", "shell/native/shell.h")
     bad += slot_ranges({f: (ROOT / f).read_text() for f in slot_files if f in set(files())})
+    motion_files = ("kit/moving.blood", "kit/theme/tones.blood", "shell/native/shell.h")
+    all_files = set(files())
+    bad += motion_abi({f: (ROOT / f).read_text() for f in motion_files if f in all_files})
+    bad += [f"{f}: use getFileSystemRepresentation:maxLength:, not fileSystemRepresentation (which throws on long or NUL paths)" for f in files()
+            if f.endswith((".m", ".h")) and not f.startswith("scripts/") and not is_test(f) and unsafe_fs_rep((ROOT / f).read_text(errors="replace"))]
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
     bad += [f"{f}: std.crypto is forbidden in the workspace" for f in files()
@@ -538,6 +614,17 @@ def used_by(*names, have):
     return built
 
 
+def used_by_tests(*names, have):
+    """These packages and every package their product code or tests depend on transitively."""
+    if not names:
+        return set(have)
+    roots = set(names)
+    for name in names:
+        if name in have:
+            roots |= set(have[name][3])
+    return used_by(*roots, have=have)
+
+
 def made_of(name, have):
     """The code that a program is built from: its package's, and that of each it uses. Tests aren't in it. What Blood itself has is named with its version."""
     built = used_by(name, have=have)
@@ -563,7 +650,7 @@ def build(*args):
             continue
         (ROOT / "build/db").mkdir(parents=True, exist_ok=True)
         note.unlink(missing_ok=True)
-        if subprocess.run(["nice", "blood", "--db", "build/db/build", "build", f"{name}.main", "-o", f"build/{to}"], cwd=ROOT, stdin=subprocess.DEVNULL).returncode:
+        if subprocess.run(["blood", "--db", "build/db/build", "build", f"{name}.main", "-o", f"build/{to}"], cwd=ROOT, stdin=subprocess.DEVNULL).returncode:
             return [f"FAIL  {name} doesn't build"]
         note.write_text(code)
     return bad
@@ -607,15 +694,16 @@ def strangers(files, have):
 
 
 def tested(files, have):
-    """The packages whose tests a change of `files` can break: its own, and all that use them. [] is all of them, None is none."""
-    reach = {owner(f, have) for f in files} - {None}
+    """The packages whose tests a change of `files` can break: product deps propagate transitively, while test_deps trigger only 1 hop. [] is all of them, None is none."""
+    if NOT_ON_27 in files or any(not owner(f, have) and not any(lies_in(f, k) for k in UNREAD) for f in files):
+        return []
+    prod = {owner(f, have) for f in files} - {None}
+    while more := {name for name in have if name not in prod and prod & set(have[name][2])}:
+        prod |= more
+    reach = set(prod) | {name for name in have if prod & set(have[name][3])}
     for place, names in READS.items():
         if any(lies_in(f, place) and not owner(f, have) for f in files):
             reach |= names
-    if NOT_ON_27 in files or any(not owner(f, have) and not any(lies_in(f, k) for k in UNREAD) for f in files):
-        return []
-    while more := {name for name in have if name not in reach and reach & {*have[name][2], *have[name][3]}}:
-        reach |= more
     return sorted(reach) or None
 
 
@@ -873,9 +961,10 @@ def began(whose, name="fresh"):
         return 0
 
 
-def whole_why(base, have=None, outside=None):
+def whole_why(base, have=None, outside=None, scope=None):
     """Why a PR's check runs every test that it reaches, and not only those whose cone isn't main's: "" when none. A cone is the code that a test
-    reaches, not what it reads, links or is built with, so anything else that changed runs them all. When in doubt, all run."""
+    reaches, not what it reads, links or is built with, so workspace build files or manifest/native/read files in `scope`'s closure run them all.
+    Unrelated non-.blood changes (e.g. ios/app/*, scripts/docs outside READS, or native/manifest files of packages outside `scope`) do not."""
     have = have or packages()
     files = changed(base)
     if files is None:
@@ -888,18 +977,39 @@ def whole_why(base, have=None, outside=None):
             outside += subprocess.run(["git", "ls-files", "-o", "--exclude-standard", "--full-name", "--", ":/scripts", ":/.github"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.splitlines()
         except (subprocess.CalledProcessError, OSError):
             return "what changed outside blood/ can't be told"
+    closure = used_by_tests(*scope, have=have) if scope else set(have)
+    scope_set = set(scope) if scope else set(have)
     for f in files:
         name = pathlib.PurePath(f).name
-        # TEXT is text: no test reads it (READS has none of it, and Chosen in facts_tests.py looks that what a test reads is in READS), as
-        # tables/generated's .md are read.
-        if f.startswith("../") or any(lies_in(f, one) for one in TEXT):
-            continue
-        if name in ("package.blood", "workspace.blood", "package.lock"):
+        if f in ("workspace.blood", "package.lock", "pack/toolchain.sh", NOT_ON_27):
             return f"{f} changed"
-        if not f.endswith(".blood"):
-            return f"{f} changed, which isn't Blood code: a test may build it, link it or read it"
+        # TEXT is text, and ios/app is Xcode-only (not built or read by Blood tests).
+        if f.startswith("../") or any(lies_in(f, one) for one in TEXT) or lies_in(f, "ios/app"):
+            continue
+        pkg = owner(f, have)
+        if pkg is not None:
+            if name == "package.blood":
+                if pkg in closure:
+                    return f"{f} changed"
+                continue
+            if f.endswith(".blood"):
+                continue
+            if pkg in closure:
+                return f"{f} changed, which isn't Blood code: a test may build it, link it or read it"
+            continue
+        if f.endswith(".blood"):
+            continue
+        read_by = set().union(*(readers for place, readers in READS.items() if not place.startswith("../") and lies_in(f, place)))
+        if read_by:
+            if scope_set & read_by:
+                return f"{f} changed, which isn't Blood code: a test may build it, link it or read it"
+            continue
+        if any(lies_in(f, one) for one in UNREAD):
+            continue
+        return f"{f} changed, which isn't Blood code: a test may build it, link it or read it"
     for f in outside:
-        if not (lies_in(f, "docs") or f.endswith(".md")):
+        read_by = set().union(*(readers for place, readers in READS.items() if place.startswith("../") and lies_in(f, place.removeprefix("../"))))
+        if read_by and (scope_set & read_by):
             return f"{f} changed, outside blood/: a test may read it"
     return ""
 

@@ -3,7 +3,7 @@
 namespace engine.main
 
 layer OwnAccounts(home: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>): outside.Accounts
-    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, outside.Linear, std.sys.Net, std.sys.Random, std.sys.Clock } {
+    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, outside.Linear, std.sys.Net, std.sys.Random, std.sys.Clock, std.os.Libc } {
     fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
         hide(secrets, key.expose())
         if name == data.LINEAR_KEY { return linear.try_key(key)? }

@@ -215,7 +215,7 @@ priv fn has_all(place: Place) -> bool needs { std.sys.Fs, std.sys.Random, files.
     defer held.release()
     let .Boards(boards) = held.open() else { return false }
     let all = formers()
-    for (key, n) in [(SETTINGS, 2u64), (RUST_OUTBOX, 3), (RESTARTS, 4), (canvas_key("Plan-1.html"), 5), (canvas_key("b.html"), 6)] {
+    for (key, n) in [(AppKey.Settings, 2u64), (.RustOutbox, 3), (.Restarts, 4), (.CanvasFile("Plan-1.html"), 5), (.CanvasFile("b.html"), 6)] {
         // This made-up disk tells capitals apart. A Mac's doesn't.
         if n == 5 && !held.db.is_open() { continue }
         if held.doc(key)? != Option.Some(std.bytes.of_str(all[n].1)) { return false }
@@ -294,7 +294,7 @@ test "a new user's folder has the one file, the lock and nothing else" {
         defer held.release()
         assert held.open() is .New
         held.save(json.keep(data.Workspace {}))?
-        held.keep([put_text(SETTINGS, "{}"), put_text(SEEN, "{}"), put_text(RESTARTS, "{}"), put_text(canvas_key("A.html"), PAGE)])?
+        held.keep([Change.put_text(.Settings, "{}"), Change.put_text(.Seen, "{}"), Change.put_text(.Restarts, "{}"), Change.put_text(.CanvasFile("A.html"), PAGE)])?
         held.add_rows([noted(1, "Dig")])?
         held.clear_leftovers(.None)
         let names = left_in(AT)?

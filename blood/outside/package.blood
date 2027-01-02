@@ -7,4 +7,9 @@ Package {
         Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
         Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
     ]
+    batches: [
+        Batch { name: "lib", include: ["outside/*.blood"], exclude: ["outside/*_tests.blood"] }
+        Batch { name: "fakes", include: ["outside/fakes_tests.blood", "outside/services_fake_tests.blood", "outside/worlds_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["outside/*_tests.blood"], exclude: ["outside/fakes_tests.blood", "outside/services_fake_tests.blood", "outside/worlds_tests.blood"] }
+    ]
 }

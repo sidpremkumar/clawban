@@ -146,7 +146,7 @@ class Chosen(unittest.TestCase):
             (["a/x.blood"], self.ALWAYS | {"build", "engine", "mcp", "workshop"}, [], ["a", "a.c", "b", "engine.rounds", "mac", "mcp.server", "workshop.main"]),
             (["a/c/x.blood"], self.ALWAYS | native, ["a.c"], ["a.c"]),
             (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], self.ALWAYS | native | {"bar", "drain", "frame", "drop", "box", "build", "mcp", "workshop"}, ["a.c", "shell"], ["a.c", "b", "mac", "mcp.server", "shell", "workshop.main"]),
-            (["scripts/hands/x.blood"], self.ALWAYS, [], ["b", "hands", "mac", "mcp.server", "workshop.main"]),
+            (["scripts/hands/x.blood"], self.ALWAYS, [], ["b", "hands"]),
             (["scripts/drive/box_tests.m"], self.ALWAYS | {"hands", "box"}, [], ["mac"]),
             (["scripts/bar_test.sh"], self.ALWAYS | {"bar"}, [], None),
             (["scripts/ios/files_tests.c"], self.ALWAYS | {"phone"}, [], None),
@@ -178,6 +178,21 @@ class Chosen(unittest.TestCase):
         for step, more in facts.PROGRAMS.items():
             for used in facts.used_by(*(one.split(":")[0] for one in more), have=have):
                 self.assertIn(step, facts.choose([f"{have[used][0]}/x.blood"], have)[0], used)
+
+    def test_test_deps_do_not_propagate_transitively_to_product_dependents(self):
+        have = facts.packages()
+        # `parts` is no longer in `kit`'s test_deps (cycle broken); changing it only tests `parts` and `windows`.
+        parts_tested = set(facts.tested(["scripts/parts/x.blood"], have))
+        direct_parts = {"parts"} | {name for name, (_, _, pd, td) in have.items() if "parts" in pd or "parts" in td}
+        self.assertEqual(parts_tested, direct_parts)
+        self.assertNotIn("kit", parts_tested)
+        self.assertNotIn("mac", parts_tested)
+        self.assertNotIn("shell", parts_tested)
+        # `hands` is in `kit`'s test_deps (and other UI packages); changing it triggers `kit` (1 hop) without propagating to `kit`'s product dependent `shell`.
+        hands_tested = set(facts.tested(["scripts/hands/x.blood"], have))
+        self.assertEqual(hands_tested, {"hands"} | {name for name, (_, _, pd, td) in have.items() if "hands" in pd or "hands" in td})
+        self.assertIn("kit", hands_tested)
+        self.assertNotIn("shell", hands_tested)
 
     def test_code_that_nobody_has_is_named(self):
         files = ["a/x.blood", "gone/x.blood", "c.m", "README.md", "scripts/new.sh", "pack/pack.sh", "third_party/lib/a.c", "workspace.blood", "../scripts/x.sh"]
@@ -583,7 +598,7 @@ class Map(unittest.TestCase):
             return any(not (m[1] if m[1][0] == '"' else line).isascii() for m in absent.finditer(line))
         self.assertTrue(deaf('    assert !r.says().contains("Open…")') and deaf('    for w in ["Open…"] { assert !says.contains(w) }'))
         self.assertFalse(deaf('    assert !r.says().contains(hands.spoken("Open…")) && said.contains("Open…") && !said.contains("Open")'))
-        found = [f"{f}: {line.strip()}" for f in facts.files() if f.endswith("_tests.blood") for line in open(f, encoding="utf-8") if deaf(line)]
+        found = [f"{f}: {line.strip()}" for f in facts.files() if f.endswith("_tests.blood") for line in open(facts.ROOT / f, encoding="utf-8") if deaf(line)]
         self.assertEqual(found, [])
 
     def test_a_step_is_not_done_while_a_row_waits_for_it(self):
@@ -1630,7 +1645,10 @@ class Placed(Locks):
 
     def test_it_runs_under_nice(self):
         nice = self.check("/bin/bash", "-c", "ps -o nice= -p $$").stdout.readline()
-        self.assertEqual(int(nice), min(os.nice(0) + 10, 19))
+        self.assertEqual(int(nice), max(os.nice(0), 5))
+        # Already niced to 5 or higher: never stacks toward 19/20.
+        stacked = self.start("placed(*command, locks=locks, many=1, minutes=1)", "/bin/bash", "-c", "ps -o nice= -p $$", first="import os; os.nice(max(0, 10 - os.nice(0)))").stdout.readline()
+        self.assertEqual(int(stacked), max(os.nice(0), 10))
 
     def test_there_are_two_places_at_least_and_what_is_short_decides(self):
         roomy = facts.MEMORY_FOR_OTHERS + 99 * facts.MEMORY_EACH
@@ -1919,7 +1937,7 @@ class Proofs(unittest.TestCase):
                  "blood/scripts/pack/check.sh": note("pack"), "blood/scripts/recover/check.sh": note("recover"), "blood/pack/sparkle.sh": "#!/bin/bash\n",
                  "blood/scripts/check.sh": (scripts / "check.sh").read_text(), "blood/scripts/facts.py": real, "blood/scripts/proofs.py": (scripts / "proofs.py").read_text(), "blood/scripts/not-on-27.txt": ""}
         # `mac` is built in a release's check, and its change runs `build` in a PR's.
-        self.write({**steps, "../bin/blood": f'#!/bin/bash\n[ "$1" != --version ] || {{ echo "{wanted}(made up)"; exit; }}\n[[ " $FAIL " != *" ${{@: -1}} "* ]] || exit 1\necho "blood-${{@: -1}}" >>"$CALLS"\n',
+        self.write({**steps, "../bin/blood": f'#!/bin/bash\n[ "$1" != --version ] || {{ echo "{wanted}(made up)"; exit; }}\nverb=""; for a in "$@"; do case "$a" in check|lint) verb="$a" ;; esac; done\n[[ " $FAIL " != *" $verb "* ]] || exit 1\necho "blood-$verb" >>"$CALLS"\n',
                     "../bin/top": "#!/bin/bash\necho 'CPU usage: 1% user, 1% sys, 98% idle'\n"})
         for one in (*steps, "../bin/blood", "../bin/top"):
             (self.repo / one).chmod(0o755)
@@ -2062,7 +2080,10 @@ class Sheets(unittest.TestCase):
     def test_what_covers_the_window_without_kit_is_found(self):
         for text, found in (("ui.Style { overlay: true, blocks_input: true }", True), ("v.describe_dialog()", True), ("ui.kit.dialog(mut v, key)", True),
                             ("blocks_input: true } kit.sheet(mut v, key)", False), ("blocks_input: true } kit.question(mut v)", False), ("blocks_input: s.open } kit.plain_sheet(mut v)", False),
-                            ("ui.Style { overlay: true, blocks_input: false }", False), ("kit.sheet(mut v, key)", False)):
+                            ("ui.Style { overlay: true, blocks_input: false }", False), ("kit.sheet(mut v, key)", False),
+                            ("pub fn a() {\n    kit.sheet(mut v, key)\n}\npriv fn b() {\n    ui.Style { overlay: true, blocks_input: true }\n}\n", True),
+                            ("pub fn a() {\n    kit.sheet(mut v, key)\n}\n@inline\npriv fn b() {\n    ui.Style { overlay: true, blocks_input: true }\n}\n", True),
+                            ("pub fn a() {\n    ui.Style { overlay: true, blocks_input: true }\n    kit.sheet(mut v, key)\n}\npriv fn b() {\n    ui.Style { overlay: true, blocks_input: false }\n}\n", False)):
             with self.subTest(text=text):
                 self.assertEqual(facts.unseen_sheet(text), found)
 
@@ -2083,6 +2104,27 @@ class Sheets(unittest.TestCase):
         self.assertEqual(facts.slot_ranges(good), [])
         self.assertIn("overlaps", " ".join(facts.slot_ranges({**good, "kit/composer/view.blood": "pub const DROPS: u32 = 0x8000_0000\n", "shell/native/shell.h": "enum : uint32_t { DROP_SLOTS = 0x80000000, MOVING_SLOTS = 0x80000000 };\n"})))
         self.assertIn("DROP_SLOTS", " ".join(facts.slot_ranges({**good, "kit/composer/view.blood": "pub const DROPS: u32 = 0x2000_0000\n"})))
+
+    def test_file_system_representation_is_banned_in_native_code(self):
+        for text, found in (
+            ("const char *p = path.fileSystemRepresentation;", True),
+            ("const char *p = [url fileSystemRepresentation];", True),
+            ("// path.fileSystemRepresentation throws", False),
+            ("/* url.fileSystemRepresentation */", False),
+            ("[url getFileSystemRepresentation:buf maxLength:sizeof buf];", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(facts.unsafe_fs_rep(text), found)
+
+    def test_motion_enum_and_tone_count_match_shell_header(self):
+        real = {f: (facts.ROOT / f).read_text() for f in ("kit/moving.blood", "kit/theme/tones.blood", "shell/native/shell.h")}
+        self.assertEqual(facts.motion_abi(real), [])
+        # Shifted variant ordinal in Motion is caught.
+        shifted = {**real, "kit/moving.blood": real["kit/moving.blood"].replace("    Claw\n", "    Claw\n    Extra\n")}
+        self.assertTrue(any("WAVE_LISTENS" in err for err in facts.motion_abi(shifted)), facts.motion_abi(shifted))
+        # Tone count > 256 is caught.
+        too_many = {**real, "kit/theme/tones.blood": "pub enum Tone {\n" + "\n".join(f"    T{i}" for i in range(257)) + "\n}\n"}
+        self.assertTrue(any("257 Tone variants" in err for err in facts.motion_abi(too_many)), facts.motion_abi(too_many))
 
 
 class Built(unittest.TestCase):
@@ -2168,30 +2210,42 @@ class Cones(unittest.TestCase):
             top = pathlib.Path(folder)
             git = lambda *args: subprocess.run(["git", *args], cwd=top, check=True, capture_output=True, text=True)
             git("init", "-q", "-b", "main")
-            files = {"blood/workspace.blood": 'Workspace { toolchain: "0.0.28" members: ["a"] }\n', "blood/a/package.blood": 'Package { name: "a" }\n', "blood/a/a.blood": "namespace a\n",
-                     "blood/a/a_tests.blood": "namespace a\n", "blood/a/native/x.m": "int x;\n", "blood/package.lock": "Lock {}\n", "blood/scripts/s.py": "", "project.yml": "", "docs/d.md": "", "README.md": "", "blood/docs/notes.md": "", "blood/AGENTS.md": "", "blood/PLAN.md": "", "blood/tables/generated/t.md": ""}
+            files = {"blood/workspace.blood": 'Workspace { toolchain: "0.0.30" members: ["a", "b"] }\n', "blood/a/package.blood": 'Package { name: "a" }\n', "blood/a/a.blood": "namespace a\n",
+                     "blood/a/a_tests.blood": "namespace a\n", "blood/a/native/x.m": "int x;\n", "blood/b/package.blood": 'Package { name: "b" }\n', "blood/b/native/y.m": "int y;\n",
+                     "blood/ios/app/PageView.h": "// h\n", "blood/pack/toolchain.sh": "#!/bin/bash\n", "blood/pack/info.sh": "#!/bin/bash\n",
+                     "blood/package.lock": "Lock {}\n", "blood/scripts/s.py": "", "project.yml": "", ".clawban/workshop.json": "{}\n",
+                     "docs/d.md": "", "README.md": "", "blood/docs/notes.md": "", "blood/AGENTS.md": "", "blood/PLAN.md": "", "blood/tables/generated/t.md": ""}
             for f, text in files.items():
                 (top / f).parent.mkdir(parents=True, exist_ok=True)
                 (top / f).write_text(text)
             git("add", "-A")
             git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-qm", "base")
             git("branch", "base")
-            have = {"a": ("a", True, [], [])}
+            have = {"a": ("a", True, [], []), "b": ("b", True, [], []), "worlds": ("worlds", False, [], []), "store": ("store", False, [], [])}
             with mock.patch.object(facts, "ROOT", top / "blood"):
-                for f, says in (("blood/a/a.blood", ""), ("blood/a/a_tests.blood", ""), ("docs/d.md", ""), ("README.md", ""),
-                                ("blood/a/package.blood", "a/package.blood changed"), ("blood/workspace.blood", "workspace.blood changed"), ("blood/package.lock", "package.lock changed"),
-                                ("blood/a/native/x.m", "a/native/x.m changed, which isn't Blood code: a test may build it, link it or read it"),
-                                ("blood/scripts/s.py", "scripts/s.py changed, which isn't Blood code: a test may build it, link it or read it"),
-                                ("project.yml", "project.yml changed, outside blood/: a test may read it"),
-                                ("blood/a/new.h", "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"), ("new.txt", ""), ("scripts/new.sh", "scripts/new.sh changed, outside blood/: a test may read it"),
-                                # blood/docs, AGENTS.md and PLAN.md are text (TEXT); another .md in blood/ may be read by a test, as tables.make's test reads tables/generated.
-                                ("blood/docs/notes.md", ""), ("blood/docs/new.png", ""), ("blood/AGENTS.md", ""), ("blood/PLAN.md", ""),
-                                ("blood/tables/generated/t.md", "tables/generated/t.md changed, which isn't Blood code: a test may build it, link it or read it")):
-                    with self.subTest(f):
+                for f, scope, says in (
+                    ("blood/a/a.blood", None, ""), ("blood/a/a_tests.blood", None, ""), ("docs/d.md", None, ""), ("README.md", None, ""),
+                    ("blood/ios/app/PageView.h", None, ""), ("blood/ios/app/PageView.h", ("a",), ""),
+                    ("blood/scripts/s.py", None, ""), ("project.yml", None, ""), ("new.txt", None, ""), ("scripts/new.sh", None, ""),
+                    ("blood/a/package.blood", None, "a/package.blood changed"), ("blood/a/package.blood", ("a",), "a/package.blood changed"),
+                    ("blood/b/package.blood", ("a",), ""), ("blood/b/native/y.m", ("a",), ""),
+                    ("blood/workspace.blood", ("a",), "workspace.blood changed"), ("blood/package.lock", ("a",), "package.lock changed"),
+                    ("blood/pack/toolchain.sh", ("a",), "pack/toolchain.sh changed"),
+                    ("blood/a/native/x.m", None, "a/native/x.m changed, which isn't Blood code: a test may build it, link it or read it"),
+                    ("blood/a/new.h", None, "a/new.h changed, which isn't Blood code: a test may build it, link it or read it"),
+                    ("blood/pack/info.sh", ("store",), "pack/info.sh changed, which isn't Blood code: a test may build it, link it or read it"),
+                    ("blood/pack/info.sh", ("a",), ""),
+                    (".clawban/workshop.json", ("worlds",), ".clawban/workshop.json changed, outside blood/: a test may read it"),
+                    (".clawban/workshop.json", ("a",), ""),
+                    # blood/docs, AGENTS.md and PLAN.md are text (TEXT); another .md in blood/ may be read by a test, as tables.make's test reads tables/generated.
+                    ("blood/docs/notes.md", None, ""), ("blood/docs/new.png", None, ""), ("blood/AGENTS.md", None, ""), ("blood/PLAN.md", None, ""),
+                    ("blood/tables/generated/t.md", None, "tables/generated/t.md changed, which isn't Blood code: a test may build it, link it or read it"),
+                ):
+                    with self.subTest(f=f, scope=scope):
                         before = (top / f).read_text() if (top / f).exists() else None
                         (top / f).parent.mkdir(exist_ok=True)
                         (top / f).write_text((before or "") + ("// more\n" if f.endswith(".blood") and "workspace" not in f else " " if "workspace" in f else "more\n"))
-                        self.assertEqual(facts.whole_why("base", have), says)
+                        self.assertEqual(facts.whole_why("base", have, scope=scope), says)
                         (top / f).write_text(before) if before is not None else (top / f).unlink()
                 self.assertEqual(facts.whole_why("no-such-base", have), "what changed can't be told")
 
