@@ -116,3 +116,22 @@ test "a dry run hashes as always, since that changes nothing" {
     } }
     assert asked(state).is_empty()
 }
+
+test "in a dry run mutating landing commands and sandbox-exec are refused while read-only git log is allowed" {
+    let sha_a = "1111111111111111111111111111111111111111"
+    let sha_b = "2222222222222222222222222222222222222222"
+    let sys: Shared<std.sync.Mutex<System>> = fake()
+    defer Shared.release_mutex<System>(move sys)
+    provide { FakeSystem(sys) } { provide { DryRun(.Dry) } {
+        // Every mutating landing primitive (`try_land`, `run_landing_check`, `move_branch`, `sync_branch`, `push_branch`)
+        // runs with `reads: false` and is blocked by the single `outside.DryRun` gate underneath `work.Checkouts`.
+        assert is_held(try Programs.run(Run { tool: "git", args: ["merge-tree", "--write-tree", sha_a.clone(), sha_b.clone()] }))
+        assert is_held(try Programs.run(Run { tool: "git", args: ["commit-tree", sha_b.clone(), "-p", sha_a.clone()] }))
+        assert is_held(try Programs.run(Run { tool: "sandbox-exec", args: ["-p", "(version 1)", "/usr/bin/true"] }))
+        assert is_held(try Programs.run(Run { tool: "git", args: ["update-ref", "--no-deref", "refs/heads/mission/alpha", sha_b.clone(), sha_a.clone()] }))
+        assert is_held(try Programs.run(Run { tool: "git", args: ["push", "--force-with-lease=refs/heads/mission/alpha:", "origin", "refs/heads/mission/alpha"] }))
+        // Read-only `landed` trailer scan (`reads: true`) passes through `DryRun`.
+        assert Programs.run(Run { tool: "git", args: ["log", "--reverse", "main..refs/heads/mission/alpha"], reads: true })?.status == 0
+    } }
+    assert asked(sys) == ["run git log --reverse main..refs/heads/mission/alpha"]
+}

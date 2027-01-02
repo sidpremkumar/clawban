@@ -123,6 +123,14 @@ test "prepaid wf: budget reservation pauses on ProviderQuota.resets_at, resumes 
     assert verify_write_scope(["../etc/passwd"], ["src/ui"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
     assert verify_write_scope(["/etc/passwd"], ["src/ui"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
     assert verify_write_scope(["src/ui"], ["src/ui/"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+    // Globs, `new:` annotations, APFS case-insensitivity, and `.git` rejection via shared `data.path_matches_write_scopes`.
+    assert verify_write_scope(["Sources/Foo/Bar.swift"], ["Sources/Foo/*.swift"], .None).is_ok()
+    assert verify_write_scope(["sources/foo/bar.swift"], ["Sources/Foo/*.swift"], .None).is_ok()
+    assert verify_write_scope(["Sources/Foo/Sub/Bar.swift"], ["Sources/Foo/*.swift"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+    assert verify_write_scope(["Sources/Foo/Sub/Bar.swift"], ["Sources/Foo/**/*.swift"], .None).is_ok()
+    assert verify_write_scope(["blood/work/landing.blood"], ["new: blood/work/landing.blood"], .None).is_ok()
+    assert verify_write_scope([".git/config"], ["*"], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
+    assert verify_write_scope([".GIT/hooks/pre-commit"], [], .None) is .Err(why) && why.contains("ERR_WRITE_SCOPE_VIOLATION")
 }
 
 test "D2 auto-merge enforces narrow glob allowlist, file/LOC caps, sensitive paths, and exact target_digest/repo pins" {

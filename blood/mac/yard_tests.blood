@@ -107,21 +107,27 @@ test "with the command key a row is named in the message, and nothing is where n
     assert r.draft().find("Rotate")? == r.draft().rfind("Rotate")?
 }
 
-test "another board is in the yard too, one at a time, and one without a captain ends it" {
+test "each board keeps its own yard, a second click on it shows its cards, and one without a captain has none" {
     let r = in_yard()
-    // Clicking another board in the sidebar lands directly on its cards and clears Shipping Yard.
+    // Another board opens as it was left, with its cards, and the first one is still in its yard when the user comes back.
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
-    assert !r.a.window.has_yard() && r.has_board() && !left_of(r, 1).shipping_yard && !left_of(r, 2).shipping_yard
+    assert !r.a.window.has_yard() && r.has_board() && left_of(r, 1).shipping_yard && !left_of(r, 2).shipping_yard
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.shows(board_page(1, true))
+    assert r.is_yard(1) && r.chat_is("captain-1")
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, true))
+    assert r.has_board()
     // Entering Shipping Yard on board 2 and re-clicking board 2 also exits Shipping Yard to its cards.
     r.turns()
     assert r.is_yard(2)
     r.hear(.Side { what: .Go(.Board(number(2))) })
     assert !r.a.window.has_yard() && r.has_board() && !left_of(r, 2).shipping_yard
     // A board without a captain cannot stay in Shipping Yard even if restored from saved state.
-    r.a.window.panel.left.shipping_yard = true
-    r.a.window.to_yard = .Some(true)
-    r.a.window.side.on = .Board(number(3))
+    let kept = json.keep(screens.captain.Left { shipping_yard: true })
+    r.a.window.keep_left(number<base.of.Board>(3).text(), move kept)
+    r.hear(.Side { what: .Go(.Board(number(3))) })
     r.shows(board_page(3, false))
     assert !r.a.window.has_yard() && !left_of(r, 3).shipping_yard
 }
@@ -137,6 +143,18 @@ test "Back leaves the yard and Forward opens it again" {
     r.hear(.Side { what: .Give(.Back) })
     r.shows(board_page(1, true))
     assert r.is_yard(1)
+}
+
+test "Back to a board's cards shows them, although the board was left in its yard later" {
+    let r = rig()
+    r.page(boards(2))
+    r.shows(board_page(1, true))
+    r.hear(.Side { what: .Go(.Bridge) })
+    let kept = json.keep(screens.captain.Left { shipping_yard: true })
+    r.a.window.keep_left(number<base.of.Board>(1).text(), move kept)
+    r.hear(.Side { what: .Give(.Back) })
+    r.shows(board_page(1, true))
+    assert !r.a.window.has_yard() && r.has_board() && !left_of(r, 1).shipping_yard
 }
 
 test "a card that a link leads to is on its board, not behind the yard" {

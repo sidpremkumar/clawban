@@ -60,7 +60,7 @@ fn branches(folder: str) -> Vec<data.Named> needs { outside.Programs } fails { o
 /// Every file tracked at the head commit, by its path from the top.
 fn files(folder: str) -> Vec<data.Named> needs { outside.Programs } fails { outside.Failed } {
     // Without `--full-tree` a folder further down would give only its own.
-    let run = git(folder, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"])
+    let run = git(folder, ["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"])
     run.timeout_ms = FILES_MS
     let all: Vec<data.Named> = []
     for name in said(run)?.split("\0") { if !name.is_empty() { all.push(named(name)) } }
@@ -77,6 +77,29 @@ fn real(path: str) -> Option<str> needs { std.sys.Fs } {
     // It also answers for a path of which the end isn't there.
     let found = std.sys.Fs.resolve(path) ?? return .None
     if std.sys.Fs.exists(found) ?? false { .Some(found.clone()) } else { .None }
+}
+
+/// Returns every `.git` metadata directory associated with `folder` (`--absolute-git-dir`,
+/// `--path-format=absolute --git-common-dir`, and `$folder/.git`), including symlink-resolved paths.
+/// Denying all returned paths in Seatbelt closes the linked-worktree `.git` pointer gap.
+pub fn repo_git_dirs(folder: str) -> Vec<str> needs { outside.Programs, std.sys.Fs } {
+    let out: Vec<str> = ["$folder/.git"]
+    let queries: Vec<Vec<str>> = [
+        ["rev-parse", "--absolute-git-dir"]
+        ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    ]
+    for args in queries {
+        if (try said(git(folder, args))).ok() is .Some(raw) {
+            let trimmed = without_newline(raw)
+            if !trimmed.is_empty() {
+                if !out.contains(trimmed) { out.push(trimmed.clone()) }
+                if real(trimmed) is .Some(resolved) && !out.contains(resolved) {
+                    out.push(resolved)
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Reads an immutable file blob directly from git commit `commit_sha` (`git show <sha>:<rel>`) without touching
@@ -102,13 +125,40 @@ pub fn git_show_blob(folder: str, commit_sha: str, rel_path: str) -> str needs {
 }
 
 /// Returns every changed path between `base_sha` and `head_sha` (including BOTH source and destination paths of renames).
+/// Uses `-c core.quotePath=false -z` so non-ASCII, quoted, or special-character paths are never mangled or escaped.
 pub fn git_changed_paths(folder: str, base_sha: str, head_sha: str) -> Vec<str> needs { outside.Programs } fails { outside.Failed } {
     if !data.is_hex_40(base_sha) || !data.is_hex_40(head_sha) {
         fail outside.refused("ERR_SHA_NOT_40HEX: git_changed_paths requires full 40-hex base_sha and head_sha.")
     }
     let range = "${std.text.lower(base_sha)}..${std.text.lower(head_sha)}"
-    let raw = said(git(folder, ["diff", "--name-status", "-M", range]))?
+    let raw = said(git(folder, ["-c", "core.quotePath=false", "diff", "--name-status", "-z", "-M", range]))?
+    parse_name_status_paths(raw)
+}
+
+/// Parses `git diff --name-status -z` NUL-delimited output (and falls back to tab/newline-separated fixture output when no NUL is present).
+pub fn parse_name_status_paths(raw: str) -> Vec<str> {
     let out: Vec<str> = []
+    if raw.contains("\0") {
+        let parts: Vec<str> = raw.split("\0")
+        let idx: u64 = 0
+        while idx < parts.len() {
+            let status = parts[idx].trim()
+            idx += 1
+            if status.is_empty() { continue }
+            let is_pair = status.starts_with("R") || status.starts_with("C")
+            if idx < parts.len() {
+                let first = parts[idx].clone()
+                idx += 1
+                if !first.is_empty() && !out.contains(first) { out.push(first) }
+            }
+            if is_pair && idx < parts.len() {
+                let second = parts[idx].clone()
+                idx += 1
+                if !second.is_empty() && !out.contains(second) { out.push(second) }
+            }
+        }
+        return out
+    }
     for line in raw.split("\n") {
         let trimmed = line.trim()
         if trimmed.is_empty() { continue }

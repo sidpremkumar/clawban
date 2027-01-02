@@ -65,11 +65,13 @@ test "the board's canvases are a list in its place, and a page is read only once
     assert r.web() == ""
     r.has_page("quay")
     assert r.web() == "quay $CANVAS_SLOT" && left_of(r, 1).canvas == .Some(cv("quay")) && r.commands().is_empty()
-    // The next time the board shows its cards, and then the list again.
+    // The board comes back with that canvas. After a second click it shows its cards, and then the list again.
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
     r.hear(.Side { what: .Go(.Board(number(1))) })
     r.shows(board_page(1, true))
+    assert !r.a.window.has_cards() && r.a.window.panel.left.canvas == .Some(cv("quay")) && r.a.window.reads.contains(.Canvases { board: number(1) })
+    r.hear(.Side { what: .Go(.Board(number(1))) })
     assert r.a.window.has_cards() && r.web() == ""
     r.hear(.Cards { what: .Tools(.Press { what: .Canvases }) })
     assert r.says("Map reef") && r.says("Map quay") && r.web() == ""

@@ -62,6 +62,12 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
     fn set_clove(folder: str, on: bool) fails { outside.Failed } { fail not_that("Not here.") }
     fn hooks(folder: str, trust: data.RepoTrust) -> data.LifecycleHooks fails { outside.Failed } { fail outside.failed(.NotFound, "No .clawban/hooks.json in this repository.") }
     fn run_isolated_hook(_req: outside.IsolatedHookRun) -> outside.Ran fails { outside.Failed } { fail outside.refused("No isolated hook runner in test.") }
+    fn try_land(_req: outside.LandRequest) -> outside.LandResult fails { outside.Failed } { fail not_that("Not here.") }
+    fn run_landing_check(_req: outside.LandingCheckRequest) -> outside.LandingCheckResult fails { outside.Failed } { fail not_that("Not here.") }
+    fn move_branch(_folder: str, _branch: str, _expected_old: Option<str>, _new_oid: str, _forbidden_bases: Vec<str>) -> outside.MoveBranchResult fails { outside.Failed } { fail not_that("Not here.") }
+    fn sync_branch(_req: outside.SyncBranchRequest) -> outside.SyncBranchResult fails { outside.Failed } { fail not_that("Not here.") }
+    fn push_branch(_req: outside.PushBranchRequest) fails { outside.Failed } { fail not_that("Not here.") }
+    fn landed(_folder: str, _branch: str, _base_ref: str) -> Vec<outside.LandedSlice> fails { outside.Failed } { [] }
     fn needs() -> outside.Needs {
         Shared.with_mutex(ring) { mut d => d.asked.push("look at what Rex needs") }
         outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works }, rows: [data.NeedRow { name: "Rex CLI", state: .Works, says: "v1" }] }

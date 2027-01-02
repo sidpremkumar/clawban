@@ -109,8 +109,10 @@ pub struct Window {
     /// What of the panel a link to a board opens.
     part: Option<Part> = .None
     been: sidebar.History<Stood> = sidebar.History.new<Stood>()
-    /// Whether the board that Back or Forward goes to opens in its yard.
-    to_yard: Option<bool> = .None
+    /// The board that comes next was picked in the sidebar: it shows what the user left open on it.
+    comes_back: bool = false
+    /// The page that came back with it, until the board's pages say whether its card or mission is still there.
+    back_to: Option<screens.work.Subject> = .None
     /// The board whose debug text is on its way to the clipboard.
     debug: Option<base.Id<base.of.Board>> = .None
     /// Whether what is typed goes to the app.
@@ -446,6 +448,7 @@ fn Window.read(mut w: Window) {
     w.show_inbox()
     w.show_canvases()
     w.heed_drawn()
+    w.keep_place()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some() || w.panel.left.filter_no_mission || (w.board() is .Some(b) && !b.missions.is_empty())) { reads.push(.Missions(board)) }
     w.side.active_mission = if w.has_yard() && w.on is .Some(board) && w.panel.left.mission is .Some(mid) { .Some((board, mid)) } else { .None }
@@ -631,7 +634,8 @@ fn Window.heed(mut w: Window) {
     }
 }
 
-/// Resets the chosen route to its default landing state, whether navigating from elsewhere or re-clicking the current route.
+/// Resets the chosen route to its default landing state, whether navigating from elsewhere or re-clicking the current route. A board that the
+/// user comes to from elsewhere shows what they left open on it, and only a second click its cards.
 fn Window.land_on(mut w: Window, on: sidebar.On) {
     w.heads(.None)
     w.leave_special_views(on is .Workshop)
@@ -651,14 +655,16 @@ fn Window.land_on(mut w: Window, on: sidebar.On) {
     }
 }
 
-/// Lands on a board's cards (or queue for a review board): closes any open Card task view/panel, Inbox/Canvases, Shipping Yard, a card's agent's chat, and filters.
+/// On the board on show, lands on its cards (or queue for a review board): closes any open Card task view/panel, Inbox/Canvases, Shipping Yard,
+/// a card's agent's chat, and filters. Another board comes back as it was left, but with its own chat and without filters. The one on show is
+/// left alone then, as what it has open is kept.
 priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
-    w.close_board_task()
-    if w.card.on.is_some() { w.close_card() }
-    w.panel.show_place(.Cards)
-    w.panel.left.canvas = .None
-    w.canvases.spots[IN_PLACE].screen.to_list()
     if w.on == .Some(id) {
+        w.close_board_task()
+        if w.card.on.is_some() { w.close_card() }
+        w.panel.show_place(.Cards)
+        w.panel.left.canvas = .None
+        w.canvases.spots[IN_PLACE].screen.to_list()
         let kept_changed = false
         if w.panel.left.shipping_yard {
             w.panel.left.shipping_yard = false
@@ -677,7 +683,7 @@ priv fn Window.land_board(mut w: Window, id: base.Id<base.of.Board>) {
         w.cards.screen.land(mut ui.Cmds.new<screens.board.In>())
         if w.on_queue() && !w.pulls.page.is_empty() && !w.pulls.has_draft() && !w.pulls.has_room() { w.end_pull() }
     } else {
-        w.to_yard = .Some(false)
+        w.comes_back = true
         let kept = w.panel_left(id)
         if kept.value.filter_mission.is_some() || kept.value.filter_no_mission || kept.value.agent_card.is_some() {
             kept.value.filter_mission = .None
@@ -703,7 +709,8 @@ fn Window.leave_special_views(mut w: Window, keep_workshop: bool = false) {
 fn Window.open_mission_bench(mut w: Window, board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission>) {
     w.leave_special_views()
     if w.card.on.is_some() { w.close_card() }
-    w.panel.show_place(.Cards)
+    // The board that the user leaves for it stays as it was.
+    if w.on == .Some(board) { w.panel.show_place(.Cards) }
     w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, .Some(mission))))
     w.missions.to_bench = true
 }
@@ -713,10 +720,9 @@ fn Window.open_board_mission(mut w: Window, board: base.Id<base.of.Board>, missi
     w.leave_special_views()
     if w.card.on.is_some() { w.close_card() }
     w.heads(.Some(.Board(board)))
-    w.to_yard = .Some(false)
     w.panel.covered = false
-    w.panel.show_place(.Cards)
     if w.on == .Some(board) {
+        w.panel.show_place(.Cards)
         w.panel.left.shipping_yard = false
         w.panel.left.filter_mission = .Some(mission)
         w.panel.left.filter_no_mission = false

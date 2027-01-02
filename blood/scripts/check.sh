@@ -214,9 +214,9 @@ link() { python3 -m py_compile link/relay/relay.py && swift test --package-path 
 some link beside link
 # Beside the tests, and one after the other, as they share a database: the programs of the last steps, and the app.
 built=()
-for name in engine mcp workshop recover build; do if runs $name; then built+=($name); fi; done
+for name in engine mcp workshop recover landing build; do if runs $name; then built+=($name); fi; done
 # What is kept has all programs built.
-[ "${1:-}" != --keep ] || built=(engine mcp workshop recover build)
+[ "${1:-}" != --keep ] || built=(engine mcp workshop recover landing build)
 [ ${#built[@]} = 0 ] || step build scripts/facts.py beside scripts/facts.py build "${built[@]}"
 
 # What gets another run. The hands' and the guard's scripts all do, as those after the late one didn't run.
@@ -279,7 +279,7 @@ done
 
 # These start real programs and look at the clock, so they come last, when this check builds and tests nothing any more. Beside each other they don't mind.
 names=() pids=()
-for name in engine mcp workshop pack recover; do
+for name in engine mcp workshop pack recover landing; do
     if [ $name = pack ]; then some pack scripts/facts.py beside scripts/pack/check.sh; else some $name scripts/facts.py beside "scripts/$name/check.sh" --built; fi
 done
 for i in "${!names[@]}"; do
