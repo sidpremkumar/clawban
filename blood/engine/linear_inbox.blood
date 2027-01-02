@@ -182,25 +182,49 @@ fn Owner.heard_linear_inbox(mut o: Owner, snap: LinearInboxSnapshot, at: base.Mo
 /// Immediately updates cached Linear notifications and assigned issues after a user mutation succeeds on Linear.
 fn Owner.linear_acted(mut o: Owner, cmd: data.LinearCommand, at: base.Moment) needs { Rules } {
     o.acted_linear.retain { one => at.ms >= one.at.ms && at.since(one.at).ms < LINEAR_ACTED_FOR_MS }
-    let removed_id: Option<str> = match cmd {
-        .MarkNotificationRead { id } | .SnoozeNotification { id, .. } | .ArchiveNotification { id } => .Some(id.clone())
-        .ReplyComment { issue_id, body, mark_read, .. } => {
+    let removed_ids: Vec<str> = []
+    match cmd {
+        .MarkNotificationRead { id, extra_ids } | .SnoozeNotification { id, extra_ids, .. } | .ArchiveNotification { id, extra_ids } => {
+            let primary: str = id.trim().clone()
+            if !primary.is_empty() { removed_ids.push(primary) }
+            for eid in extra_ids {
+                let trimmed: str = eid.trim().clone()
+                if !trimmed.is_empty() && !removed_ids.contains(trimmed) { removed_ids.push(trimmed) }
+            }
+        }
+        .ReplyComment { issue_id, body, parent_id, mark_read, extra_ids, client_id } => {
             let clean_body: str = data.clean_linear_prose(body)
             if !clean_body.is_empty() {
-                for item in mut o.linear_assigned {
-                    if item.issue.link.issue_id.text == issue_id || item.issue.link.identifier == issue_id {
-                        item.issue.comments.push(data.IssueComment { at: .Some(at), by: .Some("You"), text: clean_body.clone() })
+                for i in 0..o.linear_assigned.len() {
+                    let matches: bool = o.linear_assigned[i].issue.link.issue_id.text == issue_id || o.linear_assigned[i].issue.link.identifier == issue_id
+                    if !matches { continue }
+                    let dup: bool = client_id is .Some(cid) && !cid.is_empty() && o.linear_assigned[i].issue.comments.any({ c => c.id == .Some(cid.clone()) })
+                    if !dup {
+                        o.linear_assigned[i].issue.comments.push(data.IssueComment {
+                            at: .Some(at)
+                            by: .Some("You")
+                            id: client_id.clone()
+                            parent_id: parent_id.clone()
+                            text: clean_body.clone()
+                        })
                     }
                 }
             }
-            mark_read.clone()
+            if mark_read is .Some(nid) {
+                let primary: str = nid.trim().clone()
+                if !primary.is_empty() { removed_ids.push(primary) }
+            }
+            for eid in extra_ids {
+                let trimmed: str = eid.trim().clone()
+                if !trimmed.is_empty() && !removed_ids.contains(trimmed) { removed_ids.push(trimmed) }
+            }
         }
-        _ => .None
+        _ => ()
     }
-    if removed_id is .Some(id) && !id.trim().is_empty() {
-        o.acted_linear.retain { one => one.id != id }
-        o.acted_linear.push(ActedLinear { id: id.clone(), at })
-        o.linear_notifications.retain { n => n.id != id }
+    for rid in removed_ids {
+        o.acted_linear.retain { one => one.id != rid }
+        o.acted_linear.push(ActedLinear { id: rid.clone(), at })
+        o.linear_notifications.retain { n => n.id != rid }
     }
     o.revision += 1
     o.tell([.MyLinear])

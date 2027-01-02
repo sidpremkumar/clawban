@@ -242,21 +242,54 @@ priv fn asked_reviews(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Work
     }
 }
 
-/// Actionable unread Linear notifications (`@mentions`, comment replies, direct assignments, triage pings).
+/// Actionable unread Linear notifications (`@mentions`, comment replies, direct assignments, triage pings),
+/// folded per `issue_id` so multiple unread updates on the same issue collapse into a single Home & Bridge row.
 /// Firehose status-change chatter is filtered out by `LinearNotification.is_actionable`.
 priv fn asked_linear(mut ranked: Vec<(u32, data.ActionItem)>, boards: data.Workspace, seen: data.Seen) {
     if seen.linear_notifications.is_empty() { return }
-    let done: std.Set<str> = std.Set.new()
+    let seen_ids: std.Set<str> = std.Set.new()
+    let buckets: Vec<Vec<data.LinearNotification>> = []
+    let bucket_by_issue: Map<str, u64> = Map.new()
     for raw in seen.linear_notifications {
         let n: data.LinearNotification = raw.sanitized()
-        if !n.is_actionable(seen.at) || !done.insert(n.id.clone()) { continue }
+        if !n.is_actionable(seen.at) || !seen_ids.insert(n.id.clone()) { continue }
+        if bucket_by_issue.lookup(n.issue_id) is .Some(bi) {
+            buckets[bi].push(n)
+        } else {
+            let bi: u64 = buckets.len()
+            bucket_by_issue.insert(n.issue_id.clone(), bi)
+            buckets.push([n])
+        }
+    }
+    for bi in 0..buckets.len() {
+        let group: Vec<data.LinearNotification> = buckets[bi].clone()
+        group.sort_by { a, b =>
+            if b.created_at.ms != a.created_at.ms {
+                b.created_at.ms.cmp(a.created_at.ms)
+            } else {
+                let ma: u8 = if a.is_mention() { 0 } else { 1 }
+                let mb: u8 = if b.is_mention() { 0 } else { 1 }
+                if ma != mb { ma.cmp(mb) } else { a.id.cmp(b.id) }
+            }
+        }
+        let n: data.LinearNotification = group[0].clone()
+        let folded_ids: Vec<str> = []
+        let high_signal: bool = false
+        for one in group {
+            if one.is_mention() || one.kind == "issueAssignedToYou" { high_signal = true }
+            for nid in one.all_notification_ids() {
+                if !folded_ids.contains(nid) { folded_ids.push(nid.clone()) }
+            }
+        }
+        n.folded_ids = folded_ids.clone()
+        n.folded_count = std.num.max<u32>(folded_ids.len().to_u32(), 1u32)
         let (card, card_board): (Option<base.Id<base.of.Card>>, Option<base.Id<base.of.Board>>) =
             if data.board_card_for_issue(boards, n.issue_id) is .Some((cid, bid, _)) { (.Some(cid), .Some(bid)) } else { (.None, .None) }
         let (suggested_board, suggested_board_name): (Option<base.Id<base.of.Board>>, str) =
             if data.suggest_board_for_linear(boards, n.team_id, n.project_id) is .Some((bid, name)) { (.Some(bid), name) } else { (.None, "") }
-        let rank: u32 = if n.is_mention() || n.kind == "issueAssignedToYou" { 4 } else { 5 }
+        let rank: u32 = if high_signal { 4 } else { 5 }
         let item: data.ActionItem = data.ActionItem {
-            id: data.ActionId { subject: "linear:${n.id}", generation: "1" }
+            id: data.ActionId { subject: "linear:${n.id}", generation: "${n.folded_count}" }
             verb: .Decide
             board_id: .None
             board_name: "Linear"

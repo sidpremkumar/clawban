@@ -5,12 +5,13 @@ namespace linear
 
 const API: str = "https://api.linear.app/graphql"
 const ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id } team { id } project { id } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl }"
-const RICH_ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id name type } team { id name key } project { id name } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl } comments(first: 10) { nodes { id body createdAt user { name } } $PAGE }"
+const RICH_ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id name type } team { id name key } project { id name } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl } comments(last: 25) { nodes { id body createdAt parent { id } user { name } } $COMMENTS_PAGE }"
 const NOTIF_ISSUE: str = "id identifier title description priority url state { id name type } team { id name key } project { id name }"
-const COMMENTS: str = "comments(first: 50) { nodes { body createdAt user { name } } $PAGE }"
+const COMMENTS: str = "comments(last: 50) { nodes { id body createdAt parent { id } user { name } } $COMMENTS_PAGE }"
 const SAVED: str = "success issue { id identifier url updatedAt title description }"
 const MILESTONE: str = "success projectMilestone { id name description }"
 const PAGE: str = "pageInfo { hasNextPage endCursor }"
+const COMMENTS_PAGE: str = "pageInfo { hasNextPage hasPreviousPage endCursor }"
 /// Of a hundred each. A list that goes on after that is refused.
 const MOST_PAGES: u64 = 60
 const MOST_NOTIF_PAGES: u64 = 3
@@ -21,7 +22,7 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
 @derive(std.Json) struct Rows<T> { nodes: Vec<T> }
 @derive(std.Json) struct Ref { id: str }
 @derive(std.Json) struct NameRow { name: str }
-@derive(std.Json) @std.Json(rename_all: "camelCase") struct CommentRow { id: Option<str> = .None, body: str, created_at: Option<str> = .None, user: Option<NameRow> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct CommentRow { id: Option<str> = .None, body: str, created_at: Option<str> = .None, parent: Option<Ref> = .None, user: Option<NameRow> = .None }
 @derive(std.Json) struct StateMeta { id: str = "", name: Option<str> = .None, @std.Json(rename: "type") kind: Option<str> = .None }
 @derive(std.Json) struct TeamMeta { id: str, name: Option<str> = .None, key: Option<str> = .None }
 @derive(std.Json) struct ProjectMeta { id: str, name: Option<str> = .None }
@@ -44,7 +45,7 @@ const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
     id: str, identifier: str, labels: Option<Rows<NameRow>> = .None, parent: Option<ParentRow> = .None, priority: f64, project: Option<ProjectMeta> = .None
     project_milestone: Option<Ref> = .None, sort_order: Option<f64> = .None, state: StateMeta, team: TeamMeta, title: str, updated_at: str, url: str
 }
-@derive(std.Json) @std.Json(rename_all: "camelCase") struct PageInfo { end_cursor: Option<str> = .None, has_next_page: bool }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct PageInfo { end_cursor: Option<str> = .None, has_next_page: bool = false, has_previous_page: bool = false }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Page<T> { nodes: Vec<T>, page_info: PageInfo }
 /// A team, a project, a state or a milestone.
 @derive(std.Json) struct NamedRow {
@@ -134,7 +135,13 @@ priv fn issue_of(row: IssueRow) -> data.Issue {
 }
 
 priv fn comment_of(row: CommentRow) -> data.IssueComment {
-    data.IssueComment { at: moment(row.created_at), by: row.user.clone().map({ move u => u.name }), text: comment_text(row.body) }
+    data.IssueComment {
+        at: moment(row.created_at)
+        by: row.user.clone().map({ move u => u.name })
+        id: row.id.clone()
+        parent_id: row.parent.clone().map({ move p => p.id })
+        text: comment_text(row.body)
+    }
 }
 
 /// `more` is what is worth saying beside the name.
@@ -160,7 +167,7 @@ priv fn gql_issues(key: outside.Secret, what: outside.IssueQuery) -> Vec<data.Is
             let issue: data.Issue = issue_of(row)
             if row.comments is .Some(said) {
                 for c in said.nodes { issue.comments.push(comment_of(c)) }
-                issue.more_comments = said.page_info.has_next_page
+                issue.more_comments = said.page_info.has_previous_page || said.page_info.has_next_page
             }
             [issue]
         }
@@ -322,6 +329,7 @@ priv fn notification_of(row: NotificationRow) -> Option<data.LinearNotification>
     let issue: NotifIssueRow = row.issue.clone()?
     let created_at: base.Moment = moment(.Some(row.created_at.clone())) ?? base.Moment { ms: 0 }
     let comment_id: Option<str> = if row.comment is .Some(c) { c.id.clone() } else { .None }
+    let comment_parent_id: Option<str> = if row.comment is .Some(c) && c.parent is .Some(p) { .Some(p.id.clone()) } else { .None }
     let comment_body: str = if row.comment is .Some(c) { comment_text(c.body) } else { "" }
     let actor: str = if row.actor is .Some(a) && !a.name.trim().is_empty() { a.name.clone() }
         else if row.comment is .Some(c) && c.user is .Some(u) { u.name.clone() }
@@ -337,6 +345,7 @@ priv fn notification_of(row: NotificationRow) -> Option<data.LinearNotification>
         snoozed_until_at: moment(row.snoozed_until_at)
         actor
         comment_id
+        comment_parent_id
         comment_body
         issue_id: issue.id.clone()
         issue_identifier: issue.identifier.clone()
@@ -358,7 +367,7 @@ priv fn assigned_of(row: IssueRow) -> data.AssignedLinearIssue {
     let issue: data.Issue = issue_of(row)
     if row.comments is .Some(said) {
         for c in said.nodes { issue.comments.push(comment_of(c)) }
-        issue.more_comments = said.page_info.has_next_page
+        issue.more_comments = said.page_info.has_previous_page || said.page_info.has_next_page
     }
     data.AssignedLinearIssue {
         issue
@@ -372,7 +381,7 @@ priv fn assigned_of(row: IssueRow) -> data.AssignedLinearIssue {
 
 priv fn gql_notifications(key: outside.Secret) -> Vec<data.LinearNotification> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
     let (out, after): (Vec<data.LinearNotification>, Option<str>) = ([], .None)
-    let query: str = "query($$after: String) { notifications(first: 50, after: $$after, filter: { readAt: { null: true } }) { nodes { id type createdAt readAt snoozedUntilAt actor { name } ... on IssueNotification { comment { id body createdAt user { name } } issue { $NOTIF_ISSUE } } } $PAGE } }"
+    let query: str = "query($$after: String) { notifications(first: 50, after: $$after, filter: { readAt: { null: true } }) { nodes { id type createdAt readAt snoozedUntilAt actor { name } ... on IssueNotification { comment { id body createdAt parent { id } user { name } } issue { $NOTIF_ISSUE } } } $PAGE } }"
     for _ in 0..MOST_NOTIF_PAGES {
         let page: Page<NotificationRow> = ask(key, query, "{\"after\":${std.json.encode<Option<str>>(after)}}", true)?.notifications ?? { fail unreadable() }
         for row in page.nodes {
@@ -397,8 +406,15 @@ priv fn gql_assigned_issues(key: outside.Secret) -> Vec<data.AssignedLinearIssue
     out
 }
 
-priv fn gql_comment(key: outside.Secret, issue_id: str, body: str, parent_id: Option<str>) -> str needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+priv fn gql_comment(key: outside.Secret, issue_id: str, body: str, parent_id: Option<str>, client_id: Option<str>) -> str needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
     let input: Fields = Fields { text: "" }
+    if client_id is .Some(cid) {
+        let trimmed: str = cid.trim().clone()
+        if !trimmed.is_empty() {
+            let parsed: std.Uuid = std.Uuid.parse(trimmed) catch { _ => fail outside.failed(.Refused, "Invalid comment client id.") }
+            input.say("id", .Some(parsed.text()))
+        }
+    }
     input.say("issueId", .Some(issue_id.clone()))
     input.say("body", .Some(body.clone()))
     if parent_id is .Some(pid) && !pid.trim().is_empty() { input.say("parentId", .Some(pid.clone())) }

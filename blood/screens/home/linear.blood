@@ -3,21 +3,11 @@
 /// Archive, Open in Linear, and 1-click Send to Board / Dive in + Start Agent with optimistic removal.
 namespace screens.home
 
-priv const DAY_MS: i64 = 86_400_000
-priv const NINE_AM_MS: i64 = 9 * 3_600_000
-
-priv fn floor_day_start(ms: i64) -> i64 {
-    let q: i64 = if ms % DAY_MS < 0 { ms / DAY_MS - 1 } else { ms / DAY_MS }
-    q * DAY_MS
-}
-
 /// Tomorrow at 09:00 in the Mac's local timezone (`zone_minutes` east of UTC), always strictly in the future.
 pub fn snooze_tomorrow(now: base.Moment, zone_minutes: i64) -> base.Moment {
-    let offset: base.Span = base.Span.minutes(zone_minutes)
-    let local_ms: i64 = now.plus(offset).ms
-    let tomorrow_local: base.Moment = base.Moment { ms: floor_day_start(local_ms) + DAY_MS + NINE_AM_MS }
-    let tomorrow_utc: base.Moment = tomorrow_local.minus(offset)
-    if tomorrow_utc.ms > now.ms { tomorrow_utc } else { now.plus(base.Span.hours(18)) }
+    let zone: base.Span = base.Span.minutes(zone_minutes)
+    let tomorrow: base.Moment = base.noon_in(now.day_in(zone) + 1, zone).minus(base.Span.hours(3))
+    if tomorrow.ms > now.ms { tomorrow } else { now.plus(base.Span.hours(18)) }
 }
 
 /// Widget id of the inline Linear reply input in Home's wide right-pane desk.
@@ -36,9 +26,51 @@ fn Home.focus_linear_reply(mut s: Home, mut cmds: ui.Cmds<In>) {
     }
 }
 
-/// Whether a Linear notification id has been optimistically settled (in-flight or awaiting next NeedsYou refresh).
-fn Home.is_linear_settled(s: Home, id: str) -> bool {
-    s.optimistic_linear.any({ one => one.1 == id }) || s.settled_linear.contains(id)
+/// Whether any notification id in `n` has been optimistically settled (in-flight or awaiting next NeedsYou refresh).
+fn Home.is_linear_settled(s: Home, n: data.LinearNotification) -> bool {
+    let ids: Vec<str> = n.all_notification_ids()
+    ids.any({ id =>
+        s.settled_linear.contains(id) || s.optimistic_linear.any({ one => one.2.contains(id) })
+    })
+}
+
+/// Loaded Linear issue comments for `issue_id` from `MyLinearPage`, when available.
+fn Home.linear_comments_for(s: Home, issue_id: str) -> Vec<data.IssueComment> {
+    if s.linear_issues.find({ it => it.issue.link.issue_id.text == issue_id }) is .Some(found) {
+        found.issue.comments.clone()
+    } else {
+        []
+    }
+}
+
+/// Surrounding comment thread for a Linear notification (if comments are loaded and contain more than the single comment alone).
+fn Home.linear_thread_context(s: Home, n: data.LinearNotification) -> Option<data.LinearCommentThread> {
+    let comments: Vec<data.IssueComment> = s.linear_comments_for(n.issue_id)
+    if comments.is_empty() { return .None }
+    let threads: Vec<data.LinearCommentThread> = data.group_linear_comments(comments)
+    if threads.is_empty() { return .None }
+    if data.root_comment_id(comments, n.comment_id, n.comment_parent_id) is .Some(rid) {
+        if threads.find({ th => th.root.id == .Some(rid.clone()) }) is .Some(found) {
+            if !found.replies.is_empty() || found.orphaned || found.root.id != n.comment_id {
+                return .Some(found)
+            }
+            return .None
+        }
+    }
+    let last: data.LinearCommentThread = threads[threads.len() - 1].clone()
+    if !last.replies.is_empty() || last.orphaned || last.root.id != n.comment_id {
+        .Some(last)
+    } else {
+        .None
+    }
+}
+
+/// Returns the stable client UUID for a Linear reply draft key, minting one if not yet assigned.
+priv fn Home.client_id_for_linear_reply(mut s: Home, key: str) -> str {
+    if s.linear_reply_client_ids.find({ one => one.0 == key }) is .Some((_, cid)) { return cid }
+    let cid: str = s.linear_uuid_seed.mint()
+    s.linear_reply_client_ids.push((key.clone(), cid.clone()))
+    cid
 }
 
 /// Active non-review, non-today boards that can receive a Linear issue.
@@ -76,6 +108,9 @@ fn Home.on_linear_reply_field(mut s: Home, key: str, what: kit.FieldIn) {
         .Change { change } => {
             let field: ui.TextField = s.linear_reply_field(key)
             let _ = field.apply_change(change)
+            if field.value.trim().is_empty() {
+                s.linear_reply_client_ids.retain({ one => one.0 != key })
+            }
             s.set_linear_reply_field(key, field)
         }
         .Submit => s.send_linear_reply(key)
@@ -84,6 +119,7 @@ fn Home.on_linear_reply_field(mut s: Home, key: str, what: kit.FieldIn) {
 }
 
 /// Sends an inline comment reply (`commentCreate`) for a Linear notification item.
+/// Resolves the root comment `parentId`, passes folded `extra_ids` when marking read, and attaches a retry-stable `client_id` UUID.
 fn Home.send_linear_reply(mut s: Home, key: str) {
     let .Some(item) = s.item(key) else { return }
     let .Linear { notification: n, .. } = item.what else { return }
@@ -93,42 +129,52 @@ fn Home.send_linear_reply(mut s: Home, key: str) {
         return
     }
     let mark_read: Option<str> = if s.linear_reply_mark_read { .Some(n.id.clone()) } else { .None }
-    let cmd: data.Command = .Linear(.ReplyComment { issue_id: n.issue_id.clone(), body, parent_id: n.comment_id.clone(), mark_read: mark_read.clone() })
+    let extra_ids: Vec<str> = if mark_read.is_some() { n.extra_notification_ids() } else { [] }
+    let parent_id: Option<str> = data.root_comment_id(s.linear_comments_for(n.issue_id), n.comment_id, n.comment_parent_id)
+    let client_id: str = s.client_id_for_linear_reply(key)
+    let cmd: data.Command = .Linear(.ReplyComment {
+        issue_id: n.issue_id.clone()
+        body
+        parent_id
+        mark_read: mark_read.clone()
+        extra_ids
+        client_id: .Some(client_id)
+    })
     let .Some(cmd_n) = s.asks(key, cmd) else { return }
     s.is_typing = false
     if mark_read.is_some() {
-        s.optimistic_linear.push((cmd_n, n.id.clone()))
+        s.optimistic_linear.push((cmd_n, key.clone(), n.all_notification_ids()))
         s.relist()
     } else {
-        s.set_linear_reply_field(key, ui.TextField {})
+        s.replying_linear.push((cmd_n, key.clone()))
     }
 }
 
-/// Optimistically marks a Linear notification as read and sends `notificationUpdate`.
+/// Optimistically marks a Linear notification (and any folded updates) as read and sends `notificationUpdate`.
 fn Home.mark_linear_read(mut s: Home, key: str) {
     let .Some(item) = s.item(key) else { return }
     let .Linear { notification: n, .. } = item.what else { return }
-    let .Some(cmd_n) = s.asks(key, .Linear(.MarkNotificationRead { id: n.id.clone() })) else { return }
-    s.optimistic_linear.push((cmd_n, n.id.clone()))
+    let .Some(cmd_n) = s.asks(key, .Linear(.MarkNotificationRead { id: n.id.clone(), extra_ids: n.extra_notification_ids() })) else { return }
+    s.optimistic_linear.push((cmd_n, key.clone(), n.all_notification_ids()))
     s.relist()
 }
 
-/// Optimistically snoozes a Linear notification (`hours > 0` -> `now + hours`, `hours == 0` -> tomorrow 09:00 local).
+/// Optimistically snoozes a Linear notification (and any folded updates) (`hours > 0` -> `now + hours`, `hours == 0` -> tomorrow 09:00 local).
 fn Home.snooze_linear(mut s: Home, key: str, hours: i64) {
     let .Some(item) = s.item(key) else { return }
     let .Linear { notification: n, .. } = item.what else { return }
     let until: base.Moment = if hours > 0 { s.now.plus(base.Span.hours(hours)) } else { snooze_tomorrow(s.now, s.zone_minutes) }
-    let .Some(cmd_n) = s.asks(key, .Linear(.SnoozeNotification { id: n.id.clone(), until })) else { return }
-    s.optimistic_linear.push((cmd_n, n.id.clone()))
+    let .Some(cmd_n) = s.asks(key, .Linear(.SnoozeNotification { id: n.id.clone(), until, extra_ids: n.extra_notification_ids() })) else { return }
+    s.optimistic_linear.push((cmd_n, key.clone(), n.all_notification_ids()))
     s.relist()
 }
 
-/// Optimistically archives a Linear notification and sends `notificationArchive`.
+/// Optimistically archives a Linear notification (and any folded updates) and sends `notificationArchive`.
 fn Home.archive_linear(mut s: Home, key: str) {
     let .Some(item) = s.item(key) else { return }
     let .Linear { notification: n, .. } = item.what else { return }
-    let .Some(cmd_n) = s.asks(key, .Linear(.ArchiveNotification { id: n.id.clone() })) else { return }
-    s.optimistic_linear.push((cmd_n, n.id.clone()))
+    let .Some(cmd_n) = s.asks(key, .Linear(.ArchiveNotification { id: n.id.clone(), extra_ids: n.extra_notification_ids() })) else { return }
+    s.optimistic_linear.push((cmd_n, key.clone(), n.all_notification_ids()))
     s.relist()
 }
 
@@ -151,18 +197,19 @@ fn Home.dive_in_linear(mut s: Home, key: str, start_agent: bool) {
         column: .None
         start_agent
         mark_read: .Some(n.id.clone())
+        extra_ids: n.extra_notification_ids()
     })
     let .Some(cmd_n) = s.asks(key, cmd) else { return }
-    s.diving_linear.push((cmd_n, key.clone(), n.id.clone()))
+    s.diving_linear.push((cmd_n, key.clone(), n.all_notification_ids()))
 }
 
-/// Reconciles optimistic Linear mutation outcomes: confirms removal on success or restores item + error toast on failure.
+/// Reconciles optimistic Linear mutation outcomes: confirms removal on success or restores item + preserves draft & client_id on failure.
 fn Home.linear_cmd_went(mut s: Home, n: u64, how: data.How) -> Option<bool> {
     let opt_ix: Option<u64> = s.optimistic_linear.view_of().find_index({ one => one.0 == n })
+    let rep_ix: Option<u64> = s.replying_linear.view_of().find_index({ one => one.0 == n })
     let dive_ix: Option<u64> = s.diving_linear.view_of().find_index({ one => one.0 == n })
     if opt_ix is .Some(i) {
-        let (_, nid): (u64, str) = s.optimistic_linear.try_remove(i) ?? return .None
-        let key: str = "linear:$nid@1"
+        let (_, key, ids): (u64, str, Vec<str>) = s.optimistic_linear.try_remove(i) ?? return .None
         if how.refusal() is .Some(why) {
             let _ = s.sent.went(n, how)
             s.relist()
@@ -172,13 +219,28 @@ fn Home.linear_cmd_went(mut s: Home, n: u64, how: data.How) -> Option<bool> {
             return .Some(true)
         }
         let _ = s.sent.went(n, .Done)
-        if !s.settled_linear.contains(nid) { s.settled_linear.push(nid) }
+        for nid in ids { if !s.settled_linear.contains(nid) { s.settled_linear.push(nid.clone()) } }
         s.linear_reply_drafts.retain({ one => one.0 != key })
+        s.linear_reply_client_ids.retain({ one => one.0 != key })
         s.relist()
         return .Some(true)
     }
+    if rep_ix is .Some(i) {
+        let (_, key): (u64, str) = s.replying_linear.try_remove(i) ?? return .None
+        if how.refusal() is .Some(why) {
+            let _ = s.sent.went(n, how)
+            s.outs.push(.Toast { title: "Linear action failed", detail: why.words() })
+            s.outs.push(.Say { text: why.words() })
+            return .Some(true)
+        }
+        let _ = s.sent.went(n, .Done)
+        s.sent.news(key)
+        s.set_linear_reply_field(key, ui.TextField {})
+        s.linear_reply_client_ids.retain({ one => one.0 != key })
+        return .Some(true)
+    }
     if dive_ix is .Some(i) {
-        let (_, key, nid): (u64, str, str) = s.diving_linear.try_remove(i) ?? return .None
+        let (_, _key, ids): (u64, str, Vec<str>) = s.diving_linear.try_remove(i) ?? return .None
         if how.refusal() is .Some(why) {
             let _ = s.sent.went(n, how)
             s.outs.push(.Toast { title: "Could not send issue to board", detail: why.words() })
@@ -186,7 +248,7 @@ fn Home.linear_cmd_went(mut s: Home, n: u64, how: data.How) -> Option<bool> {
             return .Some(true)
         }
         let _ = s.sent.went(n, .Done)
-        if !s.settled_linear.contains(nid) { s.settled_linear.push(nid) }
+        for nid in ids { if !s.settled_linear.contains(nid) { s.settled_linear.push(nid.clone()) } }
         s.relist()
         return .Some(true)
     }
@@ -196,7 +258,7 @@ fn Home.linear_cmd_went(mut s: Home, n: u64, how: data.How) -> Option<bool> {
 /// Drops settled ids once `NeedsYouPage` no longer contains them.
 fn Home.prune_settled_linear(mut s: Home) {
     s.settled_linear.retain { nid =>
-        s.needs.items.any({ item => item.what is .Linear { notification, .. } && notification.id == nid })
+        s.needs.items.any({ item => item.what is .Linear { notification, .. } && notification.all_notification_ids().contains(nid) })
     }
 }
 
@@ -224,6 +286,9 @@ fn draw_linear_desk(
         v.row("ctx-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
             kit.symbol(mut v, "icon", "bell.badge", t.icon(.Meta), t.color(.Purple))
             v.text("actor", n.subtitle(), t.strong(mut v, .Body, .Text))
+            if n.folded_count > 1 {
+                kit.badge(mut v, "folded", "${n.folded_count} updates", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)) }, t)
+            }
             v.space()
             if !n.issue_state.is_empty() {
                 kit.badge(mut v, "state", n.issue_state, kit.BadgeLook { as_: .Pill }, t)
@@ -233,11 +298,9 @@ fn draw_linear_desk(
                 kit.badge(mut v, "prio", data.linear_priority_label(n.issue_priority), kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(ptone)) }, t)
             }
         }
-        let place_parts: Vec<str> = []
-        if !n.team_name.is_empty() { place_parts.push(n.team_name.clone()) }
-        if !n.project_name.is_empty() { place_parts.push(n.project_name.clone()) }
-        if !place_parts.is_empty() {
-            v.text("place", std.text.join(place_parts, " · "), t.words(mut v, .Meta, .TextDim))
+        let place_text: str = n.place_label()
+        if !place_text.is_empty() {
+            v.text("place", place_text, t.words(mut v, .Meta, .TextDim))
         }
         if !n.comment_body.is_empty() {
             draw_markdown_doc(mut v, s, "comment-md", "linear-comment-$key", n.comment_body, room, t)
@@ -245,6 +308,42 @@ fn draw_linear_desk(
             draw_markdown_doc(mut v, s, "desc-md", "linear-desc-$key", n.issue_description, room, t)
         } else {
             v.text("empty-body", "No comment body — open in Linear or send to a board to pick it up.", t.words(mut v, .Meta, .TextFaint))
+        }
+        if s.linear_thread_context(n) is .Some(thread) {
+            let thread_room: f32 = std.num.max(room - 24.0, DESC_MIN_WIDE)
+            let reply_room: f32 = std.num.max(room - 40.0, DESC_MIN_WIDE)
+            v.col("thread-context", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { top: 6.0 } }) { mut v =>
+                v.text("lbl", "THREAD CONTEXT", t.words(mut v, .Micro, .TextFaint))
+                v.col("root", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)), radius: kit.RADIUS_MD }) }) { mut v =>
+                    if thread.orphaned {
+                        v.text("orphaned", thread.root.text, t.words(mut v, .Meta, .TextFaint))
+                    } else {
+                        v.row("rh", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                            v.text("by", thread.root.by ?? "Linear", t.strong(mut v, .Meta, .Text))
+                            if thread.root.at is .Some(at) && s.now.ms > 0 {
+                                v.text("at", s.now.since(at).ago(), t.words(mut v, .Micro, .TextFaint))
+                            }
+                        }
+                        draw_markdown_doc(mut v, s, "root-md", "linear-thread-root-$key", thread.root.text, thread_room, t)
+                    }
+                    if !thread.replies.is_empty() {
+                        v.col("replies", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: 12.0, top: 4.0 } }) { mut v =>
+                            for ri in 0..thread.replies.len() {
+                                let rep: view data.IssueComment = thread.replies[ri]
+                                v.col("r-$ri", ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets { left: 8.0, top: 4.0, bottom: 4.0 }, style: v.style(ui.Style { border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_SM }) }) { mut v =>
+                                    v.row("h", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                                        v.text("by", rep.by ?? "Linear", t.strong(mut v, .Meta, .Text))
+                                        if rep.at is .Some(at) && s.now.ms > 0 {
+                                            v.text("at", s.now.since(at).ago(), t.words(mut v, .Micro, .TextFaint))
+                                        }
+                                    }
+                                    draw_markdown_doc(mut v, s, "rep-md", "linear-thread-rep-$key-$ri", rep.text, reply_room, t)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         if !n.comment_body.is_empty() && !n.issue_description.is_empty() {
             let desc_key: str = "linear-issue-desc-$key"

@@ -278,8 +278,8 @@ pub struct Home {
     waits_clear: Option<WaitsClear> = .None
     is_clearing: bool = false
     sent: screens.sent.Sent = screens.sent.Sent.new()
-    /// In-flight optimistic Linear notification settlements `(cmd_n, notification_id)`.
-    optimistic_linear: Vec<(u64, str)> = []
+    /// In-flight optimistic Linear notification settlements `(cmd_n, key, all_notification_ids)`.
+    optimistic_linear: Vec<(u64, str, Vec<str>)> = []
     /// Completed Linear notification settlements held until the next `NeedsYouPage` omits them.
     settled_linear: Vec<str> = []
     /// Auto-mark notification read after posting an inline Linear reply.
@@ -288,12 +288,25 @@ pub struct Home {
     linear_board_picks: Vec<(str, base.Id<base.of.Board>)> = []
     /// Inline comment reply drafts per Linear notification key.
     linear_reply_drafts: Vec<(str, ui.TextField)> = []
-    /// In-flight `DiveInIssue` commands `(cmd_n, key, notification_id)`.
-    diving_linear: Vec<(u64, str, str)> = []
+    /// Stable client UUIDs per Linear notification key, reused across retries until cleared or succeeded.
+    linear_reply_client_ids: Vec<(str, str)> = []
+    /// Deterministic session UUID seed injected from `mac` (keeps `screens.home` `caps: []`).
+    linear_uuid_seed: data.ClientUuidSeed = data.ClientUuidSeed {}
+    /// In-flight non-mark-read `ReplyComment` commands `(cmd_n, key)`.
+    replying_linear: Vec<(u64, str)> = []
+    /// Cached assigned Linear issues (from `MyLinearPage`) for surrounding thread context and root `parentId` lookup.
+    linear_issues: Vec<data.AssignedLinearIssue> = []
+    /// In-flight `DiveInIssue` commands `(cmd_n, key, all_notification_ids)`.
+    diving_linear: Vec<(u64, str, Vec<str>)> = []
 }
 
 pub fn Home.new(at: ui.Id, page_slot: u32 = 1_200_000) -> Home {
     Home { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]), diff: PullDiff.new(), pages: screens.page.Cards.new(page_slot) }
+}
+
+/// Seeds the deterministic client-UUID generator used for Linear `CommentCreateInput.id` retry idempotency.
+pub fn Home.seed_client_ids(mut s: Home, seed: std.Uuid) {
+    s.linear_uuid_seed = data.ClientUuidSeed.from_uuid(seed)
 }
 
 /// Tells an item from all others, as long as it waits.
@@ -321,7 +334,7 @@ pub fn Home.need_keys(s: Home) -> Vec<str> {
     let out: Vec<str> = []
     for item in s.needs.items {
         if !item.waits(s.now) { continue }
-        if item.what is .Linear { notification, .. } && s.is_linear_settled(notification.id) { continue }
+        if item.what is .Linear { notification, .. } && s.is_linear_settled(notification) { continue }
         out.push(key_of(item))
     }
     out
@@ -486,7 +499,7 @@ pub fn Home.is_focused_on(s: Home, place: data.Place) -> bool {
 
 fn Home.item(s: Home, key: str) -> Option<data.ActionItem> {
     s.needs.items.find({ one =>
-        key_of(one) == key && one.waits(s.now) && !(one.what is .Linear { notification, .. } && s.is_linear_settled(notification.id))
+        key_of(one) == key && one.waits(s.now) && !(one.what is .Linear { notification, .. } && s.is_linear_settled(notification))
     })
 }
 fn Home.card_of(s: Home, id: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find({ one => one.card.id == id }) }
@@ -840,6 +853,7 @@ fn Home.thread_for(s: Home, item: data.ActionItem) -> Option<base.TextId<base.of
 /// and the selected item's card / pull / chat / board repo & seats are read lazily for the inline inspector desk.
 pub fn Home.reads(s: Home) -> Vec<data.Read> {
     let out: Vec<data.Read> = [.NeedsYou, .Inbox(.None), .Workshop]
+    if s.needs.items.any({ it => it.what is .Linear { .. } }) { out.push(.MyLinear) }
     for board in s.with_missions() { out.push(.Missions(board)) }
     if s.selected_item() is .Some(item) {
         if s.card_id_of(item) is .Some(cid) {
@@ -903,6 +917,10 @@ pub fn Home.take(mut s: Home, page: data.Page) {
         .Own(.NeedsYou(needs)) => {
             if s.needs != needs { s.what_to_test_rev += 1 }
             s.needs = needs.clone(); s.has_needs = true; got_needs = true; s.prune_settled_linear(); s.sent.news()
+        }
+        .Own(.MyLinear(ml)) => {
+            s.linear_issues = ml.issues.clone()
+            return
         }
         .Boards(boards) => {
             if s.boards != boards { s.what_to_test_rev += 1 }

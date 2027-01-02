@@ -51,6 +51,7 @@ fn Mac.heed_linear(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .OpenCard(cid) => a.window.heads(.Some(.Card(cid)))
             .OpenWeb(url) => a.window.open_web(url)
+            .Copy { text } => a.window.chats.asks.push(.Copy { text: text.clone() })
             .ConnectLinear => a.window.prefs.to = .Some(section_for(.Linear))
             .Toast { title, detail } => {
                 let is_err: bool = std.text.lower(title).contains("failed")

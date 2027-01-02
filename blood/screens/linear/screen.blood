@@ -10,6 +10,7 @@ priv const GUESS: f32 = 60.0
     Do { n: u64, command: data.Command }
     OpenCard(base.Id<base.of.Card>)
     OpenWeb(str)
+    Copy { text: str }
     ConnectLinear
     Toast { title: str, detail: str = "" }
     Say { text: str }
@@ -33,10 +34,29 @@ pub enum In {
     DiveIn { issue_id: str, start_agent: bool }
     ReplyField { issue_id: str, what: kit.FieldIn }
     SendReply { issue_id: str }
+    /// Toggles the per-thread reply composer (collapsed by default behind a compact "Reply" button).
+    ToggleThreadReply { issue_id: str, parent_id: str }
+    /// Typing or submitting inside a per-thread reply composer.
+    ThreadReplyField { issue_id: str, parent_id: str, what: kit.FieldIn }
+    /// Sends a threaded reply targeting the thread's root comment id.
+    SendThreadReply { issue_id: str, parent_id: str }
+    /// Copies text from a rendered Markdown code block.
+    CopyText { text: str }
+    /// Horizontal wheel scroll inside a rendered Markdown code block.
+    SlideDoc { cache_key: str, x: f32, y: f32, by: f32 }
     OpenCard(base.Id<base.of.Card>)
     OpenLinear(str)
     ConnectLinear
     Refresh
+}
+
+/// Cached `kit.text.Laid` Markdown document so parsing and measurement run once per `(key, text, wide, zoom)`.
+struct LaidDoc {
+    key: str
+    text: str
+    wide: f32
+    zoom: f32
+    laid: kit.text.Laid
 }
 
 @derive(Eq) enum Line { Heading { title: str, count: u64 }, Issue(str) }
@@ -61,6 +81,15 @@ pub struct Screen {
     pane: kit.Scroll
     board_picks: Vec<(str, base.Id<base.of.Board>)> = []
     reply_drafts: Vec<(str, ui.TextField)> = []
+    /// Stable client UUIDs per draft key (`issue_id` or `issue_id::root_id`), reused across retries until cleared or succeeded.
+    reply_client_ids: Vec<(str, str)> = []
+    /// Deterministic session UUID seed injected from `mac` (keeps `screens.linear` `caps: []`).
+    uuid_seed: data.ClientUuidSeed = data.ClientUuidSeed {}
+    /// Expanded per-thread reply composers keyed by `thread_draft_key(issue_id, parent_id)` (collapsed by default).
+    open_thread_replies: Vec<str> = []
+    /// Cached Markdown layouts for the selected issue's description and comments.
+    laid_docs: Vec<LaidDoc> = []
+    sizes: kit.text.Sizes = kit.text.Sizes {}
     diving: Vec<(u64, str)> = []
     replying: Vec<(u64, str)> = []
     now: base.Moment = base.Moment { ms: 0 }
@@ -70,6 +99,11 @@ pub struct Screen {
 
 pub fn Screen.new(at: ui.Id) -> Screen {
     Screen { at, list: kit.Scroll.new([]), pane: kit.Scroll.new([GUESS]) }
+}
+
+/// Seeds the deterministic client-UUID generator used for Linear `CommentCreateInput.id` retry idempotency.
+pub fn Screen.seed_client_ids(mut s: Screen, seed: std.Uuid) {
+    s.uuid_seed = data.ClientUuidSeed.from_uuid(seed)
 }
 
 pub fn Screen.reads(_s: Screen) -> Vec<data.Read> { [.MyLinear] }
@@ -161,15 +195,72 @@ pub fn Screen.selected_issue(s: Screen) -> Option<data.AssignedLinearIssue> {
     vis.find({ one => one.issue.link.issue_id.text == s.picked })
 }
 
-fn Screen.reply_field(s: Screen, issue_id: str) -> ui.TextField {
-    if s.reply_drafts.find({ one => one.0 == issue_id }) is .Some(pair) { pair.1.clone() } else { ui.TextField {} }
+fn Screen.reply_field(s: Screen, draft_key: str) -> ui.TextField {
+    if s.reply_drafts.find({ one => one.0 == draft_key }) is .Some(pair) { pair.1.clone() } else { ui.TextField {} }
 }
 
-priv fn Screen.set_reply_field(mut s: Screen, issue_id: str, field: ui.TextField) {
-    if s.reply_drafts.view_of().find_index({ one => one.0 == issue_id }) is .Some(i) {
+priv fn Screen.set_reply_field(mut s: Screen, draft_key: str, field: ui.TextField) {
+    if s.reply_drafts.view_of().find_index({ one => one.0 == draft_key }) is .Some(i) {
         s.reply_drafts[i].1 = field.clone()
     } else {
-        s.reply_drafts.push((issue_id.clone(), field.clone()))
+        s.reply_drafts.push((draft_key.clone(), field.clone()))
+    }
+}
+
+fn thread_draft_key(issue_id: str, parent_id: str) -> str { "$issue_id::$parent_id" }
+
+priv fn Screen.client_id_for_reply(mut s: Screen, draft_key: str) -> str {
+    if s.reply_client_ids.find({ one => one.0 == draft_key }) is .Some((_, cid)) { return cid }
+    let cid: str = s.uuid_seed.mint()
+    s.reply_client_ids.push((draft_key.clone(), cid.clone()))
+    cid
+}
+
+fn Screen.detail_doc_room(s: Screen) -> f32 {
+    std.num.max(std.num.min(DETAIL_MAX, s.pane_room() - 2.0 * AROUND) - 2.0 * (INSIDE + 1.0), DOC_MIN_WIDE)
+}
+
+/// Pre-lays out Markdown documents (issue description + grouped comments) once per `(key, text, wide, zoom)`.
+/// Called by `mac` and `scenes` before drawing; tests that omit `prepare` still render cleanly via inline fallback.
+pub fn Screen.prepare(mut s: Screen, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    let zoom: f32 = t.zoom.factor()
+    let desc_room: f32 = s.detail_doc_room()
+    let root_room: f32 = std.num.max(desc_room - 20.0, DOC_MIN_WIDE)
+    let reply_room: f32 = std.num.max(root_room - 24.0, DOC_MIN_WIDE)
+    let want: Vec<(str, str, f32)> = []
+    if s.selected_issue() is .Some(item) {
+        let iid: str = item.issue.link.issue_id.text.clone()
+        if !item.issue.description.trim().is_empty() {
+            want.push(("desc-$iid", item.issue.description.clone(), desc_room))
+        }
+        let threads: Vec<data.LinearCommentThread> = data.group_linear_comments(item.issue.comments)
+        for ti in 0..threads.len() {
+            let th: view data.LinearCommentThread = threads[ti]
+            if !th.orphaned && !th.root.text.trim().is_empty() {
+                want.push(("c-$iid-$ti-root", th.root.text.clone(), root_room))
+            }
+            for ri in 0..th.replies.len() {
+                if !th.replies[ri].text.trim().is_empty() {
+                    want.push(("c-$iid-$ti-r-$ri", th.replies[ri].text.clone(), reply_room))
+                }
+            }
+        }
+    }
+    let next: Vec<LaidDoc> = []
+    for (key, text, doc_wide) in want {
+        if s.laid_docs.view_of().find_index({ d => d.key == key && d.text == text && d.wide == doc_wide && d.zoom == zoom }) is .Some(i) {
+            if s.laid_docs.try_remove(i) is .Some(existing) { next.push(move existing) }
+            continue
+        }
+        let laid = kit.text.lay_message(kit.text.parse_blocks(text), doc_wide, zoom, kit.text.LinkIndex {}, { words, font => s.sizes.of(words, font, measure) })
+        next.push(LaidDoc { key: key.clone(), text: text.clone(), wide: doc_wide, zoom, laid: move laid })
+    }
+    s.laid_docs = move next
+}
+
+priv fn Screen.slide_doc(mut s: Screen, cache_key: str, x: f32, y: f32, by: f32) {
+    if s.laid_docs.view_of().find_index({ d => d.key == cache_key }) is .Some(i) {
+        let _ = s.laid_docs[i].laid.slide(x, y, by)
     }
 }
 
@@ -225,8 +316,11 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, made: Vec<data.Place> =
             }
             return true
         }
-        if reply_req is .Some((_, iid)) {
-            s.set_reply_field(iid, ui.TextField {})
+        if reply_req is .Some((_, dkey)) {
+            s.sent.news("reply-$dkey")
+            s.set_reply_field(dkey, ui.TextField {})
+            s.reply_client_ids.retain({ one => one.0 != dkey })
+            s.open_thread_replies.retain({ k => k != dkey })
             s.outs.push(.Toast { title: "Comment posted to Linear" })
             return true
         }
@@ -314,12 +408,40 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             .Change { change } => {
                 let field: ui.TextField = s.reply_field(issue_id)
                 let _ = field.apply_change(change)
+                if field.value.trim().is_empty() {
+                    s.reply_client_ids.retain({ one => one.0 != issue_id })
+                }
                 s.set_reply_field(issue_id, field)
             }
             .Submit => s.send_reply(issue_id)
             .Escape | .Leave => ()
         }
         .SendReply { issue_id } => s.send_reply(issue_id)
+        .ToggleThreadReply { issue_id, parent_id } => {
+            let dkey: str = thread_draft_key(issue_id, parent_id)
+            if s.open_thread_replies.contains(dkey) {
+                s.open_thread_replies.retain({ k => k != dkey })
+            } else {
+                s.open_thread_replies.push(dkey)
+                if s.is_wide() { cmds.focus(s.thread_reply_field_id(issue_id, parent_id)) }
+            }
+        }
+        .ThreadReplyField { issue_id, parent_id, what } => match what {
+            .Change { change } => {
+                let dkey: str = thread_draft_key(issue_id, parent_id)
+                let field: ui.TextField = s.reply_field(dkey)
+                let _ = field.apply_change(change)
+                if field.value.trim().is_empty() {
+                    s.reply_client_ids.retain({ one => one.0 != dkey })
+                }
+                s.set_reply_field(dkey, field)
+            }
+            .Submit => s.send_thread_reply(issue_id, parent_id)
+            .Escape | .Leave => ()
+        }
+        .SendThreadReply { issue_id, parent_id } => s.send_thread_reply(issue_id, parent_id)
+        .CopyText { text } => if !text.is_empty() { s.outs.push(.Copy { text }) }
+        .SlideDoc { cache_key, x, y, by } => s.slide_doc(cache_key, x, y, by)
         .OpenCard(cid) => s.outs.push(.OpenCard(cid))
         .OpenLinear(url) => if base.is_web(url) { s.outs.push(.OpenWeb(url)) }
         .ConnectLinear => s.outs.push(.ConnectLinear)
@@ -337,8 +459,25 @@ priv fn Screen.send_reply(mut s: Screen, issue_id: str) {
         s.sent.fails(key, "Write a comment before sending.")
         return
     }
-    if s.asks(key, .Linear(.ReplyComment { issue_id: item.issue.link.issue_id.text.clone(), body, parent_id: .None, mark_read: .None })) is .Some(n) {
+    let client_id: str = s.client_id_for_reply(issue_id)
+    if s.asks(key, .Linear(.ReplyComment { issue_id: item.issue.link.issue_id.text.clone(), body, parent_id: .None, mark_read: .None, extra_ids: [], client_id: .Some(client_id) })) is .Some(n) {
         s.replying.push((n, issue_id.clone()))
+    }
+}
+
+priv fn Screen.send_thread_reply(mut s: Screen, issue_id: str, parent_id: str) {
+    let .Some(item) = s.issue_by_id(issue_id) else { return }
+    let dkey: str = thread_draft_key(issue_id, parent_id)
+    let body: str = s.reply_field(dkey).value.trim().clone()
+    let key: str = "reply-$dkey"
+    if body.is_empty() {
+        s.sent.fails(key, "Write a reply before sending.")
+        return
+    }
+    let resolved_parent: Option<str> = data.root_comment_id(item.issue.comments, .Some(parent_id.clone()), .None)
+    let client_id: str = s.client_id_for_reply(dkey)
+    if s.asks(key, .Linear(.ReplyComment { issue_id: item.issue.link.issue_id.text.clone(), body, parent_id: resolved_parent, mark_read: .None, extra_ids: [], client_id: .Some(client_id) })) is .Some(n) {
+        s.replying.push((n, dkey))
     }
 }
 
@@ -347,6 +486,9 @@ fn Screen.pane_id(s: Screen) -> ui.Id { s.at.child("body").child("detail").child
 pub fn Screen.search_field_id(s: Screen) -> ui.Id { s.at.child("header").child("search-row").child("search").child("text") }
 pub fn Screen.reply_field_id(s: Screen, issue_id: str) -> ui.Id {
     s.pane_id().child("rows").child("strip").child(issue_id).child("whole").child("comments-well").child("reply-input").child("text")
+}
+pub fn Screen.thread_reply_field_id(s: Screen, issue_id: str, parent_id: str) -> ui.Id {
+    s.pane_id().child("rows").child("strip").child(issue_id).child("whole").child("comments-well").child("thread-$parent_id").child("composer").child("thread-input").child("text")
 }
 
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>) -> bool {

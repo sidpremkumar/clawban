@@ -238,8 +238,9 @@ pub shareable service Linear {
     fn notifications() -> Vec<data.LinearNotification> fails { Failed };
     /// Open issues assigned to the signed-in user across all teams and projects (excluding completed/canceled).
     fn assigned_issues() -> Vec<data.AssignedLinearIssue> fails { Failed };
-    /// Posts a comment (or threaded reply when `parent_id` is `.Some`) on a Linear issue. Returns the created comment id.
-    fn comment(issue_id: str, body: str, parent_id: Option<str>) -> str fails { Failed };
+    /// Posts a comment (or threaded reply when `parent_id` is `.Some`) on a Linear issue.
+    /// When `client_id` is `.Some(uuid)`, passes it as `CommentCreateInput.id` for retry idempotency. Returns the created comment id.
+    fn comment(issue_id: str, body: str, parent_id: Option<str>, client_id: Option<str>) -> str fails { Failed };
     /// Updates a Linear notification's `readAt` and/or `snoozedUntilAt` timestamps.
     fn update_notification(id: str, read_at: Option<base.Moment>, snoozed_until_at: Option<base.Moment>) fails { Failed };
     /// Archives a Linear notification.

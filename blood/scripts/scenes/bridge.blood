@@ -15,11 +15,29 @@ priv fn few_waits() -> Vec<data.BridgeRow> {
         html: .Some("<h2>How far each is seen</h2><div class=\"grid\"><div class=\"card\"><h3>Red</h3><p>4 miles by day</p></div><div class=\"card\"><h3>White</h3><p>6 miles by day</p></div></div>") }
     let pier = data.Question { id: id(61), options: ["Until dusk", "All night"], question: "How long is the pier open?" }
     let done = data.CardRow { issue: .Some("HRB-34"), needs: .Some(.Look), pulls: [data.Pull { checks: .Passing, number: 41, review: .None, state: .Open, title: "", url: "https://github.com/acme/harbour/pull/41" }], says: .Some("Try Escape on the chart, then merge it"), ..agents[3].clone() }
+    let lin_notif = data.LinearNotification {
+        id: "lin-bridge-3", kind: "issueCommentMention", created_at: base.Moment { ms: NOW.ms - 1_800_000 }
+        actor: "Maya Lin", comment_id: .Some("c-88"), comment_parent_id: .Some("c-80")
+        comment_body: "@you Can we gate the webhook retry backoff behind a feature flag before Friday's rollout?"
+        folded_ids: ["lin-bridge-3", "lin-bridge-2", "lin-bridge-1"], folded_count: 3
+        issue_id: "lin-101", issue_identifier: "ENG-418", issue_title: "Retry webhook delivery with jitter after 502"
+        issue_url: "https://linear.app/acme/issue/ENG-418", issue_state: "In Progress", issue_priority: 1
+        team_id: "t-eng", team_key: "ENG", team_name: "Core Platform", project_id: .Some("p-wh"), project_name: "Webhooks"
+        issue_description: "Add exponential backoff with 25% jitter for 502 responses during rolling deploys."
+    }
+    let lin_row = data.BridgeRow {
+        blocking: true
+        board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }
+        board_name: "Linear"
+        since: hours(1)
+        what: .Linear { notification: lin_notif, suggested_board: .Some(id(1)), suggested_board_name: "Harbour" }
+    }
     [
         waits(true, hours(3), .Card { row: data.CardRow { says: .Some("Which berths may go?"), ..agents[1].clone() }, requests: [] })
         data.BridgeRow { board: id(5), board_name: "Garden", ..waits(true, hours(2), .Question { mission: id(60), title: "Evening visits", question: pier, waiting: 2 }) }
         waits(true, .None, .Continue { mission: id(62), title: "Harbour lights", wave: 2, stages: ["S2", "S3"] })
         waits(true, hours(1), .Inbox { item: paint })
+        lin_row
         waits(false, hours(26), .Card { row: agents[0].clone(), requests: [] })
         waits(false, hours(4), .Card { row: done, requests: [] })
     ]
@@ -65,6 +83,12 @@ fn draw_harbour_chat(mut v: ui.View<Msg>, s: Scenes) {
 }
 
 priv fn BridgeScene.read(mut a: BridgeScene, mut cmds: ui.Cmds<screens.bridge.In>) {
+    a.s.take(.Boards(data.BoardsPage {
+        boards: [
+            data.BoardRow { id: id(1), name: "Harbour", symbol: "sailboat", linear: true }
+            data.BoardRow { id: id(5), name: "Garden", symbol: "leaf", linear: false }
+        ]
+    }), mut cmds)
     a.s.take(.Bridge(a.rows.clone()), mut cmds)
     for row in a.rows { if row.what is .Card { row: card, .. } { a.s.take(.Card(card_page(card)), mut cmds) } }
 }
@@ -73,10 +97,25 @@ fn BridgeScene.on(mut a: BridgeScene, what: screens.bridge.In, mut cmds: ui.Cmds
     let asked = ui.Cmds.new<screens.bridge.In>()
     a.s.on(what.clone(), mut asked)
     for out in std.mem.replace(mut a.s.outs, []) {
-        if out is .Do { n, command: .Card(.DismissTurn { card, .. }) } {
-            a.rows.retain({ row => !(row.what is .Card { row: one, .. } && one.id == card) })
-            let _ = a.s.went(n, .Done)
-            a.read(mut asked)
+        match out {
+            .Do { n, command: .Card(.DismissTurn { card, .. }), .. } => {
+                a.rows.retain({ row => !(row.what is .Card { row: one, .. } && one.id == card) })
+                let _ = a.s.went(n, .Done)
+                a.read(mut asked)
+            }
+            .Do { n, command: .Linear(lin_cmd), .. } => {
+                let clear_id: Option<str> = match lin_cmd {
+                    .MarkNotificationRead { id, .. } | .SnoozeNotification { id, .. } | .ArchiveNotification { id, .. } => .Some(id.clone())
+                    .ReplyComment { mark_read, .. } | .DiveInIssue { mark_read, .. } => mark_read.clone()
+                    .Refresh => .None
+                }
+                if clear_id is .Some(nid) {
+                    a.rows.retain({ row => !(row.what is .Linear { notification, .. } && notification.all_notification_ids().contains(nid)) })
+                }
+                let _ = a.s.went(n, .Done)
+                a.read(mut asked)
+            }
+            _ => ()
         }
     }
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Bridge { what: move what } })) })

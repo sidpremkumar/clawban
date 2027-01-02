@@ -16,7 +16,7 @@ pub layer Rules: data.BoardRules {
             .Crew(what) => crew_command(mut boards, what, by, now)?
             .Pull(.Act { .. }) => outside(command)
             .Linear(what) => match what {
-                .DiveInIssue { issue, board, column, start_agent, mark_read } => {
+                .DiveInIssue { issue, board, column, start_agent, mark_read, extra_ids } => {
                     if by != .User { fail no(ONLY_THE_USER) }
                     let answer: data.Answer = import_issue(mut boards, board, issue, column, now)?
                     let next: Vec<data.Command> = []
@@ -25,7 +25,7 @@ pub layer Rules: data.BoardRules {
                         if !has_live { next.push(.Agent(.Start { card: card_id, how: data.Start { from_ticket: true } })) }
                     }
                     if mark_read is .Some(nid) && !nid.trim().is_empty() {
-                        next.push(.Linear(.MarkNotificationRead { id: nid.clone() }))
+                        next.push(.Linear(.MarkNotificationRead { id: nid.clone(), extra_ids: extra_ids.clone() }))
                     }
                     data.Outcome { answer, next }
                 }

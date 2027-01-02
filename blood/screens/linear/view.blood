@@ -2,9 +2,44 @@
 /// synced boards on the left, and full issue context, recent comments, inline reply, and 1-click Dive in on the right.
 namespace screens.linear
 
-priv const AROUND: f32 = 20.0
-priv const INSIDE: f32 = 14.0
-priv const DETAIL_MAX: f32 = 720.0
+const AROUND: f32 = 20.0
+const INSIDE: f32 = 14.0
+const DETAIL_MAX: f32 = 720.0
+const DOC_MIN_WIDE: f32 = 160.0
+
+priv fn hears_doc_input(cache_key: str, l: kit.text.Laid, e: ui.InputEvent) -> ui.Reply<In> {
+    if kit.text.slide_wheel(e) is .Some(dx) {
+        return .Send(.SlideDoc { cache_key: cache_key.clone(), x: e.x, y: e.y, by: dx })
+    }
+    if e.kind is .Down { button: .Left, .. } {
+        let link = l.link_under(e.x, e.y)
+        if l.link_at(link) is .Some(url) && base.is_web(url) {
+            return .Send(.OpenLinear(url))
+        }
+    }
+    .Pass
+}
+
+priv fn draw_markdown_doc(mut v: ui.View<In>, s: Screen, key: str, cache_key: str, text: str, wide: f32, t: kit.Theme) {
+    let zoom: f32 = t.zoom.factor()
+    let room: f32 = std.num.max(wide, DOC_MIN_WIDE)
+    let laid: kit.text.Laid = if s.laid_docs.find({ d => d.key == cache_key && d.text == text && d.wide == room && d.zoom == zoom }) is .Some(found) {
+        found.laid.clone()
+    } else {
+        kit.text.lay_message(kit.text.parse_blocks(text), room, zoom, kit.text.LinkIndex {}, { words, font => v.measure_text(words, font) })
+    }
+    v.col(key, ui.Box { w: .Fill }) { mut v =>
+        laid.draw(
+            kit.text.Paint { bands: [], top: 0.0, bottom: laid.h + 1.0 },
+            t, room, mut v,
+            { act => match act {
+                .Open { link } => if laid.link_at(link) is .Some(url) && base.is_web(url) { In.OpenLinear(url) } else { In.CopyText { text: "" } }
+                .CopyCode { pane } => if laid.code_at(pane) is .Some(code) && code != "" { In.CopyText { text: code } } else { In.CopyText { text: "" } }
+            } },
+            { move e => hears_doc_input(cache_key, laid, e) },
+        )
+    }
+}
 
 @inline
 priv fn well(mut v: ui.View<In>, key: str, label: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
@@ -292,32 +327,114 @@ priv fn draw_detail(mut v: ui.View<In>, s: Screen, item: data.AssignedLinearIssu
             }
         }
 
-        // 3. Issue description.
+        // 3. Issue description (Markdown rendered via kit.text).
+        let desc_room: f32 = s.detail_doc_room()
         well(mut v, "desc-well", "Description", t) { mut v =>
             v.text("lbl", "DESCRIPTION", t.words(mut v, .Micro, .TextFaint))
             if item.issue.description.trim().is_empty() {
                 v.text("empty", "No description.", t.words(mut v, .Meta, .TextFaint))
             } else {
-                v.text("body", item.issue.description, t.words(mut v, .Body, .Text))
+                draw_markdown_doc(mut v, s, "body", "desc-$iid", item.issue.description, desc_room, t)
             }
         }
 
-        // 4. Recent comments + inline comment reply.
+        // 4. Grouped comment threads (Markdown + collapsed per-thread Reply toggles) + top-level comment composer.
+        let root_room: f32 = std.num.max(desc_room - 20.0, DOC_MIN_WIDE)
+        let reply_room: f32 = std.num.max(root_room - 24.0, DOC_MIN_WIDE)
+        let threads: Vec<data.LinearCommentThread> = data.group_linear_comments(item.issue.comments)
         well(mut v, "comments-well", "Comments", t) { mut v =>
-            v.text("lbl", "COMMENTS (${item.issue.comments.len()})", t.words(mut v, .Micro, .TextFaint))
-            if item.issue.comments.is_empty() {
+            v.row("comments-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("lbl", "COMMENTS (${item.issue.comments.len()})", t.words(mut v, .Micro, .TextFaint))
+                if item.issue.more_comments {
+                    kit.badge(mut v, "more", "Older comments in Linear", kit.BadgeLook { as_: .Pill }, t)
+                }
+            }
+            if threads.is_empty() {
                 v.text("none", "No recent comments.", t.words(mut v, .Meta, .TextFaint))
             } else {
-                for ci in 0..item.issue.comments.len() {
-                    let c: view data.IssueComment = item.issue.comments[ci]
-                    v.col("c-$ci", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)), radius: kit.RADIUS_MD }) }) { mut v =>
-                        v.row("ch", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                            v.text("by", c.by ?? "Linear", t.strong(mut v, .Meta, .Text))
-                            if c.at is .Some(at) && s.now.ms > 0 {
-                                v.text("at", s.now.since(at).ago(), t.words(mut v, .Micro, .TextFaint))
+                for ti in 0..threads.len() {
+                    let th: view data.LinearCommentThread = threads[ti]
+                    let root_id_opt: Option<str> = th.root.id.clone().filter({ rid => !rid.trim().is_empty() })
+                    let thread_key: str = if root_id_opt is .Some(rid) { "thread-$rid" } else { "c-$ti" }
+                    v.col(thread_key, ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)), radius: kit.RADIUS_MD }) }) { mut v =>
+                        if th.orphaned {
+                            v.row("ch", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                                v.text("orphaned", th.root.text, t.words(mut v, .Meta, .TextFaint))
+                                v.space()
+                                if root_id_opt is .Some(rid) {
+                                    let dkey: str = thread_draft_key(iid, rid)
+                                    let is_open: bool = s.open_thread_replies.contains(dkey)
+                                    kit.button(
+                                        mut v, "toggle-reply", if is_open { "Cancel" } else { "Reply" },
+                                        kit.ButtonLook { kind: .Bare, disabled: s.apart != "" },
+                                        t, .ToggleThreadReply { issue_id: iid.clone(), parent_id: rid.clone() },
+                                    )
+                                }
+                            }
+                        } else {
+                            v.row("ch", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                                v.text("by", th.root.by ?? "Linear", t.strong(mut v, .Meta, .Text))
+                                if th.root.at is .Some(at) && s.now.ms > 0 {
+                                    v.text("at", s.now.since(at).ago(), t.words(mut v, .Micro, .TextFaint))
+                                }
+                                v.space()
+                                if root_id_opt is .Some(rid) {
+                                    let dkey: str = thread_draft_key(iid, rid)
+                                    let is_open: bool = s.open_thread_replies.contains(dkey)
+                                    kit.button(
+                                        mut v, "toggle-reply", if is_open { "Cancel" } else { "Reply" },
+                                        kit.ButtonLook { kind: .Bare, disabled: s.apart != "" },
+                                        t, .ToggleThreadReply { issue_id: iid.clone(), parent_id: rid.clone() },
+                                    )
+                                }
+                            }
+                            draw_markdown_doc(mut v, s, "body", "c-$iid-$ti-root", th.root.text, root_room, t)
+                        }
+                        if !th.replies.is_empty() {
+                            v.col("replies", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 2.0 } }) { mut v =>
+                                for ri in 0..th.replies.len() {
+                                    let rep: view data.IssueComment = th.replies[ri]
+                                    v.col("r-$ri", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(8.0, 6.0), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_SM }) }) { mut v =>
+                                        v.row("rh", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                                            v.text("by", rep.by ?? "Linear", t.strong(mut v, .Meta, .Text))
+                                            if rep.at is .Some(at) && s.now.ms > 0 {
+                                                v.text("at", s.now.since(at).ago(), t.words(mut v, .Micro, .TextFaint))
+                                            }
+                                        }
+                                        draw_markdown_doc(mut v, s, "body", "c-$iid-$ti-r-$ri", rep.text, reply_room, t)
+                                    }
+                                }
                             }
                         }
-                        v.text("body", c.text, t.words(mut v, .Body, .Text))
+                        if root_id_opt is .Some(rid) {
+                            let dkey: str = thread_draft_key(iid, rid)
+                            if s.open_thread_replies.contains(dkey) {
+                                let t_busy: bool = s.sent.is_busy("reply-$dkey")
+                                let t_draft: ui.TextField = s.reply_field(dkey)
+                                v.col("composer", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 4.0 } }) { mut v =>
+                                    kit.field(
+                                        mut v, "thread-input", "Reply to thread", t_draft,
+                                        kit.FieldLook { hint: "Reply to thread…", disabled: s.apart != "" || t_busy },
+                                        t, { move what => In.ThreadReplyField { issue_id: iid.clone(), parent_id: rid.clone(), what: move what } },
+                                    )
+                                    if s.sent.trouble_of("reply-$dkey") is .Some(err) {
+                                        v.text("trouble", err.line(), t.words(mut v, .Meta, .RedText))
+                                    }
+                                    v.row("actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+                                        kit.button(
+                                            mut v, "cancel", "Cancel",
+                                            kit.ButtonLook { kind: .Plain, disabled: t_busy },
+                                            t, .ToggleThreadReply { issue_id: iid.clone(), parent_id: rid.clone() },
+                                        )
+                                        kit.button(
+                                            mut v, "send", "Send Reply",
+                                            kit.ButtonLook { kind: .Primary, icon: "paperplane.fill", busy: t_busy, disabled: s.apart != "" || t_busy || t_draft.value.trim().is_empty() },
+                                            t, .SendThreadReply { issue_id: iid.clone(), parent_id: rid.clone() },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

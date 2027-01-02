@@ -347,15 +347,48 @@ test "DiveInIssue imports the Linear issue onto the chosen board and optionally 
         title: "Fix retry loop", description: "Backoff resets on timeout."
     }
     let seen = data.Seen { issues: [issue], ..now().seen }
-    let cmd: data.Command = .Linear(.DiveInIssue { issue: "ENG-55", board: n<base.of.Board>(GARDEN), column: .None, start_agent: true, mark_read: .Some("n-55") })
+    let cmd: data.Command = .Linear(.DiveInIssue { issue: "ENG-55", board: n<base.of.Board>(GARDEN), column: .None, start_agent: true, mark_read: .Some("n-55"), extra_ids: ["n-54", "n-53"] })
     let out: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, cmd, .User, data.Now { seen: seen.clone(), ..now() })? }
     assert out.answer.made.len() == 1 && out.answer.made[0] is .Card(_)
     assert out.next.len() == 2
     assert out.next[0] is .Agent(.Start { how, .. }) && how.from_ticket
-    assert out.next[1] == .Linear(.MarkNotificationRead { id: "n-55" })
+    assert out.next[1] == .Linear(.MarkNotificationRead { id: "n-55", extra_ids: ["n-54", "n-53"] })
     // Agent/peer callers cannot invoke Linear commands.
     let refused: Result<data.Outcome, data.Refused> = try { provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, cmd, .Captain(n<base.of.Board>(GARDEN)), data.Now { seen, ..now() })? } }
     assert refused.is_err()
+}
+
+test "multiple unread actionable Linear notifications on the same issue fold into one ActionItem with folded_ids and folded_count" {
+    let w: data.Workspace = world()
+    let n_old = data.LinearNotification {
+        id: "n-1", kind: "issueCommentMention", created_at: NOW, actor: "Maya"
+        comment_id: .Some("c-1"), comment_body: "@you first mention"
+        issue_id: "iss-fold", issue_identifier: "ENG-418", issue_title: "Retry webhooks", team_id: "t-1"
+    }
+    let n_mid = data.LinearNotification {
+        id: "n-2", kind: "issueCommentReply", created_at: NOW.plus(base.Span.seconds(30)), actor: "Sam"
+        comment_id: .Some("c-2"), comment_parent_id: .Some("c-1"), comment_body: "Second update"
+        issue_id: "iss-fold", issue_identifier: "ENG-418", issue_title: "Retry webhooks", team_id: "t-1"
+    }
+    let n_new = data.LinearNotification {
+        id: "n-3", kind: "issueCommentReply", created_at: NOW.plus(base.Span.seconds(60)), actor: "Alex"
+        comment_id: .Some("c-3"), comment_parent_id: .Some("c-1"), comment_body: "Latest update"
+        issue_id: "iss-fold", issue_identifier: "ENG-418", issue_title: "Retry webhooks", team_id: "t-1"
+    }
+    let n_other = data.LinearNotification {
+        id: "n-other", kind: "issueAssignedToYou", created_at: NOW.plus(base.Span.seconds(10)), actor: "Ops"
+        issue_id: "iss-other", issue_identifier: "OPS-7", issue_title: "Other issue", team_id: "t-2"
+    }
+    let seen = data.Seen { linear_notifications: [n_old, n_mid, n_new, n_other], ..now().seen }
+    let page: data.NeedsYouPage = provide { Rules } { data.BoardRules.needs_you(w, seen, [], []) }
+    assert page.is_sound() && page.total == 2 && page.linear_notifications == 2
+    let folded_item = page.items.find({ it => it.subject_id == "n-3" })
+    let .Some(fi) = folded_item else { assert false; return }
+    assert fi.id == data.ActionId { subject: "linear:n-3", generation: "3" }
+    let .Linear { notification, .. } = fi.what else { assert false; return }
+    assert notification.id == "n-3" && notification.actor == "Alex" && notification.comment_parent_id == .Some("c-1")
+    assert notification.folded_count == 3 && notification.folded_ids == ["n-3", "n-2", "n-1"]
+    assert notification.extra_notification_ids() == ["n-2", "n-1"]
 }
 
 test "partial-wave Continue prompts for the same wave carry distinct stage-scoped ActionId generations" {

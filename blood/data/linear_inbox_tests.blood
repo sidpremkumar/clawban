@@ -1,0 +1,87 @@
+/// Pure Linear inbox unit tests: comment thread grouping (including orphaned replies and cycles),
+/// root comment id resolution, folded notification id helpers, and deterministic RFC-4122 v4 client UUID minting.
+namespace data
+
+test "group_linear_comments nests replies under root comments and groups orphaned replies under synthetic placeholder" {
+    let c_root1 = IssueComment { id: .Some("c-1"), by: .Some("Maya"), text: "First root" }
+    let c_rep1 = IssueComment { id: .Some("c-2"), parent_id: .Some("c-1"), by: .Some("Sam"), text: "Reply 1" }
+    let c_root2 = IssueComment { id: .Some("c-3"), by: .Some("Alex"), text: "Second root" }
+    let c_rep2 = IssueComment { id: .Some("c-4"), parent_id: .Some("c-1"), by: .Some("Maya"), text: "Reply 2" }
+    let c_nested = IssueComment { id: .Some("c-5"), parent_id: .Some("c-2"), by: .Some("Jo"), text: "Nested reply" }
+    let c_orphan1 = IssueComment { id: .Some("c-6"), parent_id: .Some("c-old"), by: .Some("Lee"), text: "Orphan 1" }
+    let c_orphan2 = IssueComment { id: .Some("c-7"), parent_id: .Some("c-old"), by: .Some("Pat"), text: "Orphan 2" }
+    let c_legacy = IssueComment { by: .Some("Bot"), text: "Legacy comment without id" }
+
+    let threads = group_linear_comments([c_root1.clone(), c_rep1.clone(), c_root2.clone(), c_rep2.clone(), c_nested.clone(), c_orphan1.clone(), c_orphan2.clone(), c_legacy.clone()])
+    assert threads.len() == 4
+    // Thread 0: c-1 with replies c-2, c-4, and deeply nested c-5 rolled up to root c-1.
+    assert !threads[0].orphaned && threads[0].root == c_root1 && threads[0].replies == [c_rep1, c_rep2, c_nested]
+    // Thread 1: standalone c-3.
+    assert !threads[1].orphaned && threads[1].root == c_root2 && threads[1].replies.is_empty()
+    // Thread 2: both orphaned replies grouped under one synthetic placeholder root with id c-old.
+    assert threads[2].orphaned && threads[2].root.id == .Some("c-old") && threads[2].root.text == EARLIER_COMMENT_NOT_LOADED
+    assert threads[2].replies == [c_orphan1, c_orphan2]
+    // Thread 3: legacy comment without id stays standalone.
+    assert !threads[3].orphaned && threads[3].root == c_legacy && threads[3].replies.is_empty()
+
+    // Out-of-order reply arriving before its root still attaches to the real root without duplicating it.
+    let reversed = group_linear_comments([
+        IssueComment { id: .Some("r-1"), parent_id: .Some("p-1"), text: "Early reply" }
+        IssueComment { id: .Some("p-1"), text: "Late root" }
+    ])
+    assert reversed.len() == 1 && !reversed[0].orphaned && reversed[0].root.id == .Some("p-1") && reversed[0].replies.len() == 1
+}
+
+test "root_comment_id resolves top-level root across loaded comments, nested chains, orphans, cycles, and fallback_parent_id" {
+    let comments: Vec<IssueComment> = [
+        IssueComment { id: .Some("c-root"), text: "Root" }
+        IssueComment { id: .Some("c-rep"), parent_id: .Some("c-root"), text: "Direct reply" }
+        IssueComment { id: .Some("c-deep"), parent_id: .Some("c-rep"), text: "Nested reply" }
+        IssueComment { id: .Some("c-orphan"), parent_id: .Some("c-missing"), text: "Orphan reply" }
+        IssueComment { id: .Some("c-cyc-a"), parent_id: .Some("c-cyc-b"), text: "Cycle A" }
+        IssueComment { id: .Some("c-cyc-b"), parent_id: .Some("c-cyc-a"), text: "Cycle B" }
+    ]
+    assert root_comment_id(comments, .None, .None).is_none()
+    assert root_comment_id(comments, .Some("  "), .None).is_none()
+    assert root_comment_id(comments, .Some("c-root"), .None) == .Some("c-root")
+    assert root_comment_id(comments, .Some("c-rep"), .None) == .Some("c-root")
+    assert root_comment_id(comments, .Some("c-deep"), .None) == .Some("c-root")
+    assert root_comment_id(comments, .Some("c-orphan"), .None) == .Some("c-missing")
+    // Fallback parent_id is used when comment_id is not in loaded comments (e.g., Bridge or unloaded issue).
+    assert root_comment_id([], .Some("c-sub-99"), .Some("c-root-80")) == .Some("c-root-80")
+    assert root_comment_id([], .Some("c-root-80"), .None) == .Some("c-root-80")
+    assert root_comment_id(comments, .Some("c-unseen"), .Some("c-rep")) == .Some("c-root")
+    // Cycle terminates cleanly without infinite loop.
+    assert root_comment_id(comments, .Some("c-cyc-a"), .None).is_some()
+}
+
+test "ClientUuidSeed mints distinct valid RFC-4122 v4 UUIDs purely without Random" {
+    let g = ClientUuidSeed.from_uuid(std.Uuid { hi: 0x1234_5678_9ABC_DEF0, lo: 0xFEDC_BA98_7654_3210 })
+    let u1: str = g.mint()
+    let u2: str = g.mint()
+    let u3: str = g.mint()
+    assert u1 != u2 && u2 != u3 && u1 != u3
+    for text in [u1, u2, u3] {
+        let parsed: std.Uuid = std.Uuid.parse(text)?
+        assert parsed.text() == text
+        // Version nibble = 4 (bits 12..15 of hi), variant = 10xx (top 2 bits of lo).
+        assert (parsed.hi & 0x0000_0000_0000_F000) == 0x0000_0000_0000_4000
+        assert (parsed.lo & 0xC000_0000_0000_0000) == 0x8000_0000_0000_0000
+    }
+}
+
+test "AssignedLinearIssue.sanitized preserves comment id and parent_id while cleaning prose" {
+    let raw = AssignedLinearIssue {
+        issue: Issue {
+            link: IssueLink { issue_id: base.TextId { text: "iss-1" }, identifier: "ENG-1", url: "https://linear.app/acme/issue/ENG-1" }
+            state: base.TextId { text: "st-1" }, team: base.TextId { text: "t-1" }, title: "Fix\u{7}"
+            comments: [
+                IssueComment { id: .Some("c-1"), parent_id: .Some("c-0"), by: .Some("Maya\u{1b}[31m"), text: "Hello\u{7} **world**" }
+            ]
+        }
+    }
+    let clean = raw.sanitized()
+    assert clean.issue.comments.len() == 1
+    assert clean.issue.comments[0].id == .Some("c-1") && clean.issue.comments[0].parent_id == .Some("c-0")
+    assert clean.issue.comments[0].by == .Some("Maya") && clean.issue.comments[0].text == "Hello **world**"
+}

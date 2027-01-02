@@ -161,6 +161,9 @@ fn Bridge.line_under(s: Bridge, row: data.BridgeRow) -> str {
         let hold = screens.sent.hold_badge(row.what, s.mission_of(mission))
         if hold != "" { return "$base · $hold" }
     }
+    if row.what is .Linear { notification, .. } && notification.folded_count > 1 {
+        return "$base · ${notification.folded_count} updates"
+    }
     base
 }
 

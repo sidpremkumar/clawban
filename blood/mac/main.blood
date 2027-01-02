@@ -362,6 +362,7 @@ impl shell.App<Win, Msg> for Mac {
         }
         a.window.memory.screen.width = a.window.panel.room
         a.window.my_linear.screen.width = a.window.panel.room
+        a.window.my_linear.screen.prepare(a.theme, measure)
         a.window.papercuts.screen.width = std.num.max(a.window.panel.room, 320.0)
         a.window.bridge.sized(a.window.panel.room)
         a.window.show_bench()
@@ -1034,6 +1035,9 @@ priv fn say_why(word: str, why: data.Refused) needs { Screen, Live, Started, std
 /// With what was typed when it ended the last time.
 priv fn began(word: str, move kept: recover.Keep) -> (Mac, Saving) needs { recover.Native, std.sys.Host, files.Notes } {
     let a = Mac { theme: kit.Theme.new(.Dark) }
+    if (try std.Uuid.v4()).ok() is .Some(seed) { a.window.home.screen.seed_client_ids(seed) }
+    if (try std.Uuid.v4()).ok() is .Some(seed) { a.window.my_linear.screen.seed_client_ids(seed) }
+    if (try std.Uuid.v4()).ok() is .Some(seed) { a.window.bridge.seed_client_ids(seed) }
     let back = kept.begin(base.Moment.at(std.sys.Clock.wall()), word == "stopped")
     a.restore(without_gone(move back))
     a.set_theme()

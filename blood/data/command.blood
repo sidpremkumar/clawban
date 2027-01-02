@@ -587,26 +587,40 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 /// Strictly App + User + UiGesture/KeyboardShortcut only (never exposed over MCP).
 @derive(std.Json, Eq) pub enum LinearCommand {
     /// Posts a comment (or threaded reply when `parent_id` is `.Some`) on a Linear issue.
-    /// When `mark_read` is `.Some(id)`, also marks that notification read after the comment succeeds.
+    /// When `mark_read` is `.Some(id)`, also marks that notification (plus `extra_ids`) read after the comment succeeds.
+    /// `client_id` is a client-generated UUID passed as `CommentCreateInput.id` for retry idempotency.
     ReplyComment {
         issue_id: str
         body: str
         @std.Json(omit_empty: true) parent_id: Option<str> = .None
         @std.Json(omit_empty: true) mark_read: Option<str> = .None
+        @std.Json(omit_empty: true) extra_ids: Vec<str> = []
+        @std.Json(omit_empty: true) client_id: Option<str> = .None
     }
-    /// Marks a Linear notification as read.
-    MarkNotificationRead { id: str }
-    /// Snoozes a Linear notification until `until`.
-    SnoozeNotification { id: str, until: base.Moment }
-    /// Archives a Linear notification.
-    ArchiveNotification { id: str }
-    /// Imports a Linear issue onto `board` via `import_issue`, optionally starting an agent and marking a notification read.
+    /// Marks a Linear notification (plus any folded `extra_ids`) as read.
+    MarkNotificationRead {
+        id: str
+        @std.Json(omit_empty: true) extra_ids: Vec<str> = []
+    }
+    /// Snoozes a Linear notification (plus any folded `extra_ids`) until `until`.
+    SnoozeNotification {
+        id: str
+        until: base.Moment
+        @std.Json(omit_empty: true) extra_ids: Vec<str> = []
+    }
+    /// Archives a Linear notification (plus any folded `extra_ids`).
+    ArchiveNotification {
+        id: str
+        @std.Json(omit_empty: true) extra_ids: Vec<str> = []
+    }
+    /// Imports a Linear issue onto `board` via `import_issue`, optionally starting an agent and marking a notification (plus `extra_ids`) read.
     DiveInIssue {
         issue: str
         board: base.Id<base.of.Board>
         @std.Json(omit_empty: true) column: Option<base.Id<base.of.Column>> = .None
         start_agent: bool = false
         @std.Json(omit_empty: true) mark_read: Option<str> = .None
+        @std.Json(omit_empty: true) extra_ids: Vec<str> = []
     }
     /// Triggers an immediate poll of unread Linear notifications and assigned issues.
     Refresh

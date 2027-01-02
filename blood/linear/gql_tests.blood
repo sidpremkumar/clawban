@@ -307,7 +307,7 @@ test "Linear V1 notifications, assigned issues, and comment/triage mutations wor
 
         // Comment reply (`commentCreate`), notification update (`readAt` & `snoozedUntilAt`), and archive.
         set(state, 200, r#"{"data":{"done":{"success":true,"comment":{"id":"c-new"}}}}"#)
-        assert outside.Linear.comment("iss-1", "On it!", .Some("c-9"))? == "c-new"
+        assert outside.Linear.comment("iss-1", "On it!", .Some("c-9"), .None)? == "c-new"
         assert last(state) == r#"{"input":{"issueId":"iss-1","body":"On it!","parentId":"c-9"}}"#
 
         let read_at: base.Moment = base.Moment.parse("2026-12-30T11:00:00Z") ?? base.Moment { ms: 0 }
@@ -333,7 +333,8 @@ test "Linear V1 notifications, assigned issues, and comment/triage mutations wor
     provide { outside.FakeSystem(sys_state), std.sys.Clock.Test } { provide { outside.DryRun(.Dry) } { provide { Live } {
         Shared.with_mutex(sys_state) { mut s => s.secrets.insert("linear-api-key", "k") }
         let mut_errs: Vec<outside.Failed> = [
-            (try outside.Linear.comment("iss-1", "hi", .None)).error()?
+            (try outside.Linear.comment("iss-1", "hi", .None, .None)).error()?
+            (try outside.Linear.comment("iss-1", "hi", .None, .Some("11111111-2222-4333-8444-555555555555"))).error()?
             (try outside.Linear.update_notification("n-1", .None, .None)).error()?
             (try outside.Linear.archive_notification("n-1")).error()?
         ]
@@ -342,4 +343,45 @@ test "Linear V1 notifications, assigned issues, and comment/triage mutations wor
         let _ = try outside.Linear.assigned_issues()
         assert Shared.with_mutex(sys_state) { mut s => s.asked.len() } == 2
     } } }
+}
+
+test "Linear V1.5 queries newest comments with parent.id, populates notification comment_parent_id, and validates CommentCreateInput.id UUID" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        // 1. Notifications query includes comment.parent.id and populates LinearNotification.comment_parent_id.
+        let notif_json: str = r#"{"data":{"notifications":{"nodes":[{"id":"n-10","type":"issueCommentReply","createdAt":"2026-12-30T10:00:00Z","readAt":null,"snoozedUntilAt":null,"actor":{"name":"Maya"},"comment":{"id":"c-reply-9","body":"Nested reply","createdAt":"2026-12-30T10:00:00Z","parent":{"id":"c-root-1"},"user":{"name":"Maya"}},"issue":{"id":"iss-1","identifier":"CLW-101","title":"Thread","url":"https://linear.app/acme/issue/CLW-101","priority":2,"description":"","state":{"id":"st-1","name":"In Progress","type":"started"},"team":{"id":"t-1","key":"CLW","name":"Clawban"},"project":null}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}"#
+        set(state, 200, notif_json)
+        let notifs: Vec<data.LinearNotification> = outside.Linear.notifications()?
+        assert notifs.len() == 1 && notifs[0].comment_id == .Some("c-reply-9") && notifs[0].comment_parent_id == .Some("c-root-1")
+        assert Shared.with_mutex(state) { mut s => s.bodies[0].contains("parent { id }") }
+
+        // 2. Assigned issues queries comments(last: 25) with parent { id } and respects hasPreviousPage.
+        let assigned_json: str = r#"{"data":{"viewer":{"assignedIssues":{"nodes":[{"id":"iss-9","identifier":"OPS-42","title":"Rotate TLS","url":"https://linear.app/acme/issue/OPS-42","priority":1,"description":"Desc","createdAt":"2026-12-20T00:00:00Z","updatedAt":"2026-12-29T12:00:00Z","dueDate":null,"archivedAt":null,"state":{"id":"st-1","name":"In Progress","type":"started"},"team":{"id":"t-ops","key":"OPS","name":"Ops"},"project":null,"labels":{"nodes":[]},"comments":{"nodes":[{"id":"c-root","body":"Root","createdAt":"2026-12-29T11:00:00Z","parent":null,"user":{"name":"Sam"}},{"id":"c-sub","body":"Reply","createdAt":"2026-12-29T11:05:00Z","parent":{"id":"c-root"},"user":{"name":"Maya"}}],"pageInfo":{"hasNextPage":false,"hasPreviousPage":true,"endCursor":null}}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}"#
+        set(state, 200, assigned_json)
+        let assigned: Vec<data.AssignedLinearIssue> = outside.Linear.assigned_issues()?
+        assert assigned.len() == 1 && assigned[0].issue.more_comments
+        assert assigned[0].issue.comments.len() == 2
+        assert assigned[0].issue.comments[0].id == .Some("c-root") && assigned[0].issue.comments[0].parent_id.is_none()
+        assert assigned[0].issue.comments[1].id == .Some("c-sub") && assigned[0].issue.comments[1].parent_id == .Some("c-root")
+        assert Shared.with_mutex(state) { mut s => s.bodies[0].contains("comments(last: 25)") && s.bodies[0].contains("parent { id }") }
+
+        // 3. Single issue query uses comments(last: 50) with id and parent { id }.
+        set(state, 200, "{\"data\":{\"issue\":${issue_json("42", r#","comments":{"nodes":[{"id":"c-1","body":"First","parent":null,"user":{"name":"Ana"}},{"id":"c-2","body":"Nested","parent":{"id":"c-1"},"user":{"name":"Bo"}}],"pageInfo":{"hasNextPage":false,"hasPreviousPage":true,"endCursor":null}}"#)}}}")
+        let one: data.Issue = outside.Linear.issues(.One("ENG-42"))?[0].clone()
+        assert one.more_comments && one.comments[1].id == .Some("c-2") && one.comments[1].parent_id == .Some("c-1")
+        assert Shared.with_mutex(state) { mut s => s.bodies[0].contains("comments(last: 50)") && s.bodies[0].contains("parent { id }") }
+
+        // 4. gql_comment validates client_id via std.Uuid.parse, passes CommentCreateInput.id via $variables, and rejects malformed client_id before HTTP.
+        let valid_uuid: str = "11111111-2222-4333-8444-555555555555"
+        Shared.with_mutex(state) { mut s => s.reads = [] }
+        set(state, 200, r#"{"data":{"done":{"success":true,"comment":{"id":"11111111-2222-4333-8444-555555555555"}}}}"#)
+        assert outside.Linear.comment("iss-1", "Idempotent reply", .Some("c-root"), .Some(valid_uuid.clone()))? == valid_uuid
+        assert last(state) == r#"{"input":{"id":"11111111-2222-4333-8444-555555555555","issueId":"iss-1","body":"Idempotent reply","parentId":"c-root"}}"#
+        assert Shared.with_mutex(state) { mut s => s.reads == [false] }
+
+        Shared.with_mutex(state) { mut s => s.bodies = []; s.said = [] }
+        let bad = (try outside.Linear.comment("iss-1", "Nope", .None, .Some("not-a-uuid"))).error()?
+        assert bad.fault == .Refused && Shared.with_mutex(state) { mut s => s.bodies.is_empty() && s.said.is_empty() }
+    } }
 }

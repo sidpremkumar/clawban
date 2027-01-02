@@ -178,20 +178,45 @@ priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed
 
 priv fn nothing_for() -> Result<(), outside.Failed> { .Err(outside.failed(.NotReady, NOT_YET)) }
 
+priv fn all_linear_notif_ids(primary: Option<str>, extra_ids: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    if primary is .Some(id) {
+        let trimmed: str = id.trim().clone()
+        if !trimmed.is_empty() { out.push(trimmed) }
+    }
+    for eid in extra_ids {
+        let trimmed: str = eid.trim().clone()
+        if !trimmed.is_empty() && !out.contains(trimmed) { out.push(trimmed) }
+    }
+    out
+}
+
 /// Runs a Linear inbox mutation (`commentCreate`, `notificationUpdate`, `notificationArchive`) against `outside.Linear`.
 priv fn linear_done(what: data.LinearCommand) needs { outside.Linear } fails { outside.Failed } {
     match what {
-        .ReplyComment { issue_id, body, parent_id, mark_read } => {
+        .ReplyComment { issue_id, body, parent_id, mark_read, extra_ids, client_id } => {
             let trimmed: str = body.trim().clone()
             if trimmed.is_empty() { fail outside.failed(.Refused, "Write a reply before sending.") }
-            let _ = outside.Linear.comment(issue_id, trimmed, parent_id)?
-            if mark_read is .Some(nid) && !nid.trim().is_empty() {
+            let _ = outside.Linear.comment(issue_id, trimmed, parent_id, client_id)?
+            for nid in all_linear_notif_ids(mark_read, extra_ids) {
                 let _ = (try outside.Linear.update_notification(nid, .None, .None)).is_ok()
             }
         }
-        .MarkNotificationRead { id } => outside.Linear.update_notification(id, .None, .None)?
-        .SnoozeNotification { id, until } => outside.Linear.update_notification(id, .None, .Some(until))?
-        .ArchiveNotification { id } => outside.Linear.archive_notification(id)?
+        .MarkNotificationRead { id, extra_ids } => {
+            for nid in all_linear_notif_ids(.Some(id.clone()), extra_ids) {
+                outside.Linear.update_notification(nid, .None, .None)?
+            }
+        }
+        .SnoozeNotification { id, until, extra_ids } => {
+            for nid in all_linear_notif_ids(.Some(id.clone()), extra_ids) {
+                outside.Linear.update_notification(nid, .None, .Some(until))?
+            }
+        }
+        .ArchiveNotification { id, extra_ids } => {
+            for nid in all_linear_notif_ids(.Some(id.clone()), extra_ids) {
+                outside.Linear.archive_notification(nid)?
+            }
+        }
         .DiveInIssue { .. } | .Refresh => fail outside.failed(.NotReady, NOT_YET)
     }
 }

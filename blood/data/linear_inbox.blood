@@ -39,7 +39,10 @@ pub fn is_actionable_linear_type(kind: str) -> bool {
     @std.Json(omit_empty: true) pub snoozed_until_at: Option<base.Moment> = .None
     pub actor: str = ""
     @std.Json(omit_empty: true) pub comment_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub comment_parent_id: Option<str> = .None
     pub comment_body: str = ""
+    @std.Json(omit_empty: true) pub folded_ids: Vec<str> = []
+    pub folded_count: u32 = 1
     pub issue_id: str = ""
     pub issue_identifier: str = ""
     pub issue_title: str = ""
@@ -94,6 +97,35 @@ pub fn LinearNotification.subtitle(n: LinearNotification) -> str {
     if who.is_empty() { n.kind_label() } else { "$who $action" }
 }
 
+/// Extra notification IDs folded into this notification (excluding the primary `n.id`, deduplicated).
+pub fn LinearNotification.extra_notification_ids(n: LinearNotification) -> Vec<str> {
+    let out: Vec<str> = []
+    for fid in n.folded_ids {
+        let trimmed: str = fid.trim().clone()
+        if !trimmed.is_empty() && trimmed != n.id && !out.contains(trimmed) { out.push(trimmed) }
+    }
+    out
+}
+
+/// All notification IDs represented by this notification (primary `n.id` plus any `folded_ids`, deduplicated).
+pub fn LinearNotification.all_notification_ids(n: LinearNotification) -> Vec<str> {
+    let out: Vec<str> = []
+    let primary: str = n.id.trim().clone()
+    if !primary.is_empty() { out.push(primary) }
+    for fid in n.extra_notification_ids() { out.push(fid.clone()) }
+    out
+}
+
+/// Compact `team · project` place label from non-empty team and project names.
+pub fn LinearNotification.place_label(n: LinearNotification) -> str {
+    let parts: Vec<str> = []
+    let team: str = n.team_name.trim().clone()
+    let project: str = n.project_name.trim().clone()
+    if !team.is_empty() { parts.push(team) }
+    if !project.is_empty() { parts.push(project) }
+    std.text.join(parts, " · ")
+}
+
 /// Returns a copy with all untrusted Linear prose sanitized.
 pub fn LinearNotification.sanitized(n: LinearNotification) -> LinearNotification {
     LinearNotification {
@@ -136,7 +168,13 @@ pub fn AssignedLinearIssue.sanitized(a: AssignedLinearIssue) -> AssignedLinearIs
     let issue: Issue = Issue {
         title: clean_linear_line(a.issue.title, MOST_LINEAR_TITLE)
         description: clean_linear_prose(a.issue.description)
-        comments: [IssueComment { at: c.at, by: c.by.clone().map({ move who => clean_linear_line(who, MOST_LINEAR_ACTOR) }), text: clean_linear_prose(c.text) } for c in a.issue.comments]
+        comments: [IssueComment {
+            at: c.at
+            by: c.by.clone().map({ move who => clean_linear_line(who, MOST_LINEAR_ACTOR) })
+            id: c.id.clone()
+            parent_id: c.parent_id.clone()
+            text: clean_linear_prose(c.text)
+        } for c in a.issue.comments]
         ..a.issue.clone()
     }
     AssignedLinearIssue {
@@ -280,4 +318,128 @@ pub fn suggest_board_for_linear(boards: Workspace, team_id: str, project_id: Opt
         if b.linear.is_none() { return .Some((b.id, b.name.clone())) }
     }
     .Some((active[0].id, active[0].name.clone()))
+}
+
+/// Placeholder text used for synthetic root threads when a reply's parent comment was not loaded in the fetched window.
+pub const EARLIER_COMMENT_NOT_LOADED: str = "Earlier comment not loaded"
+
+/// One top-level Linear comment thread (root comment + its chronological replies).
+/// When a reply's parent comment is absent from the loaded comment list, `root` is a synthetic placeholder
+/// (`text: EARLIER_COMMENT_NOT_LOADED`, `id: .Some(missing_parent_id)`) and `orphaned` is `true`.
+@derive(std.Json, Eq) pub struct LinearCommentThread {
+    pub root: IssueComment
+    pub replies: Vec<IssueComment> = []
+    pub orphaned: bool = false
+}
+
+priv fn non_empty_id(id: Option<str>) -> Option<str> {
+    let raw: str = id?
+    let trimmed: str = raw.trim().clone()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+/// Resolves the root comment id to pass as Linear's `CommentCreateInput.parentId`.
+/// Linear only supports 1-level threading (replies must target a top-level comment, never a nested reply).
+/// Walks `parent_id` links through `comments` (cycle-safe), falling back to `fallback_parent_id` when
+/// the referenced comment is not present in `comments`.
+pub fn root_comment_id(comments: [IssueComment], comment_id: Option<str>, fallback_parent_id: Option<str> = .None) -> Option<str> {
+    let start: str = non_empty_id(comment_id)?
+    let by_id: Map<str, u64> = Map.new()
+    for i in 0..comments.len() {
+        if non_empty_id(comments[i].id) is .Some(cid) {
+            let _ = by_id.ensure(cid, i)
+        }
+    }
+    let cur: str = if by_id.contains(start) {
+        start.clone()
+    } else if non_empty_id(fallback_parent_id) is .Some(fp) {
+        fp
+    } else {
+        return .Some(start)
+    }
+    let visited: std.Set<str> = std.Set.new()
+    let _ = visited.insert(cur.clone())
+    for _ in 0..comments.len() {
+        let .Some(ix) = by_id.lookup(cur) else { break }
+        let .Some(pid) = non_empty_id(comments[ix].parent_id) else { break }
+        if !visited.insert(pid.clone()) { break }
+        cur = pid
+    }
+    .Some(cur)
+}
+
+/// Groups a flat chronological list of `IssueComment`s into top-level `LinearCommentThread`s.
+/// Replies whose parent comment is not in `comments` are grouped under a single synthetic root
+/// with `text: "Earlier comment not loaded"` and `orphaned: true`.
+pub fn group_linear_comments(comments: [IssueComment]) -> Vec<LinearCommentThread> {
+    let by_id: Map<str, u64> = Map.new()
+    for i in 0..comments.len() {
+        if non_empty_id(comments[i].id) is .Some(cid) {
+            let _ = by_id.ensure(cid, i)
+        }
+    }
+    let threads: Vec<LinearCommentThread> = []
+    let slot_by_root: Map<str, u64> = Map.new()
+    for i in 0..comments.len() {
+        let c: IssueComment = comments[i].clone()
+        let cid_opt: Option<str> = non_empty_id(c.id)
+        let pid_opt: Option<str> = non_empty_id(c.parent_id)
+        if pid_opt.is_none() || (cid_opt.is_some() && pid_opt == cid_opt) {
+            if cid_opt is .Some(cid) {
+                if slot_by_root.lookup(cid) is .None {
+                    slot_by_root.insert(cid, threads.len())
+                    threads.push(LinearCommentThread { root: c.clone() })
+                }
+            } else {
+                threads.push(LinearCommentThread { root: c.clone() })
+            }
+            continue
+        }
+        let root_id: str = pid_opt ?? ""
+        let visited: std.Set<str> = std.Set.new()
+        if cid_opt is .Some(cid) { let _ = visited.insert(cid) }
+        let _ = visited.insert(root_id.clone())
+        for _ in 0..comments.len() {
+            let .Some(pix) = by_id.lookup(root_id) else { break }
+            let .Some(next_pid) = non_empty_id(comments[pix].parent_id) else { break }
+            if !visited.insert(next_pid.clone()) { break }
+            root_id = next_pid
+        }
+        if slot_by_root.lookup(root_id) is .Some(slot) {
+            threads[slot].replies.push(c.clone())
+        } else if by_id.lookup(root_id) is .Some(root_ix) {
+            let slot: u64 = threads.len()
+            slot_by_root.insert(root_id, slot)
+            threads.push(LinearCommentThread { root: comments[root_ix].clone(), replies: [c.clone()], orphaned: false })
+        } else {
+            let slot: u64 = threads.len()
+            slot_by_root.insert(root_id.clone(), slot)
+            let synth = IssueComment { id: .Some(root_id), text: EARLIER_COMMENT_NOT_LOADED.clone() }
+            threads.push(LinearCommentThread { root: synth, replies: [c.clone()], orphaned: true })
+        }
+    }
+    threads
+}
+
+/// Pure deterministic RFC-4122 v4-shaped UUID generator seeded from `std.Uuid.v4()` by the host (`mac`).
+/// Allows `caps: []` screen packages to mint stable client UUIDs for `CommentCreateInput.id` without `std.sys.Random`.
+@derive(Copy, Eq) pub struct ClientUuidSeed {
+    pub hi: u64 = 0x51A0_7311_4200_4000
+    pub lo: u64 = 0x8000_0000_C1A0_0001
+    pub next: u64 = 0
+}
+
+pub fn ClientUuidSeed.from_uuid(seed: std.Uuid) -> ClientUuidSeed {
+    ClientUuidSeed { hi: seed.hi, lo: seed.lo, next: 0 }
+}
+
+/// Mints the next RFC-4122 v4-shaped UUID string (version 4, variant 10xx) and advances the counter.
+pub fn ClientUuidSeed.mint(mut g: ClientUuidSeed) -> str {
+    g.next += 1
+    let c: u64 = g.next
+    let h1: u64 = std.u64.wrapping_mul(g.hi ^ std.u64.wrapping_mul(c, 0x9E37_79B9_7F4A_7C15), 0xBF58_476D_1CE4_E5B9)
+    let h2: u64 = std.u64.wrapping_mul(g.lo ^ std.u64.wrapping_mul(c, 0x94D0_49BB_1331_11EB), 0x9E37_79B9_7F4A_7C15)
+    let hi: u64 = (h1 & 0xFFFF_FFFF_FFFF_0FFF) | 0x0000_0000_0000_4000
+    let lo: u64 = (h2 & 0x3FFF_FFFF_FFFF_FFFF) | 0x8000_0000_0000_0000
+    std.Uuid { hi, lo }.text()
 }
