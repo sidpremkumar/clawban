@@ -6,11 +6,34 @@ namespace screens.home
 priv const DAY_MS: i64 = 86_400_000
 priv const NINE_AM_MS: i64 = 9 * 3_600_000
 
-/// Tomorrow at 09:00 UTC (deterministic from `now`, always in the future).
-pub fn snooze_tomorrow(now: base.Moment) -> base.Moment {
-    let day_start: i64 = (now.ms / DAY_MS) * DAY_MS
-    let tomorrow_morning: i64 = day_start + DAY_MS + NINE_AM_MS
-    if tomorrow_morning > now.ms { base.Moment { ms: tomorrow_morning } } else { now.plus(base.Span.hours(18)) }
+priv fn floor_day_start(ms: i64) -> i64 {
+    let q: i64 = if ms % DAY_MS < 0 { ms / DAY_MS - 1 } else { ms / DAY_MS }
+    q * DAY_MS
+}
+
+/// Tomorrow at 09:00 in the Mac's local timezone (`zone_minutes` east of UTC), always strictly in the future.
+pub fn snooze_tomorrow(now: base.Moment, zone_minutes: i64) -> base.Moment {
+    let offset: base.Span = base.Span.minutes(zone_minutes)
+    let local_ms: i64 = now.plus(offset).ms
+    let tomorrow_local: base.Moment = base.Moment { ms: floor_day_start(local_ms) + DAY_MS + NINE_AM_MS }
+    let tomorrow_utc: base.Moment = tomorrow_local.minus(offset)
+    if tomorrow_utc.ms > now.ms { tomorrow_utc } else { now.plus(base.Span.hours(18)) }
+}
+
+/// Widget id of the inline Linear reply input in Home's wide right-pane desk.
+pub fn Home.linear_reply_field_id(s: Home, key: str) -> ui.Id {
+    s.desk_whole_id(key).child("linear-reply-well").child("reply-input").child("text")
+}
+
+/// Moves keyboard focus to the selected Linear notification's inline reply box (wide split mode only).
+fn Home.focus_linear_reply(mut s: Home, mut cmds: ui.Cmds<In>) {
+    if !s.is_split() { return }
+    let .Some(item) = s.selected_item() else { return }
+    if !(item.what is .Linear { .. }) { return }
+    let key: str = key_of(item)
+    if s.apart == "" && !s.sent.is_busy(key) {
+        cmds.focus(s.linear_reply_field_id(key))
+    }
 }
 
 /// Whether a Linear notification id has been optimistically settled (in-flight or awaiting next NeedsYou refresh).
@@ -90,11 +113,11 @@ fn Home.mark_linear_read(mut s: Home, key: str) {
     s.relist()
 }
 
-/// Optimistically snoozes a Linear notification (`hours > 0` -> `now + hours`, `hours == 0` -> tomorrow morning).
+/// Optimistically snoozes a Linear notification (`hours > 0` -> `now + hours`, `hours == 0` -> tomorrow 09:00 local).
 fn Home.snooze_linear(mut s: Home, key: str, hours: i64) {
     let .Some(item) = s.item(key) else { return }
     let .Linear { notification: n, .. } = item.what else { return }
-    let until: base.Moment = if hours > 0 { s.now.plus(base.Span.hours(hours)) } else { snooze_tomorrow(s.now) }
+    let until: base.Moment = if hours > 0 { s.now.plus(base.Span.hours(hours)) } else { snooze_tomorrow(s.now, s.zone_minutes) }
     let .Some(cmd_n) = s.asks(key, .Linear(.SnoozeNotification { id: n.id.clone(), until })) else { return }
     s.optimistic_linear.push((cmd_n, n.id.clone()))
     s.relist()
@@ -112,7 +135,11 @@ fn Home.archive_linear(mut s: Home, key: str) {
 /// Sends the notification's Linear issue to the selected/suggested board (and optionally starts an agent).
 fn Home.dive_in_linear(mut s: Home, key: str, start_agent: bool) {
     let .Some(item) = s.item(key) else { return }
-    let .Linear { notification: n, suggested_board, .. } = item.what else { return }
+    let .Linear { notification: n, card, suggested_board, .. } = item.what else { return }
+    if card is .Some(cid) {
+        s.outs.push(.Show(.Card(cid)))
+        return
+    }
     let .Some(board) = s.target_board_for_linear(key, suggested_board) else {
         s.sent.fails(key, "Add a project board first to send this issue.")
         return

@@ -69,6 +69,7 @@ pub enum Msg {
     Home { what: screens.home.In }
     HomeIs { state: HomeState }
     Linear { what: screens.linear.In }
+    LinearIs { mode: LinearMode }
     Page { slot: u32, it: kit.WebEvent }
     /// What the Mac is set to.
     System { bars: kit.Bars, less_motion: bool }
@@ -199,6 +200,7 @@ impl shell.App<Win, Msg> for Scenes {
         for (scene, word, _) in SCENES { m.item_if(s.picks, word, .Show { scene: .Some(scene) }) }
         m.end()
         if s.scene is .Some(.Home) { HomeScene.menu(s.home, mut m) }
+        if s.scene is .Some(.MyLinear) { LinearScene.menu(s.linear, mut m) }
         m.begin("View")
         m.choice("Dark", .Look { is: .Dark }, s.theme.look is .Dark)
         m.choice("Light", .Look { is: .Light }, s.theme.look is .Light)
@@ -317,6 +319,7 @@ impl shell.App<Win, Msg> for Scenes {
             .Home { what } => s.home.on(what.clone(), mut cmds)
             .HomeIs { state } => s.home = HomeScene.new(state)
             .Linear { what } => s.linear.on(what.clone(), mut cmds)
+            .LinearIs { mode } => s.linear = LinearScene.new(mode)
             .Canvases { what } => {
                 let mine = ui.Cmds.new<screens.canvases.In>()
                 s.canvases.s.on(what.clone(), mut mine)

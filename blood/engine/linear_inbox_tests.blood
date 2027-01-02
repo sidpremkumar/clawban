@@ -112,3 +112,32 @@ test "carry_out executes Linear reply, mark-read, snooze, and archive mutations 
     assert seen.asked.any({ a => a == "linear.archive_notification n-3" })
     assert seen.asked.any({ a => a.starts_with("chairs.linear_acted") })
 }
+
+test "my_linear_page flags notifications_via_mcp_unavailable only for OAuth-only sign-in without an API key" {
+    provide { Lists } { provide { rules.Rules } {
+        let o: Owner = opened("one")?
+        // Disconnected: false.
+        let .Own(.MyLinear(p0)) = o.read(.MyLinear)? else { assert false; return }
+        assert !p0.connected && !p0.notifications_via_mcp_unavailable
+
+        // OAuth-only (LINEAR_SIGN_IN = true, no LINEAR_KEY): true.
+        o.ready.insert(data.LINEAR_SIGN_IN.clone(), true)
+        let .Own(.MyLinear(p1)) = o.read(.MyLinear)? else { assert false; return }
+        assert p1.connected && p1.notifications_via_mcp_unavailable
+
+        // OAuth + explicit false API key: still true.
+        o.ready.insert(data.LINEAR_KEY.clone(), false)
+        let .Own(.MyLinear(p2)) = o.read(.MyLinear)? else { assert false; return }
+        assert p2.connected && p2.notifications_via_mcp_unavailable
+
+        // OAuth + API key: false.
+        o.ready.insert(data.LINEAR_KEY.clone(), true)
+        let .Own(.MyLinear(p3)) = o.read(.MyLinear)? else { assert false; return }
+        assert p3.connected && !p3.notifications_via_mcp_unavailable
+
+        // API key only (no OAuth): false.
+        o.ready.insert(data.LINEAR_SIGN_IN.clone(), false)
+        let .Own(.MyLinear(p4)) = o.read(.MyLinear)? else { assert false; return }
+        assert p4.connected && !p4.notifications_via_mcp_unavailable
+    } }
+}

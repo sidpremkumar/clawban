@@ -23,6 +23,12 @@ pub enum In {
     GroupBy { by_priority: bool }
     Select { issue_id: str }
     Step { down: bool }
+    /// Keyboard (`/`) focus for the search filter input.
+    FocusSearch
+    /// Keyboard (`r`) focus for the selected issue's comment input (wide mode only).
+    FocusReply
+    /// Keyboard (`o`) jump to the selected issue's existing Clawban card or Linear web URL.
+    OpenSelected
     PickBoard { issue_id: str, board: base.Id<base.of.Board> }
     DiveIn { issue_id: str, start_agent: bool }
     ReplyField { issue_id: str, what: kit.FieldIn }
@@ -267,6 +273,23 @@ pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
             s.picked = next
             s.pane = kit.Scroll.new([GUESS])
         }
+        .FocusSearch => cmds.focus(s.search_field_id())
+        .FocusReply => {
+            if !s.is_wide() { return }
+            let .Some(item) = s.selected_issue() else { return }
+            let iid: str = item.issue.link.issue_id.text.clone()
+            if s.apart == "" && !s.sent.is_busy("reply-$iid") {
+                cmds.focus(s.reply_field_id(iid))
+            }
+        }
+        .OpenSelected => {
+            let .Some(item) = s.selected_issue() else { return }
+            if item.on_card is .Some(cid) {
+                s.outs.push(.OpenCard(cid))
+            } else if base.is_web(item.issue.link.url) {
+                s.outs.push(.OpenWeb(item.issue.link.url.clone()))
+            }
+        }
         .PickBoard { issue_id, board } => {
             s.board_picks.retain({ one => one.0 != issue_id })
             s.board_picks.push((issue_id, board))
@@ -321,6 +344,10 @@ priv fn Screen.send_reply(mut s: Screen, issue_id: str) {
 
 fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("body").child("side").child("list") }
 fn Screen.pane_id(s: Screen) -> ui.Id { s.at.child("body").child("detail").child("pane") }
+pub fn Screen.search_field_id(s: Screen) -> ui.Id { s.at.child("header").child("search-row").child("search").child("text") }
+pub fn Screen.reply_field_id(s: Screen, issue_id: str) -> ui.Id {
+    s.pane_id().child("rows").child("strip").child(issue_id).child("whole").child("comments-well").child("reply-input").child("text")
+}
 
 pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>) -> bool {
     if !kit.is_there(w, s.at) {

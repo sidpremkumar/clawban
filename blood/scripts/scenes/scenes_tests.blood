@@ -228,6 +228,23 @@ test "the scene of Home answers what is pressed, and its menu has each of its st
     assert shell.App.menus(a.s).lines().contains("Needs You")
 }
 
+test "the scene of My Linear switches LinearMode cleanly via menu and renders OAuth Notice without canvas loss" {
+    let a = Seat { s: Scenes.new(.Some(.MyLinear), [], true) }
+    let (scene, sh, cmds) = (still(8192), ui.Window.headless(.Dark), ui.Cmds.new<Msg>())
+    assert settle(mut a, mut scene, mut sh)
+    let menu_lines = shell.App.menus(a.s).lines()
+    assert menu_lines.contains("Default") && menu_lines.contains("OAuth Notice")
+    let default_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert default_says.contains("My Linear") && default_says.contains("/ search") && !default_says.contains("Add API key")
+    assert !hands.CanvasUse.of(scene).lost
+
+    shell.App.update(mut a.s, Msg.LinearIs { mode: .OAuthNotice }, mut cmds)
+    assert settle(mut a, mut scene, mut sh)
+    let oauth_says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert oauth_says.contains("Add API key") && oauth_says.contains("Unread Linear notifications require a personal Linear API key")
+    assert !hands.CanvasUse.of(scene).lost
+}
+
 test "a picture of the chat's is asked of the shell, drawn once it is there, and given back" {
     let sh = ui.Window.headless(.Dark)
     let scene = still(256)

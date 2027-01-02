@@ -121,3 +121,119 @@ test "My Linear shows unboarded issues by default, supports Show on boards toggl
     assert a.s.reply_field("iss-2").value == ""
     assert std.mem.replace(mut a.s.outs, []).any({ o => o is .Toast { title, .. } && title == "Comment posted to Linear" })
 }
+
+priv fn rendered_linear(page: data.MyLinearPage, width: f32 = 1000.0) -> (Seat, ui.Scene<In>, ui.Window) {
+    let a = seat_with(page)
+    a.s.width = width
+    let (scene, sh) = (ui.Scene.open<In>(8192, width, 900.0), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    (a, scene, sh)
+}
+
+test "My Linear keyboard shortcuts dispatch //r/d/D/o/g, guard narrow-mode r, suppress while typing, and render OAuth notice + hint strip" {
+    let i1 = issue_row("iss-1", "CLW-11", "Fix retry backoff", "started", "In Progress", 3)
+    let i2 = issue_row("iss-2", "CLW-12", "Urgent crash on boot", "unstarted", "Todo", 1)
+    let i3 = issue_row("iss-3", "CLW-13", "Already tracked card", "started", "In Progress", 2, .Some(id(50)))
+    let page = data.MyLinearPage {
+        connected: true, synced_at: .Some(NOW), unboarded_count: 2
+        issues: [i1, i2, i3], notifications_via_mcp_unavailable: true
+    }
+
+    // 1. OAuth notice banner and left-list keyboard hint strip render cleanly with zero canvas loss.
+    let (a, scene, sh) = rendered_linear(page, 1000.0)
+    let says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert says.contains("Unread Linear notifications require a personal Linear API key")
+    assert says.contains("Add API key")
+    assert says.contains(hands.spoken("j/k · / search · r comment · d/D dive · o open · g group"))
+    assert !hands.CanvasUse.of(scene).lost
+
+    // Notice is hidden when notifications_via_mcp_unavailable is false.
+    let normal_page = data.MyLinearPage { notifications_via_mcp_unavailable: false, ..page.clone() }
+    let (a_norm, scene_norm, _sh_norm) = rendered_linear(normal_page, 1000.0)
+    let norm_says = std.text.join([scene_norm.a11y.speak(n.id) for n in hands.nodes(scene_norm)], "\n")
+    assert !norm_says.contains("Add API key")
+    let _ = a_norm
+
+    // 2. `g` toggles State / Priority grouping.
+    assert !a.s.by_priority
+    scene.input(mut a, .Key { key: .Char { ch: 'g' }, mods: ui.Mods {} })
+    assert a.s.by_priority
+    for _ in 0..3 { scene.invalidate(); let _ = scene.step_outline(a, mut sh, ui.OutlineText {}); if !a.s.measured(scene) { break } }
+    scene.input(mut a, .Key { key: .Char { ch: 'g' }, mods: ui.Mods {} })
+    assert !a.s.by_priority
+
+    // 3. `o` opens Linear web URL for an unboarded issue, and opens existing card for a boarded issue.
+    scene.input(mut a, .Key { key: .Char { ch: 'o' }, mods: ui.Mods {} })
+    assert std.mem.replace(mut a.s.outs, []) == [.OpenWeb("https://linear.app/acme/issue/CLW-11")]
+    let _ = a.does(.ToggleBoarded)
+    let _ = a.does(.Select { issue_id: "iss-3" })
+    for _ in 0..3 { scene.invalidate(); let _ = scene.step_outline(a, mut sh, ui.OutlineText {}); if !a.s.measured(scene) { break } }
+    scene.input(mut a, .Key { key: .Char { ch: 'o' }, mods: ui.Mods {} })
+    assert std.mem.replace(mut a.s.outs, []) == [.OpenCard(id(50))]
+
+    // 4. `d` -> DiveIn (no agent), `Shift+D` -> DiveIn & Start Agent on unboarded issue.
+    let (a_d, s_d, _sh_d) = rendered_linear(page, 1000.0)
+    s_d.input(mut a_d, .Key { key: .Char { ch: 'd' }, mods: ui.Mods {} })
+    let d_outs = std.mem.replace(mut a_d.s.outs, [])
+    assert d_outs.len() == 1 && d_outs[0] is .Do { command: .Linear(.DiveInIssue { issue: "CLW-11", start_agent: false, .. }), .. }
+
+    let d_keys: [u32; 2] = ['D', 'd']
+    for ch in d_keys {
+        let (a_sd, s_sd, _sh_sd) = rendered_linear(page, 1000.0)
+        s_sd.input(mut a_sd, .Key { key: .Char { ch }, mods: ui.Mods { shift: true } })
+        let sd_outs = std.mem.replace(mut a_sd.s.outs, [])
+        assert sd_outs.len() == 1 && sd_outs[0] is .Do { command: .Linear(.DiveInIssue { issue: "CLW-11", start_agent: true, .. }), .. }
+    }
+
+    // 5. `/` focuses search field; while typing, shortcuts (/, r, d, D, o, g, j, k) strictly no-op.
+    let (a_f, s_f, sh_f) = rendered_linear(page, 1000.0)
+    let search_id = a_f.s.search_field_id()
+    let reply_id = a_f.s.reply_field_id("iss-1")
+    assert s_f.slab.v.decl.find(search_id).is_some() && s_f.slab.v.decl.find(reply_id).is_some()
+    s_f.input(mut a_f, .Key { key: .Char { ch: '/' }, mods: ui.Mods {} })
+    assert s_f.focused() == search_id
+    for _ in 0..3 { s_f.invalidate(); let _ = s_f.step_outline(a_f, mut sh_f, ui.OutlineText {}); if !a_f.s.measured(s_f) { break } }
+    assert a_f.s.is_typing
+    for pair in [
+        (ui.KeyIn.Char { ch: 'g' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'd' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'D' }, ui.Mods { shift: true })
+        (ui.KeyIn.Char { ch: 'o' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'r' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'j' }, ui.Mods {})
+    ] {
+        s_f.input(mut a_f, .Key { key: pair.0, mods: pair.1 })
+    }
+    assert !a_f.s.by_priority && a_f.s.search.value == "gdDorj" && a_f.s.outs.is_empty() && s_f.focused() == search_id
+
+    // 6. `r` focuses comment field in wide mode, and typing inside it never triggers shortcuts.
+    let (a_r, s_r, sh_r) = rendered_linear(page, 1000.0)
+    let reply_id_r = a_r.s.reply_field_id("iss-1")
+    s_r.input(mut a_r, .Key { key: .Char { ch: 'r' }, mods: ui.Mods {} })
+    assert s_r.focused() == reply_id_r
+    for _ in 0..3 { s_r.invalidate(); let _ = s_r.step_outline(a_r, mut sh_r, ui.OutlineText {}); if !a_r.s.measured(s_r) { break } }
+    assert a_r.s.is_typing
+    for pair in [
+        (ui.KeyIn.Char { ch: '/' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'g' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'd' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'D' }, ui.Mods { shift: true })
+        (ui.KeyIn.Char { ch: 'o' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'j' }, ui.Mods {})
+    ] {
+        s_r.input(mut a_r, .Key { key: pair.0, mods: pair.1 })
+    }
+    assert !a_r.s.by_priority && a_r.s.picked == "iss-1" && a_r.s.reply_field("iss-1").value == "/gdDoj" && a_r.s.outs.is_empty() && s_r.focused() == reply_id_r
+
+    // 7. Narrow-mode guard: `r` and `.FocusReply` do NOT focus an off-screen comment field when width < TWO_PANES.
+    let (a_narrow, s_narrow, _sh_narrow) = rendered_linear(page, 560.0)
+    assert !a_narrow.s.is_wide()
+    s_narrow.input(mut a_narrow, .Key { key: .Char { ch: 'r' }, mods: ui.Mods {} })
+    assert s_narrow.focused() != a_narrow.s.reply_field_id("iss-1")
+    let _ = a_narrow.does(.FocusReply)
+    assert a_narrow.cmds.pop().is_none()
+}

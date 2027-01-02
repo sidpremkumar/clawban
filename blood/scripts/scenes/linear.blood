@@ -1,12 +1,20 @@
 /// My Linear (Assigned) scene on made-up data, shown beside the real sidebar for live visual proof.
 namespace scenes
 
+/// What the Linear menu picks (downstream stages add modes here without overwriting earlier fixtures).
+@derive(Copy, Eq) pub enum LinearMode { Default, OAuthNotice }
+
+priv const LINEAR_MODES: [(LinearMode, str); 2] = [
+    (.Default, "Default"), (.OAuthNotice, "OAuth Notice"),
+]
+
 pub struct LinearScene {
     pub s: screens.linear.Screen
     pub side: sidebar.Sidebar
+    pub mode: LinearMode = .Default
 }
 
-fn LinearScene.new() -> LinearScene {
+fn LinearScene.new(mode: LinearMode = .Default) -> LinearScene {
     let f = samples.flow()
     let pier = samples.pier()
     let beds = samples.beds_board()
@@ -71,7 +79,10 @@ fn LinearScene.new() -> LinearScene {
             suggested_board: .Some(pier), suggested_board_name: "Harbour"
         }
     ]
-    let page = data.MyLinearPage { connected: true, synced_at: .Some(now.minus(base.Span.minutes(2))), unboarded_count: 3, issues }
+    let page = data.MyLinearPage {
+        connected: true, synced_at: .Some(now.minus(base.Span.minutes(2))), unboarded_count: 3, issues
+        notifications_via_mcp_unavailable: mode == .OAuthNotice
+    }
     let s = screens.linear.Screen.new(ui.key("window").child("linear_scene").child("rest").child("screen"))
     s.look(now)
     s.take(.Boards(boards.clone()))
@@ -84,7 +95,13 @@ fn LinearScene.new() -> LinearScene {
     side.linear_unboarded = 3
     side.show(boards, 1)
     let _ = f
-    LinearScene { s, side }
+    LinearScene { s, side, mode }
+}
+
+fn LinearScene.menu(on: LinearScene, mut m: shell.Menu<Msg>) {
+    m.begin("Linear")
+    for (mode, name) in LINEAR_MODES { m.choice(name, .LinearIs { mode }, on.mode == mode) }
+    m.end()
 }
 
 fn LinearScene.draw(on: LinearScene, t: kit.Theme, mut v: ui.View<Msg>) {

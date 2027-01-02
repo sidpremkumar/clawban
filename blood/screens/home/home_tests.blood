@@ -1163,3 +1163,141 @@ test "Home renders scoped hold badges across queue, desk, and active missions wi
     assert a.says().contains(hands.spoken("Holds all stages · 0 others left"))
     assert a.s.active_missions().any({ hm => hm.id == mid && hm.phase_label == "Plan" })
 }
+
+test "snooze_tomorrow resolves 09:00 in local Mac timezone across UTC, negative, positive, and half-hour offsets" {
+    // UTC (0): 2027-01-01T14:00:00Z -> 2027-01-02T09:00:00Z.
+    let utc_now = base.Moment.parse("2027-01-01T14:00:00Z") ?? NOW
+    let utc_want = base.Moment.parse("2027-01-02T09:00:00Z") ?? NOW
+    let utc_got = snooze_tomorrow(utc_now, 0)
+    assert utc_got == utc_want && utc_got.ms > utc_now.ms
+
+    // PST (-480): 2027-01-02T03:00:00Z is 2027-01-01 19:00 PST -> tomorrow 09:00 PST is 2027-01-02T17:00:00Z.
+    let pst_eve = base.Moment.parse("2027-01-02T03:00:00Z") ?? NOW
+    let pst_want = base.Moment.parse("2027-01-02T17:00:00Z") ?? NOW
+    let pst_got = snooze_tomorrow(pst_eve, -480)
+    assert pst_got == pst_want && pst_got.ms > pst_eve.ms
+
+    // JST (+540): 2027-01-01T16:00:00Z is 2027-01-02 01:00 JST -> tomorrow 09:00 JST is 2027-01-03T00:00:00Z.
+    let jst_night = base.Moment.parse("2027-01-01T16:00:00Z") ?? NOW
+    let jst_want = base.Moment.parse("2027-01-03T00:00:00Z") ?? NOW
+    let jst_got = snooze_tomorrow(jst_night, 540)
+    assert jst_got == jst_want && jst_got.ms > jst_night.ms
+
+    // IST (+330): 2027-01-01T10:00:00Z is 2027-01-01 15:30 IST -> tomorrow 09:00 IST is 2027-01-02T03:30:00Z.
+    let ist_now = base.Moment.parse("2027-01-01T10:00:00Z") ?? NOW
+    let ist_want = base.Moment.parse("2027-01-02T03:30:00Z") ?? NOW
+    let ist_got = snooze_tomorrow(ist_now, 330)
+    assert ist_got == ist_want && ist_got.ms > ist_now.ms
+}
+
+priv fn linear_home_seat(zone_minutes: i64 = -480, width: f32 = 1000.0) -> (Seat, ui.Scene<In>, ui.Window, str) {
+    let a = triage()
+    a.s.width = width
+    a.s.zone_minutes = zone_minutes
+    let f = samples.flow()
+    let notif = data.LinearNotification {
+        id: "lin-keys-1", kind: "issueCommentMention", created_at: NOW, actor: "Maya"
+        comment_id: .Some("c-55"), comment_body: "@you ready for V1.5?"
+        issue_id: "iss-55", issue_identifier: "CLW-55", issue_title: "Keyboard triage shortcuts"
+        issue_url: "https://linear.app/acme/issue/CLW-55", issue_state: "In Progress", issue_priority: 2
+        team_name: "Clawban", team_key: "CLW", project_name: "Inbox"
+    }
+    let item = data.ActionItem {
+        id: data.ActionId { subject: "linear:lin-keys-1", generation: "1" }, verb: .Decide
+        board_id: .None, board_name: "Linear", subject_id: "lin-keys-1", blocking: true
+        what: .Linear { notification: notif, suggested_board: .Some(samples.pier()), suggested_board_name: "Harbour" }
+    }
+    f.needs = data.NeedsYouPage.of([item], NOW)
+    a.gets(f)
+    let (scene, sh) = (ui.Scene.open<In>(8192, width, 900.0), ui.Window.headless(.Dark))
+    for _ in 0..4 {
+        scene.invalidate()
+        let _ = scene.step_outline(a, mut sh, ui.OutlineText {})
+        if !a.s.measured(scene) { break }
+    }
+    (a, scene, sh, "linear:lin-keys-1@1")
+}
+
+test "Home Linear keyboard shortcuts triage via e/m/h/H/r/d/D/Enter, suppress while typing, and guard narrow-mode r" {
+    // 1. Footer hint strip renders Linear shortcuts and zero canvas loss.
+    let (a, scene, sh, key) = linear_home_seat(-480, 1000.0)
+    let says = std.text.join([scene.a11y.speak(n.id) for n in hands.nodes(scene)], "\n")
+    assert says.contains(hands.spoken("e archive · m read · h/H snooze · r reply · d/D dive · o open"))
+    assert !hands.CanvasUse.of(scene).lost
+
+    // 2. `r` focuses the inline Linear reply input in wide split mode and activates `is_typing`.
+    let reply_id = a.s.linear_reply_field_id(key)
+    assert scene.slab.v.decl.find(reply_id).is_some()
+    scene.input(mut a, .Key { key: .Char { ch: 'r' }, mods: ui.Mods {} })
+    assert scene.focused() == reply_id
+    for _ in 0..3 { scene.invalidate(); let _ = scene.step_outline(a, mut sh, ui.OutlineText {}); if !a.s.measured(scene) { break } }
+    assert a.s.is_typing
+
+    // 3. While typing in the reply field, single-key shortcuts are strictly suppressed (zero commands sent).
+    for pair in [
+        (ui.KeyIn.Char { ch: 'e' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'm' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'h' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'H' }, ui.Mods { shift: true })
+        (ui.KeyIn.Char { ch: 'd' }, ui.Mods {})
+        (ui.KeyIn.Char { ch: 'D' }, ui.Mods { shift: true })
+        (ui.KeyIn.Char { ch: 'o' }, ui.Mods {})
+    ] {
+        scene.input(mut a, .Key { key: pair.0, mods: pair.1 })
+    }
+    assert a.s.outs.is_empty() && a.s.waiting() == 1
+
+    // 4. Escape returns focus to the queue row; Enter (`FocusDesk`) on the focused Linear row moves focus back to the reply box!
+    scene.input(mut a, .Key { key: .Escape, mods: ui.Mods {} })
+    assert scene.focused() == a.s.row_press_id(key)
+    for _ in 0..3 { scene.invalidate(); let _ = scene.step_outline(a, mut sh, ui.OutlineText {}); if !a.s.measured(scene) { break } }
+    assert !a.s.is_typing
+    scene.input(mut a, .Key { key: .Enter, mods: ui.Mods {} })
+    assert scene.focused() == reply_id
+
+    // 5. `e` -> ArchiveNotification.
+    let (a_e, s_e, _sh_e, _ke) = linear_home_seat()
+    s_e.input(mut a_e, .Key { key: .Char { ch: 'e' }, mods: ui.Mods {} })
+    assert sent(std.mem.replace(mut a_e.s.outs, [])) == [.Linear(.ArchiveNotification { id: "lin-keys-1" })]
+
+    // 6. `m` -> MarkNotificationRead.
+    let (a_m, s_m, _sh_m, _km) = linear_home_seat()
+    s_m.input(mut a_m, .Key { key: .Char { ch: 'm' }, mods: ui.Mods {} })
+    assert sent(std.mem.replace(mut a_m.s.outs, [])) == [.Linear(.MarkNotificationRead { id: "lin-keys-1" })]
+
+    // 7. `h` -> Snooze 2h.
+    let (a_h, s_h, _sh_h, _kh) = linear_home_seat()
+    s_h.input(mut a_h, .Key { key: .Char { ch: 'h' }, mods: ui.Mods {} })
+    assert sent(std.mem.replace(mut a_h.s.outs, [])) == [.Linear(.SnoozeNotification { id: "lin-keys-1", until: NOW.plus(base.Span.hours(2)) })]
+
+    // 8. `Shift+H` (both uppercase 'H' as macOS sends and lowercase 'h' + shift) -> local-tz 09:00 Snooze Tomorrow.
+    let want_tomorrow = snooze_tomorrow(NOW, -480)
+    let h_keys: [u32; 2] = ['H', 'h']
+    for ch in h_keys {
+        let (a_sh, s_sh, _sh_sh, _ksh) = linear_home_seat(-480)
+        s_sh.input(mut a_sh, .Key { key: .Char { ch }, mods: ui.Mods { shift: true } })
+        assert sent(std.mem.replace(mut a_sh.s.outs, [])) == [.Linear(.SnoozeNotification { id: "lin-keys-1", until: want_tomorrow })]
+    }
+
+    // 9. `d` -> DiveIn (no agent), `Shift+D` -> DiveIn & Start Agent.
+    let (a_d, s_d, _sh_d, _kd) = linear_home_seat()
+    s_d.input(mut a_d, .Key { key: .Char { ch: 'd' }, mods: ui.Mods {} })
+    assert sent(std.mem.replace(mut a_d.s.outs, [])) == [.Linear(.DiveInIssue { issue: "CLW-55", board: samples.pier(), column: .None, start_agent: false, mark_read: .Some("lin-keys-1") })]
+
+    let d_keys: [u32; 2] = ['D', 'd']
+    for ch in d_keys {
+        let (a_sd, s_sd, _sh_sd, _ksd) = linear_home_seat()
+        s_sd.input(mut a_sd, .Key { key: .Char { ch }, mods: ui.Mods { shift: true } })
+        assert sent(std.mem.replace(mut a_sd.s.outs, [])) == [.Linear(.DiveInIssue { issue: "CLW-55", board: samples.pier(), column: .None, start_agent: true, mark_read: .Some("lin-keys-1") })]
+    }
+
+    // 10. Narrow mode guard: width < TWO_PANES -> `r` and `FocusDesk` do NOT focus an off-screen reply field.
+    let (a_narrow, s_narrow, _sh_narrow, k_narrow) = linear_home_seat(-480, 560.0)
+    assert !a_narrow.s.is_split()
+    s_narrow.input(mut a_narrow, .Key { key: .Char { ch: 'r' }, mods: ui.Mods {} })
+    assert s_narrow.focused() != a_narrow.s.linear_reply_field_id(k_narrow)
+    let _ = a_narrow.does(.LinearFocusReply)
+    assert a_narrow.cmds.pop().is_none()
+    let _ = a_narrow.does(.FocusDesk)
+    assert a_narrow.cmds.pop().is_none()
+}

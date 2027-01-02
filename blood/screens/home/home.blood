@@ -160,6 +160,8 @@ pub enum In {
     LinearArchive { key: str }
     LinearPickBoard { key: str, board: base.Id<base.of.Board> }
     LinearDiveIn { key: str, start_agent: bool }
+    /// Keyboard (`r`) focus for the selected Linear notification's inline reply field (wide split mode only).
+    LinearFocusReply
     AddProject
     Tour
 }
@@ -248,6 +250,8 @@ pub struct Home {
     worlds: Vec<data.WorldSummary> = []
     merge_method: data.MergeMethod = .Squash
     now: base.Moment = base.Moment { ms: 0 }
+    /// Local Mac timezone offset in minutes east of UTC (used for local 09:00 Snooze Tomorrow).
+    pub zone_minutes: i64 = 0
     /// The keys of what is turned open.
     turned: Vec<str> = []
     /// Local manual verification check ticks `(item_key, check_index)` for "What to test".
@@ -1543,6 +1547,7 @@ pub fn Home.on(mut s: Home, move input: In, mut cmds: ui.Cmds<In>) {
             s.linear_board_picks.push((key, board))
         }
         .LinearDiveIn { key, start_agent } => { s.pending_focus = .None; s.dive_in_linear(key, start_agent) }
+        .LinearFocusReply => s.focus_linear_reply(mut cmds)
         .AddProject => s.outs.push(.AddProject)
         .Tour => s.outs.push(.Tour)
     }
@@ -1562,6 +1567,10 @@ priv fn Home.step(mut s: Home, down: bool, mut cmds: ui.Cmds<In>) {
 priv fn Home.focus_desk(mut s: Home, mut cmds: ui.Cmds<In>) {
     let .Some(item) = s.selected_item() else { return }
     let key = key_of(item)
+    if item.what is .Linear { .. } {
+        if s.is_split() && s.apart == "" && !s.sent.is_busy(key) { cmds.focus(s.linear_reply_field_id(key)) }
+        return
+    }
     if s.shows_item_thread() {
         s.pin_collapsed = false
         s.steering = false
