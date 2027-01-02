@@ -586,5 +586,41 @@ test "Owner.linear_acted on EditIssue updates linear_assigned, linear_notificati
         let raw_json: str = std.text.from_utf8_lossy(raw_bytes)
         assert !raw_json.contains("secret-edit-canary-409")
         assert raw_json.contains(cyc_15) && raw_json.contains("Sprint 15") && raw_json.contains(l_ui) && raw_json.contains(u_maya)
+        assert page.notifications[0].issue_state_id == st_done
     } }
+}
+
+test "Home state edit built from LinearEditSnapshot.from_notification succeeds without a false 409 conflict" {
+    let iss_id: str = "11111111-1111-4111-8111-111111111111"
+    let team_id: str = "22222222-2222-4222-8222-222222222222"
+    let st_prog: str = "33333333-3333-4333-8333-333333333333"
+    let st_done: str = "55555555-5555-4555-8555-555555555555"
+
+    let notif = data.LinearNotification {
+        issue_state_id: st_prog.clone()
+        issue_state: "In Progress"
+        issue_state_type: "started"
+        team_id: team_id.clone()
+        ..sample_notif("n-home-edit", "issueCommentMention", iss_id, "CLW-502")
+    }
+    let live_issue = data.Issue {
+        link: data.IssueLink { issue_id: base.TextId { text: iss_id.clone() }, identifier: "CLW-502", url: "https://linear.app/acme/issue/CLW-502" }
+        state: base.TextId { text: st_prog }
+        team: base.TextId { text: team_id.clone() }
+        title: "Issue CLW-502"
+    }
+    let saved_ok = data.SavedIssue { link: live_issue.link.clone(), title: .Some("Issue CLW-502"), text: .Some("") }
+    let home_opened = data.LinearEditSnapshot.from_notification(notif)
+    let home_cmd: data.Command = .Linear(.EditIssue {
+        issue_id: iss_id.clone()
+        team_id
+        opened: home_opened
+        set: data.LinearEditPatch { state_id: .Some(st_done.clone()), state_name: .Some("Done"), state_type: .Some("completed") }
+    })
+    let seen: Seen = does([Errand { command: home_cmd, by_user: true, change: "ed-home-state" }], false, outside.Known {
+        issues: [live_issue], saved: [saved_ok]
+    })?
+    assert seen.failed.is_empty()
+    assert seen.asked.any({ a => a.starts_with("linear.save $iss_id ") && a.contains(st_done) })
+    assert seen.asked.any({ a => a.starts_with("lates.over ed-home-state {\"Did\"") })
 }

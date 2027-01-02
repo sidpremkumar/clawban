@@ -423,7 +423,16 @@ test "V2 team lookups (members, labels, cycles), rich issue edit metadata, and v
         ]
         assert last(state) == r#"{"id":"t-eng"}"#
 
-        // 4. .One and assigned_issues decode assignee_id, label_ids, cycle_id, and cycle_name.
+        // 4. .One, notifications, and assigned_issues decode state_id, assignee_id, label_ids, cycle_id, cycle_name, due, and milestone.
+        let notif_editable: str = "{\"data\":{\"notifications\":{\"nodes\":[{\"id\":\"n-edit\",\"type\":\"issueCommentMention\",\"createdAt\":\"2026-12-30T10:00:00Z\",\"readAt\":null,\"snoozedUntilAt\":null,\"actor\":{\"name\":\"Maya\"},\"comment\":{\"id\":\"c-1\",\"body\":\"Ping\"},\"issue\":{\"id\":\"iss-77\",\"identifier\":\"ENG-77\",\"title\":\"Edit me\",\"url\":\"https://linear.app/acme/issue/ENG-77\",\"priority\":2,\"description\":\"Body\",\"dueDate\":\"2027-01-15\",\"state\":{\"id\":\"st-prog\",\"name\":\"In Progress\",\"type\":\"started\"},\"team\":{\"id\":\"t-eng\",\"key\":\"ENG\",\"name\":\"Eng\"},\"project\":{\"id\":\"p-1\",\"name\":\"Inbox\"},\"projectMilestone\":{\"id\":\"ms-1\"},\"assignee\":{\"id\":\"$u_maya\",\"name\":\"Maya\",\"isMe\":false,\"avatarUrl\":null},\"labels\":{\"nodes\":[{\"id\":\"$l_bug\",\"name\":\"Bug\",\"color\":\"#eb5757\"}]},\"cycle\":{\"id\":\"$c_act\",\"name\":\"Sprint 14\",\"number\":14}}}],\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null}}}}"
+        set(state, 200, notif_editable)
+        let n_edit = outside.Linear.notifications()?[0].clone()
+        assert n_edit.issue_state_id == "st-prog" && n_edit.issue_state == "In Progress"
+        assert n_edit.issue_assignee_id == .Some(u_maya.clone()) && n_edit.issue_assignee_name == "Maya"
+        assert n_edit.issue_label_ids == [l_bug.clone()] && n_edit.issue_labels == ["Bug"]
+        assert n_edit.issue_cycle_id == .Some(c_act.clone()) && n_edit.issue_cycle_name == "Sprint 14"
+        assert n_edit.issue_due == .Some("2027-01-15") && n_edit.issue_milestone_id == .Some("ms-1")
+
         let rich_extra: str = ",\"assignee\":{\"id\":\"$u_maya\",\"name\":\"Maya\",\"isMe\":false,\"avatarUrl\":null},\"labels\":{\"nodes\":[{\"id\":\"$l_bug\",\"name\":\"Bug\",\"color\":\"#eb5757\"},{\"id\":\"$l_ws\",\"name\":\"API\",\"color\":\"#2f80ed\"}]},\"cycle\":{\"id\":\"$c_act\",\"name\":null,\"number\":14}"
         set(state, 200, "{\"data\":{\"issue\":${issue_json("77", rich_extra)}}}")
         let one: data.Issue = outside.Linear.issues(.One("ENG-77"))?[0].clone()

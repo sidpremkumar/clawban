@@ -6,7 +6,7 @@ namespace linear
 const API: str = "https://api.linear.app/graphql"
 const ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id } team { id } project { id } projectMilestone { id } labels { nodes { id name color } } parent { identifier } assignee { id name isMe avatarUrl } cycle { id name number }"
 const RICH_ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id name type } team { id name key } project { id name } projectMilestone { id } labels { nodes { id name color } } parent { identifier } assignee { id name isMe avatarUrl } cycle { id name number } comments(last: 25) { nodes { id body createdAt parent { id } user { name } } $COMMENTS_PAGE }"
-const NOTIF_ISSUE: str = "id identifier title description priority url state { id name type } team { id name key } project { id name }"
+const NOTIF_ISSUE: str = "id identifier title description priority url dueDate state { id name type } team { id name key } project { id name } projectMilestone { id } assignee { id name isMe avatarUrl } labels { nodes { id name color } } cycle { id name number }"
 const COMMENTS: str = "comments(last: 50) { nodes { id body createdAt parent { id } user { name } } $COMMENTS_PAGE }"
 const SAVED: str = "success issue { id identifier url updatedAt title description }"
 const MILESTONE: str = "success projectMilestone { id name description }"
@@ -35,8 +35,9 @@ const INPUT: [str; 7] = ["teamId", "stateId", "projectId", "projectMilestoneId",
 @derive(std.Json) struct TeamMeta { id: str, name: Option<str> = .None, key: Option<str> = .None }
 @derive(std.Json) struct ProjectMeta { id: str, name: Option<str> = .None }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct NotifIssueRow {
-    description: Option<str> = .None, id: str, identifier: str, priority: f64 = 0.0, project: Option<ProjectMeta> = .None
-    state: Option<StateMeta> = .None, team: Option<TeamMeta> = .None, title: str, url: Option<str> = .None
+    assignee: Option<Person> = .None, cycle: Option<CycleRow> = .None, description: Option<str> = .None, due_date: Option<str> = .None
+    id: str, identifier: str, labels: Option<Rows<LabelRow>> = .None, priority: f64 = 0.0, project: Option<ProjectMeta> = .None
+    project_milestone: Option<Ref> = .None, state: Option<StateMeta> = .None, team: Option<TeamMeta> = .None, title: str, url: Option<str> = .None
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct NotificationRow {
     actor: Option<NameRow> = .None, comment: Option<CommentRow> = .None, created_at: str, id: str, issue: Option<NotifIssueRow> = .None
@@ -343,6 +344,17 @@ priv fn saved_of(row: SavedRow) -> data.SavedIssue {
     }
 }
 
+priv fn parse_uuid(raw: str, what: str) -> str fails { outside.Failed } {
+    let parsed: std.Uuid = std.Uuid.parse(raw.trim()) catch { _ => fail outside.failed(.Refused, "Invalid $what.") }
+    parsed.text()
+}
+
+priv fn parse_opt_uuid(raw: Option<str>, what: str) -> Option<str> fails { outside.Failed } {
+    let .Some(text) = raw else { return .None }
+    let trimmed: str = text.trim().clone()
+    if trimmed.is_empty() { .Some("") } else { .Some(parse_uuid(trimmed, what)?) }
+}
+
 /// What a change says to Linear. A new issue leaves out what is empty; of another one, empty takes the thing away. `names` are what
 /// the team, the state, the project, the milestone, the assignee, the labels and the cycle are called there.
 priv fn input_of(change: data.IssueChange, is_new: bool, names: [str; 7], mut f: Fields) -> str fails { outside.Failed } {
@@ -354,33 +366,16 @@ priv fn input_of(change: data.IssueChange, is_new: bool, names: [str; 7], mut f:
     f.say_kept(is_new, "dueDate", change.due)
     f.say_kept(is_new, names[2], change.project.clone().map({ move i => i.text }))
     f.say_kept(is_new, names[3], change.milestone.clone().map({ move i => i.text }))
-    if change.assignee_id is .Some(raw) {
-        let trimmed: str = raw.trim().clone()
-        if trimmed.is_empty() {
-            if !is_new { f.put(names[4], "null") }
-        } else {
-            let parsed: std.Uuid = std.Uuid.parse(trimmed) catch { _ => fail outside.failed(.Refused, "Invalid Linear assignee id.") }
-            f.put(names[4], quote(parsed.text()))
-        }
-    }
+    f.say_kept(is_new, names[4], parse_opt_uuid(change.assignee_id, "Linear assignee id")?)
     if change.label_ids is .Some(raw_ids) {
         let clean: Vec<str> = []
         for raw in raw_ids {
-            let parsed: std.Uuid = std.Uuid.parse(raw.trim()) catch { _ => fail outside.failed(.Refused, "Invalid Linear label id.") }
-            let id_text: str = parsed.text()
+            let id_text: str = parse_uuid(raw, "Linear label id")?
             if !clean.contains(id_text) { clean.push(id_text) }
         }
         if !is_new || !clean.is_empty() { f.put(names[5], std.json.encode<Vec<str>>(clean)) }
     }
-    if change.cycle_id is .Some(raw) {
-        let trimmed: str = raw.trim().clone()
-        if trimmed.is_empty() {
-            if !is_new { f.put(names[6], "null") }
-        } else {
-            let parsed: std.Uuid = std.Uuid.parse(trimmed) catch { _ => fail outside.failed(.Refused, "Invalid Linear cycle id.") }
-            f.put(names[6], quote(parsed.text()))
-        }
-    }
+    f.say_kept(is_new, names[6], parse_opt_uuid(change.cycle_id, "Linear cycle id")?)
     f.object()
 }
 
@@ -456,9 +451,27 @@ priv fn notification_of(row: NotificationRow) -> Option<data.LinearNotification>
     let actor: str = if row.actor is .Some(a) && !a.name.trim().is_empty() { a.name.clone() }
         else if row.comment is .Some(c) && c.user is .Some(u) { u.name.clone() }
         else { "" }
-    let (state_name, state_type): (str, str) = if issue.state is .Some(s) { (s.name.clone() ?? "", s.kind.clone() ?? "") } else { ("", "") }
+    let (state_id, state_name, state_type): (str, str, str) = if issue.state is .Some(s) { (s.id.clone(), s.name.clone() ?? "", s.kind.clone() ?? "") } else { ("", "", "") }
     let (team_id, team_name, team_key): (str, str, str) = if issue.team is .Some(tm) { (tm.id.clone(), tm.name.clone() ?? "", tm.key.clone() ?? "") } else { ("", "", "") }
     let (project_id, project_name): (Option<str>, str) = if issue.project is .Some(pr) { (.Some(pr.id.clone()), pr.name.clone() ?? "") } else { (.None, "") }
+    let (issue_assignee_id, issue_assignee_name): (Option<str>, str) = if issue.assignee is .Some(who) {
+        (who.id.clone().filter({ s => !s.trim().is_empty() }), who.name.clone())
+    } else { (.None, "") }
+    let (issue_label_ids, issue_labels): (Vec<str>, Vec<str>) = ([], [])
+    if issue.labels is .Some(l) {
+        for n in l.nodes {
+            issue_labels.push(n.name.clone())
+            if n.id is .Some(lid) && !lid.trim().is_empty() {
+                let trimmed: str = lid.trim().clone()
+                if !issue_label_ids.contains(trimmed) { issue_label_ids.push(trimmed) }
+            }
+        }
+    }
+    let (issue_cycle_id, issue_cycle_name): (Option<str>, str) = if issue.cycle is .Some(c) && !c.id.trim().is_empty() {
+        (.Some(c.id.trim().clone()), cycle_label(c.name, c.number))
+    } else { (.None, "") }
+    let issue_due: Option<str> = issue.due_date.clone().filter({ day => is_day(day) })
+    let issue_milestone_id: Option<str> = issue.project_milestone.clone().map({ move m => m.id.trim().clone() }).filter({ s => !s.is_empty() })
     .Some(data.LinearNotification {
         id: row.id.clone()
         kind: row.kind.clone()
@@ -474,9 +487,18 @@ priv fn notification_of(row: NotificationRow) -> Option<data.LinearNotification>
         issue_title: issue.title.clone()
         issue_url: issue.url.clone() ?? ""
         issue_description: issue.description.clone() ?? ""
+        issue_state_id: state_id
         issue_state: state_name
         issue_state_type: state_type
         issue_priority: priority_of(issue.priority)
+        issue_assignee_id
+        issue_assignee_name
+        issue_label_ids
+        issue_labels
+        issue_cycle_id
+        issue_cycle_name
+        issue_due
+        issue_milestone_id
         team_id
         team_name
         team_key
@@ -530,12 +552,8 @@ priv fn gql_assigned_issues(key: outside.Secret) -> Vec<data.AssignedLinearIssue
 
 priv fn gql_comment(key: outside.Secret, issue_id: str, body: str, parent_id: Option<str>, client_id: Option<str>) -> str needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
     let input: Fields = Fields { text: "" }
-    if client_id is .Some(cid) {
-        let trimmed: str = cid.trim().clone()
-        if !trimmed.is_empty() {
-            let parsed: std.Uuid = std.Uuid.parse(trimmed) catch { _ => fail outside.failed(.Refused, "Invalid comment client id.") }
-            input.say("id", .Some(parsed.text()))
-        }
+    if client_id is .Some(cid) && !cid.trim().is_empty() {
+        input.say("id", .Some(parse_uuid(cid, "comment client id")?))
     }
     input.say("issueId", .Some(issue_id.clone()))
     input.say("body", .Some(body.clone()))

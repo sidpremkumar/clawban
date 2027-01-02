@@ -140,12 +140,19 @@ test "plan_linear_edit and LinearEditPatch.diff_from handle clean diffs, order-i
     assert LinearEditConflict.decode_quoted("plain text").is_none()
     assert drifted_plan.conflict.summary().contains("cycle")
 
-    // Notification snapshot helper preserves issue metadata cleanly.
+    // Notification snapshot helper preserves state_id and all editable issue metadata so Home edits avoid false 409 conflicts.
     let n = LinearNotification {
         id: "n-1", kind: "issueMention", created_at: base.Moment { ms: 1_000 }
-        issue_id: "iss-1", issue_title: "T", issue_description: "D", issue_state: "Todo", issue_priority: 3
+        issue_id: "iss-1", issue_title: "T", issue_description: "D", issue_state_id: "st-todo", issue_state: "Todo", issue_priority: 3
+        issue_assignee_id: .Some("u-1"), issue_assignee_name: "Tanner"
+        issue_label_ids: ["l-1"], issue_labels: ["Bug"]
+        issue_cycle_id: .Some("c-1"), issue_cycle_name: "Sprint 14"
+        issue_due: .Some("2027-01-12"), issue_milestone_id: .Some("m-1")
         project_id: .Some("p-1"), project_name: "Inbox"
     }
     let ns = LinearEditSnapshot.from_notification(n)
-    assert ns.title == "T" && ns.description == "D" && ns.state_name == "Todo" && ns.priority == 3 && ns.project_id == .Some("p-1")
+    assert ns.title == "T" && ns.description == "D" && ns.state_id == "st-todo" && ns.state_name == "Todo" && ns.priority == 3
+    assert ns.assignee_id == .Some("u-1") && ns.label_ids == ["l-1"] && ns.cycle_id == .Some("c-1") && ns.due == .Some("2027-01-12") && ns.project_id == .Some("p-1")
+    let home_state_plan = plan_linear_edit(ns, ns, LinearEditPatch { state_id: .Some("st-done"), state_name: .Some("Done") })
+    assert !home_state_plan.is_noop && home_state_plan.conflict.is_empty() && home_state_plan.change.state == .Some(base.TextId { text: "st-done" })
 }

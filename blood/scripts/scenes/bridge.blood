@@ -104,13 +104,9 @@ fn BridgeScene.on(mut a: BridgeScene, what: screens.bridge.In, mut cmds: ui.Cmds
                 a.read(mut asked)
             }
             .Do { n, command: .Linear(lin_cmd), .. } => {
-                let clear_id: Option<str> = match lin_cmd {
-                    .MarkNotificationRead { id, .. } | .SnoozeNotification { id, .. } | .ArchiveNotification { id, .. } => .Some(id.clone())
-                    .ReplyComment { mark_read, .. } | .DiveInIssue { mark_read, .. } => mark_read.clone()
-                    .EditIssue { .. } | .Refresh => .None
-                }
-                if clear_id is .Some(nid) {
-                    a.rows.retain({ row => !(row.what is .Linear { notification, .. } && notification.all_notification_ids().contains(nid)) })
+                let clear_ids: Vec<str> = lin_cmd.notification_ids()
+                if !clear_ids.is_empty() {
+                    a.rows.retain({ row => !(row.what is .Linear { notification, .. } && notification.all_notification_ids().any({ nid => clear_ids.contains(nid) })) })
                 }
                 let _ = a.s.went(n, .Done)
                 a.read(mut asked)

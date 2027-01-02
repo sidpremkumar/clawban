@@ -160,6 +160,18 @@ priv fn scrub_cached_notification(n: data.LinearNotification, redactor: keys.Red
         let s: str = scrub_cache_line(fid, redactor, 128)
         if !s.is_empty() && !folded.contains(s) { folded.push(s) }
     }
+    let issue_label_ids: Vec<str> = []
+    for lid in n.issue_label_ids {
+        if issue_label_ids.len() >= LINEAR_CACHE_MAX_LABELS { break }
+        let s: str = scrub_cache_line(lid, redactor, 128)
+        if !s.is_empty() && !issue_label_ids.contains(s) { issue_label_ids.push(s) }
+    }
+    let issue_labels: Vec<str> = []
+    for lbl in n.issue_labels {
+        if issue_labels.len() >= LINEAR_CACHE_MAX_LABELS { break }
+        let s: str = scrub_cache_line(lbl, redactor, 64)
+        if !s.is_empty() { issue_labels.push(s) }
+    }
     data.LinearNotification {
         id: scrub_cache_line(n.id, redactor, 128)
         kind: scrub_cache_line(n.kind, redactor, 64)
@@ -177,9 +189,18 @@ priv fn scrub_cached_notification(n: data.LinearNotification, redactor: keys.Red
         issue_title: scrub_cache_line(n.issue_title, redactor, 400)
         issue_url: scrub_cache_url(n.issue_url, redactor)
         issue_description: scrub_cache_prose(n.issue_description, redactor, LINEAR_CACHE_MAX_PROSE)
+        issue_state_id: scrub_cache_line(n.issue_state_id, redactor, 128)
         issue_state: scrub_cache_line(n.issue_state, redactor, 120)
         issue_state_type: scrub_cache_line(n.issue_state_type, redactor, 40)
         issue_priority: n.issue_priority
+        issue_assignee_id: n.issue_assignee_id.clone().map({ move id => scrub_cache_line(id, redactor, 128) })
+        issue_assignee_name: scrub_cache_line(n.issue_assignee_name, redactor, 160)
+        issue_label_ids
+        issue_labels
+        issue_cycle_id: n.issue_cycle_id.clone().map({ move id => scrub_cache_line(id, redactor, 128) })
+        issue_cycle_name: scrub_cache_line(n.issue_cycle_name, redactor, 120)
+        issue_due: n.issue_due.clone().map({ move d => scrub_cache_line(d, redactor, 64) })
+        issue_milestone_id: n.issue_milestone_id.clone().map({ move id => scrub_cache_line(id, redactor, 128) })
         team_id: scrub_cache_line(n.team_id, redactor, 128)
         team_name: scrub_cache_line(n.team_name, redactor, 120)
         team_key: scrub_cache_line(n.team_key, redactor, 32)
