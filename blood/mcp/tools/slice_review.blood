@@ -1,0 +1,89 @@
+/// `clawban_slice_review`: bound reviewer submission of a Round 1 or Round 2 post-land slice review verdict.
+/// Never echoes or serializes plaintext `request_token` in its response.
+namespace mcp.tools
+
+@derive(std.Json) struct SliceReviewInfo {
+    mission: str
+    stage: str
+    round: u32
+    reviewed_head_oid: str
+    passed: bool
+    findings_count: u64
+}
+
+fn slice_review(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.judges_on()?
+    let row: data.MissionRow = call.picked(page.board)?
+    let stage_arg: str = call.needed("stage")?
+    let (stage_tag, stage_data): (str, data.Stage) = resolve_stage(row, stage_arg)?
+    let .Some(card_id) = stage_data.card_id else {
+        fail refused("Stage $stage_tag has no card attached.")
+    }
+    // Defense-in-depth at the MCP boundary: enforce the shared bound-reviewer seat check before hitting the engine.
+    let bound_seat: Option<str> = if stage_data.slice_review is .Some(rev) { rev.value.reviewer_seat.clone() } else { .None }
+    if !data.caller_matches_reviewer_seat(call.by, page.board.id, row.mission.id, bound_seat) {
+        fail refused("ERR_REVIEW_SEAT: `clawban_slice_review` is restricted to the bound reviewer seat for stage $stage_tag.")
+    }
+
+    let raw_round: i64 = call.number("round")? ?? { fail refused("Missing `round` (must be 1 or 2).") }
+    if raw_round < 1 || raw_round > 2 {
+        fail refused("ERR_REVIEW_ROUND_CAP: `round` must be 1 or 2 (round 3 is structurally refused).")
+    }
+    let round: u32 = raw_round.to_u32()
+
+    let raw_oid: str = call.needed("reviewed_head_oid")?
+    if !data.is_hex_40(raw_oid) {
+        fail refused("ERR_SHA_NOT_40HEX: `reviewed_head_oid` must be an exact 40-hex commit OID.")
+    }
+    let reviewed_head_oid: str = std.text.lower(raw_oid)
+
+    let request_token: str = call.needed("request_token")?
+    let passed: bool = call.flag("passed")? ?? { fail refused("Missing `passed` (boolean).") }
+    let summary: str = call.needed("summary")?
+    let findings: Vec<str> = call.texts("findings")? ?? []
+    if !passed && findings.is_empty() {
+        fail refused("When `passed` is false, `findings` must list at least one concrete blocking issue.")
+    }
+
+    let answer: data.Answer = call.act("slice_review", .Mission(.RecordSliceReview {
+        mission: row.mission.id
+        stage: stage_data.id
+        card: card_id
+        round
+        reviewed_head_oid: reviewed_head_oid.clone()
+        request_token
+        passed
+        summary
+        findings: findings.clone()
+    }))?
+
+    let words: str = if answer.notes.is_empty() {
+        "Recorded slice review Round $round for $stage_tag (${base.first_chars(reviewed_head_oid, 7)}): ${if passed { "PASS" } else { "FAIL (${findings.len()} finding(s))" }}."
+    } else {
+        std.text.join(answer.notes, " ")
+    }
+    said(words, SliceReviewInfo {
+        mission: row.mission.id.text()
+        stage: stage_tag
+        round
+        reviewed_head_oid
+        passed
+        findings_count: findings.len()
+    })?
+}
+
+priv fn resolve_stage(row: data.MissionRow, raw: str) -> (str, data.Stage) fails { data.Refused } {
+    let want: str = raw.trim()
+    for i in 0..row.stages.len() {
+        if is_same(row.stages[i].tag, want) || is_same(row.stages[i].stage.id.text(), want) {
+            return (row.stages[i].tag.clone(), row.stages[i].stage.clone())
+        }
+    }
+    for i in 0..row.mission.stages.len() {
+        let tag: str = "S${i + 1}"
+        if is_same(tag, want) || is_same(row.mission.stages[i].value.id.text(), want) {
+            return (tag, row.mission.stages[i].value.clone())
+        }
+    }
+    fail refused("No stage \"$want\" in mission \"${row.mission.title}\".")
+}

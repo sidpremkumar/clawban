@@ -209,3 +209,123 @@ fn branch_for(card: data.Card) -> str {
     if slug.len() > BRANCH_TITLE { slug = slug[..BRANCH_TITLE].clone() }
     if data.issue_of(card) is .Some(issue) { "clawban/${std.text.lower(issue.value.identifier)}-$slug" } else { "clawban/$slug-${std.text.lower(card.id.text())[..4]}" }
 }
+
+/// Selects a cross-model reviewer `(provider, model)` guaranteed strictly different from `writer_model`
+/// (shared with `missions` via `data.cross_reviewer_choice`).
+pub fn pick_cross_reviewer_model(writer_model: str, requested_reviewer: str = "") -> (str, str) {
+    data.cross_reviewer_choice(writer_model, requested_reviewer)
+}
+
+/// Builds a strictly read-only cross-model reviewer launch for `MissionCommand.ReviewSlice`.
+/// - Guarantees `reviewer_model != writer_model`.
+/// - Wraps all untrusted diff, commit, and proof prose in `base.Fence`.
+/// - Enforces technical read-only confinement: `isolation: .SeatbeltReadOnly`, `worktree: .None`,
+///   `branch: .None`, and read-only CLI flags when running in Rex.
+pub fn review_slice_launch(
+    boards: data.Workspace
+    settings: data.Settings
+    command: data.MissionCommand
+    diff_text: str
+    fence: base.Fence
+) -> outside.Launch fails { data.Refused } {
+    let .ReviewSlice { board: board_id, mission: mission_id, stage: stage_id, card: card_id, round, writer_model, reviewer_model, diff_base_oid, diff_head_oid, reviewed_head_oid, request_token, proof } = command else {
+        fail no("review_slice_launch requires MissionCommand.ReviewSlice.")
+    }
+    if round < 1 || round > 2 {
+        fail no("ERR_REVIEW_ROUND_CAP: slice review is hard-capped at 2 rounds (got round $round).")
+    }
+    let .Some(b_ix) = boards.boards.find_index({ one => one.value.id == board_id }) else {
+        fail no("That board no longer exists.")
+    }
+    let board: data.Board = boards.boards[b_ix].value.clone()
+    let .Some(m) = boards.mission(board_id, mission_id) else {
+        fail no("That mission no longer exists.")
+    }
+    let .Some(s_ix) = m.stages.find_index({ s => s.value.id == stage_id }) else {
+        fail no("That stage no longer exists in this mission.")
+    }
+    let stage: data.Stage = m.stages[s_ix].value.clone()
+    let stage_tag: str = data.stage_tag_at(s_ix)
+    let (rev_provider, rev_model) = pick_cross_reviewer_model(writer_model, reviewer_model)
+    let full_reviewer: str = "$rev_provider/$rev_model"
+    if std.text.eq_ignore_ascii_case(full_reviewer, writer_model.trim()) || std.text.eq_ignore_ascii_case(rev_model, writer_model.trim()) {
+        fail no("ERR_SAME_MODEL_REVIEW: reviewer model must differ from writer model ($writer_model).")
+    }
+
+    let diff_range: str = if diff_base_oid.trim().is_empty() { "${diff_head_oid}^..$diff_head_oid" } else { "$diff_base_oid..$diff_head_oid" }
+    let untrusted_payload: str = "Stage: $stage_tag — ${stage.title}\nDiff range: $diff_range\n"
+    if !proof.trim().is_empty() { untrusted_payload.push("Submitted proof:\n${proof.trim()}\n") }
+    if !diff_text.trim().is_empty() { untrusted_payload.push("Diff:\n${diff_text.trim()}\n") }
+
+    let round_scope: str = if round == 2 {
+        "Round 2 verification: inspect STRICTLY the fixer commit(s) in `$diff_range` (never unrelated sibling commits). Verify prior Round 1 findings are fixed and no new blocking bug was introduced. Round 2 is the final round (no Round 3)."
+    } else {
+        "Round 1 post-land review: inspect `$diff_range` for blocking correctness, security, or regression bugs."
+    }
+
+    let prompt: str = "[Clawban] Read-only cross-model slice review (Round $round of 2) for mission \"${base.noted(m.title)}\" (${mission_id.text()}), stage $stage_tag (card ${card_id.text()}).\n"
+    prompt.push("Writer model: $writer_model · Reviewer model: $full_reviewer.\n")
+    prompt.push("$round_scope\n")
+    prompt.push("Technical read-only confinement is enforced: do NOT edit any file, do NOT create commits, and do NOT push.\n")
+    prompt.push("${fence.instruction()}\n")
+    prompt.push("${fence.block(untrusted_payload)}\n")
+    prompt.push("When finished, call `clawban_slice_review` once with:\n")
+    prompt.push("- `mission`: \"${mission_id.text()}\"\n")
+    prompt.push("- `stage`: \"$stage_tag\"\n")
+    prompt.push("- `round`: $round\n")
+    prompt.push("- `reviewed_head_oid`: \"$reviewed_head_oid\"\n")
+    prompt.push("- `request_token`: \"$request_token\"\n")
+    prompt.push("- `passed`: true (0 blocking issues) or false (with concrete `findings`)\n")
+    prompt.push("- `summary`: one-line verdict summary\n")
+    prompt.push("- `findings`: list of concrete blocking findings (required if `passed` is false).")
+
+    let seat: data.Seat = if board.minion.is_some() { .Minion } else if m.has_mate() { .MissionMate(mission_id) } else { .Captain }
+    let title: str = "Review R$round · $stage_tag ${base.first_chars(reviewed_head_oid, 7)}"
+    if board.rex is .Some(at) && (board.t3.is_none() || settings.rex.value.enabled) {
+        let cli: data.RexCli = if std.text.lower(rev_provider).contains("openai") { .Codex }
+            else if std.text.lower(rev_provider).contains("google") { .Agy }
+            else { .Claude }
+        let args: Vec<str> = rex_args(settings, cli)
+        match cli {
+            .Codex => { args.push("--sandbox"); args.push("read-only") }
+            .Claude => { args.push("--permission-mode"); args.push("plan") }
+            .Agy => ()
+        }
+        let works: outside.Works = .Rex {
+            folder: at.value.repo_path.clone()
+            cli
+            args
+            owner: outside.PaneOwner {
+                agent: base.TextId<base.of.Agent> { text: "" }
+                token_file: ""
+                board: board.id
+                board_name: board.name.clone()
+                session: at.value.session_name.clone()
+                seat: .Seat(seat)
+            }
+        }
+        return outside.Launch {
+            title
+            prompt
+            works_in: works
+            model: .Some(rev_model)
+            base_branch: ""
+            branch: .None
+            worktree: .None
+            isolation: .SeatbeltReadOnly
+        }
+    }
+    let .Some(t3_at) = board.t3.clone() else {
+        fail no("Board \"${board.name}\" has no linked T3 project or Rex repo for cross-model slice review.")
+    }
+    outside.Launch {
+        title
+        prompt
+        works_in: .T3 { project: t3_at.value.project_id.clone(), provider: .Some(rev_provider) }
+        model: .Some(rev_model)
+        base_branch: ""
+        branch: .None
+        worktree: .None
+        isolation: .SeatbeltReadOnly
+    }
+}

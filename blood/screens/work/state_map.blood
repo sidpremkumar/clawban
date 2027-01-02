@@ -68,7 +68,7 @@ pub fn of_card(row: data.CardRow, asks: bool, role: Option<data.ColumnRole>, at:
 /// A plan nobody approved yet is only planned, unless it is the user who is waited for.
 pub fn of_mission(row: data.MissionRow, asks: bool) -> Stands {
     let state: State = match row.mission.phase { .Proposed | .Planning | .Approve => .Planned, .Build | .Checks => .InProgress, .Done | .Cancelled => .Done }
-    let pill = if row.mission.phase is .Build && row.cards > 0 { "${row.done} of ${row.cards} merged" } else { row.phase_label() }
+    let pill = if row.mission.is_budget_paused() { "Budget paused" } else if row.mission.phase is .Build && row.cards > 0 { "${row.done} of ${row.cards} merged" } else { row.phase_label() }
     if asks && state != .Done { return Stands { state: .NeedsYou, pill } }
     Stands { state, pill: if pill == state.label() { "" } else { pill } }
 }

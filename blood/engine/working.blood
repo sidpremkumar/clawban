@@ -119,6 +119,7 @@ priv fn lane_of(command: data.Command) -> str {
             .Voice { .. } => "voice"
             .Look { .. } | .Open { .. } | .Navigate { .. } | .Reread { .. } | .MorePulls { .. } | .Phones { .. } => "window"
         }
+        .Mission(.ReviewSlice { mission, stage, .. }) => "review ${mission.text()}:${stage.text()}"
         .Mission(_) | .Inbox(_) | .Journal(_) | .PaperCut(_) | .Workflow(_) | .Noticed(_) => "boards"
     }
 }

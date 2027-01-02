@@ -599,6 +599,13 @@ pub fn clean_wf_op(raw: RawWorkflowOp, redactor: keys.Redactor) -> CleanWorkflow
     build_wf_op_record(wf_scoped_key("wf:op:", raw.op_id), raw, redactor)
 }
 
+/// Constructs an opaque redacted `wf:op:<id>` record for an already-valid key without requiring `outside.Hashes`.
+pub fn clean_wf_op_validated(raw: RawWorkflowOp, redactor: keys.Redactor) -> Option<CleanWorkflowRecord> {
+    let key = "wf:op:${raw.op_id}"
+    if !is_valid_wf_key(key) { return .None }
+    .Some(build_wf_op_record(key, raw, redactor))
+}
+
 /// Constructs an opaque redacted `wf:proof:<id>` record (hex digest + allowlisted status only).
 pub fn clean_wf_proof(raw: RawWorkflowProof, redactor: keys.Redactor) -> CleanWorkflowRecord needs { outside.Hashes } {
     let key = wf_scoped_key("wf:proof:", raw.proof_id)

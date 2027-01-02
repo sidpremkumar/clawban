@@ -149,6 +149,7 @@ fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
         .SendBack { blocked, .. } => if blocked { data.PLAN_BLOCKED } else { data.PLAN_NEEDS_WORK }
         .Seat { .. } => screens.sent.sort_of(row.what)
         .Rerun { checks, .. } => if checks.len() == 1 { "${checks[0].label()} timed out" } else { "Closing checks timed out" }
+        .BudgetPaused { .. } => "Budget paused"
         .Review { .. } => "Review the pull request"
         .Gate { .. } => "Decision gate"
         .Linear { notification, .. } => notification.subtitle()

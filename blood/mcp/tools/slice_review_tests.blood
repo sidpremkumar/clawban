@@ -1,0 +1,85 @@
+/// Tests for `clawban_slice_review`: strict input validation, round cap, role enforcement, and zero plaintext token leakage.
+namespace mcp.tools
+
+const REV_OID_1: str = "1111111111111111111111111111111111111111"
+const REV_OID_2: str = "2222222222222222222222222222222222222222"
+
+priv fn review_world() -> World {
+    let w: World = staffed()
+    let row: data.MissionRow = beds(.Build)
+    let m: data.Mission = row.mission
+    m.stages = row.stages.map({ sr => json.keep(sr.stage.clone()) })
+    m.execution_mode = .Some(.CheckpointBranch)
+    m.stages[0].value.landed_oid = .Some(REV_OID_1.clone())
+    m.stages[0].value.landing_state = .Some(.Landed)
+    m.stages[0].value.review_state = .Some(.Round1)
+    m.stages[0].value.slice_review = .Some(json.keep(data.SliceReviewRecord {
+        round: 1
+        writer_model: "claude-opus"
+        reviewer_model: "gpt-5.4"
+        reviewed_head_oid: REV_OID_1.clone()
+        request_token_hash: .Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        reviewer_seat: .Some("minion")
+    }))
+    w.missions = [(GARDEN, m)]
+    w.cards[0].mission_id = .Some(BED)
+    w
+}
+
+test "clawban_slice_review dispatches RecordSliceReview and never echoes plaintext request_token" {
+    let w: World = review_world()
+    let secret_tok: str = "sr-one-time-secret-999"
+    let args: str = "{\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":1,\"reviewed_head_oid\":\"$REV_OID_1\",\"request_token\":\"$secret_tok\",\"passed\":false,\"summary\":\"Found null deref\",\"findings\":[\"auth.blood:42 crashes on empty header\"]}"
+    let did: Did = held(w, "slice_review", args, MINION)
+    assert did.why == "" && did.asks.len() == 1
+    let .Mission(.RecordSliceReview { mission, stage, card, round, reviewed_head_oid, request_token, passed, summary, findings }) = did.asks[0].command else { assert false; return }
+    assert mission == BED && stage == n<base.of.Stage>(1) && card == n<base.of.Card>(11)
+    assert round == 1 && reviewed_head_oid == REV_OID_1 && request_token == secret_tok
+    assert !passed && summary == "Found null deref" && findings == ["auth.blood:42 crashes on empty header"]
+    // Response text & JSON NEVER contain plaintext token!
+    let data_json: str = if did.said is .Some(s) { if s.data is .Some(v) { v.encode() } else { "" } } else { "" }
+    assert !did.words().contains(secret_tok) && !did.words().contains("request_token")
+    assert !data_json.contains(secret_tok) && !data_json.contains("request_token")
+    assert did.at("stage") == "S1" && did.at("round") == "1" && did.at("passed") == "false" && did.at("findings_count") == "1"
+}
+
+test "clawban_slice_review refuses round 3, non-40-hex OIDs, missing findings on fail, and CardAgent callers" {
+    let w: World = review_world()
+    // Round 3 is structurally refused before hitting the engine.
+    let r3: str = "{\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":3,\"reviewed_head_oid\":\"$REV_OID_1\",\"request_token\":\"sr-tok\",\"passed\":true,\"summary\":\"ok\"}"
+    assert held(w, "slice_review", r3, MINION).is_no("ERR_REVIEW_ROUND_CAP")
+
+    // Round 0 is refused.
+    let r0: str = "{\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":0,\"reviewed_head_oid\":\"$REV_OID_1\",\"request_token\":\"sr-tok\",\"passed\":true,\"summary\":\"ok\"}"
+    assert held(w, "slice_review", r0, MINION).is_no("ERR_REVIEW_ROUND_CAP")
+
+    // Short / non-hex OID is refused.
+    let bad_oid: str = "{\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":1,\"reviewed_head_oid\":\"abc1234\",\"request_token\":\"sr-tok\",\"passed\":true,\"summary\":\"ok\"}"
+    assert held(w, "slice_review", bad_oid, MINION).is_no("ERR_SHA_NOT_40HEX")
+
+    // Failed review without findings is refused.
+    let no_findings: str = "{\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":1,\"reviewed_head_oid\":\"$REV_OID_1\",\"request_token\":\"sr-tok\",\"passed\":false,\"summary\":\"Broken\"}"
+    assert held(w, "slice_review", no_findings, MINION).is_no("When `passed` is false")
+
+    // CardAgent (slice writer) is refused.
+    let card_caller: data.Caller = .CardAgent { board: garden(), card: n<base.of.Card>(11) }
+    let ok_args: str = "{\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":1,\"reviewed_head_oid\":\"$REV_OID_1\",\"request_token\":\"sr-tok\",\"passed\":true,\"summary\":\"Clean\"}"
+    assert held(w, "slice_review", ok_args, card_caller).is_no("clawban_slice_review is for")
+
+    // Wrong seat (Captain or interactive Agent when stage review is bound to `minion`) is refused at the MCP boundary before hitting the engine.
+    assert held(w, "slice_review", ok_args, CAPTAIN).is_no("ERR_REVIEW_SEAT")
+    let agent_args: str = "{\"board\":\"Garden\",\"mission\":\"${BED.text()}\",\"stage\":\"S1\",\"round\":1,\"reviewed_head_oid\":\"$REV_OID_1\",\"request_token\":\"sr-tok\",\"passed\":true,\"summary\":\"Clean\"}"
+    assert does(w, "slice_review", agent_args, .Agent).is_no("ERR_REVIEW_SEAT")
+}
+
+test "mission_info never exposes request_token or request_token_hash" {
+    let w: World = review_world()
+    let m: data.Mission = w.missions[0].1.clone()
+    let row: data.MissionRow = data.MissionRow {
+        done: 0, cards: 1, mission: m.clone()
+        stages: [data.StageRow { stage: m.stages[0].value.clone(), stands: .Landed, tag: "S1", unblocked: true, wave: 1 }]
+    }
+    let encoded: str = std.json.encode<MissionInfo>(mission_info(row, w.cards))
+    assert !encoded.contains("request_token") && !encoded.contains("requestToken") && !encoded.contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert encoded.contains("\"review_state\":\"round1\"") && encoded.contains("\"review_round\":1")
+}

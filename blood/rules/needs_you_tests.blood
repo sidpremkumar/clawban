@@ -518,3 +518,29 @@ test "asked_linear joins local card agent_state and live seen.pulls PR status on
         && notification.linked_pr_state.is_empty()
         && notification.linked_pr_url.is_empty()
 }
+
+test "a budget-paused Build mission surfaces in NeedsYou and clears once budget_paused_reason is removed" {
+    let w: data.Workspace = world()
+    let garden: str = n<base.of.Board>(GARDEN).text()
+    let m = json.keep(data.Mission {
+        id: n<base.of.Mission>(95), phase: .Build, title: "Budget Paused Mission", goal: "Ship within cap"
+        budget: .Some(data.TokenBudgetHook { max_tokens: .Some(50_000u64) })
+        budget_paused_reason: .Some("ERR_BUDGET_TOKENS: cap reached")
+        updated_at: NOW
+    })
+    w.missions.insert(garden.clone(), [m.clone()])
+    let page: data.NeedsYouPage = waiting_now(w, [], [])
+    assert page.is_sound() && page.total == 1 && page.on(n<base.of.Board>(GARDEN)) == 1
+    assert page.items[0].verb == .Unblock
+    assert page.items[0].what is .BudgetPaused { mission, title, reason, budget }
+        && mission == n<base.of.Mission>(95)
+        && title == "Budget Paused Mission"
+        && reason.contains("ERR_BUDGET_TOKENS")
+        && budget == .Some(data.TokenBudgetHook { max_tokens: .Some(50_000u64) })
+
+    // Once User raises/clears budget and budget_paused_reason clears, the item leaves NeedsYou.
+    m.value.budget_paused_reason = .None
+    w.missions.insert(garden, [m])
+    let cleared: data.NeedsYouPage = waiting_now(w, [], [])
+    assert cleared.is_sound() && cleared.total == 0
+}

@@ -325,6 +325,24 @@ pub fn validate_token_budget(budget: TokenBudgetHook) -> TokenBudgetHook fails {
     budget
 }
 
+/// Computes a 2x raised budget clamped to valid `TokenBudgetHook` bounds.
+/// Defaults to 500,000 tokens when no existing cap is set.
+pub fn TokenBudgetHook.raised(budget: Option<TokenBudgetHook>) -> TokenBudgetHook {
+    let .Some(cur) = budget else { return TokenBudgetHook { max_tokens: .Some(500_000u64) } }
+    let next_tokens: Option<u64> = if cur.max_tokens is .Some(t) {
+        let doubled: u64 = if t >= HOOK_MAX_TOKENS / 2 { HOOK_MAX_TOKENS } else { t * 2 }
+        .Some(std.num.max(doubled, HOOK_MIN_TOKENS))
+    } else { .None }
+    let next_cost: Option<u64> = if cur.max_cost_cents is .Some(c) {
+        let doubled: u64 = if c >= HOOK_MAX_COST_CENTS / 2 { HOOK_MAX_COST_CENTS } else { c * 2 }
+        .Some(std.num.max(doubled, HOOK_MIN_COST_CENTS))
+    } else { .None }
+    if next_tokens.is_none() && next_cost.is_none() {
+        return TokenBudgetHook { max_tokens: .Some(500_000u64), warn_at_pct: cur.warn_at_pct }
+    }
+    TokenBudgetHook { max_tokens: next_tokens, max_cost_cents: next_cost, warn_at_pct: cur.warn_at_pct }
+}
+
 /// Validates a whole `LifecycleHooks` record fail-closed, returning a normalized copy.
 pub fn validate_lifecycle_hooks(hooks: LifecycleHooks, trust: RepoTrust, origin: HookOrigin) -> LifecycleHooks fails { Refused } {
     if origin == .RepoFile && hooks.repo_trust == .Some(.Trusted) {
@@ -428,12 +446,18 @@ pub fn resolve_hooks(input: ResolveHooksInput) -> EffectiveHooks {
     }
 }
 
-/// Formats USD cents as `$X.XX`.
-pub fn format_cost_cents(cents: u64) -> str {
+/// Formats USD cents as plain `X.XX` (suitable for editable input fields).
+pub fn format_cost_dollars(cents: u64) -> str {
     let dollars = cents / 100
     let rem = cents % 100
     let pad = if rem < 10 { "0$rem" } else { "$rem" }
-    "$$$dollars.$pad"
+    "$dollars.$pad"
+}
+
+/// Formats USD cents as `$X.XX`.
+pub fn format_cost_cents(cents: u64) -> str {
+    let body = format_cost_dollars(cents)
+    "$$$body"
 }
 
 /// Parses a dollar amount such as `"5"`, `"5.00"`, `"$2.50"`, or `"0.25"` into USD cents.

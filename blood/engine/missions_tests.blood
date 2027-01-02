@@ -364,3 +364,49 @@ test "simulated engine crash mid-start preserves is_left and seen.left_cards acr
         assert third.seen.left_cards.is_empty() && underway(third.boards).is_empty()
     }
 }
+
+test "ReviewSlice is routed via is_outside, refused directly, and debug never leaks request_token or request_token_hash" {
+    provide { Real } {
+        let o: Owner = opened("review-dispatch")?
+        let s1 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 81, lo: 1 } }
+        let m = data.Mission {
+            autonomy: .RunToEnd
+            execution_mode: .Some(.CheckpointBranch)
+            goal: "Verify cross-model review dispatch"
+            id: MISSION
+            phase: .Build
+            stages: [json.keep(data.Stage { brief: "Stage 1", card_id: .Some(FIRST), id: s1, title: "Stage 1" })]
+            title: "Review Dispatch"
+        }
+        o.boards.value.missions.insert(HOME.text(), [json.keep(m.clone())])
+        o.boards.value.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: AT, thread_id: text_id("t-minion") }))
+        let _ = o.commit(o.boards.clone(), AT)
+
+        // Direct ReviewSlice command from any caller is refused fail-closed.
+        let direct: data.Command = .Mission(.ReviewSlice {
+            board: HOME, mission: MISSION, stage: s1, card: FIRST, round: 1
+            writer_model: "claude", reviewer_model: "gpt-5.4", diff_base_oid: "", diff_head_oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            reviewed_head_oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", request_token: "sr-secret-token"
+        })
+        assert is_outside(direct)
+        assert o.act_all([data.Ask { change: "direct-rev", by: .User, command: direct.clone() }], AT).answers[0].is_err()
+
+        // Noticed.SliceLanded emits MissionCommand.ReviewSlice as an outside errand with ephemeral token,
+        // stores ONLY SHA-256 hash in Mission, and debug output leaks NEITHER plaintext token NOR hash!
+        let oid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let sha = "1111111111111111111111111111111111111111"
+        let landed: Done = o.act_all([noticing(.SliceLanded {
+            mission: MISSION, stage: s1, card: FIRST, landed_oid: oid, head_sha: sha
+            land_key: "${MISSION.text()}:${s1.text()}:$sha", proof: "Verified.", meets: []
+        })], AT)
+        let rev_tokens: Vec<str> = [request_token.clone() for e in landed.after if e.command is .Mission(.ReviewSlice { request_token, .. })]
+        assert rev_tokens.len() == 1 && !rev_tokens[0].is_empty()
+        let token_hash: str = std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(rev_tokens[0])))
+        let mission_json: str = std.json.encode<data.Mission>(o.boards.value.mission(HOME, MISSION) ?? m)
+        assert !mission_json.contains(rev_tokens[0]) && mission_json.contains(token_hash)
+
+        let dbg_text: str = o.debug(HOME)?
+        assert dbg_text.contains("review Review R1")
+        assert !dbg_text.contains(rev_tokens[0]) && !dbg_text.contains(token_hash)
+    }
+}

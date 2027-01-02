@@ -1,0 +1,334 @@
+/// Pure bounded post-land cross-model slice review state machine (`<=2` rounds, Round 2 strictly
+/// diffing fixer commit(s) `fixer_base_oid..fixer_head_oid`, SHA-256 single-use review tokens,
+/// zero `missions -> crew` imports, and zero mid-build human pings).
+namespace missions
+
+const REVIEW_FINDINGS_MOST: u64 = 12
+const REVIEW_LINE_MOST: u64 = 400
+
+/// Lowercase 64-hex SHA-256 digest of `raw`.
+pub fn review_token_hash(raw: str) -> str needs { outside.Hashes } {
+    std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(raw)))
+}
+
+/// Pure secret & ANSI scrubbing for review summaries and findings.
+pub fn redact_review_text(raw: str) -> str {
+    first(trimmed(base.printable(base.without_secrets(raw, []))), REVIEW_LINE_MOST)
+}
+
+/// Which seat is bound as the reviewer for this board/mission.
+pub fn bound_reviewer_seat(board: data.Board, m: data.Mission) -> str {
+    if board.minion.is_some() { "minion" }
+    else if m.has_mate() { "mate" }
+    else if board.captain.is_some() { "captain" }
+    else { "minion" }
+}
+
+/// Whether `by` matches the bound reviewer seat for `(board_id, mission_id)`.
+/// Strictly refuses `CardAgent` (writer cannot review its own slice), `Agent`, `User`, `Harbour`, and foreign boards/seats.
+pub fn caller_matches_reviewer_seat(
+    by: data.Caller
+    board_id: base.Id<base.of.Board>
+    mission_id: base.Id<base.of.Mission>
+    bound_seat: Option<str>
+) -> bool {
+    data.caller_matches_reviewer_seat(by, board_id, mission_id, bound_seat)
+}
+
+/// Determines the model that wrote this stage slice without importing `crew`.
+pub fn stage_writer_model(stage: data.Stage, card: Option<data.Card>, board: data.Board, settings: data.Settings) -> str {
+    if stage.writer_model is .Some(w) && !w.trim().is_empty() { return w.trim().clone() }
+    if card is .Some(c) && c.agent is .Some(agent) {
+        if agent.value.rex is .Some(pane) {
+            if pane.value.model is .Some(m) && !m.trim().is_empty() { return m.trim().clone() }
+            return pane.value.cli.word()
+        }
+    }
+    if settings.card_model(board) is .Some(m) && !m.model.trim().is_empty() {
+        if !m.provider.trim().is_empty() { return "${m.provider.trim()}/${m.model.trim()}" }
+        return m.model.trim().clone()
+    }
+    "anthropic/claude-sonnet"
+}
+
+/// Deterministically selects a reviewer model strictly different from `writer_model` (shared with `crew` via `data`).
+pub fn cross_reviewer_model(writer_model: str) -> str {
+    data.cross_reviewer_model(writer_model)
+}
+
+/// Triggers post-land Round 1 (on initial land) or Round 2 (when fixer lands after Round 1 findings).
+/// - Stores ONLY `request_token_hash` (SHA-256) in `Mission`; hands the one-time plaintext token ONLY to the
+///   ephemeral `MissionCommand.ReviewSlice` outside errand.
+/// - Round 2 sets `fixer_base_oid` = `parent_oid` (or `<landed_oid>^`) and `fixer_head_oid` = `landed_oid`,
+///   so Round 2 diffs STRICTLY the fixer commit(s) and NEVER concurrent sibling slices landed in between.
+/// - Hard-capped at Round 2: returns `.None` if already `.Round1`, `.Round2`, `.Passed`, or `.CappedWithFindings`.
+fn begin_slice_review(
+    mut m: data.Mission
+    board: data.Board
+    site: Site
+    settings: data.Settings
+    stage_id: base.Id<base.of.Stage>
+    card_id: base.Id<base.of.Card>
+    landed_oid: str
+    parent_oid: Option<str>
+    proof: str
+    now: data.Now
+) -> Option<data.Command> needs { outside.Hashes } {
+    if m.phase != .Build || m.mode() != .CheckpointBranch { return .None }
+    if now.ids.is_empty() { return .None }
+    let norm_oid: str = std.text.lower(trimmed(landed_oid))
+    if !data.is_hex_40(norm_oid) { return .None }
+    let .Some(at) = m.stages.find_index({ s => s.value.id == stage_id }) else { return .None }
+    if m.stages[at].value.card_id != .Some(card_id) { return .None }
+
+    let state: data.SliceReviewState = m.stages[at].value.review_state ?? .Pending
+    if !(state is .Pending | .Fixing) { return .None }
+
+    // One-time token handed ONLY to the ephemeral ReviewSlice outside errand; NEVER stored in Mission!
+    let token: str = "sr-${now.ids[now.ids.len() - 1].text()}"
+    let token_hash: str = review_token_hash(token)
+    let seat: str = bound_reviewer_seat(board, m)
+    let explicit_parent: Option<str> = if parent_oid is .Some(raw_p) && data.is_hex_40(trimmed(raw_p)) {
+        .Some(std.text.lower(trimmed(raw_p)))
+    } else {
+        .None
+    }
+    let diff_base: str = explicit_parent ?? "${norm_oid}^"
+
+    if state == .Pending {
+        let writer: str = stage_writer_model(m.stages[at].value, site.card(.Some(card_id)), board, settings)
+        let reviewer: str = cross_reviewer_model(writer)
+        m.stages[at].value.writer_model = .Some(writer.clone())
+        m.stages[at].value.review_state = .Some(.Round1)
+        m.stages[at].value.slice_review = .Some(json.keep(data.SliceReviewRecord {
+            round: 1
+            writer_model: writer.clone()
+            reviewer_model: reviewer.clone()
+            reviewed_head_oid: norm_oid.clone()
+            fixer_base_oid: .None
+            fixer_head_oid: .None
+            request_token_hash: .Some(token_hash)
+            reviewer_seat: .Some(seat)
+            findings_fixed: []
+            findings_open: []
+            summary: .None
+        }))
+        return .Some(.Mission(.ReviewSlice {
+            board: board.id
+            mission: m.id
+            stage: stage_id
+            card: card_id
+            round: 1
+            writer_model: writer
+            reviewer_model: reviewer
+            diff_base_oid: diff_base
+            diff_head_oid: norm_oid.clone()
+            reviewed_head_oid: norm_oid
+            request_token: token
+            proof: first(trimmed(proof), RECORDED_MOST)
+        }))
+    }
+
+    // Round 2: fixer landed `fixer_head_oid` on top of `fixer_base_oid` (`parent_oid`).
+    // Strictly diffs `fixer_base_oid..fixer_head_oid` — never `round1_head..round2_head`!
+    let prev: data.SliceReviewRecord = if m.stages[at].value.slice_review is .Some(kept) {
+        kept.value.clone()
+    } else {
+        let w: str = stage_writer_model(m.stages[at].value, site.card(.Some(card_id)), board, settings)
+        data.SliceReviewRecord { round: 1, writer_model: w.clone(), reviewer_model: cross_reviewer_model(w) }
+    }
+    if prev.round >= 2 { return .None }
+    let writer: str = if !prev.writer_model.trim().is_empty() { prev.writer_model.clone() } else { stage_writer_model(m.stages[at].value, site.card(.Some(card_id)), board, settings) }
+    let reviewer: str = if !prev.reviewer_model.trim().is_empty() && !std.text.eq_ignore_ascii_case(prev.reviewer_model, writer) {
+        prev.reviewer_model.clone()
+    } else {
+        cross_reviewer_model(writer)
+    }
+    let next_rec = data.SliceReviewRecord {
+        round: 2
+        writer_model: writer.clone()
+        reviewer_model: reviewer.clone()
+        reviewed_head_oid: norm_oid.clone()
+        fixer_base_oid: .Some(diff_base.clone())
+        fixer_head_oid: .Some(norm_oid.clone())
+        request_token_hash: .Some(token_hash)
+        reviewer_seat: .Some(seat)
+        findings_fixed: prev.findings_fixed.clone()
+        findings_open: prev.findings_open.clone()
+        summary: prev.summary.clone()
+    }
+    m.stages[at].value.review_state = .Some(.Round2)
+    m.stages[at].value.slice_review = .Some(json.keep(next_rec))
+    .Some(.Mission(.ReviewSlice {
+        board: board.id
+        mission: m.id
+        stage: stage_id
+        card: card_id
+        round: 2
+        writer_model: writer
+        reviewer_model: reviewer
+        diff_base_oid: diff_base
+        diff_head_oid: norm_oid.clone()
+        reviewed_head_oid: norm_oid
+        request_token: token
+        proof: first(trimmed(proof), RECORDED_MOST)
+    }))
+}
+
+struct SliceReviewInput {
+    stage: base.Id<base.of.Stage>
+    card: base.Id<base.of.Card>
+    round: u32
+    reviewed_head_oid: str
+    request_token: str
+    passed: bool
+    summary: str
+    findings: Vec<str>
+}
+
+priv fn scrub_findings(raw: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in raw {
+        let clean: str = redact_review_text(item)
+        if !clean.is_empty() && !out.contains(clean) {
+            out.push(clean)
+            if out.len() >= REVIEW_FINDINGS_MOST { break }
+        }
+    }
+    out
+}
+
+/// Records a bound reviewer's Round 1 or Round 2 slice review verdict fail-closed:
+/// - Refuses round != 1 && round != 2 (Round 3 is structurally impossible).
+/// - Refuses unauthorized callers, wrong round/state, wrong `reviewed_head_oid`, or mismatched/replayed `request_token`.
+/// - Round 1 fail: transitions stage to `.Fixing` and dispatches a fixer turn with `base.Fence`-wrapped & redacted findings (0 human pings).
+/// - Round 2 fail: hard-caps at `.CappedWithFindings` rolling unresolved findings into `findings_open` for Checkpoint Review Packet (0 human pings, 0 Round 3).
+fn record_slice_review(
+    mut m: data.Mission
+    site: Site
+    input: SliceReviewInput
+    by: data.Caller
+    now: data.Now
+) -> (str, Vec<data.Command>) needs { outside.Hashes } fails { data.Refused } {
+    if m.phase != .Build {
+        fail no("This mission is in the ${m.phase.label()} phase; slice reviews apply only during Build.", m.title)
+    }
+    if input.round < 1 || input.round > 2 {
+        fail no("ERR_REVIEW_ROUND_CAP: slice review is hard-capped at 2 rounds (round ${input.round} is refused).", m.title)
+    }
+    let norm_oid: str = std.text.lower(trimmed(input.reviewed_head_oid))
+    if !data.is_hex_40(norm_oid) {
+        fail no("ERR_SHA_NOT_40HEX: `reviewed_head_oid` must be an exact 40-hex commit OID.", input.reviewed_head_oid)
+    }
+    let .Some(at) = m.stages.find_index({ s => s.value.id == input.stage }) else {
+        fail no("That stage no longer exists in this mission.", m.title)
+    }
+    if m.stages[at].value.card_id != .Some(input.card) {
+        fail no("Stage ${tag(at)} does not match card ${input.card.text()}.", m.title)
+    }
+    let expected_state: data.SliceReviewState = if input.round == 1 { .Round1 } else { .Round2 }
+    if m.stages[at].value.review_state != .Some(expected_state) {
+        fail no("Stage ${tag(at)} is not awaiting a Round ${input.round} slice review.", m.title)
+    }
+    let .Some(kept_rec) = m.stages[at].value.slice_review.clone() else {
+        fail no("Stage ${tag(at)} has no active slice review record.", m.title)
+    }
+    let rec: data.SliceReviewRecord = kept_rec.value.clone()
+    if !caller_matches_reviewer_seat(by, site.board.id, m.id, rec.reviewer_seat) {
+        fail no("Access denied: only the bound reviewer seat may submit `clawban_slice_review`.", m.title)
+    }
+    if rec.round != input.round {
+        fail no("Stale slice review round: expected Round ${rec.round}, got Round ${input.round}.", m.title)
+    }
+    if !std.text.eq_ignore_ascii_case(rec.reviewed_head_oid, norm_oid) {
+        fail no("Stale slice review commit: expected ${first(rec.reviewed_head_oid, 7)}, got ${first(norm_oid, 7)}.", m.title)
+    }
+    let .Some(expected_hash) = rec.request_token_hash.clone() else {
+        fail no("ERR_REVIEW_TOKEN_USED: this slice review token has already been consumed.", m.title)
+    }
+    let raw_token: str = trimmed(input.request_token)
+    if raw_token.is_empty() || !std.text.eq_ignore_ascii_case(review_token_hash(raw_token), expected_hash) {
+        fail no("ERR_REVIEW_TOKEN_MISMATCH: `request_token` does not match the active slice review.", m.title)
+    }
+
+    let clean_summary: str = redact_review_text(input.summary)
+    if clean_summary.is_empty() {
+        fail no("Missing `summary`: one line explaining the slice review verdict.", m.title)
+    }
+    let clean_findings: Vec<str> = scrub_findings(input.findings)
+    if !input.passed && clean_findings.is_empty() {
+        fail no("Failed slice review requires at least one concrete blocking finding in `findings`.", m.title)
+    }
+
+    // Consume the one-time token hash immediately so replays always fail closed.
+    rec.request_token_hash = .None
+    rec.summary = .Some(clean_summary.clone())
+    let next_cmds: Vec<data.Command> = []
+    let note: str = ""
+
+    if input.round == 1 {
+        if input.passed {
+            rec.findings_open = []
+            m.stages[at].value.review_state = .Some(.Passed)
+            note = "Slice review Round 1 passed for ${tag(at)} (${first(norm_oid, 7)}): 0 findings."
+        } else {
+            rec.findings_open = clean_findings.clone()
+            m.stages[at].value.review_state = .Some(.Fixing)
+            if build_fixer_send(m, site, at, norm_oid, clean_summary, clean_findings, now) is .Some(cmd) {
+                next_cmds.push(cmd)
+            }
+            note = "Slice review Round 1 found ${clean_findings.len()} blocking issue(s) for ${tag(at)}; fixer turn dispatched (0 human pings)."
+        }
+    } else {
+        // Round 2: hard cap!
+        let prior_open: Vec<str> = rec.findings_open.clone()
+        if input.passed {
+            for f in prior_open {
+                if !rec.findings_fixed.contains(f) { rec.findings_fixed.push(f.clone()) }
+            }
+            rec.findings_open = []
+            m.stages[at].value.review_state = .Some(.Passed)
+            note = "Slice review Round 2 passed for ${tag(at)} (${first(norm_oid, 7)}): ${rec.findings_fixed.len()} finding(s) fixed, 0 open."
+        } else {
+            for f in prior_open {
+                if !clean_findings.contains(f) && !rec.findings_fixed.contains(f) {
+                    rec.findings_fixed.push(f.clone())
+                }
+            }
+            rec.findings_open = clean_findings.clone()
+            m.stages[at].value.review_state = .Some(.CappedWithFindings)
+            note = "Slice review Round 2 capped for ${tag(at)} (${first(norm_oid, 7)}): ${clean_findings.len()} open finding(s) rolled into the Checkpoint Review Packet (no Round 3, 0 human pings)."
+        }
+    }
+
+    m.stages[at].value.slice_review = .Some(json.Kept<data.SliceReviewRecord> { value: rec, extras: kept_rec.extras })
+    m.updated_at = now.seen.at
+    (note, next_cmds)
+}
+
+/// Builds a `base.Fence`-wrapped & redacted fixer steer message for the stage card's agent after Round 1 findings.
+priv fn build_fixer_send(
+    m: data.Mission
+    site: Site
+    at: u64
+    reviewed_oid: str
+    clean_summary: str
+    clean_findings: Vec<str>
+    now: data.Now
+) -> Option<data.Command> {
+    let target_card: data.Card = site.card(m.stages[at].value.card_id)?
+    if target_card.hands_off ?? false { return .None }
+    let agent: json.Kept<data.Agent> = target_card.agent?
+    let fence: base.Fence = if !now.ids.is_empty() {
+        base.Fence.new(now.ids[now.ids.len() - 1])
+    } else {
+        base.Fence.new(m.stages[at].value.id.uuid)
+    }
+    let items: Vec<str> = ["- $f" for f in clean_findings]
+    let untrusted: str = "Summary: $clean_summary\nFindings:\n${std.text.join(items, "\n")}"
+    let body: str = "[Clawban] Post-land cross-model review (Round 1) found blocking issue(s) on ${tag(at)} \"${base.noted(m.stages[at].value.title)}\" (${first(reviewed_oid, 7)}).\n"
+    body.push("${fence.instruction()}\n")
+    body.push("${fence.block(untrusted)}\n")
+    body.push("Fix only these blocking issues on your stage branch, commit, and call `clawban_slice_done` again with the new 40-hex `head` and updated `proof`. Round 2 will review strictly your fixer commit(s).")
+    .Some(.Agent(.Send { thread: agent.value.thread_id.clone(), text: body, deliver: .Steer }))
+}

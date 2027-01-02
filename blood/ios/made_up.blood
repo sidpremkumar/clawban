@@ -371,6 +371,14 @@ fn MadeUp.act(mut m: MadeUp, command: data.Command) fails { data.Refused } {
         .Mission(.Cancel { mission, .. }) => for i in 0..m.missions.len() {
             if m.missions[i].1.mission.id == mission { m.missions[i].1.mission.phase = .Cancelled; m.changed(.Missions(m.missions[i].0)) }
         }
+        .Mission(.SetBudget { mission, budget }) => for i in 0..m.missions.len() {
+            if m.missions[i].1.mission.id == mission {
+                m.missions[i].1.mission.budget = budget
+                m.missions[i].1.mission.budget_paused_reason = .None
+                m.changed(.Missions(m.missions[i].0))
+                m.changed(.Boards)
+            }
+        }
         _ => fail data.Refused { why: "These boards are made up, so that can't be done here." }
     }
 }
@@ -396,6 +404,10 @@ priv fn MadeUp.waits(m: MadeUp) -> Vec<data.BridgeRow> {
             }
         }
         else if row.mission.phase == .Approve { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Approve { mission: row.mission.id, title: row.mission.title.clone(), revision: row.mission.plan_revision ?? 1, amendment: .None } }) }
+        if row.mission.phase == .Build && row.mission.is_budget_paused() {
+            let reason: str = (row.mission.budget_paused_reason ?? "Per-mission budget exhausted.").trim().clone()
+            out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .BudgetPaused { mission: row.mission.id, title: row.mission.title.clone(), reason, budget: row.mission.budget } })
+        }
     }
     for want in [data.Needs.Answer, .Review] {
         for p in m.boards {
@@ -418,6 +430,7 @@ priv fn MadeUp.needs(m: MadeUp) -> data.NeedsYouPage {
             .Card { row: card, .. } => ("card", card.id.text(), "1")
             .Inbox { item, .. } => ("inbox", item.id.text.clone(), "1")
             .Approve { mission, revision, .. } => ("plan", mission.text(), "$revision")
+            .BudgetPaused { mission, .. } => ("budget", mission.text(), "1")
             _ => ("", "", "")
         }
         let verb: data.ActionVerb = match row.what { .Question { .. } => .Decide, .Card { row: card, .. } => if card.needs == .Some(.Review) { .Review } else { .Unblock }, _ => .Unblock }

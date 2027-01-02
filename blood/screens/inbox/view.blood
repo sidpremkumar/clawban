@@ -164,9 +164,9 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bo
 /// request. Settled here where a press or an answer does it, else it leads to where it is.
 priv fn draw_need(mut v: ui.View<In>, s: Inbox, item: data.ActionItem, in_tray: bool, t: kit.Theme) {
     let (key, ask, acts) = (need_key(item), s.ask(need_key(item)), screens.sent.acts_of(item.what))
-    let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || item.what is .Rerun { .. }
-    let icon: str = match item.what { .Question { .. } => "arrow.triangle.branch", .Seat { .. } => "hand.raised", .Approve { .. } => "doc.text", .SendBack { .. } => "arrow.uturn.backward", .Rerun { .. } => "arrow.clockwise", .Continue { .. } => "play", .Review { .. } => "arrow.triangle.pull", .Gate { .. } => "checkmark.seal", .Card { .. } => if failed { "exclamationmark.triangle" } else { "checkmark.circle" }, _ => "tray" }
-    let behind: str = match item.what { .Question { question, .. } => question.context.clone() ?? "", .Seat { says, .. } => if ask is .Some(it) { it.text.clone() } else { says.clone() ?? "" }, .SendBack { blocked, .. } => if blocked { data.BLOCKED_HELP } else { data.NEEDS_WORK_HELP }, .Gate { summary, .. } => summary.clone(), .Card { row, .. } => (if failed { row.failure.clone() } else { row.says.clone() }) ?? "", _ => "" }
+    let failed = (item.what is .Card { row, .. } && row.needs == .Some(.Failed)) || item.what is .Rerun { .. } || item.what is .BudgetPaused { .. }
+    let icon: str = match item.what { .Question { .. } => "arrow.triangle.branch", .Seat { .. } => "hand.raised", .Approve { .. } => "doc.text", .SendBack { .. } => "arrow.uturn.backward", .Rerun { .. } => "arrow.clockwise", .BudgetPaused { .. } => "gauge.with.needle.fill", .Continue { .. } => "play", .Review { .. } => "arrow.triangle.pull", .Gate { .. } => "checkmark.seal", .Card { .. } => if failed { "exclamationmark.triangle" } else { "checkmark.circle" }, _ => "tray" }
+    let behind: str = match item.what { .Question { question, .. } => question.context.clone() ?? "", .Seat { says, .. } => if ask is .Some(it) { it.text.clone() } else { says.clone() ?? "" }, .SendBack { blocked, .. } => if blocked { data.BLOCKED_HELP } else { data.NEEDS_WORK_HELP }, .BudgetPaused { reason, .. } => reason.clone(), .Gate { summary, .. } => summary.clone(), .Card { row, .. } => (if failed { row.failure.clone() } else { row.says.clone() }) ?? "", _ => "" }
     let (room, busy) = (s.inside(in_tray), s.sent.is_busy(key))
     draw_well(mut v, false, t) { mut v =>
         v.row("title", ui.Box { gap: 6.0 }) { mut v =>
@@ -184,7 +184,7 @@ priv fn draw_need(mut v: ui.View<In>, s: Inbox, item: data.ActionItem, in_tray: 
             draw_trouble(mut v, s, key, t)
         }
         let open: Option<str> = match item.what {
-            .Question { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } | .Continue { .. } => .Some("Open Mission")
+            .Question { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. } | .Continue { .. } => .Some("Open Mission")
             .Seat { seat, .. } => .Some(match seat { .MissionMate(_) => "Open Mission", .Captain => "Open Captain", .Minion => "Open Minion" })
             .Review { .. } => .Some("Open Pull Request")
             .Gate { .. } => .None

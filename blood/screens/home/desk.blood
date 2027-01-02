@@ -37,7 +37,7 @@ priv fn full_page_label(s: Home, item: data.ActionItem) -> str {
         .Card { row, .. } => if row.needs == .Some(.Answer) && !row.can_chat {
             if row.runtime == .Some(.Rex) { "Open in Rex" } else { "Open in T3 Code" }
         } else if row.can_chat { "Open agent chat" } else { "Open card" }
-        .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } => "Open mission"
+        .Question { .. } | .Continue { .. } | .Approve { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. } => "Open mission"
         .Seat { seat, .. } => match seat { .MissionMate(_) => "Open mission", .Captain => "Open captain", .Minion => "Open minion" }
         .Inbox { .. } => if s.inbox_chat_card(item).is_some() { "Open agent chat" } else { "Open in inbox" }
         .Gate { .. } => "Open inbox"
@@ -259,7 +259,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
 
         // 2. Prominent 1-click "Boot & Try in Workshop" card when tied to a card/PR/branch with a repo.
         if try_it is .Some(target) {
-            draw_workshop_card(mut v, s, key, target, stuck.is_none() && ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. } | .Rerun { .. }), t)
+            draw_workshop_card(mut v, s, key, target, stuck.is_none() && ask.is_none() && !(item.what is .Approve { .. } | .Continue { .. } | .SendBack { .. } | .Rerun { .. } | .BudgetPaused { .. }), t)
         }
 
         // 3. Linear notification desk, inline answer form, visual plan canvas + summary, or standard context.
@@ -323,7 +323,7 @@ fn draw_desk(mut v: ui.View<In>, s: Home, item: data.ActionItem, t: kit.Theme) {
             }
             // Mission stages (Continue / Amendment) or closing checks (Rerun) summary.
             match item.what {
-                .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } => {
+                .Approve { mission, .. } | .Continue { mission, .. } | .SendBack { mission, .. } | .BudgetPaused { mission, .. } => {
                     if s.mission_of(mission) is .Some(mrow) && !mrow.stages.is_empty() {
                         draw_mission_stages(mut v, mrow, t)
                     }

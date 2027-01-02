@@ -508,6 +508,45 @@ test "what a failure is about is read from its words, and another time or commit
     assert guard.value.kind == .MissingExe && guard.value.summary == .Some("ci failed") && guard.value.bounce_count == 2
 }
 
+test "loop_guard ignores 3 distinct failures, pauses once on 3rd identical last_failure_signature, and enforces distinct ceiling 8" {
+    let w: data.Workspace = followed(in_t3(.Failed, []), 1)
+    let failed: data.Agent = in_t3(.Failed, [])
+
+    // 3 distinct failure signatures -> NOT paused!
+    let distinct: Vec<(i64, str)> = [(1, "error: missing semicolon in parser.blood"), (2, "error: type mismatch u32 vs i64"), (3, "error: undefined symbol foo")]
+    for (minute, msg) in distinct {
+        failed.failure = .Some(msg.clone())
+        failed.failed_at = .Some(at_minute(minute))
+        let _ = says_at(mut w, minute, .Agent { card: c(1), agent: .Some(failed.clone()), happened: [] })?
+    }
+    let .Some(g1) = agent_in(w).loop_guard.clone() else { assert false; return }
+    assert g1.value.bounce_count == 3 && g1.value.same_signature_count == .Some(1) && !is_paused(agent_in(w)) && asks_open(w) == 0
+
+    // 2nd identical repeat of "error: undefined symbol foo" -> still not paused (same_signature_count == 2).
+    failed.failure = .Some("error: undefined symbol foo")
+    failed.failed_at = .Some(at_minute(4))
+    let _ = says_at(mut w, 4, .Agent { card: c(1), agent: .Some(failed.clone()), happened: [] })?
+    let .Some(g2) = agent_in(w).loop_guard.clone() else { assert false; return }
+    assert g2.value.bounce_count == 4 && g2.value.same_signature_count == .Some(2) && !is_paused(agent_in(w)) && asks_open(w) == 0
+
+    // 3rd consecutive identical signature -> pauses once!
+    failed.failed_at = .Some(at_minute(5))
+    let _ = says_at(mut w, 5, .Agent { card: c(1), agent: .Some(failed.clone()), happened: [] })?
+    let .Some(g3) = agent_in(w).loop_guard.clone() else { assert false; return }
+    assert g3.value.bounce_count == 5 && g3.value.same_signature_count == .Some(3) && is_paused(agent_in(w)) && asks_open(w) == 1
+
+    // Distinct-failure safety ceiling of 8 pauses even when every signature differs.
+    let w2: data.Workspace = followed(in_t3(.Failed, []), 1)
+    let f2: data.Agent = in_t3(.Failed, [])
+    for step in 1..9i64 {
+        f2.failure = .Some("unique failure kind #$step")
+        f2.failed_at = .Some(at_minute(step))
+        let _ = says_at(mut w2, step, .Agent { card: c(1), agent: .Some(f2.clone()), happened: [] })?
+        if step < 8 { assert !is_paused(agent_in(w2)) && asks_open(w2) == 0 }
+        else { assert is_paused(agent_in(w2)) && asks_open(w2) == 1 }
+    }
+}
+
 test "a sync that went well clears the trouble of the last one, and one that didn't keeps its time; for another link it says nothing" {
     let w: data.Workspace = world()
     let board: base.Id<base.of.Board> = n<base.of.Board>(ENG)

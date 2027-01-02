@@ -40,13 +40,6 @@ struct HooksDraft {
     kill_switch_tripped: bool = false
 }
 
-priv fn cost_field_text(cents: u64) -> str {
-    let dollars = cents / 100
-    let rem = cents % 100
-    let pad = if rem < 10 { "0$rem" } else { "$rem" }
-    "$dollars.$pad"
-}
-
 fn HooksDraft.of(board: data.Board) -> HooksDraft {
     let d = HooksDraft {}
     if board.auto_merge_policy() is .Some(p) {
@@ -63,7 +56,7 @@ fn HooksDraft.of(board: data.Board) -> HooksDraft {
     d.flavor = h.review_flavor
     if h.token_budget is .Some(b) {
         if b.value.max_tokens is .Some(n) { d.max_tokens.set("$n") }
-        if b.value.max_cost_cents is .Some(c) { d.max_cost.set(cost_field_text(c)) }
+        if b.value.max_cost_cents is .Some(c) { d.max_cost.set(data.format_cost_dollars(c)) }
         if b.value.warn_at_pct is .Some(p) { d.warn_pct.set("$p") }
     }
     if h.ui_verify is .Some(u) {

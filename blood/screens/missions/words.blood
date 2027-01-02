@@ -229,6 +229,43 @@ fn stage_pill_words(one: data.StageRow) -> (str, kit.Tone, bool) {
     let (label, tone) = stand_words(one.stands)
     (label, tone, false)
 }
+
+/// Inline cross-model review badge `(label, tone, busy)` for a stage row (`Review R1`, `Fixing`, `Review R2`, `0 findings`, `N open`).
+fn review_badge_words(stage: data.Stage) -> (str, kit.Tone, bool) {
+    let label: str = stage.review_badge()
+    if label.is_empty() { return ("", .TextFaint, false) }
+    match stage.review_state {
+        .Some(.Round1) | .Some(.Round2) => (label, .Accent, true)
+        .Some(.Fixing) => (label, .Amber, false)
+        .Some(.Passed) => (label, .Green, false)
+        .Some(.CappedWithFindings) => {
+            let is_zero: bool = label == "0 findings"
+            (label, if is_zero { .Green } else { .Red }, false)
+        }
+        _ => ("", .TextFaint, false)
+    }
+}
+
+/// Parses and validates per-mission User-only budget input fields (`max_tokens`, `max_cost_usd`).
+fn parse_mission_budget(tokens_raw: str, cost_raw: str) -> Result<Option<data.TokenBudgetHook>, str> {
+    let t_str: str = tokens_raw.trim().replace(",", "")
+    let c_str: str = cost_raw.trim()
+    if t_str.is_empty() && c_str.is_empty() { return .Ok(.None) }
+    let max_tokens: Option<u64> = if t_str.is_empty() { .None } else {
+        let parsed: Option<u64> = try std.num.parse_u64(t_str)
+        let .Some(n) = parsed else { return .Err("Max tokens must be a whole number (e.g. 200000).") }
+        .Some(n)
+    }
+    let max_cost_cents: Option<u64> = if c_str.is_empty() { .None } else {
+        let .Some(cents) = data.parse_cost_dollars(c_str) else { return .Err("Max cost must be a USD amount (e.g. 5.00).") }
+        .Some(cents)
+    }
+    let draft = data.TokenBudgetHook { max_tokens, max_cost_cents }
+    match (try data.validate_token_budget(draft)) {
+        .Ok(valid) => .Ok(.Some(valid))
+        .Err(why) => .Err(why.why)
+    }
+}
 fn check_words(state: data.CheckState) -> (str, kit.Tone) { match state { .Pending => ("Starting…", .TextFaint), .Running => ("Running…", .Amber), .Passed => ("PASS", .Green), .Failed => ("FAIL", .Red) } }
 fn check_words_of(check: data.Check) -> (str, kit.Tone) { if check.state == .Failed && check.timed_out == .Some(true) { ("TIMED OUT", .Amber) } else { check_words(check.state) } }
 

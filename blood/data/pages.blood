@@ -574,6 +574,13 @@ pub fn count_waiting(rows: [BridgeRow], at: base.Moment) -> u64 { [true for row 
     Seat { seat: Seat, title: str, thread: base.TextId<base.of.Thread>, runtime: Runtime = .T3, says: Option<str> = .None, requests: Vec<Request> = [] }
     /// One or both closing sweeps timed out without reporting; only the user reruns them.
     Rerun { mission: base.Id<base.of.Mission>, title: str, round: u32, checks: Vec<CheckKind> }
+    /// A mission paused self-launches because its per-mission token/cost budget was exhausted.
+    BudgetPaused {
+        mission: base.Id<base.of.Mission>
+        title: str
+        reason: str
+        @std.Json(omit_empty: true) budget: Option<TokenBudgetHook> = .None
+    }
     /// A `DurableDeferred` attention gate resolved once by authenticated App+User press.
     Gate { gate: AttentionGate, title: str, summary: str }
     /// A teammate's pull request.

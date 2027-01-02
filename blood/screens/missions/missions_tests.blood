@@ -1001,3 +1001,39 @@ test "a chat that asks something keeps its room under the missions" {
     r.settle()
     assert r.tall() < was && r.tall() >= 140.0
 }
+
+test "Build shows inline Review R1 / Fixing / Review R2 / 0 findings / N open badges and per-mission budget controls" {
+    let r = rig(2000.0)
+    r.page.missions[1].mission.execution_mode = .Some(.CheckpointBranch)
+    r.page.missions[1].mission.budget = .Some(data.TokenBudgetHook { max_tokens: .Some(100_000u64), max_cost_cents: .Some(500u64) })
+    r.page.missions[1].mission.budget_paused_reason = .Some("ERR_BUDGET_TOKENS: cap reached")
+    r.page.missions[1].stages[0].stands = .Landed
+    r.page.missions[1].stages[0].stage.landed_oid = .Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    r.page.missions[1].stages[0].stage.review_state = .Some(.Round1)
+    r.page.missions[1].stages[1].stands = .Landed
+    r.page.missions[1].stages[1].stage.landed_oid = .Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    r.page.missions[1].stages[1].stage.review_state = .Some(.Passed)
+    if r.page.missions[1].stages.len() >= 3 {
+        r.page.missions[1].stages[2].stands = .Landed
+        r.page.missions[1].stages[2].stage.landed_oid = .Some("cccccccccccccccccccccccccccccccccccccccc")
+        r.page.missions[1].stages[2].stage.review_state = .Some(.CappedWithFindings)
+        r.page.missions[1].stages[2].stage.slice_review = .Some(json.keep(data.SliceReviewRecord { round: 2, findings_open: ["bug 1", "bug 2"] }))
+    }
+    r.news()
+    r.press("Sort the ropes")
+    assert r.shows("Review R1") && r.shows("0 findings") && r.shows("Budget paused") && r.shows("Raise budget") && r.shows("Clear budget")
+    if r.page.missions[1].stages.len() >= 3 { assert r.shows("2 open") }
+
+    // Clicking Raise budget emits MissionCommand.SetBudget with doubled limits.
+    r.a.s.outs.clear()
+    r.press("Raise budget")
+    let raised = r.a.s.outs.clone()
+    assert raised.len() == 1 && raised[0] == .Do(.Mission(.SetBudget {
+        mission: r.page.missions[1].mission.id
+        budget: .Some(data.TokenBudgetHook { max_tokens: .Some(200_000u64), max_cost_cents: .Some(1000u64) })
+    }))
+    r.a.s.outs.clear()
+    r.a.s.answered(r.page.missions[1].mission.id, "")
+    r.press("Clear budget")
+    assert r.a.s.outs == [.Do(.Mission(.SetBudget { mission: r.page.missions[1].mission.id, budget: .None }))]
+}

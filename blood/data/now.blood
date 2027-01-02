@@ -277,6 +277,14 @@ priv fn MissionRow.open_pulls(row: MissionRow, cards: [CardRow]) -> (u64, u64, V
 }
 
 priv fn MissionRow.building(row: MissionRow, cards: [CardRow], has_minion: bool, who: str, lead: Lead) -> MissionNow {
+    if row.mission.is_budget_paused() {
+        let reason: str = (row.mission.budget_paused_reason ?? "Per-mission budget exhausted.").trim().clone()
+        return MissionNow {
+            title: "Budget limit reached"
+            about: "$reason Raise or clear the mission budget to resume."
+            who: .You
+        }
+    }
     for one in row.next { if one is .Continue { wave, stages, .. } {
         let what = if stages.len() == 1 { stages[0].clone() } else { "Wave $wave" }
         return MissionNow { title: "$what waits for your go", about: "The work before it is there to look at.", who: .You, next: .Some(.Continue) }

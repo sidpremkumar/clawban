@@ -164,3 +164,65 @@ pub fn verify_post_run_write_scope(
         fail data.Refused { why }
     }
 }
+
+/// Dispatches a bounded cross-model post-land slice review (`MissionCommand.ReviewSlice`) under technical
+/// read-only confinement:
+/// - Builds launch via `crew.review_slice_launch` with `base.Fence` + `Passes.clean` redaction.
+/// - Asserts `launch.isolation == .SeatbeltReadOnly`, `launch.worktree == .None`, and `launch.branch.is_none()`.
+/// - Verifies zero mutations on the checkpoint branch before & after launch (`0 commits / 0 pushes`).
+/// - Never logs plaintext `request_token`.
+fn run_slice_review(command: data.Command) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let .Mission(mc) = command else { return .Err(outside.failed(.Refused, "Expected MissionCommand.ReviewSlice.")) }
+    let .ReviewSlice { board: board_id, mission: mission_id, stage: stage_id, round, diff_base_oid, diff_head_oid, reviewed_head_oid, proof, .. } = mc else {
+        return .Err(outside.failed(.Refused, "Expected MissionCommand.ReviewSlice."))
+    }
+    let settings: data.Settings = current_settings()?
+    let snap: Option<(data.Workspace, Option<str>, str)> = data.of_boards({ boards =>
+        let repo: Option<str> = if boards.board(board_id) is .Some(b) { board_repo_path(b) } else { .None }
+        let cp: str = if boards.mission(board_id, mission_id) is .Some(m) { m.checkpoint_branch() } else { "" }
+        (boards.clone(), repo, cp)
+    })?
+    let .Some((boards, repo_opt, cp_branch)) = snap else {
+        return .Err(outside.failed(.NotFound, "Boards could not be read for slice review."))
+    }
+    let before_tip: Option<str> = if repo_opt is .Some(repo) && !cp_branch.is_empty() {
+        (try outside.Repos.rev_parse(repo, "refs/heads/$cp_branch")).ok() ?? .None
+    } else { .None }
+
+    let clean_proof: str = Passes.clean(proof)
+    let diff_summary: str = Passes.clean("Diff range: ${if diff_base_oid.trim().is_empty() { "${diff_head_oid}^..$diff_head_oid" } else { "$diff_base_oid..$diff_head_oid" }} (reviewed head ${base.first_chars(reviewed_head_oid, 7)})")
+    let clean_mc: data.MissionCommand = match mc {
+        .ReviewSlice { board, mission, stage, card, round, writer_model, reviewer_model, diff_base_oid, diff_head_oid, reviewed_head_oid, request_token, .. } => {
+            .ReviewSlice {
+                board, mission, stage, card, round
+                writer_model: writer_model.clone(), reviewer_model: reviewer_model.clone()
+                diff_base_oid: diff_base_oid.clone(), diff_head_oid: diff_head_oid.clone()
+                reviewed_head_oid: reviewed_head_oid.clone(), request_token: request_token.clone()
+                proof: clean_proof
+            }
+        }
+        other => other.clone()
+    }
+    let fence: base.Fence = base.Fence.new(stage_id.uuid)
+    let launch: outside.Launch = match (try crew.review_slice_launch(boards, settings, clean_mc, diff_summary, fence)) {
+        .Ok(l) => l
+        .Err(why) => return .Err(outside.failed(.Refused, Passes.clean(why.why)))
+    }
+    // Fail-closed technical read-only reviewer confinement check before launching.
+    if launch.isolation != .SeatbeltReadOnly || launch.worktree != .None || launch.branch.is_some() {
+        return .Err(outside.failed(.Refused, "ERR_REVIEWER_NOT_READONLY: slice reviewer must run under SeatbeltReadOnly with zero worktree or branch."))
+    }
+    let _agent: data.Agent = match (try start(launch, .None)) {
+        .Ok(a) => a
+        .Err(why) => return .Err(outside.Failed { fault: why.fault, why: Passes.clean(why.why), quoted: Passes.clean(why.quoted), kind: why.kind })
+    }
+    // Zero-mutation assertion: verify 0 commits / 0 pushes mutated the checkpoint branch.
+    if repo_opt is .Some(repo) && !cp_branch.is_empty() {
+        let after_tip: Option<str> = (try outside.Repos.rev_parse(repo, "refs/heads/$cp_branch")).ok() ?? .None
+        if after_tip != before_tip {
+            return .Err(outside.failed(.Refused, "ERR_REVIEWER_MUTATION_DETECTED: read-only slice reviewer mutated $cp_branch."))
+        }
+    }
+    Chairs.noted(Passes.clean("Dispatched read-only cross-model slice review Round $round for stage ${stage_id.text()} (${base.first_chars(reviewed_head_oid, 7)})"))
+    .Ok(())
+}

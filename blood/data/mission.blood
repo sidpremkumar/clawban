@@ -5,6 +5,22 @@ namespace data
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum Autonomy { PauseEachStage, RunToEnd }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum ExecutionMode { CheckpointBranch, StackedPrs, MergeGated }
 @derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub enum LandingState { Queued, Landing, Bisecting, Bounced(str), Landed }
+/// Bounded post-land cross-model review state for a CheckpointBranch stage (hard-capped at Round 2).
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "snake_case") pub enum SliceReviewState { Pending, Round1, Fixing, Round2, Passed, CappedWithFindings }
+/// Per-stage cross-model review state. Stores ONLY `request_token_hash` (SHA-256) — never a plaintext token.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct SliceReviewRecord {
+    pub round: u32 = 1
+    pub writer_model: str = ""
+    pub reviewer_model: str = ""
+    pub reviewed_head_oid: str = ""
+    @std.Json(omit_empty: true) pub fixer_base_oid: Option<str> = .None
+    @std.Json(omit_empty: true) pub fixer_head_oid: Option<str> = .None
+    @std.Json(omit_empty: true) pub request_token_hash: Option<str> = .None
+    @std.Json(omit_empty: true) pub reviewer_seat: Option<str> = .None
+    @std.Json(omit_empty: true) pub findings_fixed: Vec<str> = []
+    @std.Json(omit_empty: true) pub findings_open: Vec<str> = []
+    @std.Json(omit_empty: true) pub summary: Option<str> = .None
+}
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum Verdict { Pass, NeedsWork, Blocked }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum Lens { Product, Architecture, Design, Devex, Security }
 @derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum ScopeLens { Code, ProductSurfaces, RelatedFeatures, History }
@@ -45,10 +61,13 @@ const LONG_AGO: base.Moment = base.Moment { ms: 0 }
     @std.Json(omit_empty: true, rename: "proofPRURL") pub proof_pr_url: Option<str> = .None
     @std.Json(omit_empty: true) pub proof_source: Option<ProofSource> = .None
     @std.Json(omit_empty: true) pub proved_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub review_state: Option<SliceReviewState> = .None
     @std.Json(omit_empty: true) pub size: Option<StageSize> = .None
+    @std.Json(omit_empty: true) pub slice_review: Option<json.Kept<SliceReviewRecord>> = .None
     @std.Json(omit_empty: true) pub start_note_at: Option<base.Moment> = .None
     @std.Json(omit_empty: true) pub start_note_revision: Option<u32> = .None
     pub title: str
+    @std.Json(omit_empty: true) pub writer_model: Option<str> = .None
     @std.Json(omit_empty: true) pub write_scopes: Option<Vec<str>> = .None, @std.Json(omit_empty: true) pub capsule_id: Option<str> = .None, @std.Json(omit_empty: true) pub capsule_check_digest: Option<str> = .None, @std.Json(omit_empty: true) pub capsule_verdict: Option<CapsuleVerdict> = .None
 }
 
@@ -182,6 +201,8 @@ pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summar
     @std.Json(omit_empty: true) pub amendments: Vec<json.Kept<Amendment>> = []
     pub autonomy: Autonomy = .PauseEachStage
     @std.Json(omit_empty: true) pub base_branch: Option<str> = .None
+    @std.Json(omit_empty: true) pub budget: Option<TokenBudgetHook> = .None
+    @std.Json(omit_empty: true) pub budget_paused_reason: Option<str> = .None
     @std.Json(omit_empty: true, rename: "canvasID") pub canvas_id: Option<base.TextId<base.of.Canvas>> = .None
     @std.Json(omit_empty: true) pub check_by: Option<RunBy> = .None
     @std.Json(omit_empty: true) pub check_integration_digest: Option<str> = .None
@@ -295,6 +316,27 @@ pub fn Mission.checkpoint_branch(m: Mission) -> str {
 /// Whether this stage has landed on the mission's checkpoint branch.
 pub fn Stage.is_landed(stage: Stage) -> bool {
     if stage.landed_oid is .Some(oid) { is_hex_40(oid.trim()) } else { false }
+}
+
+/// Whether this mission is currently paused due to per-mission budget exhaustion.
+pub fn Mission.is_budget_paused(m: Mission) -> bool {
+    m.budget_paused_reason is .Some(reason) && !reason.trim().is_empty()
+}
+
+/// Inline review badge text for a stage row (`Review R1`, `Fixing`, `Review R2`, `0 findings`, `N open`).
+pub fn Stage.review_badge(stage: Stage) -> str {
+    let .Some(state) = stage.review_state else { return "" }
+    match state {
+        .Pending => ""
+        .Round1 => "Review R1"
+        .Fixing => "Fixing"
+        .Round2 => "Review R2"
+        .Passed => "0 findings"
+        .CappedWithFindings => {
+            let n: u64 = if stage.slice_review is .Some(rec) { rec.value.findings_open.len() } else { 0 }
+            if n == 0 { "0 findings" } else { "$n open" }
+        }
+    }
 }
 
 pub fn Phase.is_open(phase: Phase) -> bool { !(phase is .Done | .Cancelled) }
@@ -483,4 +525,95 @@ pub fn is_criterion_id(id: str) -> bool {
 pub fn is_thin(brief: str) -> bool {
     let words: str = std.text.lower(brief)
     std.text.char_count(words) < 280 || !["done when", "acceptance", "- [ ]"].any({ sign => words.contains(sign) })
+}
+
+/// Whether `by` matches the bound reviewer seat for `(board_id, mission_id)`.
+/// Shared by `missions` and `mcp.tools` so seat-binding rules stay identical across layers.
+pub fn caller_matches_reviewer_seat(
+    by: Caller
+    board_id: base.Id<base.of.Board>
+    mission_id: base.Id<base.of.Mission>
+    bound_seat: Option<str>
+) -> bool {
+    let want: str = std.text.lower((bound_seat ?? "minion").trim())
+    match (by, want) {
+        (.Minion { board }, "minion") => board == board_id
+        (.MissionMate { board, mission }, "mate") => board == board_id && mission == mission_id
+        (.Captain { board }, "captain") => board == board_id
+        _ => false
+    }
+}
+
+priv fn api_provider_from_usage(canonical: str) -> str {
+    match canonical {
+        "Claude" => "anthropic"
+        "Codex" => "openai"
+        "Gemini" => "google"
+        "Cursor" => "cursor"
+        _ => ""
+    }
+}
+
+/// Maps a model/provider spec (e.g. `"anthropic/claude-opus-4-6"`, `"claude"`, `"gpt-5.4"`, `"google/gemini-2.5-pro"`)
+/// to its API provider slug reusing `data.usage_provider`, or `""` when unknown.
+priv fn model_provider_slug(spec: str) -> str {
+    let trimmed: str = spec.trim()
+    if trimmed.is_empty() { return "" }
+    if usage_provider(trimmed) is .Some(canon) { return api_provider_from_usage(canon) }
+    let parts: Vec<str> = trimmed.split("/")
+    if parts.len() >= 2 {
+        let head: str = parts[0].trim()
+        if usage_provider(head) is .Some(canon) { return api_provider_from_usage(canon) }
+        if !head.is_empty() { return std.text.lower(head) }
+    }
+    let lo: str = std.text.lower(trimmed)
+    if lo.contains("claude") || lo.contains("anthropic") { "anthropic" }
+    else if lo.contains("gpt") || lo.contains("codex") || lo.contains("openai") || lo.starts_with("o1") || lo.starts_with("o3") || lo.starts_with("o4") { "openai" }
+    else if lo.contains("gemini") || lo.contains("google") || lo.contains("agy") { "google" }
+    else if lo.contains("cursor") { "cursor" }
+    else { "" }
+}
+
+/// Splits a model spec into `(provider, model)` using `model_provider_slug`.
+priv fn split_model_choice(spec: str) -> (str, str) {
+    let clean: str = spec.trim()
+    let parts: Vec<str> = clean.split("/")
+    if parts.len() >= 2 && !parts[0].trim().is_empty() {
+        let prov_raw: str = parts[0].trim()
+        let prov: str = if usage_provider(prov_raw) is .Some(canon) { api_provider_from_usage(canon) } else { std.text.lower(prov_raw) }
+        let model: str = std.text.join(parts[1..].to_vec(), "/").trim()
+        if !model.is_empty() { return (prov, model) }
+    }
+    let slug: str = model_provider_slug(clean)
+    (if slug.is_empty() { "openai" } else { slug }, clean.clone())
+}
+
+/// Canonical cross-model reviewer `(provider, model)` guaranteed strictly different from `writer_model`.
+/// Single source of truth shared by `missions` and `crew` (reusing `data.usage_provider`).
+pub fn cross_reviewer_choice(writer_model: str, requested_reviewer: str = "") -> (str, str) {
+    let w_clean: str = writer_model.trim()
+    let req_clean: str = requested_reviewer.trim()
+    if !req_clean.is_empty() && !std.text.eq_ignore_ascii_case(req_clean, w_clean) {
+        let (r_prov, r_model) = split_model_choice(req_clean)
+        if !std.text.eq_ignore_ascii_case(r_model, w_clean) && !std.text.eq_ignore_ascii_case("$r_prov/$r_model", w_clean) {
+            return (r_prov, r_model)
+        }
+    }
+    let writer_prov: str = model_provider_slug(w_clean)
+    let (prov, model): (str, str) = if writer_prov == "anthropic" {
+        ("openai", "gpt-5.4")
+    } else {
+        ("anthropic", "claude-opus-4-6")
+    }
+    if std.text.eq_ignore_ascii_case(model, w_clean) || std.text.eq_ignore_ascii_case("$prov/$model", w_clean) {
+        if prov == "openai" { ("anthropic", "claude-opus-4-6") } else { ("openai", "gpt-5.4") }
+    } else {
+        (prov, model)
+    }
+}
+
+/// Canonical `"provider/model"` string for the cross-model reviewer chosen for `writer_model`.
+pub fn cross_reviewer_model(writer_model: str) -> str {
+    let (prov, model) = cross_reviewer_choice(writer_model, "")
+    "$prov/$model"
 }

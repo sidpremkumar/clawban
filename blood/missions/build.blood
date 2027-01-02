@@ -105,8 +105,9 @@ priv fn start_command(m: data.Mission, site: Site, k: u64, parallel: bool) -> Op
 }
 
 /// The stages that could start, in wave order: not begun, eligible to auto-launch, let go by the user,
-/// and with prerequisites merged or ready to stack.
+/// and with prerequisites merged or ready to stack. Emits nothing while the mission is budget-paused.
 priv fn ready(m: data.Mission, site: Site, stands: Vec<data.Stand>) -> Vec<u64> {
+    if m.is_budget_paused() { return [] }
     let out: Vec<u64> = []
     let all: Vec<Vec<u64>> = waves(m.stages)
     for w in 0..all.len() {

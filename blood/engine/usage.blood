@@ -52,6 +52,29 @@ fn Owner.heard_usage(mut o: Owner, found: data.UsageSnapshot) {
     o.tell([.Usage])
 }
 
+priv fn budget_wf_op(
+    board_id: base.Id<base.of.Board>
+    reservation: data.BudgetReservation
+    step: str
+    status: str
+    reserved: bool
+    at: base.Moment
+    redactor: keys.Redactor
+) -> Option<redact.CleanWorkflowRecord> {
+    redact.clean_wf_op_validated(redact.RawWorkflowOp {
+        op_id: "budget-${reservation.reservation_id}"
+        run_id: "card-${reservation.card_id.text()}"
+        board_id: board_id.text()
+        step: step.clone()
+        status: status.clone()
+        attempt: 1u32
+        epoch: 1u64
+        updated_at_ms: at.ms
+        reserved
+        payload_json: .Some(std.json.encode<data.BudgetReservation>(reservation))
+    }, redactor)
+}
+
 /// Reserves a prepaid `wf:` budget against `ProviderQuota` before launching a governed task (S4).
 /// Pauses on `ProviderQuota.resets_at` when quota is exhausted; resumes cleanly once `at >= resets_at`.
 pub fn Owner.reserve_workflow_budget(
@@ -70,18 +93,12 @@ pub fn Owner.reserve_workflow_budget(
     )
     if decision is .Reserved { reservation } {
         if o.wf_persistence_enabled() {
-            let rec = redact.clean_wf_op(redact.RawWorkflowOp {
-                op_id: "budget-${reservation.reservation_id}"
-                run_id: "card-${card_id.text()}"
-                board_id: board_id.text()
-                step: "budget_reserved"
-                status: "running"
-                attempt: 1u32
-                epoch: 1u64
-                updated_at_ms: at.ms
-                reserved: false
-                payload_json: .Some(std.json.encode<data.BudgetReservation>(reservation))
-            }, o.redactor)
+            let rec = budget_wf_op(board_id, reservation, "budget_reserved", "running", false, at, o.redactor)
+                ?? redact.clean_wf_op(redact.RawWorkflowOp {
+                    op_id: "budget-${reservation.reservation_id}", run_id: "card-${card_id.text()}", board_id: board_id.text()
+                    step: "budget_reserved", status: "running", attempt: 1u32, epoch: 1u64, updated_at_ms: at.ms, reserved: false
+                    payload_json: .Some(std.json.encode<data.BudgetReservation>(reservation))
+                }, o.redactor)
             if o.commit_workflows(redact.CleanWorkflowBatch.of([rec]), at) is .Some(why) {
                 return .Denied { reason: "Could not persist prepaid budget reservation: ${why.why}" }
             }
@@ -105,19 +122,180 @@ pub fn Owner.settle_workflow_budget(
     let next = workflows.settle_budget_reservation(cur, final_tokens, final_cost_cents)
     o.budget_reservations.insert(reservation_id.clone(), next.clone())
     if o.wf_persistence_enabled() {
-        let rec = redact.clean_wf_op(redact.RawWorkflowOp {
-            op_id: "budget-$reservation_id"
-            run_id: "card-${next.card_id.text()}"
-            board_id: board_id.text()
-            step: if next.settled { "budget_settled" } else { "budget_kept_missing_usage" }
-            status: "completed"
-            attempt: 1u32
-            epoch: 1u64
-            updated_at_ms: at.ms
-            reserved: true
-            payload_json: .Some(std.json.encode<data.BudgetReservation>(next))
-        }, o.redactor)
+        let step = if next.settled { "budget_settled" } else { "budget_kept_missing_usage" }
+        let rec = budget_wf_op(board_id, next, step, "completed", true, at, o.redactor)
+            ?? redact.clean_wf_op(redact.RawWorkflowOp {
+                op_id: "budget-$reservation_id", run_id: "card-${next.card_id.text()}", board_id: board_id.text()
+                step, status: "completed", attempt: 1u32, epoch: 1u64, updated_at_ms: at.ms, reserved: true
+                payload_json: .Some(std.json.encode<data.BudgetReservation>(next))
+            }, o.redactor)
         let _ = o.commit_workflows(redact.CleanWorkflowBatch.of_reserved([rec]), at)
     }
     .Some(next)
+}
+
+/// Default prepaid reservation estimate per self-launched mission stage when enforcing `Mission.budget`.
+pub const MISSION_STAGE_EST_TOKENS: u64 = 25_000u64
+pub const MISSION_STAGE_EST_COST_CENTS: u64 = 50u64
+
+/// Pending mission budget reservation/settlement mutations staged during `act_on` and committed
+/// atomically alongside `cutover_wf` (so cumulative spend survives engine restarts via `wf:op:budget-*`).
+struct MissionBudgetDelta {
+    updates: Vec<(str, data.BudgetReservation)> = []
+    wf_ops: Vec<redact.CleanWorkflowRecord> = []
+}
+
+/// Sums cumulative reserved/settled tokens and USD cents across all cards belonging to `mission_id`,
+/// overlaying any staged `pending` updates from the current `act_on` batch.
+priv fn mission_budget_spent_with(
+    existing: Map<str, data.BudgetReservation>
+    pending: Vec<(str, data.BudgetReservation)>
+    boards: data.Workspace
+    mission_id: base.Id<base.of.Mission>
+) -> (u64, u64) {
+    let cards: Vec<base.Id<base.of.Card>> = [c.value.id for c in boards.cards if c.value.mission_id == .Some(mission_id)]
+    let seen: Set<str> = Set.new()
+    let (toks, cents): (u64, u64) = (0u64, 0u64)
+    let i: u64 = pending.len()
+    while i > 0 {
+        i -= 1
+        let (k, res) = pending[i].clone()
+        if !seen.insert(k) { continue }
+        if cards.contains(res.card_id) {
+            toks += res.final_tokens ?? res.reserved_tokens
+            cents += res.final_cost_cents ?? res.reserved_cost_cents
+        }
+    }
+    for key in existing.keys() {
+        if seen.contains(key) { continue }
+        if existing.lookup(key) is .Some(res) && cards.contains(res.card_id) {
+            toks += res.final_tokens ?? res.reserved_tokens
+            cents += res.final_cost_cents ?? res.reserved_cost_cents
+        }
+    }
+    (toks, cents)
+}
+
+/// Sums cumulative reserved/settled tokens and USD cents across all cards belonging to `mission_id`.
+pub fn Owner.mission_budget_spent(o: Owner, boards: data.Workspace, mission_id: base.Id<base.of.Mission>) -> (u64, u64) {
+    mission_budget_spent_with(o.budget_reservations, [], boards, mission_id)
+}
+
+/// Evaluates `Mission.budget` and `ProviderQuota` before dispatching non-user mission self-launch starts.
+/// On exhaustion (`.Denied` or `.PausedUntilReset`), suppresses the self-launch start and sets `m.budget_paused_reason`
+/// without aborting any already-active slices. Stages `wf:op:budget-*` ops into `delta` for atomic persistence.
+fn Owner.gate_mission_budget_starts(
+    o: Owner
+    mut boards: data.Workspace
+    mut after: Vec<Errand>
+    at: base.Moment
+    mut delta: MissionBudgetDelta
+) {
+    if after.is_empty() { return }
+    let kept: Vec<Errand> = []
+    for errand in after {
+        if errand.by_user || !(errand.command is .Agent(.Start { .. })) {
+            kept.push(errand.clone())
+            continue
+        }
+        let .Agent(.Start { card, .. }) = errand.command else { kept.push(errand.clone()); continue }
+        let .Some(ci) = boards.cards.find_index({ c => c.value.id == card }) else { kept.push(errand.clone()); continue }
+        let board_id: base.Id<base.of.Board> = boards.cards[ci].value.board_id
+        let .Some(mid) = boards.cards[ci].value.mission_id else { kept.push(errand.clone()); continue }
+        let .Some(m) = boards.mission(board_id, mid) else { kept.push(errand.clone()); continue }
+        if m.budget.is_none() || m.phase != .Build {
+            kept.push(errand.clone())
+            continue
+        }
+        let (prior_tokens, prior_cents) = mission_budget_spent_with(o.budget_reservations, delta.updates, boards, mid)
+        let provider: str = if boards.board(board_id) is .Some(b) && o.settings.value.card_model(b) is .Some(model) {
+            model.provider.clone()
+        } else { "anthropic" }
+        let res_id: str = "mission-${mid.text()}-${card.text()}-${at.ms}"
+        let decision = workflows.reserve_task_budget(
+            res_id
+            board_id
+            card
+            provider
+            prior_tokens + MISSION_STAGE_EST_TOKENS
+            prior_cents + MISSION_STAGE_EST_COST_CENTS
+            m.budget
+            o.usage.quotas
+            at
+        )
+        match decision {
+            .Reserved { reservation } => {
+                // Store only this stage's incremental prepaid reservation so cumulative sums stay exact!
+                let stage_res = data.BudgetReservation {
+                    reserved_tokens: MISSION_STAGE_EST_TOKENS
+                    reserved_cost_cents: MISSION_STAGE_EST_COST_CENTS
+                    ..reservation
+                }
+                if o.wf_persistence_enabled() {
+                    if budget_wf_op(board_id, stage_res, "budget_reserved", "running", false, at, o.redactor) is .Some(rec) {
+                        delta.wf_ops.push(rec)
+                    }
+                }
+                delta.updates.push((res_id, stage_res))
+                kept.push(errand.clone())
+            }
+            .Denied { reason } | .PausedUntilReset { reason, .. } => {
+                let clean: str = o.redactor.clean(reason)
+                set_mission_budget_paused(mut boards, board_id, mid, clean, at)
+            }
+        }
+    }
+    after = kept
+}
+
+/// Settles open prepaid mission stage budget reservations when a card finishes or lands
+/// (keeping the full prepaid reservation when final telemetry is missing), staging `wf:op:budget-*` ops.
+fn Owner.settle_mission_budgets_from_asks(
+    o: Owner
+    boards: data.Workspace
+    asks: Vec<data.Ask>
+    at: base.Moment
+    mut delta: MissionBudgetDelta
+) {
+    for ask in asks {
+        let card_opt: Option<base.Id<base.of.Card>> = match ask.command {
+            .Noticed(.SliceLanded { card, .. }) => .Some(card)
+            .Noticed(.Agent { card, agent: .Some(a), .. }) if a.status is .Completed | .Failed | .Interrupted | .Cancelled => .Some(card)
+            _ => .None
+        }
+        let .Some(card_id) = card_opt else { continue }
+        let keys: Vec<str> = [k.clone() for k in o.budget_reservations.keys()]
+        for key in keys {
+            if o.budget_reservations.lookup(key) is .Some(cur) && cur.card_id == card_id && !cur.settled && cur.final_tokens.is_none() {
+                let settled = workflows.settle_budget_reservation(cur, .None, .None)
+                if o.wf_persistence_enabled() {
+                    let step = if settled.settled { "budget_settled" } else { "budget_kept_missing_usage" }
+                    if budget_wf_op(settled.board_id, settled, step, "completed", true, at, o.redactor) is .Some(rec) {
+                        delta.wf_ops.push(rec)
+                    }
+                }
+                delta.updates.push((key.clone(), settled))
+            }
+        }
+    }
+}
+
+/// Installs staged mission budget reservation/settlement updates into `o.budget_reservations` once committed.
+fn Owner.apply_mission_budget_delta(mut o: Owner, delta: MissionBudgetDelta) {
+    for (key, res) in delta.updates {
+        o.budget_reservations.insert(key.clone(), res.clone())
+    }
+    if !delta.wf_ops.is_empty() { o.wf.wf_writes += 1u64 }
+}
+
+priv fn set_mission_budget_paused(mut boards: data.Workspace, board_id: base.Id<base.of.Board>, mission_id: base.Id<base.of.Mission>, reason: str, at: base.Moment) {
+    let .Some(list) = boards.missions.index_of_str_opt(board_id.text()) else { return }
+    boards.missions.with_value_mut(list) { mut all =>
+        for i in 0..all.len() {
+            if all[i].value.id == mission_id {
+                all[i].value.budget_paused_reason = .Some(reason.clone())
+                all[i].value.updated_at = at
+            }
+        }
+    }
 }

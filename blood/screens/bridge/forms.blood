@@ -259,6 +259,10 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
             if question.context is .Some(why) && why.trim() != "" { kit.long_text(mut v, "context", why, kit.LongLook { open: s.sent.draft(key, question.id.text()) is .Some(it) && it.more, role: .Meta }, t, .More { key: key.clone(), ask: question.id.text() }) }
         }
         if row.what is .SendBack { blocked, .. } { v.text_box("blocked", if blocked { data.BLOCKED_HELP } else { data.NEEDS_WORK_HELP }, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+        if row.what is .BudgetPaused { reason, budget, .. } {
+            let cap: str = if budget is .Some(b) { " Current cap: ${b.summary()}." } else { "" }
+            v.text_box("budget-reason", "$reason$cap Raise or clear the mission budget to resume self-launches.", .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+        }
         if row.what is .Gate { summary, .. } && !summary.is_empty() { v.text_box("gate-summary", summary, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
         if row.what is .Linear { notification, .. } {
             let room = s.inside()
@@ -394,6 +398,16 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme, 
                 let (btn_key, label, btn_look, msg) = actions[i].clone()
                 kit.button(mut v, btn_key, label, btn_look, t, msg)
             })
+        } else if row.what is .BudgetPaused { .. } {
+            let busy = s.sent.is_busy(key)
+            let raise_lbl = if busy { screens.sent.CONFIRMING.clone() } else { "Raise budget" }
+            let names: Vec<str> = [raise_lbl.clone(), "Clear budget", open.clone()]
+            let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
+            kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
+                if i == 0 { kit.button(mut v, "raise-budget", raise_lbl, kit.ButtonLook { kind: .Primary, busy, disabled: busy, room }, t, .Do { key: key.clone(), act: .RaiseBudget }) }
+                else if i == 1 { kit.button(mut v, "clear-budget", "Clear budget", kit.ButtonLook { kind: .Plain, disabled: busy, room }, t, .Do { key: key.clone(), act: .ClearBudget }) }
+                else { kit.button(mut v, "main", open, kit.ButtonLook { kind: .Plain, room }, t, .Show(place.clone())) }
+            }, .Whole)
         } else if row.what is .Gate { .. } {
             let busy = s.sent.is_busy(key)
             let approve_lbl = if busy { screens.sent.CONFIRMING.clone() } else { "Approve" }

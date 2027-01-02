@@ -84,3 +84,151 @@ test "a window that is never in sight has nothing read, and a reading that faile
         assert Shared.with_mutex(state) { mut s => s.marks.clone() } == want
     }
 }
+
+test "per-mission budget pauses self-launch on exhaustion without aborting active slices and resumes on User SetBudget" {
+    provide { Real } {
+        let o: Owner = opened("budget-test")?
+        // Add a two-stage parallel Build mission with a 30_000-token cap (1 stage = 25_000 fits; 2nd stage = 50_000 exceeds!).
+        let s1 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 80, lo: 1 } }
+        let s2 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 80, lo: 2 } }
+        let c1 = FIRST
+        let c2 = SECOND
+        let brief = "Goal: ship cleanly.\n\nDone when:\n- [ ] AC-1 passes with verified output and full regression checks across every touched module and edge case in this mission stage so nothing regresses when merged onto the checkpoint branch.\n- [ ] Verify commands pass cleanly."
+        let m = data.Mission {
+            autonomy: .RunToEnd
+            budget: .Some(data.TokenBudgetHook { max_tokens: .Some(30_000u64) })
+            execution_mode: .Some(.CheckpointBranch)
+            goal: "Ship bounded budget test"
+            id: MISSION
+            phase: .Build
+            stages: [
+                json.keep(data.Stage { brief: brief.clone(), card_id: .Some(c1), deps: .Some([]), id: s1, title: "Stage 1", write_scopes: .Some(["a/**"]) })
+                json.keep(data.Stage { brief: brief.clone(), card_id: .Some(c2), deps: .Some([]), id: s2, title: "Stage 2", write_scopes: .Some(["b/**"]) })
+            ]
+            title: "Budget Guard"
+        }
+        o.boards.value.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-budget" }, project_title: "Budget", workspace_root: "/repo" }))
+        o.boards.value.boards[0].value.columns = [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, name: "Todo", role: .Todo })]
+        o.boards.value.missions.insert(HOME.text(), [json.keep(m)])
+        for i in 0..o.boards.value.cards.len() {
+            if o.boards.value.cards[i].value.id == c1 || o.boards.value.cards[i].value.id == c2 {
+                o.boards.value.cards[i].value.mission_id = .Some(MISSION)
+                o.boards.value.cards[i].value.notes = brief.clone()
+                o.boards.value.cards[i].value.agent = .None
+            }
+        }
+        let _ = o.commit(o.boards.clone(), AT)
+
+        // Poll triggers self-launch for both S1 and S2: S1 reserves 25_000 (allowed!), S2 pushes to 50_000 > 30_000 (paused!).
+        let poll1: Done = o.act_all([noticing(.LookAtMissions { board: HOME })], AT)
+        let started_cards: Vec<base.Id<base.of.Card>> = [card for e in poll1.after if e.command is .Agent(.Start { card, .. })]
+        assert started_cards == [c1]
+        // Simulate S1 actively running so we verify budget pause does not abort active slices.
+        if o.boards.value.cards.find_index({ c => c.value.id == c1 }) is .Some(ci) {
+            o.boards.value.cards[ci].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("t-s1-live") }))
+            let _ = o.commit(o.boards.clone(), AT)
+        }
+        let .Some(paused_m) = o.boards.value.mission(HOME, MISSION) else { assert false; return }
+        assert (paused_m.budget_paused_reason ?? "<none>") == "ERR_BUDGET_TOKENS: estimated 50000 tokens exceeds cap 30000."
+        assert paused_m.is_budget_paused()
+        // Budget pause is surfaced in NeedsYou / Bridge immediately!
+        let ny: data.NeedsYouPage = o.needs_you()
+        assert ny.items.any({ it => it.what is .BudgetPaused { mission, .. } && mission == MISSION })
+
+        // Non-user callers cannot raise or clear mission budget.
+        let bad: Done = o.act_all([data.Ask { change: "cap-budget", by: .Captain { board: HOME }, command: .Mission(.SetBudget { mission: MISSION, budget: .None }) }], AT.plus(base.Span.seconds(10)))
+        assert bad.answers[0].is_err()
+
+        // User raises budget to 100_000 -> pause clears and S2 automatically self-launches (S1 stays untouched!).
+        let resumed: Done = o.act_all([data.Ask { change: "raise-budget", by: .User, command: .Mission(.SetBudget { mission: MISSION, budget: .Some(data.TokenBudgetHook { max_tokens: .Some(100_000u64) }) }) }], AT.plus(base.Span.seconds(20)))
+        assert resumed.answers[0].is_ok()
+        let resumed_cards: Vec<base.Id<base.of.Card>> = [card for e in resumed.after if e.command is .Agent(.Start { card, .. })]
+        assert resumed_cards == [c2]
+        let .Some(s1_after) = data.card_in(o.boards.value.cards, .Some(c1)) else { assert false; return }
+        assert s1_after.agent is .Some(a) && a.value.status == .Running
+        let .Some(live_m) = o.boards.value.mission(HOME, MISSION) else { assert false; return }
+        assert !live_m.is_budget_paused() && live_m.budget == .Some(data.TokenBudgetHook { max_tokens: .Some(100_000u64) })
+    }
+}
+
+test "mission budget reservations and settlements persist via wf:op:budget-* across engine restarts" {
+    provide { std.sys.Host, files.NoNotes, rules.Rules, missions.Rules, Syncs, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "s6-budget-restart")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = store.Place.new(dir.path())?
+
+        let s1 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 81, lo: 1 } }
+        let s2 = base.Id<base.of.Stage> { uuid: std.Uuid { hi: 81, lo: 2 } }
+        let col_todo = base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }
+        let brief = "Goal: persist budget spend.\n\nDone when:\n- [ ] AC-1 passes with verified output and full regression checks across every touched module and edge case in this mission stage so nothing regresses when merged onto the checkpoint branch.\n- [ ] Verify commands pass cleanly."
+        let m = data.Mission {
+            autonomy: .RunToEnd
+            budget: .Some(data.TokenBudgetHook { max_tokens: .Some(30_000u64) })
+            execution_mode: .Some(.CheckpointBranch)
+            goal: "Persist mission spend"
+            id: MISSION
+            phase: .Build
+            stages: [
+                json.keep(data.Stage { brief: brief.clone(), card_id: .Some(FIRST), deps: .Some([]), id: s1, title: "Stage 1", write_scopes: .Some(["a/**"]) })
+                json.keep(data.Stage { brief: brief.clone(), card_id: .Some(SECOND), deps: .Some([]), id: s2, title: "Stage 2", write_scopes: .Some(["b/**"]) })
+            ]
+            title: "Restart Budget"
+        }
+        let seed = data.Workspace {
+            boards: [json.keep(data.Board {
+                id: HOME, name: "Garden", created_at: AT, sort_order: json.Order { value: 1.0 }
+                columns: [json.keep(data.Column { id: col_todo, name: "Todo", role: .Todo })]
+                t3: .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-restart" }, project_title: "Restart", workspace_root: "/repo" }))
+                workflow: .Some(json.keep(data.BoardWorkflowConfig { mode: .Durable, authority: .Active, epoch: 1u64 }))
+            })]
+            cards: [
+                json.keep(data.Card { id: FIRST, board_id: HOME, column_id: col_todo, created_at: AT, updated_at: AT, sort_order: json.Order { value: 1.0 }, title: "S1", notes: brief.clone(), mission_id: .Some(MISSION) })
+                json.keep(data.Card { id: SECOND, board_id: HOME, column_id: col_todo, created_at: AT, updated_at: AT, sort_order: json.Order { value: 2.0 }, title: "S2", notes: brief.clone(), mission_id: .Some(MISSION) })
+            ]
+        }
+        seed.missions.insert(HOME.text(), [json.keep(m)])
+
+        // Boot 1: S1 reserves 25_000 (persisted to wf:op:budget-*), S2 pauses on 50_000 > 30_000, then S1 settles via Agent Completed.
+        if true {
+            let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+            defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+            provide { InStore(place, held) } {
+                let o1 = Owner.start("boot-1", place, held, data.Seen { at: AT, zone_minutes: 0 }, seed, false, .Throwaway)?
+                let poll1 = o1.act_all([noticing(.LookAtMissions { board: HOME })], AT)
+                assert [card for e in poll1.after if e.command is .Agent(.Start { card, .. })] == [FIRST]
+                assert o1.mission_budget_spent(o1.boards.value, MISSION) == (MISSION_STAGE_EST_TOKENS, MISSION_STAGE_EST_COST_CENTS)
+
+                // Land & settle S1 with missing telemetry (keeps full prepaid reservation persisted in wf:op:budget-*).
+                let land_oid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                let head_sha = "1111111111111111111111111111111111111111"
+                let _ = o1.act_all([noticing(.SliceLanded {
+                    mission: MISSION, stage: s1, card: FIRST, landed_oid: land_oid, head_sha
+                    land_key: "${MISSION.text()}:${s1.text()}:$head_sha", proof: "Verified.", meets: []
+                })], AT.plus(base.Span.seconds(5)))
+                assert o1.mission_budget_spent(o1.boards.value, MISSION) == (MISSION_STAGE_EST_TOKENS, MISSION_STAGE_EST_COST_CENTS)
+            }
+        }
+
+        // Boot 2: fresh Owner restores wf:op:budget-* from disk; cumulative spend MUST NOT reset to 0!
+        if true {
+            let held = Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?)
+            defer Shared.release_mutex_with<store.Held>(move held) { move h => h.release() }
+            provide { InStore(place, held) } {
+                let o2 = Owner.start("boot-2", place, held, data.Seen { at: AT.plus(base.Span.seconds(30)), zone_minutes: 0 }, data.Workspace {}, false, .Throwaway)?
+                assert o2.mission_budget_spent(o2.boards.value, MISSION) == (MISSION_STAGE_EST_TOKENS, MISSION_STAGE_EST_COST_CENTS)
+                // Even if User sets the same 30_000 cap (clearing budget_paused_reason), restored 25_000 spend STILL blocks S2 (50_000 > 30_000)!
+                let same_cap = o2.act_all([data.Ask { change: "same-cap", by: .User, command: .Mission(.SetBudget { mission: MISSION, budget: .Some(data.TokenBudgetHook { max_tokens: .Some(30_000u64) }) }) }], AT.plus(base.Span.seconds(40)))
+                assert same_cap.answers[0].is_ok()
+                assert [card for e in same_cap.after if e.command is .Agent(.Start { card, .. })].is_empty()
+                let .Some(still_paused) = o2.boards.value.mission(HOME, MISSION) else { assert false; return }
+                assert still_paused.is_budget_paused()
+
+                // Raising cap to 60_000 now fits 25_000 + 25_000 = 50_000 and launches S2!
+                let raised = o2.act_all([data.Ask { change: "raise-cap", by: .User, command: .Mission(.SetBudget { mission: MISSION, budget: .Some(data.TokenBudgetHook { max_tokens: .Some(60_000u64) }) }) }], AT.plus(base.Span.seconds(50)))
+                assert raised.answers[0].is_ok()
+                assert [card for e in raised.after if e.command is .Agent(.Start { card, .. })] == [SECOND]
+                assert o2.mission_budget_spent(o2.boards.value, MISSION) == (MISSION_STAGE_EST_TOKENS * 2, MISSION_STAGE_EST_COST_CENTS * 2)
+            }
+        }
+    }
+}

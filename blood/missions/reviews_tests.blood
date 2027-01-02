@@ -1,0 +1,286 @@
+/// Tests for the pure bounded <=2-round post-land cross-model slice review state machine:
+/// - Planted bug found in Round 1 -> fixer dispatched (base.Fence + redacted, 0 human pings) -> concurrent sibling
+///   slices S2 & S3 land -> Round 2 diffs STRICTLY fixer_base_oid..fixer_head_oid (zero diff contamination) -> verified!
+/// - Round 2 fail hard-caps at CappedWithFindings (0 Round 3, 0 human pings).
+/// - SHA-256 request_token_hash binding, single-use replay rejection, zero plaintext token in Mission JSON, bound seat check.
+/// - Per-mission User-only SetBudget pause/resume behavior.
+namespace missions
+
+const REV_SHA_1: str = "1111111111111111111111111111111111111111"
+const REV_SHA_2: str = "2222222222222222222222222222222222222222"
+const REV_SHA_3: str = "3333333333333333333333333333333333333333"
+const REV_SHA_FIX: str = "4444444444444444444444444444444444444444"
+
+const LAND_OID_S1: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const LAND_OID_S2: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const LAND_OID_S3: str = "cccccccccccccccccccccccccccccccccccccccc"
+const LAND_OID_S1_FIX: str = "dddddddddddddddddddddddddddddddddddddddd"
+
+priv fn review_world_building() -> World fails { std.json.Bad } {
+    let w: World = World.building(diamond(), .RunToEnd, [
+        criterion("AC-1", "S1")
+        criterion("AC-2", "S2")
+        criterion("AC-3", "S3")
+        criterion("AC-4", "S4")
+        criterion("AC-5", "S5")
+    ])?
+    let m: data.Mission = w.m()
+    m.execution_mode = .Some(.CheckpointBranch)
+    w.set(m)
+    // Seat a minion so bound reviewer seat is `minion`, and attach an agent on S1's card for fixer dispatch.
+    w.boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-minion" } }))
+    let s1_card = w.card_id(0)
+    if w.boards.cards.find_index({ c => c.value.id == s1_card }) is .Some(ci) {
+        w.boards.cards[ci].value.agent = .Some(json.keep(data.Agent {
+            started_at: LATER, status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t-s1-writer" }
+            rex: .Some(json.keep(data.RexPane {
+                agent_id: base.TextId<base.of.Agent> { text: "cb_s1" }
+                block_id: base.TextId<base.of.RexBlock> { text: "blk-s1" }
+                cli: .Claude, model: .Some("anthropic/claude-opus-4-6")
+                session_id: base.TextId<base.of.RexSession> { text: "sess-1" }
+                window_id: base.TextId<base.of.RexWindow> { text: "win-1" }
+                worktree_kind: .Git
+            }))
+        }))
+    }
+    w
+}
+
+priv fn find_review_errand(next: Vec<data.Command>, stage: base.Id<base.of.Stage>) -> Option<(u32, str, str, str, str, str, str)> {
+    for cmd in next {
+        if cmd is .Mission(.ReviewSlice { stage: sid, round, writer_model, reviewer_model, diff_base_oid, diff_head_oid, reviewed_head_oid, request_token, .. }) && sid == stage {
+            return .Some((round, writer_model.clone(), reviewer_model.clone(), diff_base_oid.clone(), diff_head_oid.clone(), reviewed_head_oid.clone(), request_token.clone()))
+        }
+    }
+    .None
+}
+
+test "planted bug found in R1 -> concurrent sibling slices S2 & S3 land -> R2 diffs strictly fixer commit(s) and verifies in <=2 rounds" {
+    provide { Folded } {
+        let w: World = review_world_building()?
+        let s1_card = w.card_id(0)
+        let s2_card = w.card_id(1)
+        let s3_card = w.card_id(2)
+
+        // 1. S1 lands at LAND_OID_S1 -> triggers Round 1 cross-model ReviewSlice errand.
+        assert w.notices(.SliceLanded {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            landed_oid: LAND_OID_S1, head_sha: REV_SHA_1, land_key: slice_land_key(mission_id(), stage_id(0), REV_SHA_1)
+            parent_oid: .Some(BASE_OID), proof: "Implemented S1.", meets: []
+        }) == ""
+        let .Some((r1_round, r1_writer, r1_reviewer, r1_base, r1_head, r1_oid, r1_token)) = find_review_errand(w.last.next, stage_id(0)) else {
+            assert false; return
+        }
+        assert r1_round == 1 && r1_writer == "anthropic/claude-opus-4-6" && r1_reviewer != r1_writer
+        assert r1_base == BASE_OID && r1_head == LAND_OID_S1 && r1_oid == LAND_OID_S1 && !r1_token.is_empty()
+
+        // Plaintext request_token MUST NEVER appear in serialized Mission JSON; only SHA-256 hash is stored!
+        let mission_json: str = std.json.encode<data.Mission>(w.m())
+        assert !mission_json.contains(r1_token)
+        assert mission_json.contains(review_token_hash(r1_token))
+        assert w.m().stages[0].value.review_state == .Some(.Round1)
+        assert w.m().stages[0].value.review_badge() == "Review R1"
+
+        // 2. Bound minion reviewer reports planted bug in Round 1 (including a secret that must be redacted).
+        assert w.does(.Minion { board: board_id() }, .RecordSliceReview {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            round: 1, reviewed_head_oid: LAND_OID_S1, request_token: r1_token.clone()
+            passed: false, summary: "Planted off-by-one bug in parser"
+            findings: ["parser.blood:42 off-by-one leaks ghp_abcdefghijklmnopqrstuvwxyz1234567890"]
+        }) == ""
+        let r1_verdict: data.Outcome = w.last.clone()
+        assert w.m().stages[0].value.review_state == .Some(.Fixing)
+        assert w.m().stages[0].value.review_badge() == "Fixing"
+        // Zero mid-build human pings!
+        assert !r1_verdict.next.any({ cmd => cmd is .Crew(.NotifyUser { .. }) })
+        // Fixer steer message dispatched with base.Fence + secret redaction!
+        let fixer_sends: Vec<str> = [text.clone() for cmd in r1_verdict.next if cmd is .Agent(.Send { thread, text, deliver: .Steer, .. }) && thread.text == "t-s1-writer"]
+        assert fixer_sends.len() == 1
+        assert !base.Fence.found_in(fixer_sends[0]).is_empty()
+        assert fixer_sends[0].contains("parser.blood:42")
+        assert !fixer_sends[0].contains("ghp_abcdefghijklmnopqrstuvwxyz1234567890")
+
+        // Single-use token replay MUST fail closed.
+        assert w.does(.Minion { board: board_id() }, .RecordSliceReview {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            round: 1, reviewed_head_oid: LAND_OID_S1, request_token: r1_token
+            passed: true, summary: "Replay attempt", findings: []
+        }) != ""
+
+        // 3. Concurrent sibling slices S2 and S3 land on the checkpoint branch while S1 is fixing!
+        assert w.notices(.SliceLanded {
+            mission: mission_id(), stage: stage_id(1), card: s2_card
+            landed_oid: LAND_OID_S2, head_sha: REV_SHA_2, land_key: slice_land_key(mission_id(), stage_id(1), REV_SHA_2)
+            parent_oid: .Some(LAND_OID_S1), proof: "Implemented S2.", meets: []
+        }) == ""
+        assert w.notices(.SliceLanded {
+            mission: mission_id(), stage: stage_id(2), card: s3_card
+            landed_oid: LAND_OID_S3, head_sha: REV_SHA_3, land_key: slice_land_key(mission_id(), stage_id(2), REV_SHA_3)
+            parent_oid: .Some(LAND_OID_S2), proof: "Implemented S3.", meets: []
+        }) == ""
+
+        // 4. S1 fixer re-submits via `clawban_slice_done` (permitted in `.Fixing`!) and lands on top of S3!
+        let s1_caller: data.Caller = .CardAgent { board: board_id(), card: s1_card }
+        assert w.does(s1_caller, .SliceDone {
+            mission: mission_id(), card: s1_card, head: REV_SHA_FIX
+            proof: "Fixed off-by-one bug in parser.blood:42.", meets: []
+        }) == ""
+        assert data.select_landing_batch(w.m()).any({ q => q.stage_id == stage_id(0) && q.head_sha == REV_SHA_FIX })
+
+        assert w.notices(.SliceLanded {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            landed_oid: LAND_OID_S1_FIX, head_sha: REV_SHA_FIX, land_key: slice_land_key(mission_id(), stage_id(0), REV_SHA_FIX)
+            parent_oid: .Some(LAND_OID_S3), proof: "Fixed off-by-one bug.", meets: []
+        }) == ""
+        let .Some((r2_round, r2_writer, r2_reviewer, r2_base, r2_head, r2_oid, r2_token)) = find_review_errand(w.last.next, stage_id(0)) else {
+            assert false; return
+        }
+        // CRITICAL: Round 2 diffs STRICTLY `fixer_parent_oid..fixer_head_oid` (`LAND_OID_S3..LAND_OID_S1_FIX`),
+        // NEVER `LAND_OID_S1..LAND_OID_S1_FIX` (zero contamination from concurrent slices S2 & S3)!
+        assert r2_round == 2 && r2_reviewer != r2_writer
+        assert r2_base == LAND_OID_S3 && r2_base != LAND_OID_S1
+        assert r2_head == LAND_OID_S1_FIX && r2_oid == LAND_OID_S1_FIX
+        assert w.m().stages[0].value.review_state == .Some(.Round2)
+        assert w.m().stages[0].value.review_badge() == "Review R2"
+        let .Some(r2_rec) = w.m().stages[0].value.slice_review else { assert false; return }
+        assert r2_rec.value.fixer_base_oid == .Some(LAND_OID_S3) && r2_rec.value.fixer_head_oid == .Some(LAND_OID_S1_FIX)
+        assert !std.json.encode<data.Mission>(w.m()).contains(r2_token)
+
+        // 5. Round 2 reviewer verifies the fix -> stage moves to `.Passed` with finding moved into `findings_fixed`!
+        assert w.does(.Minion { board: board_id() }, .RecordSliceReview {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            round: 2, reviewed_head_oid: LAND_OID_S1_FIX, request_token: r2_token
+            passed: true, summary: "Off-by-one bug verified fixed.", findings: []
+        }) == ""
+        let r2_pass: data.Outcome = w.last.clone()
+        assert w.m().stages[0].value.review_state == .Some(.Passed)
+        assert w.m().stages[0].value.review_badge() == "0 findings"
+        let .Some(done_rec) = w.m().stages[0].value.slice_review else { assert false; return }
+        assert done_rec.value.findings_open.is_empty() && done_rec.value.findings_fixed.len() == 1
+        assert done_rec.value.request_token_hash.is_none()
+        assert !r2_pass.next.any({ cmd => cmd is .Crew(.NotifyUser { .. }) })
+    }
+}
+
+test "Round 2 unresolved findings hard-cap at CappedWithFindings with 0 Round 3 and 0 human pings" {
+    provide { Folded } {
+        let w: World = review_world_building()?
+        let s1_card = w.card_id(0)
+
+        assert w.notices(.SliceLanded {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            landed_oid: LAND_OID_S1, head_sha: REV_SHA_1, land_key: slice_land_key(mission_id(), stage_id(0), REV_SHA_1)
+            parent_oid: .Some(BASE_OID), proof: "Implemented S1.", meets: []
+        }) == ""
+        let .Some((_, _, _, _, _, _, r1_tok)) = find_review_errand(w.last.next, stage_id(0)) else { assert false; return }
+        assert w.does(.Minion { board: board_id() }, .RecordSliceReview {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            round: 1, reviewed_head_oid: LAND_OID_S1, request_token: r1_tok
+            passed: false, summary: "Two issues", findings: ["Issue A", "Issue B"]
+        }) == ""
+
+        assert w.notices(.SliceLanded {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            landed_oid: LAND_OID_S1_FIX, head_sha: REV_SHA_FIX, land_key: slice_land_key(mission_id(), stage_id(0), REV_SHA_FIX)
+            parent_oid: .Some(LAND_OID_S1), proof: "Fixed Issue A.", meets: []
+        }) == ""
+        let .Some((_, _, _, _, _, _, r2_tok)) = find_review_errand(w.last.next, stage_id(0)) else { assert false; return }
+
+        // Round 2 still has Issue B open -> hard-caps at CappedWithFindings; Issue A marked fixed, Issue B open.
+        assert w.does(.Minion { board: board_id() }, .RecordSliceReview {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            round: 2, reviewed_head_oid: LAND_OID_S1_FIX, request_token: r2_tok.clone()
+            passed: false, summary: "Issue B remains", findings: ["Issue B"]
+        }) == ""
+        let cap_out = w.last.clone()
+        assert cap_out.next.is_empty()
+        assert w.m().stages[0].value.review_state == .Some(.CappedWithFindings)
+        assert w.m().stages[0].value.review_badge() == "1 open"
+        let .Some(rec) = w.m().stages[0].value.slice_review else { assert false; return }
+        assert rec.value.findings_fixed == ["Issue A"] && rec.value.findings_open == ["Issue B"]
+
+        // Round 3 is structurally impossible!
+        assert w.does(.Minion { board: board_id() }, .RecordSliceReview {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            round: 3, reviewed_head_oid: LAND_OID_S1_FIX, request_token: r2_tok
+            passed: true, summary: "Try round 3", findings: []
+        }).contains("ERR_REVIEW_ROUND_CAP")
+    }
+}
+
+test "RecordSliceReview enforces bound seat, SHA-256 token match, and exact reviewed_head_oid" {
+    provide { Folded } {
+        let w: World = review_world_building()?
+        let s1_card = w.card_id(0)
+        assert w.notices(.SliceLanded {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            landed_oid: LAND_OID_S1, head_sha: REV_SHA_1, land_key: slice_land_key(mission_id(), stage_id(0), REV_SHA_1)
+            parent_oid: .Some(BASE_OID), proof: "Implemented S1.", meets: []
+        }) == ""
+        let .Some((_, _, _, _, _, _, r1_tok)) = find_review_errand(w.last.next, stage_id(0)) else { assert false; return }
+        let tok_hash: str = review_token_hash(r1_tok)
+
+        // CardAgent (writer), Captain, MissionMate, and unconfined Agent are all refused when Minion is bound!
+        for bad_caller in [
+            data.Caller.CardAgent { board: board_id(), card: s1_card }
+            data.Caller.Captain { board: board_id() }
+            data.Caller.MissionMate { board: board_id(), mission: mission_id() }
+            data.Caller.Agent
+        ] {
+            assert w.does(bad_caller, .RecordSliceReview {
+                mission: mission_id(), stage: stage_id(0), card: s1_card
+                round: 1, reviewed_head_oid: LAND_OID_S1, request_token: r1_tok.clone()
+                passed: true, summary: "Spoof", findings: []
+            }) != ""
+        }
+
+        // Wrong token or hash-as-token is refused.
+        for bad_tok in ["wrong-token", tok_hash, ""] {
+            assert w.does(.Minion { board: board_id() }, .RecordSliceReview {
+                mission: mission_id(), stage: stage_id(0), card: s1_card
+                round: 1, reviewed_head_oid: LAND_OID_S1, request_token: bad_tok.clone()
+                passed: true, summary: "Bad tok", findings: []
+            }).contains("ERR_REVIEW_TOKEN_MISMATCH")
+        }
+
+        // Wrong reviewed_head_oid is refused.
+        assert w.does(.Minion { board: board_id() }, .RecordSliceReview {
+            mission: mission_id(), stage: stage_id(0), card: s1_card
+            round: 1, reviewed_head_oid: LAND_OID_S2, request_token: r1_tok.clone()
+            passed: true, summary: "Wrong head", findings: []
+        }).contains("Stale slice review commit")
+    }
+}
+
+test "SetBudget is User-only, validates bounds, clears pause reason, and resumes self-launch" {
+    provide { Folded } {
+        let w: World = review_world_building()?
+        // Clear S1's agent so S1 is idle and ready to self-launch once budget pause clears.
+        let s1_card = w.card_id(0)
+        if w.boards.cards.find_index({ c => c.value.id == s1_card }) is .Some(ci) {
+            w.boards.cards[ci].value.agent = .None
+        }
+        let m: data.Mission = w.m()
+        m.budget = .Some(data.TokenBudgetHook { max_tokens: .Some(50_000) })
+        m.budget_paused_reason = .Some("ERR_BUDGET_TOKENS: cap reached")
+        w.set(m)
+
+        // Non-user callers are refused!
+        for bad in [data.Caller.Agent, .Captain { board: board_id() }, .Minion { board: board_id() }] {
+            assert w.does(bad, .SetBudget { mission: mission_id(), budget: .None }).contains("Only the user")
+        }
+
+        // Out-of-range budget fails validation.
+        assert w.does(.User, .SetBudget { mission: mission_id(), budget: .Some(data.TokenBudgetHook { max_tokens: .Some(10) }) }).contains("max_tokens")
+
+        // While paused, LookAtMissions emits 0 Agent.Start commands.
+        assert w.notices(.LookAtMissions { board: board_id() }) == ""
+        assert !w.last.next.any({ cmd => cmd is .Agent(.Start { .. }) })
+
+        // User raises budget -> clears pause reason and immediately emits self-launch starts!
+        assert w.does(.User, .SetBudget { mission: mission_id(), budget: .Some(data.TokenBudgetHook { max_tokens: .Some(500_000), max_cost_cents: .Some(1000) }) }) == ""
+        assert w.m().budget == .Some(data.TokenBudgetHook { max_tokens: .Some(500_000), max_cost_cents: .Some(1000) })
+        assert !w.m().is_budget_paused() && w.m().budget_paused_reason.is_none()
+        assert w.last.next.any({ cmd => cmd is .Agent(.Start { .. }) })
+    }
+}
